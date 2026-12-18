@@ -30,7 +30,8 @@ yorijori-backend/
 ├── order-service/        장바구니 / 주문 (8086)
 ├── community-service/    커뮤니티 (8087)
 ├── docker/postgres/      로컬 PostgreSQL 18 스키마 및 계정 초기화 SQL
-└── docker-compose.local.yml
+├── docker-compose.local.yml
+└── .githooks/commit-msg  초기 클론 후 1회 활성화하는 커밋 메시지 규칙 훅 (git config core.hooksPath .githooks)
 ```
 
 | 모듈명 | 유형 | 포트 | DB 스키마 | DB 계정 | Gateway 경로 | 담당자 |
@@ -86,6 +87,7 @@ yorijori-backend/
 
 ## 관련 문서
 
+- [docs/architecture/backend-repo-structure.excalidraw](docs/architecture/backend-repo-structure.excalidraw): 한눈에 보는 요리조리 백엔드 레포 폴더·모듈 구조도 (빌드, 공통/MSA 코어, 서비스 내부 패키지, 로컬/협업, 추후 확장)
 - [docs/architecture/backend-setup-overview.excalidraw](docs/architecture/backend-setup-overview.excalidraw): 백엔드 MSA · 프론트 · 추후 AI/AWS 인프라 연동 및 GitHub 협업 흐름도 (Excalidraw / Orca 에디터에서 바로 열기 가능)
-- [docs/개발환경.md](docs/개발환경.md): JDK 17, IntelliJ, Docker, 로컬 실행 상세 안내
-- [docs/협업규칙.md](docs/협업규칙.md): 이슈, 브랜치, 커밋, PR, 코드 리뷰 규칙
+- [docs/개발환경.md](docs/개발환경.md): JDK 17, IntelliJ, Docker, Git 훅, 로컬 실행 상세 안내
+- [docs/협업규칙.md](docs/협업규칙.md): 팀 공통(FE/BE) 이슈, 브랜치, 커밋, PR, 코드 리뷰 규칙

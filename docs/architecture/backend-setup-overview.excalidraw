@@ -12,7 +12,7 @@
       "height": 118,
       "angle": 0,
       "strokeColor": "#dee2e6",
-      "backgroundColor": "#f8f9fa",
+      "backgroundColor": "#ffffff",
       "fillStyle": "solid",
       "strokeWidth": 2,
       "strokeStyle": "solid",
@@ -3327,9 +3327,9 @@
     {
       "id": "wf_step2_text",
       "type": "text",
-      "x": 341.5,
+      "x": 336.0,
       "y": 1369.5,
-      "width": 147,
+      "width": 158,
       "height": 103,
       "angle": 0,
       "strokeColor": "#212529",
@@ -3349,13 +3349,13 @@
       "updated": 1797556800000,
       "link": null,
       "locked": false,
-      "text": "STEP 2\n브랜치 분기\n\ndevelop 기준 생성\nfeat/이슈번호-작업명\n(7종 prefix 허용)",
+      "text": "STEP 2\n브랜치 · 커밋\n\ndevelop 기준 생성\nfeat/2.3.1-작업명\n커밋 feat(2.3.1): 요약",
       "fontSize": 13,
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
       "containerId": "wf_step2",
-      "originalText": "STEP 2\n브랜치 분기\n\ndevelop 기준 생성\nfeat/이슈번호-작업명\n(7종 prefix 허용)",
+      "originalText": "STEP 2\n브랜치 · 커밋\n\ndevelop 기준 생성\nfeat/2.3.1-작업명\n커밋 feat(2.3.1): 요약",
       "autoResize": true,
       "lineHeight": 1.32,
       "boundElements": null
@@ -4494,7 +4494,8 @@
       "value": 0.58
     },
     "scrollX": 40,
-    "scrollY": 50
+    "scrollY": 50,
+    "theme": "light"
   },
   "files": {}
 }
