@@ -1,0 +1,37 @@
+# 복사해서 terraform.tfvars로 사용하세요 (실제 terraform.tfvars는 .gitignore 처리됨)
+aws_region                  = "ap-northeast-2"
+project_name                = "yorijori"
+environment                 = "prod"
+github_repo                 = "LGCNS-AM06-Final-TEAM4/backend"
+vpc_cidr                    = "10.40.0.0/16"
+availability_zones          = ["ap-northeast-2a", "ap-northeast-2c"]
+nat_instance_type           = "t4g.nano"
+db_instance_class           = "db.t4g.micro"
+db_engine_version           = "18"
+db_name                     = "yorijori"
+db_master_username          = "yorijori_admin"
+rds_deletion_protection     = true
+rds_skip_final_snapshot     = false
+rds_backup_retention_period = 7
+valkey_node_type            = "cache.t4g.micro"
+valkey_engine_version       = "8.0"
+ecs_initial_desired_count   = 0
+default_image_tag           = "bootstrap"
+schedule_timezone           = "Asia/Seoul"
+infra_start_cron            = "cron(45 8 ? * MON-FRI *)"
+weekday_start_cron          = "cron(0 9 ? * MON-FRI *)"
+weekday_stop_cron           = "cron(0 18 ? * MON-FRI *)"
+
+# 초기 구축 시에는 빈 목록([])으로 적용하고, 첫 deploy.yml 성공 후 아래 9개 서비스의 주석을 해제해 활성화합니다.
+ecs_scheduled_services = []
+# ecs_scheduled_services = [
+#   "config-server",
+#   "eureka-server",
+#   "gateway",
+#   "identity-service",
+#   "catalog-service",
+#   "preference-service",
+#   "combination-service",
+#   "order-service",
+#   "community-service",
+# ]
