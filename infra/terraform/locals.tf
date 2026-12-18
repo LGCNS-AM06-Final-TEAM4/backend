@@ -69,7 +69,7 @@ locals {
       runtime         = "java"
       uses_db         = true
       db_schema       = "identity"
-      db_password_env = "IDENTITY_DB_PASSWORD"
+      db_password_env = "DB_PASSWORD"
       db_password_key = "identity_db_password"
       uses_redis      = true
       uses_eureka     = true
@@ -83,7 +83,7 @@ locals {
       runtime         = "java"
       uses_db         = true
       db_schema       = "catalog"
-      db_password_env = "CATALOG_DB_PASSWORD"
+      db_password_env = "DB_PASSWORD"
       db_password_key = "catalog_db_password"
       uses_redis      = true
       uses_eureka     = true
@@ -97,7 +97,7 @@ locals {
       runtime         = "java"
       uses_db         = true
       db_schema       = "preference"
-      db_password_env = "PREFERENCE_DB_PASSWORD"
+      db_password_env = "DB_PASSWORD"
       db_password_key = "preference_db_password"
       uses_redis      = true
       uses_eureka     = true
@@ -125,7 +125,7 @@ locals {
       runtime         = "java"
       uses_db         = true
       db_schema       = "orders"
-      db_password_env = "ORDERS_DB_PASSWORD"
+      db_password_env = "DB_PASSWORD"
       db_password_key = "orders_db_password"
       uses_redis      = true
       uses_eureka     = true
@@ -139,7 +139,7 @@ locals {
       runtime         = "java"
       uses_db         = true
       db_schema       = "community"
-      db_password_env = "COMMUNITY_DB_PASSWORD"
+      db_password_env = "DB_PASSWORD"
       db_password_key = "community_db_password"
       uses_redis      = true
       uses_eureka     = true

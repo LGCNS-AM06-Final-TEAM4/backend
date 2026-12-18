@@ -1,6 +1,6 @@
 -- 요리조리 운영 AWS RDS PostgreSQL 18 초기 스키마 및 서비스별 최소 권한 계정 부트스트랩 스크립트
 -- 실행 주체: RDS 마스터 계정 (yorijori_admin, rds_superuser)으로 1회 실행
--- 로컬 docker/postgres/init.sql과 동일한 6개 스키마/계정 권한 모델을 따릅니다.
+-- 로컬 docker/postgres/init.sh와 동일한 6개 스키마/계정 권한 모델을 따릅니다.
 -- 주의: 실행 전 아래 6개의 CHANGE_ME_STRONG_PW_* 플레이스홀더를 Secrets Manager(db-service-credentials)에
 --       등록한 실제 강력 비밀번호와 동일하게 치환하세요. 실제 비밀번호는 절대 커밋하지 마세요.
 

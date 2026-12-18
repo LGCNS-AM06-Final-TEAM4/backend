@@ -1,6 +1,8 @@
 from functools import lru_cache
-from urllib.parse import quote_plus
+from typing import Literal
+from urllib.parse import quote
 
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,15 +23,19 @@ class Settings(BaseSettings):
     db_name: str = "yorijori"
     db_schema: str = "combination"
     db_username: str = "combination_svc"
-    db_password: str = "combination_local_pw"
+    db_password: str = Field(..., min_length=1)
 
     redis_host: str = "localhost"
     redis_port: int = 6379
     redis_ssl: bool = False
+    redis_password: str | None = None
     redis_url: str | None = None
 
+    llm_mode: Literal["mock", "live"] = "mock"
     openai_api_key: str = ""
-    openai_model: str = "gpt-5.4"
+    openai_model: str = "gpt-5.4-mini"
+    openai_extract_model: str | None = None
+    openai_concept_model: str | None = None
 
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
@@ -39,10 +45,28 @@ class Settings(BaseSettings):
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
 
+    @model_validator(mode="after")
+    def validate_live_llm_credentials(self) -> "Settings":
+        if self.llm_mode == "live":
+            api_key = self.openai_api_key.strip()
+            if not api_key or api_key.startswith("replace-with-"):
+                raise ValueError(
+                    "OPENAI_API_KEY must be configured with a valid key when LLM_MODE=live"
+                )
+        return self
+
+    @property
+    def resolved_extract_model(self) -> str:
+        return (self.openai_extract_model or "").strip() or self.openai_model
+
+    @property
+    def resolved_concept_model(self) -> str:
+        return (self.openai_concept_model or "").strip() or self.openai_model
+
     @property
     def database_url(self) -> str:
-        user = quote_plus(self.db_username)
-        password = quote_plus(self.db_password)
+        user = quote(self.db_username, safe="")
+        password = quote(self.db_password, safe="")
         return f"postgresql+psycopg://{user}:{password}@{self.db_host}:{self.db_port}/{self.db_name}"
 
     @property
@@ -52,12 +76,12 @@ class Settings(BaseSettings):
                 raise ValueError("REDIS_URL must start with redis:// or rediss://")
             return self.redis_url
         scheme = "rediss" if self.redis_ssl else "redis"
+        if self.redis_password:
+            encoded_pw = quote(self.redis_password, safe="")
+            return f"{scheme}://:{encoded_pw}@{self.redis_host}:{self.redis_port}/0"
         return f"{scheme}://{self.redis_host}:{self.redis_port}/0"
 
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-
-
-settings = get_settings()

@@ -6,6 +6,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 5.0"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
   }
 
   # 원격 상태 저장소(S3) 준비 후 아래 블록의 주석을 해제해 활성화합니다.
