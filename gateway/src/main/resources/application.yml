@@ -54,6 +54,8 @@ spring:
                 - Path=/api/community/**
 
 eureka:
+  instance:
+    prefer-ip-address: true
   client:
     enabled: ${EUREKA_CLIENT_ENABLED:true}
     service-url:
