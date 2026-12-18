@@ -1,18 +1,29 @@
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 
 from app.api.routes import router as combinations_router
-from app.core.config import settings
+from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
 from app.schemas import HealthResponse
 
+APP_VERSION = str(Settings.model_fields["app_version"].default)
 
-def create_app() -> FastAPI:
+
+def create_app(app_settings: Settings | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if app_settings is None:
+            get_settings()
+        yield
+
+    version = app_settings.app_version if app_settings is not None else APP_VERSION
     app = FastAPI(
         title="Yorijori Combination Service",
-        version=settings.app_version,
+        version=version,
+        lifespan=lifespan,
     )
 
     @app.middleware("http")
@@ -30,11 +41,13 @@ def create_app() -> FastAPI:
 
     @app.get("/health", response_model=HealthResponse, tags=["health"])
     async def health() -> HealthResponse:
-        return HealthResponse(status="UP", service=settings.app_name)
+        current_settings = app_settings or get_settings()
+        return HealthResponse(status="UP", service=current_settings.app_name)
 
     @app.get("/actuator/health", response_model=HealthResponse, tags=["health"])
     async def actuator_health() -> HealthResponse:
-        return HealthResponse(status="UP", service=settings.app_name)
+        current_settings = app_settings or get_settings()
+        return HealthResponse(status="UP", service=current_settings.app_name)
 
     @app.get("/metrics", include_in_schema=False)
     async def metrics() -> Response:

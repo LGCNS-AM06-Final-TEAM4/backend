@@ -1,6 +1,6 @@
 import httpx
 
-from app.core.config import settings
+from app.core.config import get_settings
 
 
 class CloudflareImageClient:
@@ -13,9 +13,18 @@ class CloudflareImageClient:
         model: str | None = None,
         timeout_seconds: float = 30.0,
     ) -> None:
-        self._account_id = account_id if account_id is not None else settings.cloudflare_account_id
-        self._api_token = api_token if api_token is not None else settings.cloudflare_api_token
-        self._model = model or settings.cloudflare_image_model
+        settings = (
+            get_settings() if (account_id is None or api_token is None or model is None) else None
+        )
+        self._account_id = (
+            account_id if account_id is not None else settings.cloudflare_account_id  # type: ignore[union-attr]
+        )
+        self._api_token = (
+            api_token if api_token is not None else settings.cloudflare_api_token  # type: ignore[union-attr]
+        )
+        self._model = (
+            model if model is not None else settings.cloudflare_image_model  # type: ignore[union-attr]
+        )
         self._timeout = timeout_seconds
 
     @property

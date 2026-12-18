@@ -15,4 +15,4 @@ class CombinationHealthResponse(HealthResponse):
     whisper_model: str
 
 
-__all__ = ["HealthResponse", "CombinationHealthResponse"]
+__all__ = ["CombinationHealthResponse", "HealthResponse"]

@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Any
 
-from app.core.config import settings
+from app.core.config import get_settings
 
 
 class WhisperSTTService:
@@ -13,9 +13,22 @@ class WhisperSTTService:
         device: str | None = None,
         compute_type: str | None = None,
     ) -> None:
-        self._model_size = model_size or settings.whisper_model_size
-        self._device = device or settings.whisper_device
-        self._compute_type = compute_type or settings.whisper_compute_type
+        settings = (
+            get_settings()
+            if (model_size is None or device is None or compute_type is None)
+            else None
+        )
+        self._model_size = (
+            model_size if model_size is not None else settings.whisper_model_size  # type: ignore[union-attr]
+        )
+        self._device = (
+            device if device is not None else settings.whisper_device  # type: ignore[union-attr]
+        )
+        self._compute_type = (
+            compute_type
+            if compute_type is not None
+            else settings.whisper_compute_type  # type: ignore[union-attr]
+        )
         self._model: Any = None
 
     def _load_model(self) -> Any:

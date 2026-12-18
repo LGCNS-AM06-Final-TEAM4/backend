@@ -1,8 +1,20 @@
+from collections.abc import Iterator
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def _configure_test_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("DB_PASSWORD", "test-db-password")
+    monkeypatch.setenv("LLM_MODE", "mock")
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.mark.asyncio
@@ -35,7 +47,7 @@ async def test_combinations_health_endpoint() -> None:
     body = response.json()
     assert body["status"] == "UP"
     assert body["service"] == "combination-service"
-    assert body["model"] == "gpt-5.4"
+    assert body["model"] == "gpt-5.4-mini"
     assert body["image_model"] == "@cf/black-forest-labs/flux-1-schnell"
     assert body["whisper_model"] == "medium"
 
@@ -65,14 +77,20 @@ async def test_unmatched_route_uses_fixed_metric_label() -> None:
 
 
 def test_redis_url_tls_and_local_schemes() -> None:
-    local_settings = Settings(_env_file=None)
+    local_settings = Settings(_env_file=None, db_password="test-db-password")
     assert local_settings.resolved_redis_url == "redis://localhost:6379/0"
 
-    ssl_flag_settings = Settings(_env_file=None, redis_host="valkey.internal", redis_ssl=True)
+    ssl_flag_settings = Settings(
+        _env_file=None,
+        db_password="test-db-password",
+        redis_host="valkey.internal",
+        redis_ssl=True,
+    )
     assert ssl_flag_settings.resolved_redis_url == "rediss://valkey.internal:6379/0"
 
     explicit_tls_settings = Settings(
         _env_file=None,
+        db_password="test-db-password",
         redis_url="rediss://yorijori-valkey.apn2.cache.amazonaws.com:6379/0",
     )
     assert (
@@ -80,6 +98,10 @@ def test_redis_url_tls_and_local_schemes() -> None:
         == "rediss://yorijori-valkey.apn2.cache.amazonaws.com:6379/0"
     )
 
-    invalid_settings = Settings(_env_file=None, redis_url="http://invalid:6379")
+    invalid_settings = Settings(
+        _env_file=None,
+        db_password="test-db-password",
+        redis_url="http://invalid:6379",
+    )
     with pytest.raises(ValueError, match="redis:// or rediss://"):
         _ = invalid_settings.resolved_redis_url
