@@ -24,12 +24,12 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 | --- | --- | --- |
 | 언어 / 프레임워크 | Python 3.11 / FastAPI | 조합 추천 MSA 서비스 (`8085`) |
 | ASGI 서버 | Uvicorn `0.x` | 비동기 HTTP 서버 |
-| LLM | OpenAI GPT-5.4 | 자연어 해석, 상황 분석, 추천 컨셉 생성 |
+| LLM | OpenAI (`gpt-5.4-mini` 기본, 작업별 모델 오버라이드 지원) | 자연어 해석, 상황 분석, 추천 컨셉 생성 (`LLM_MODE=mock/live`) |
 | 컨텍스트 추출 | LangExtract + Hybrid Extraction (Rule-based + LLM) | 자연어 정보 구조화 및 원문 추출 근거 확보 |
 | 음성 인식 (STT) | Whisper / faster-whisper `medium` | GPU 없이 CPU 기반 음성 인식 |
 | 이미지 생성 | FLUX.1 [schnell] via Cloudflare Workers AI | 자체 GPU 없이 외부 API로 추천 컨셉 이미지 생성 |
 | ORM / DB / 캐시 | SQLAlchemy 2.0 (PostgreSQL 18 `combination` 스키마), Valkey 8 | DB 매핑, 트랜잭션, 캐시/스트림 |
-| 랭킹 / 데이터 | Score-based Ranking, HTTPX, Pandas, NumPy | 상품 후보 적합도 계산 및 데이터 가공 |
+| 랭킹 / 데이터 | Score-based Ranking, HTTPX | 상품 후보 적합도 계산 및 비동기 외부 호출 |
 | 테스트 / 모니터링 | pytest, pytest-asyncio, Prometheus(`/metrics`), Grafana | 비동기 테스트 및 메트릭 수집 |
 
 ### 3. 인프라 · 배포 (`infra/terraform/`, `docker/`, `.github/workflows/`)
@@ -41,7 +41,7 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 | IaC / CI/CD | Terraform (단일 상시 스택) + GitHub Actions OIDC (`main` 브랜치 전용) | 고정 AWS 액세스 키 금지 |
 | 운영 시간 | 평일 `09:00~18:00` KST (`08:45` NAT·RDS 선기동) | 외 시간 ECS 태스크 0개 및 NAT·RDS 중지 (Valkey 8은 상시 과금) |
 | 외부 AI 호출 | OpenAI API, Cloudflare Workers AI | `combination-service`가 NAT 경유 HTTPS 호출 |
-| 캐시 보안 | ElastiCache Valkey 8 TLS (`transit_encryption_enabled = true`) | 로컬 평문, 운영 ECS는 `REDIS_SSL_ENABLED=true` / `REDIS_URL=rediss://...` |
+| 캐시 보안 | ElastiCache Valkey 8 TLS + AUTH (`transit_encryption_enabled = true`) | 로컬 `127.0.0.1` + `--requirepass`, 운영 ECS는 `REDIS_SSL_ENABLED=true`/`REDIS_SSL=true` + `REDIS_PASSWORD` 시크릿 |
 | 로컬 개발 | `docker compose` (`config -> eureka -> gateway -> 서비스`) | PostgreSQL 18, Valkey 8, `--profile ai/full` 지원 |
 
 ## 모듈 구성
@@ -60,7 +60,7 @@ yorijori-backend/
 ├── community-service/      커뮤니티 (8087)
 ├── docker/
 │   ├── java/Dockerfile     Java 17 MSA 8개 서비스 공용 멀티스테이지 Dockerfile
-│   └── postgres/init.sql   로컬 PostgreSQL 18 스키마 및 계정 초기화 SQL
+│   └── postgres/init.sh    로컬 PostgreSQL 18 스키마 및 계정 초기화 스크립트 (환경변수 주입)
 ├── infra/terraform/        AWS 서울(ap-northeast-2) 단일 스택 Terraform IaC
 ├── docker-compose.local.yml
 ├── .github/workflows/      backend-ci, ai-ci, infra-validate, deploy(OIDC), pr-rules
@@ -93,7 +93,7 @@ yorijori-backend/
    ```bash
    docker compose -f docker-compose.local.yml up -d
    ```
-   최초 기동 시 `docker/postgres/init.sql`이 6개 스키마와 서비스별 최소 권한 계정을 자동 생성합니다. `combination-service`를 컨테이너로 함께 띄우려면 `--profile ai`, 전체 MSA를 컨테이너로 띄우려면 `--profile full`을 붙입니다.
+   최초 기동 시 `docker/postgres/init.sh`가 `.env`의 비밀번호 환경변수로 6개 스키마와 서비스별 최소 권한 계정을 자동 생성합니다. 모든 로컬 포트는 `127.0.0.1`로만 바인딩되며, `.env`에 DB/Valkey 비밀번호가 누락되면 즉시 실패(fail-fast)합니다. `combination-service`를 컨테이너로 함께 띄우려면 `--profile ai`, 전체 MSA를 컨테이너로 띄우려면 `--profile full`을 붙입니다.
 3. Java 전체 빌드 및 테스트 확인
    ```bash
    ./gradlew build
@@ -109,14 +109,14 @@ yorijori-backend/
    ```
 5. Java 서비스 실행 (전체 MSA 기동 순서: `config-server` -> `eureka-server` -> `gateway` -> 각 비즈니스 서비스)
    ```bash
-   # 단일 비즈니스 서비스만 빠르게 실행할 때 (Eureka 없이 단독 실행)
-   EUREKA_CLIENT_ENABLED=false ./gradlew :identity-service:bootRun
+   # 단일 비즈니스 서비스만 빠르게 실행할 때 (Eureka 없이 단독 실행, DB/Valkey 비밀번호 필수)
+   EUREKA_CLIENT_ENABLED=false DB_PASSWORD=identity_local_pw REDIS_PASSWORD=local_valkey_pw ./gradlew :identity-service:bootRun
 
    # MSA 전체 순서대로 실행할 때 (각 터미널에서 순차 실행)
    ./gradlew :config-server:bootRun
    ./gradlew :eureka-server:bootRun
    ./gradlew :gateway:bootRun
-   ./gradlew :identity-service:bootRun
+   DB_PASSWORD=identity_local_pw REDIS_PASSWORD=local_valkey_pw ./gradlew :identity-service:bootRun
    ```
 6. 헬스 체크 확인
    ```bash
