@@ -39,6 +39,11 @@ resource "aws_elasticache_subnet_group" "main" {
   subnet_ids = aws_subnet.private[*].id
 }
 
+resource "random_password" "valkey_auth" {
+  length  = 32
+  special = false
+}
+
 resource "aws_elasticache_replication_group" "valkey" {
   replication_group_id       = "${local.name_prefix}-valkey"
   description                = "Yorijori Valkey 8 cache and Redis Streams"
@@ -51,6 +56,7 @@ resource "aws_elasticache_replication_group" "valkey" {
   security_group_ids         = [aws_security_group.database.id]
   at_rest_encryption_enabled = true
   transit_encryption_enabled = true
+  auth_token                 = random_password.valkey_auth.result
 
   tags = {
     Name = "${local.name_prefix}-valkey"
@@ -79,10 +85,27 @@ resource "aws_secretsmanager_secret" "app_jwt" {
 
 resource "aws_secretsmanager_secret" "ai_api_keys" {
   name                    = "${var.project_name}/${var.environment}/ai-api-keys"
-  description             = "External AI API keys (OpenAI GPT-5.4 and Cloudflare Workers AI)"
+  description             = "External AI API keys (OpenAI and Cloudflare Workers AI)"
   recovery_window_in_days = 7
 
   tags = {
     Name = "${local.name_prefix}-secret-ai-api-keys"
   }
+}
+
+resource "aws_secretsmanager_secret" "valkey_auth" {
+  name                    = "${var.project_name}/${var.environment}/valkey-auth"
+  description             = "ElastiCache Valkey 8 AUTH token managed by Terraform"
+  recovery_window_in_days = 7
+
+  tags = {
+    Name = "${local.name_prefix}-secret-valkey-auth"
+  }
+}
+
+resource "aws_secretsmanager_secret_version" "valkey_auth" {
+  secret_id = aws_secretsmanager_secret.valkey_auth.id
+  secret_string = jsonencode({
+    REDIS_PASSWORD = random_password.valkey_auth.result
+  })
 }

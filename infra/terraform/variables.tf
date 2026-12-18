@@ -140,3 +140,20 @@ variable "ecs_scheduled_services" {
   type        = set(string)
   default     = []
 }
+
+variable "llm_mode" {
+  description = "combination-service OpenAI 호출 모드 (운영 기본 live, 테스트 시 mock)"
+  type        = string
+  default     = "live"
+
+  validation {
+    condition     = contains(["mock", "live"], var.llm_mode)
+    error_message = "llm_mode는 mock 또는 live 중 하나여야 합니다."
+  }
+}
+
+variable "openai_model" {
+  description = "combination-service 기본 OpenAI 모델명"
+  type        = string
+  default     = "gpt-5.4-mini"
+}

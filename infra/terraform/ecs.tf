@@ -68,6 +68,7 @@ resource "aws_iam_role_policy" "ecs_secrets_read" {
           aws_secretsmanager_secret.db_credentials.arn,
           aws_secretsmanager_secret.app_jwt.arn,
           aws_secretsmanager_secret.ai_api_keys.arn,
+          aws_secretsmanager_secret.valkey_auth.arn,
         ]
       }
     ]
@@ -200,6 +201,10 @@ resource "aws_ecs_task_definition" "services" {
           {
             name  = "DB_NAME"
             value = var.db_name
+          },
+          {
+            name  = "DB_USERNAME"
+            value = "${each.value.db_schema}_svc"
           }
         ] : [],
         each.value.uses_redis && each.value.runtime == "java" ? [
@@ -234,12 +239,12 @@ resource "aws_ecs_task_definition" "services" {
             value = "true"
           },
           {
-            name  = "REDIS_URL"
-            value = "rediss://${aws_elasticache_replication_group.valkey.primary_endpoint_address}:6379/0"
+            name  = "LLM_MODE"
+            value = var.llm_mode
           },
           {
             name  = "OPENAI_MODEL"
-            value = "gpt-5.4"
+            value = var.openai_model
           },
           {
             name  = "CLOUDFLARE_IMAGE_MODEL"
@@ -256,6 +261,12 @@ resource "aws_ecs_task_definition" "services" {
           {
             name      = each.value.db_password_env
             valueFrom = "${aws_secretsmanager_secret.db_credentials.arn}:${each.value.db_password_key}::"
+          }
+        ] : [],
+        each.value.uses_redis ? [
+          {
+            name      = "REDIS_PASSWORD"
+            valueFrom = "${aws_secretsmanager_secret.valkey_auth.arn}:REDIS_PASSWORD::"
           }
         ] : [],
         each.value.uses_jwt ? [
