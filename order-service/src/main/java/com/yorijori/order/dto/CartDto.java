@@ -82,12 +82,13 @@ public final class CartDto {
             List<@NotBlank @Size(max = 64) String> cartCombinationIds
     ) {
         public List<String> itemIds() {
-            return cartItemIds == null ? List.of() : cartItemIds.stream().map(String::trim).distinct().toList();
+            return cartItemIds == null ? List.of()
+                    : cartItemIds.stream().filter(java.util.Objects::nonNull).map(String::trim).distinct().toList();
         }
 
         public List<String> combinationIds() {
             return cartCombinationIds == null ? List.of()
-                    : cartCombinationIds.stream().map(String::trim).distinct().toList();
+                    : cartCombinationIds.stream().filter(java.util.Objects::nonNull).map(String::trim).distinct().toList();
         }
 
         public boolean isEmpty() {
