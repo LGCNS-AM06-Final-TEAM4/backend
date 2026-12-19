@@ -15,7 +15,7 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 | 빌드 | Gradle 9.8.2 (Wrapper) | Java 전체 서비스를 단일 Gradle 멀티 프로젝트로 빌드 |
 | 데이터베이스 | PostgreSQL 18 | 단일 인스턴스 내 서비스별 스키마 6개 및 전용 계정(`<스키마>_svc`) |
 | 마이그레이션 | Flyway + JPA `ddl-auto: validate` | `src/main/resources/db/migration/V1__init.sql`부터 버전 관리 |
-| 캐시 / 메시징 | Valkey 8 (Redis 호환) | 캐시 및 Redis Streams (Kafka 미사용) |
+| 캐시 / 메시징 | Valkey 8.1 (Redis 호환) | 캐시 및 Redis Streams (Kafka 미사용) |
 | 동기 통신 | OpenFeign + Eureka (`lb://서비스명`) + Resilience4j | 새 동기 호출 추가 전 인프라 담당자와 협의 |
 
 ### 2. AI 조합 서비스 (`combination-service`)
@@ -26,9 +26,9 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 | ASGI 서버 | Uvicorn `0.x` | 비동기 HTTP 서버 |
 | LLM | OpenAI (`gpt-5.4-mini` 기본, 작업별 모델 오버라이드 지원) | 자연어 해석, 상황 분석, 추천 컨셉 생성 (`LLM_MODE=mock/live`) |
 | 컨텍스트 추출 | LangExtract + Hybrid Extraction (Rule-based + LLM) | 자연어 정보 구조화 및 원문 추출 근거 확보 |
-| 음성 인식 (STT) | Whisper / faster-whisper `medium` | GPU 없이 CPU 기반 음성 인식 |
+| 음성 인식 (STT) | Whisper `medium` + 후처리 GPT-5.4 mini | GPU 없이 CPU 기반 음성 인식 |
 | 이미지 생성 | FLUX.1 [schnell] via Cloudflare Workers AI | 자체 GPU 없이 외부 API로 추천 컨셉 이미지 생성 |
-| ORM / DB / 캐시 | SQLAlchemy 2.0 (PostgreSQL 18 `combination` 스키마), Valkey 8 | DB 매핑, 트랜잭션, 캐시/스트림 |
+| ORM / DB / 캐시 | SQLAlchemy 2.0 (PostgreSQL 18 `combination` 스키마), Valkey 8.1 | DB 매핑, 트랜잭션, 캐시/스트림 |
 | 랭킹 / 데이터 | Score-based Ranking, HTTPX | 상품 후보 적합도 계산 및 비동기 외부 호출 |
 | 테스트 / 모니터링 | pytest, pytest-asyncio, Prometheus(`/metrics`), Grafana | 비동기 테스트 및 메트릭 수집 |
 
@@ -39,10 +39,10 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 | 리전 | AWS 서울 (`ap-northeast-2`) 단일 리전 | 타 리전 미사용 |
 | 배포 구성 | ECS Fargate (9개 서비스), 비공개 ALB(Gateway 단일 진입), CloudFront(S3 OAC + VPC Origin `/api/*`), ECR(`IMMUTABLE` SHA), Secrets Manager | GPU 및 별도 AI 서버 미사용 |
 | IaC / CI/CD | Terraform (`bootstrap` state 버킷 + `base` 상시 스택) + GitHub Actions OIDC (`main` 브랜치 전용) | 고정 AWS 액세스 키 금지 |
-| 운영 시간 | 평일 `09:00~18:00` KST (RDS `08:40` 켜기 · `18:10` 끄기, NAT·ECS 스케줄은 ③단계에서 추가) | 외 시간 ECS 태스크 0개 및 NAT·RDS 중지 (Valkey 8은 상시 과금) |
+| 운영 시간 | 평일 `09:00~18:00` KST (RDS `08:40` 켜기 · `18:10` 끄기, NAT·ECS 스케줄은 ③단계에서 추가) | 외 시간 ECS 태스크 0개 및 NAT·RDS 중지 (Valkey 8.1은 상시 과금) |
 | 외부 AI 호출 | OpenAI API, Cloudflare Workers AI | `combination-service`가 NAT 경유 HTTPS 호출 |
-| 캐시 보안 | ElastiCache Valkey 8 TLS + AUTH (`transit_encryption_enabled = true`) | 로컬 `127.0.0.1` + `--requirepass`, 운영 ECS는 `REDIS_SSL_ENABLED=true`/`REDIS_SSL=true` + `REDIS_PASSWORD` 시크릿 |
-| 로컬 개발 | `docker compose` (`config -> eureka -> gateway -> 서비스`) | PostgreSQL 18, Valkey 8, `--profile ai/full` 지원 |
+| 캐시 보안 | ElastiCache Valkey 8.1 TLS + AUTH (`transit_encryption_enabled = true`) | 로컬 `127.0.0.1` + `--requirepass`, 운영 ECS는 `REDIS_SSL_ENABLED=true`/`REDIS_SSL=true` + `REDIS_PASSWORD` 시크릿 |
+| 로컬 개발 | `docker compose` (`config -> eureka -> gateway -> 서비스`) | PostgreSQL 18, Valkey 8.1, `--profile ai/full` 지원 |
 
 ## 모듈 구성
 
@@ -89,7 +89,7 @@ yorijori-backend/
    cp .env.example .env
    git config core.hooksPath .githooks
    ```
-2. 로컬 PostgreSQL 18 + Valkey 8 실행
+2. 로컬 PostgreSQL 18 + Valkey 8.1 실행
    ```bash
    docker compose -f docker-compose.local.yml up -d
    ```
@@ -140,8 +140,8 @@ yorijori-backend/
                                                               └─ /api/v1/feeds/**, /api/v1/hashtags/**                                -> community-service (8087)
 ```
 
-- **상시 스택**: AWS 서울(`ap-northeast-2`)에 9개 ECS Fargate 서비스, RDS PostgreSQL 18(6개 스키마), ElastiCache Valkey 8(TLS), Cloud Map(`yorijori.local`)을 Terraform(`infra/aws/`)으로 관리합니다. 지금 코드에는 ① 기초(VPC · 보안 그룹 · ECR · Secrets Manager · GitHub OIDC)와 ② 데이터(RDS · Valkey · RDS 켜기/끄기 예약)까지 있고, ECS · ALB · CloudFront · NAT · Cloud Map은 ③단계에서 추가합니다.
-- **비용 절감 스케줄**: EventBridge Scheduler가 평일 `08:40 KST`에 RDS를 켜고 `18:10 KST`에 끕니다(휴강 · 공휴일 제외, Valkey 8은 상시 과금). NAT 켜기/끄기와 ECS 확장 · 0개 축소 스케줄은 ③단계에서 추가합니다.
+- **상시 스택**: AWS 서울(`ap-northeast-2`)에 9개 ECS Fargate 서비스, RDS PostgreSQL 18(6개 스키마), ElastiCache Valkey 8.1(TLS), Cloud Map(`yorijori.local`)을 Terraform(`infra/aws/`)으로 관리합니다. 지금 코드에는 ① 기초(VPC · 보안 그룹 · ECR · Secrets Manager · GitHub OIDC)와 ② 데이터(RDS · Valkey · RDS 켜기/끄기 예약)까지 있고, ECS · ALB · CloudFront · NAT · Cloud Map은 ③단계에서 추가합니다.
+- **비용 절감 스케줄**: EventBridge Scheduler가 평일 `08:40 KST`에 RDS를 켜고 `18:10 KST`에 끕니다(휴강 · 공휴일 제외, Valkey 8.1은 상시 과금). NAT 켜기/끄기와 ECS 확장 · 0개 축소 스케줄은 ③단계에서 추가합니다.
 
 ## 관련 문서
 
