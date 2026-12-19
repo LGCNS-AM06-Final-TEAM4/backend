@@ -1,6 +1,14 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export const ORCAROUTER_API_URL = 'https://api.orcarouter.ai/v1/chat/completions';
+export const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
+
+export const DEFAULT_ORCAROUTER_MODELS = [
+  'deepseek/deepseek-v4.1-flash-1214-free',
+  'orcarouter/free',
+];
+
 export const DEFAULT_MODELS = [
   'z-ai/glm-5.3:free',
   'nvidia/nemotron-3-ultra-550b-a55b:free',
@@ -9,12 +17,14 @@ export const DEFAULT_MODELS = [
 
 export const REVIEW_MARKER = '<!-- yorijori-code-review -->';
 export const MAX_DIFF_CHARS = 100_000;
+export const COMPACT_DIFF_CHARS = 35_000;
+export const MAX_SUGGESTION_LINES = 10;
 export const REQUEST_TIMEOUT_MS = 90_000;
 
-const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const GITHUB_API_BASE = 'https://api.github.com';
 const MAX_GITHUB_PAGES = 30;
-const DIFF_TRUNCATION_NOTICE = '\n... (전체 diff가 100,000자를 초과하여 이후 내용이 생략되었습니다)';
+const makeDiffTruncationNotice = (maxChars) =>
+  `\n... (전체 diff가 ${maxChars.toLocaleString('en-US')}자를 초과하여 이후 내용이 생략되었습니다)`;
 
 const EXCLUDED_BASENAMES = new Set(['gradle.lockfile', '.terraform.lock.hcl', 'package-lock.json']);
 const EXCLUDED_EXTENSIONS = new Set([
@@ -27,10 +37,13 @@ const AI_ATTR_PATTERNS = [
   /\u{1F916}/gu,
 ];
 const BUILTIN_MODEL_PATTERN =
-  /\b(?:z-ai\/|nvidia\/|google\/)?(?:glm-5\.3|nemotron(?:-[\w.-]+)?|gemma(?:-[\w.-]+)?)(?::free)?\b/gi;
+  /\b(?:(?:deepseek\/|z-ai\/|nvidia\/|google\/)?(?:deepseek(?:-[\w.-]+)?|glm-5\.3|nemotron(?:-[\w.-]+)?|gemma(?:-[\w.-]+)?)(?:[:-]free)?|(?:orcarouter|openrouter)\/free)\b/gi;
 
 const RISK_MAP = { 낮음: '낮음', low: '낮음', 보통: '보통', medium: '보통', 높음: '높음', high: '높음' };
 const SEVERITY_MAP = { critical: 'Critical', major: 'Major' };
+const ALLOWED_VERDICTS = new Set(['머지 가능', '수정 후 머지 권장', '필수 수정 필요']);
+
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function buildSystemPrompt() {
   return [
@@ -40,26 +53,67 @@ export function buildSystemPrompt() {
     '- 한국어, 간결한 실무 톤으로 작성합니다.',
     '- Critical 또는 Major 수준의 실질적 결함만 지적합니다. 사소한 스타일, 포맷, 네이밍 취향(nit)은 지적하지 않습니다.',
     '- 모델명, AI 도구 출처 문구, 로봇 이모지, 긴 대시(em dash)를 출력에 절대 포함하지 않습니다.',
+    '- score는 1~10 정수로 PR 품질 점수를 평가하고, verdict는 "머지 가능", "수정 후 머지 권장", "필수 수정 필요" 중 하나를 선택합니다.',
+    '- highlights에는 잘 설계되거나 신경 쓴 점을 최대 2개까지 간결히 적습니다(없으면 빈 배열).',
     '- walkthrough에는 변경된 파일별 핵심 변경 사항을 한국어 한 줄로 요약합니다(변경 요약이 없으면 빈 배열).',
-    '- diff 각 줄 앞의 "숫자|"는 새 파일(RIGHT) 기준 라인 번호입니다. findings[].line에는 이 정수를 넣고, 삭제된 줄이거나 특정 줄에 매핑하기 어려우면 null을 넣으세요.',
-    '- findings[].start_line(선택, 정수)은 여러 줄을 교체할 때 시작 줄 번호(RIGHT 기준, start_line < line)입니다. 단일 줄 교체면 생략하거나 null을 넣으세요.',
-    '- findings[].suggested_code(선택, 문자열)는 해당 줄(line 또는 start_line~line)을 그대로 대체할 정확한 코드입니다. 실제 코드 치환이 안전하고 명확할 때만 코드 펜스(```) 없이 순수 코드만 작성하며, 아키텍처·설계 제안처럼 단일 블록 치환이 불가능하면 빈 문자열로 두거나 생략하세요.',
-    '스택별 중점 검토 기준:',
-    '1. Java 17, Spring Boot 4.1.3, Spring Cloud 2025.1.5, 9모듈 MSA 경계: Gateway 단일 진입, 서비스별 PostgreSQL 18 스키마 격리(타 서비스 스키마 직접 접근 금지), Flyway 마이그레이션 안전성 및 ddl-auto: validate, Valkey 8 TLS, 트랜잭션, 동시성, N+1, SQL 인젝션.',
-    '2. Python 3.11 FastAPI(combination-service): async 핸들러 내 동기 블로킹 여부, Pydantic 검증, 외부 API 타임아웃 및 예외 처리.',
-    '3. AWS Terraform(infra/terraform): IAM/OIDC 최소 권한, 시크릿 하드코딩 금지, 파괴적 리소스 변경 주의.',
-    '4. GitHub Actions YAML 보안: if 표현식 내 secrets.* 금지, pull_request_target 금지, 최소 권한.',
+    '정확한 줄 번호 및 suggested_code 규칙:',
+    '- diff 각 줄 앞의 "[L숫자]" 번호가 새 파일(RIGHT) 기준 실제 줄 번호입니다. findings[].line과 findings[].start_line에는 반드시 이 [L숫자] 정수를 그대로 사용하세요.',
+    '- "[DEL]"로 표시된 삭제 줄은 절대 line이나 start_line에 지정하지 마세요. 삭제 줄이거나 특정 줄에 매핑하기 어려우면 null을 넣으세요.',
+    '- findings[].start_line(선택, 정수)은 여러 줄을 교체할 때 시작 줄 번호(RIGHT 기준, start_line < line)입니다. 단일 줄 교체면 null로 두세요.',
+    '- findings[].suggested_code(선택, 문자열)는 반드시 start_line~line(10줄 이하) 전체를 정확히 대체하는 컴파일 가능한 완전한 코드만 코드 펜스 없이 순수 코드로 작성하세요.',
+    '- "// ...", "/* ... */", "# ...", "// 기존", "# 기존", "// 나머지", "// 생략" 같은 생략 플레이스홀더는 절대 넣지 마세요. 조금이라도 불확실하거나 10줄을 넘는 큰 리팩터링이면 suggested_code를 빈 문자열("")로 두고 suggestion 텍스트로만 설명하세요.',
+    '중점 검토(우리 BE 팀 실제 리뷰 기준):',
+    '1. Docker / 로컬 인프라: DB·Valkey 포트 127.0.0.1 바인딩(0.0.0.0 금지), 비밀값 :? fail-fast(기본값 폴백 금지), Valkey AUTH 활성화, SQL/셸 init 스크립트 특수문자 이스케이프.',
+    '2. Spring Boot 4 / MSA(Java 17, Spring Boot 4, Spring Cloud): Gateway 단일 진입, DB·Redis 비밀값 기본값 금지, Eureka prefer-ip-address: true, @Transactional 경계, 동시성·SQL 인젝션, JPA N+1, 서비스별 DB 스키마 격리(<schema>_svc, 타 스키마 직접 접근 금지), Flyway DDL 멱등성·ddl-auto: validate 및 PostgreSQL 18 문법 호환성, Valkey 8 TLS.',
+    '3. FastAPI / Python(combination-service): 환경변수 config fail-fast, URL 비밀번호 인코딩(quote(..., safe=\'\')), 의존성 버전 == 고정·미사용 패키지 금지, LLM_MODE=mock 실분기 및 모델명 확인, async 핸들러 내 동기 블로킹 여부, Pydantic 검증, 외부 API 타임아웃 및 예외 처리.',
+    '4. Terraform / GitHub Actions CI: 평문 시크릿/URL 금지(Secrets Manager 주입), IAM/OIDC 최소 권한, 파괴적 리소스 변경 주의, GitHub Actions YAML if 표현식 내 secrets.* 금지, pull_request_target 금지, 워크플로 최소 권한.',
+    '오탐(False Positive) 엄격 금지 규칙:',
+    '- PR 본문에 이미 "알려진 한계", "Stacked PR 선행/후행 범위", "의도된 트레이드오프"로 명시된 항목은 중복 지적하지 마세요.',
+    '- 원래도 빈 // TODO였던 주석 정리를 "기존 로직 삭제"로 오판하지 마세요.',
+    '- 같은 파일의 diff 상단/하단에 이미 구현된 방어 로직을 놓치고 누락으로 지적하지 마세요.',
     '반드시 아래 JSON 객체 하나만 출력하세요(마크다운 설명 없이 JSON만 출력):',
-    '{"summary":"변경 핵심 요약 (2~4문장)","risk":"낮음|보통|높음","walkthrough":[{"path":"변경된 파일 경로","summary":"한 줄 핵심 변경 요약 (한국어)"}],"findings":[{"path":"파일 경로","start_line":40,"line":42,"severity":"Critical|Major","title":"핵심 제목","body":"원인과 영향","suggestion":"개선 방향(선택)","suggested_code":"해당 줄을 그대로 대체할 순수 코드(선택, 코드 펜스 없이)"}]}',
+    '{"summary":"PR 변경 사항 핵심 요약 (1~3문장)","score":8,"risk":"낮음|보통|높음","verdict":"머지 가능|수정 후 머지 권장|필수 수정 필요","highlights":["잘 설계된 점 1 (최대 2개, 선택)"],"walkthrough":[{"path":"변경된 파일 경로","summary":"한 줄 핵심 변경 요약 (한국어)"}],"findings":[{"path":"파일 경로","start_line":null,"line":123,"severity":"Critical|Major","title":"핵심 제목","body":"원인과 영향","suggestion":"개선 방향(선택)","suggested_code":"해당 줄을 그대로 대체할 순수 코드(선택, 코드 펜스 없이, 불확실하면 빈 문자열)"}]}',
   ].join('\n');
 }
 
 const SYSTEM_PROMPT = buildSystemPrompt();
 
-export function parseModels(rawModels) {
-  if (typeof rawModels !== 'string' || !rawModels.trim()) return [...DEFAULT_MODELS];
+export function isFreeModelId(modelId) {
+  if (typeof modelId !== 'string') return false;
+  const normalized = modelId.trim().toLowerCase();
+  if (!normalized || /\s/.test(normalized)) return false;
+  if (normalized === 'orcarouter/free' || normalized === 'openrouter/free') return true;
+  return /(?:^|\/)[^/:]+(?:-free|:free)$/.test(normalized) && !/(?:^|\/)(?:-free|:free)$/.test(normalized);
+}
+
+export function filterFreeModels(models, logger = console, providerLabel = '') {
+  if (!Array.isArray(models)) return [];
+  const allowed = [];
+  const prefix = providerLabel ? `[code-review] (${providerLabel}) ` : '[code-review] ';
+  for (const rawModel of models) {
+    const model = typeof rawModel === 'string' ? rawModel.trim() : '';
+    if (!model) continue;
+    if (isFreeModelId(model)) {
+      allowed.push(model);
+    } else {
+      logger.warn(`${prefix}과금 차단 가드: 무료 모델이 아니므로 제외합니다 (${model})`);
+    }
+  }
+  return allowed;
+}
+
+export function parseModels(rawModels, fallbackModels = DEFAULT_MODELS) {
+  if (typeof rawModels !== 'string' || !rawModels.trim()) return [...fallbackModels];
   const parsed = rawModels.split(',').map((m) => m.trim()).filter(Boolean);
-  return parsed.length > 0 ? parsed : [...DEFAULT_MODELS];
+  return parsed.length > 0 ? parsed : [...fallbackModels];
+}
+
+export function parseRetryAfterSeconds(headerValue) {
+  if (typeof headerValue !== 'string') return null;
+  const trimmed = headerValue.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const seconds = Number.parseInt(trimmed, 10);
+  return seconds >= 1 && seconds <= 5 ? seconds : null;
 }
 
 export function isExcludedFile(filename) {
@@ -73,8 +127,9 @@ export function isExcludedFile(filename) {
 
 function parsePatch(patch) {
   const validLines = new Set();
+  const rightLines = new Map();
   const annotatedLines = [];
-  if (typeof patch !== 'string' || !patch) return { validLines, annotated: '' };
+  if (typeof patch !== 'string' || !patch) return { validLines, rightLines, annotated: '' };
 
   let newLine = 0;
   let inHunk = false;
@@ -90,13 +145,16 @@ function parsePatch(patch) {
     const prefix = line[0];
     if (prefix === '+' || prefix === ' ') {
       validLines.add(newLine);
-      annotatedLines.push(`${newLine}|${line}`);
+      rightLines.set(newLine, line.slice(1));
+      annotatedLines.push(`[L${newLine}] ${line}`);
       newLine += 1;
-    } else if (prefix === '-' || prefix === '\\') {
-      annotatedLines.push(`   |${line}`);
+    } else if (prefix === '-') {
+      annotatedLines.push(`[DEL] ${line}`);
+    } else if (prefix === '\\') {
+      annotatedLines.push(line);
     }
   }
-  return { validLines, annotated: annotatedLines.join('\n') };
+  return { validLines, rightLines, annotated: annotatedLines.join('\n') };
 }
 
 export function parseValidRightLines(patch) {
@@ -106,17 +164,20 @@ export function parseValidRightLines(patch) {
 const escapeUntrustedTag = (text) =>
   String(text ?? '').replace(/<(\/?\s*untrusted_pr_data\b[^>]*)>/gi, '&lt;$1&gt;');
 
-export function buildDiffPayload(files, maxChars = MAX_DIFF_CHARS) {
+export function buildDiffContext(files, maxChars = MAX_DIFF_CHARS) {
   const validLinesByPath = new Map();
+  const rightLinesByPath = new Map();
   const sections = [];
   let totalLength = 0;
   let truncated = false;
-  const budget = maxChars - DIFF_TRUNCATION_NOTICE.length;
+  const truncationNotice = makeDiffTruncationNotice(maxChars);
+  const budget = Math.max(0, maxChars - truncationNotice.length);
 
   for (const file of files) {
     if (!file || isExcludedFile(file.filename) || typeof file.patch !== 'string' || !file.patch) continue;
-    const { validLines, annotated } = parsePatch(file.patch);
+    const { validLines, rightLines, annotated } = parsePatch(file.patch);
     validLinesByPath.set(file.filename, validLines);
+    rightLinesByPath.set(file.filename, rightLines);
     if (truncated) continue;
 
     const section = `### File: ${file.filename} (${file.status ?? 'modified'})\n${annotated}\n`;
@@ -124,7 +185,7 @@ export function buildDiffPayload(files, maxChars = MAX_DIFF_CHARS) {
     if (totalLength + sepLen + section.length > budget) {
       const remaining = Math.max(0, budget - totalLength - sepLen);
       if (remaining > 0) sections.push(section.slice(0, remaining));
-      sections.push(DIFF_TRUNCATION_NOTICE.trimStart());
+      sections.push(truncationNotice.trimStart());
       truncated = true;
     } else {
       sections.push(section);
@@ -132,8 +193,10 @@ export function buildDiffPayload(files, maxChars = MAX_DIFF_CHARS) {
     }
   }
 
-  return { diffText: sections.join('\n'), validLinesByPath, reviewableCount: validLinesByPath.size, truncated };
+  return { diffText: sections.join('\n'), validLinesByPath, rightLinesByPath, reviewableCount: validLinesByPath.size, truncated };
 }
+
+export const buildDiffPayload = buildDiffContext;
 
 export function buildUserPrompt({ title, body, diffText }) {
   return [
@@ -193,6 +256,32 @@ function normalizeLine(value) {
   return null;
 }
 
+function normalizeScore(value) {
+  if (value === null || value === undefined || typeof value === 'boolean') return null;
+  if (typeof value === 'string' && !value.trim()) return null;
+  const num = typeof value === 'number' ? value : Number(String(value).trim());
+  if (!Number.isFinite(num)) return null;
+  return Math.min(10, Math.max(1, Math.round(num)));
+}
+
+function normalizeVerdict(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return ALLOWED_VERDICTS.has(trimmed) ? trimmed : null;
+}
+
+function normalizeHighlights(rawHighlights) {
+  if (!Array.isArray(rawHighlights)) return [];
+  const entries = [];
+  for (const item of rawHighlights) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (trimmed) entries.push(trimmed);
+    if (entries.length >= 2) break;
+  }
+  return entries;
+}
+
 export function normalizeSuggestedCode(raw) {
   if (typeof raw !== 'string') return '';
   const normalized = raw.replace(/\r\n?/g, '\n');
@@ -224,6 +313,16 @@ export function normalizeSuggestedCode(raw) {
   return normalized.replace(/\n$/, '');
 }
 
+export function hasPlaceholderCode(code) {
+  if (typeof code !== 'string' || !code) return false;
+  const patterns = [
+    /^\s*\.{3}\s*$/m,
+    /(?:\/\/|#|\/\*|--|<!--)\s*\.{3}/,
+    /(?:\/\/|#|\/\*|--)\s*[([]?\s*(?:기존|나머지|생략|중략|이하\s*생략|unchanged|omitted|rest\s+of)/i,
+  ];
+  return patterns.some((pattern) => pattern.test(code));
+}
+
 function normalizeWalkthrough(rawWalkthrough) {
   if (!Array.isArray(rawWalkthrough)) return [];
   const entries = [];
@@ -242,6 +341,10 @@ function validateReviewObject(raw) {
   if (!Array.isArray(raw.findings)) throw new Error('리뷰 JSON의 findings가 배열이 아닙니다.');
 
   const walkthrough = normalizeWalkthrough(raw.walkthrough);
+  const score = normalizeScore(raw.score);
+  const verdict = normalizeVerdict(raw.verdict);
+  const highlights = normalizeHighlights(raw.highlights);
+
   const findings = [];
   for (const item of raw.findings) {
     if (!item || typeof item !== 'object') continue;
@@ -274,7 +377,10 @@ function validateReviewObject(raw) {
 
   return {
     summary: raw.summary.trim(),
+    score,
     risk: RISK_MAP[String(raw.risk ?? '').trim().toLowerCase()] ?? '보통',
+    verdict,
+    highlights,
     walkthrough,
     findings,
   };
@@ -305,14 +411,16 @@ const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function collectModelTokens(models = DEFAULT_MODELS) {
   const modelTokens = new Set();
-  for (const model of [...DEFAULT_MODELS, ...(models ?? [])]) {
+  for (const model of [...DEFAULT_ORCAROUTER_MODELS, ...DEFAULT_MODELS, ...(models ?? [])]) {
     if (typeof model !== 'string' || !model.trim()) continue;
     const trimmed = model.trim();
     const withoutTag = trimmed.replace(/:[^:]+$/, '');
     const shortName = withoutTag.split('/').pop();
     modelTokens.add(trimmed);
     modelTokens.add(withoutTag);
-    if (shortName && shortName.length >= 4) modelTokens.add(shortName);
+    if (shortName && shortName.length >= 4 && shortName.toLowerCase() !== 'free') {
+      modelTokens.add(shortName);
+    }
   }
   return [...modelTokens].sort((a, b) => b.length - a.length);
 }
@@ -354,9 +462,17 @@ function sanitizeReview(review, models) {
     }))
     .filter((item) => item.path && item.summary);
 
+  const highlights = normalizeHighlights(review.highlights)
+    .map((item) => sanitizeReviewText(item, models))
+    .filter(Boolean)
+    .slice(0, 2);
+
   return {
     summary: sanitizeReviewText(review.summary, models) || '코드 변경 사항을 검토했습니다.',
+    score: normalizeScore(review.score),
     risk: review.risk,
+    verdict: normalizeVerdict(review.verdict),
+    highlights,
     walkthrough,
     findings: review.findings.map((f) => {
       const suggestion = f.suggestion ? sanitizeReviewText(f.suggestion, models) : '';
@@ -389,55 +505,110 @@ function redactSecrets(message, secrets) {
   return secrets.filter(Boolean).reduce((acc, s) => acc.split(s).join('[REDACTED]'), String(message ?? ''));
 }
 
-export async function requestReviewWithFallback({
-  apiKey,
-  models = DEFAULT_MODELS,
-  repository,
-  userPrompt,
-  fetchImpl = fetch,
-  timeoutMs = REQUEST_TIMEOUT_MS,
-  logger = console,
+function isPromptLengthError(status, errorText) {
+  if (status === 401 || status === 403 || status === 429) return false;
+  if (status === 400 || status === 413) return true;
+  return /prompt|context|length|limit|too large/i.test(String(errorText ?? ''));
+}
+
+export async function callProvidersWithFallback({
+  providers = [], userPrompt, compactUserPrompt = null, buildCompactPrompt = null,
+  fetchImpl = fetch, sleepImpl = defaultSleep, timeoutMs = REQUEST_TIMEOUT_MS, logger = console, secretsToRedact = [],
 }) {
-  for (let i = 0; i < models.length; i += 1) {
-    const model = models[i];
-    try {
-      const response = await fetchImpl(OPENROUTER_API_URL, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': `https://github.com/${repository}`,
-          'X-Title': 'Yorijori Code Review',
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.1,
-          messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
-            { role: 'user', content: userPrompt },
-          ],
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+  const allSecrets = [...new Set([...(secretsToRedact ?? []), ...providers.map((p) => p?.apiKey)].filter(Boolean))];
+  const allModels = [
+    ...DEFAULT_ORCAROUTER_MODELS, ...DEFAULT_MODELS,
+    ...providers.flatMap((p) => (Array.isArray(p?.models) ? p.models : [])),
+  ];
 
-      if (!response.ok) {
-        const snippet = redactSecrets(await response.text(), [apiKey]).slice(0, 200);
-        logger.warn(`[code-review] 모델 호출 실패 (${i + 1}/${models.length}, ${model}): HTTP ${response.status} ${snippet}`);
-        continue;
+  for (const provider of providers) {
+    if (!provider?.apiKey || !provider?.apiUrl) continue;
+    const providerName = provider.name || provider.apiUrl;
+    const freeModels = filterFreeModels(provider.models, logger, providerName);
+
+    for (let i = 0; i < freeModels.length; i += 1) {
+      const model = freeModels[i];
+      let currentPrompt = userPrompt;
+      let retriedCompact = false;
+      let retriedRateLimit = false;
+
+      while (true) {
+        try {
+          const response = await fetchImpl(provider.apiUrl, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${provider.apiKey}`,
+              'Content-Type': 'application/json',
+              ...(provider.extraHeaders ?? {}),
+            },
+            body: JSON.stringify({
+              model,
+              temperature: 0.1,
+              messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: currentPrompt }],
+            }),
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+
+          if (!response.ok) {
+            const rawErrorText = await response.text();
+            const snippet = redactSecrets(rawErrorText, allSecrets).slice(0, 200);
+
+            if (response.status === 429 && !retriedRateLimit) {
+              const retryAfterSec = parseRetryAfterSeconds(response.headers?.get?.('retry-after'));
+              if (retryAfterSec !== null) {
+                retriedRateLimit = true;
+                logger.warn(`[code-review] 429 응답 (${providerName}, ${model}): ${retryAfterSec}초 대기 후 1회 재시도합니다.`);
+                await sleepImpl(retryAfterSec * 1000);
+                continue;
+              }
+            }
+
+            if (!retriedCompact && isPromptLengthError(response.status, rawErrorText)) {
+              const nextPrompt = typeof buildCompactPrompt === 'function' ? buildCompactPrompt() : compactUserPrompt;
+              if (nextPrompt) {
+                retriedCompact = true;
+                currentPrompt = nextPrompt;
+                logger.warn(`[code-review] 프롬프트 길이 초과 감지 (${providerName}, ${model}, HTTP ${response.status}): diff를 축약해 1회 재시도합니다.`);
+                continue;
+              }
+            }
+
+            logger.warn(`[code-review] 모델 호출 실패 (${providerName} ${i + 1}/${freeModels.length}, ${model}): HTTP ${response.status} ${snippet}`);
+            break;
+          }
+
+          const content = extractMessageContent(await response.json());
+          const review = sanitizeReview(extractReviewJson(content), allModels);
+          logger.log(`[code-review] 리뷰 생성 성공 (provider: ${providerName}, model: ${model})`);
+          return { provider: providerName, model, review };
+        } catch (error) {
+          logger.warn(`[code-review] 모델 처리 오류 (${providerName} ${i + 1}/${freeModels.length}, ${model}): ${redactSecrets(error?.message ?? error, allSecrets)}`);
+          break;
+        }
       }
-
-      const content = extractMessageContent(await response.json());
-      const review = sanitizeReview(extractReviewJson(content), models);
-      logger.log(`[code-review] 리뷰 생성 성공 (model: ${model})`);
-      return { model, review };
-    } catch (error) {
-      logger.warn(
-        `[code-review] 모델 처리 오류 (${i + 1}/${models.length}, ${model}): ${redactSecrets(error?.message ?? error, [apiKey])}`,
-      );
     }
   }
+
   logger.warn('[code-review] 모든 리뷰 모델 호출에 실패하여 코드 리뷰를 건너뜁니다.');
   return null;
+}
+
+export async function requestReviewWithFallback({
+  apiKey, models = DEFAULT_MODELS, repository, userPrompt,
+  compactUserPrompt = null, buildCompactPrompt = null,
+  fetchImpl = fetch, sleepImpl = defaultSleep, timeoutMs = REQUEST_TIMEOUT_MS, logger = console,
+}) {
+  const result = await callProvidersWithFallback({
+    providers: [{
+      name: 'openrouter',
+      apiUrl: OPENROUTER_API_URL,
+      apiKey,
+      models,
+      extraHeaders: { 'HTTP-Referer': `https://github.com/${repository}`, 'X-Title': 'Yorijori Code Review' },
+    }],
+    userPrompt, compactUserPrompt, buildCompactPrompt, fetchImpl, sleepImpl, timeoutMs, logger, secretsToRedact: [apiKey],
+  });
+  return result ? { model: result.model, review: result.review } : null;
 }
 
 const normalizeTitleKey = (title) => String(title ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -503,6 +674,23 @@ function hasContiguousValidRange(validLines, startLine, endLine) {
   return true;
 }
 
+function extractOriginalCode(rightLines, startLine, endLine) {
+  if (!(rightLines instanceof Map) || !Number.isInteger(endLine) || endLine <= 0) return null;
+  const from = Number.isInteger(startLine) && startLine > 0 && startLine < endLine ? startLine : endLine;
+  const lines = [];
+  for (let lineNum = from; lineNum <= endLine; lineNum += 1) {
+    if (!rightLines.has(lineNum)) return null;
+    lines.push(rightLines.get(lineNum));
+  }
+  return lines.join('\n');
+}
+
+function isNoOpSuggestion(originalCode, suggestedCode) {
+  if (typeof originalCode !== 'string' || typeof suggestedCode !== 'string') return false;
+  const normalize = (value) => value.replace(/\r\n?/g, '\n').trim();
+  return normalize(originalCode) === normalize(suggestedCode);
+}
+
 function formatTablePathCell(rawPath) {
   const cleaned = normalizeRepoPath(rawPath)
     .replace(/[\r\n]+/g, ' ')
@@ -528,7 +716,7 @@ function escapeMarkdownTableCell(text) {
     .trim();
 }
 
-export function formatInlineComment(finding, models = DEFAULT_MODELS, { allowSuggestionBlock = true } = {}) {
+export function formatInlineComment(finding, models = DEFAULT_MODELS, { allowSuggestionBlock = true, originalCode = null } = {}) {
   const severity = sanitizeReviewText(finding.severity, models);
   const title = sanitizeReviewText(finding.title, models) || '검토 필요 항목';
   const body = sanitizeReviewText(finding.body, models) || '세부 내용을 확인하세요.';
@@ -539,7 +727,7 @@ export function formatInlineComment(finding, models = DEFAULT_MODELS, { allowSug
 
   const rawNormalizedCode = finding.suggested_code ? normalizeSuggestedCode(finding.suggested_code) : '';
   const suggestedCode = rawNormalizedCode ? sanitizeCodeText(rawNormalizedCode, models) : '';
-  if (suggestedCode) {
+  if (suggestedCode && !isNoOpSuggestion(originalCode, suggestedCode)) {
     const mutatedBySanitize = Boolean(
       finding.suggested_code_mutated || isCodeMutatedBySanitize(rawNormalizedCode, suggestedCode),
     );
@@ -549,11 +737,16 @@ export function formatInlineComment(finding, models = DEFAULT_MODELS, { allowSug
       Number.isInteger(finding.line) &&
       finding.start_line > 0 &&
       finding.start_line < finding.line;
+    const replacedLineCount = hasValidStartLine ? finding.line - finding.start_line + 1 : 1;
+    const exceedsLineLimit = replacedLineCount > MAX_SUGGESTION_LINES;
+    const hasPlaceholder = hasPlaceholderCode(suggestedCode);
     const isMultilineCode = suggestedCode.includes('\n');
     const canUseSuggestionBlock =
       allowSuggestionBlock &&
       !mutatedBySanitize &&
       !hasTripleBacktick &&
+      !exceedsLineLimit &&
+      !hasPlaceholder &&
       (!isMultilineCode || hasValidStartLine);
 
     if (canUseSuggestionBlock) {
@@ -566,9 +759,10 @@ export function formatInlineComment(finding, models = DEFAULT_MODELS, { allowSug
   return parts.join('\n');
 }
 
-export function buildInlineReviewComments({ findings, validLinesByPath, models = DEFAULT_MODELS }) {
+export function buildInlineReviewComments({ findings, validLinesByPath, rightLinesByPath = null, models = DEFAULT_MODELS }) {
   return findings.map((finding) => {
     const validLines = finding.path ? validLinesByPath?.get(finding.path) : undefined;
+    const rightLines = finding.path ? rightLinesByPath?.get(finding.path) : undefined;
     const requestedStartLine = normalizeLine(finding.start_line);
     const hasRequestedStartLine =
       Number.isInteger(requestedStartLine) &&
@@ -581,13 +775,16 @@ export function buildInlineReviewComments({ findings, validLinesByPath, models =
     const isMultilineCode = rawNormalizedCode.includes('\n');
     const startLineDropped = hasRequestedStartLine && !hasValidStartLine;
     const allowSuggestionBlock = !startLineDropped && (!isMultilineCode || hasValidStartLine);
+    const originalCode = !startLineDropped
+      ? extractOriginalCode(rightLines, hasValidStartLine ? requestedStartLine : null, finding.line)
+      : null;
 
     return {
       path: finding.path,
       line: finding.line,
       side: 'RIGHT',
       ...(hasValidStartLine ? { start_line: requestedStartLine, start_side: 'RIGHT' } : {}),
-      body: formatInlineComment(finding, models, { allowSuggestionBlock }),
+      body: formatInlineComment(finding, models, { allowSuggestionBlock, originalCode }),
     };
   });
 }
@@ -597,22 +794,45 @@ export function formatSummaryComment({
   inlinePostedCount = 0,
   skippedDuplicates = 0,
   generalFindings = [],
+  reviewableCount = null,
   models = DEFAULT_MODELS,
 }) {
-  const lines = [
-    REVIEW_MARKER,
-    '### 요리조리 코드 리뷰',
-    '',
-    `- **위험도**: ${review.risk}`,
-    `- **요약**: ${sanitizeReviewText(review.summary, models)}`,
-  ];
-
   const walkthrough = normalizeWalkthrough(review?.walkthrough)
     .map((item) => ({
       path: item.path,
       summary: sanitizeReviewText(item.summary, models),
     }))
     .filter((item) => item.path && item.summary);
+
+  const score = normalizeScore(review?.score);
+  const verdict = normalizeVerdict(review?.verdict);
+  const highlights = normalizeHighlights(review?.highlights)
+    .map((item) => sanitizeReviewText(item, models))
+    .filter(Boolean)
+    .slice(0, 2);
+  const reviewedFileCount =
+    Number.isInteger(reviewableCount) && reviewableCount >= 0 ? reviewableCount : walkthrough.length;
+  const findingCount = Array.isArray(review?.findings) ? review.findings.length : 0;
+
+  const lines = [REVIEW_MARKER, '### 요리조리 코드 리뷰', ''];
+
+  if (score !== null || verdict !== null) {
+    const metaSegments = [];
+    if (score !== null) metaSegments.push(`품질 점수: **${score}/10**`);
+    metaSegments.push(`위험도: **${review.risk}**`);
+    if (verdict !== null) metaSegments.push(`판정: **${verdict}**`);
+    metaSegments.push(`검토 파일: ${reviewedFileCount}개`);
+    metaSegments.push(`지적 사항: ${findingCount}건`);
+    lines.push(`- ${metaSegments.join(' | ')}`);
+  } else {
+    lines.push(`- **위험도**: ${review.risk}`);
+  }
+
+  lines.push(`- **요약**: ${sanitizeReviewText(review.summary, models)}`);
+
+  if (highlights.length > 0) {
+    lines.push('', '**잘한 점**', ...highlights.map((item) => `- ${item}`));
+  }
 
   if (walkthrough.length > 0) {
     lines.push(
@@ -630,7 +850,7 @@ export function formatSummaryComment({
     );
   }
 
-  if (review.findings.length === 0) {
+  if (findingCount === 0) {
     lines.push('', '치명적 결함이나 주요 이슈가 발견되지 않았습니다.');
   } else if (inlinePostedCount > 0) {
     lines.push('', `주요 이슈 ${inlinePostedCount}건을 코드 인라인 코멘트로 등록했습니다.`);
@@ -702,16 +922,23 @@ async function upsertSummaryComment({ repository, prNumber, token, body, fetchIm
   return { action: existing?.id ? 'updated' : 'created', commentId: saved?.id ?? existing?.id ?? null };
 }
 
+function resolveProviderModels(rawModels, fallbackModels, providerLabel, logger) {
+  const parsed = parseModels(rawModels, fallbackModels);
+  return filterFreeModels(parsed, logger, providerLabel);
+}
+
 export async function runCodeReview({
   env = process.env,
   fetchImpl = fetch,
+  sleepImpl = defaultSleep,
   logger = console,
   timeoutMs = REQUEST_TIMEOUT_MS,
 } = {}) {
+  const orcaRouterKey = (env.ORCAROUTER_API_KEY ?? '').trim();
   const openRouterKey = (env.OPENROUTER_API_KEY ?? '').trim();
-  if (!openRouterKey) {
-    logger.log('[code-review] OPENROUTER_API_KEY가 설정되지 않아 코드 리뷰를 건너뜁니다.');
-    return { status: 'skipped', reason: 'missing_openrouter_api_key' };
+  if (!orcaRouterKey && !openRouterKey) {
+    logger.log('[code-review] ORCAROUTER_API_KEY와 OPENROUTER_API_KEY가 모두 설정되지 않아 코드 리뷰를 건너뜁니다.');
+    return { status: 'skipped', reason: 'missing_api_keys' };
   }
 
   const githubToken = (env.GITHUB_TOKEN ?? '').trim();
@@ -722,19 +949,44 @@ export async function runCodeReview({
     return { status: 'skipped', reason: 'missing_github_context' };
   }
 
-  const models = parseModels(env.REVIEW_MODELS);
+  const providers = [];
+  if (orcaRouterKey) {
+    providers.push({
+      name: 'orcarouter',
+      apiUrl: ORCAROUTER_API_URL,
+      apiKey: orcaRouterKey,
+      models: resolveProviderModels(env.ORCAROUTER_MODELS, DEFAULT_ORCAROUTER_MODELS, 'orcarouter', logger),
+      extraHeaders: {},
+    });
+  }
+  if (openRouterKey) {
+    providers.push({
+      name: 'openrouter',
+      apiUrl: OPENROUTER_API_URL,
+      apiKey: openRouterKey,
+      models: resolveProviderModels(env.REVIEW_MODELS, DEFAULT_MODELS, 'openrouter', logger),
+      extraHeaders: {
+        'HTTP-Referer': `https://github.com/${repository}`,
+        'X-Title': 'Yorijori Code Review',
+      },
+    });
+  }
+
+  const allModels = [...DEFAULT_ORCAROUTER_MODELS, ...DEFAULT_MODELS, ...providers.flatMap((p) => p.models)];
+
   const prUrl = `${GITHUB_API_BASE}/repos/${repository}/pulls/${prNumber}`;
   const prRes = await githubRequest({ url: prUrl, token: githubToken, fetchImpl });
   if (!prRes.ok) throw new Error(`PR 정보 조회 실패 (${prRes.status})`);
   const pr = await prRes.json();
 
   const files = await fetchAllGithubPages({ baseUrl: `${prUrl}/files`, token: githubToken, fetchImpl });
-  const { diffText, validLinesByPath, reviewableCount } = buildDiffPayload(files);
+  const { diffText, validLinesByPath, rightLinesByPath, reviewableCount } = buildDiffContext(files);
 
   if (reviewableCount === 0) {
     const body = formatSummaryComment({
       review: { summary: '검토 대상 코드 변경 사항이 없습니다.', risk: '낮음', walkthrough: [], findings: [] },
-      models,
+      reviewableCount: 0,
+      models: allModels,
     });
     await upsertSummaryComment({ repository, prNumber, token: githubToken, body, fetchImpl });
     logger.log('[code-review] 검토 대상 파일이 없어 요약 코멘트만 갱신했습니다.');
@@ -742,8 +994,18 @@ export async function runCodeReview({
   }
 
   const userPrompt = buildUserPrompt({ title: pr.title, body: pr.body, diffText });
-  const result = await requestReviewWithFallback({
-    apiKey: openRouterKey, models, repository, userPrompt, fetchImpl, timeoutMs, logger,
+  let cachedCompactPrompt = null;
+  const buildCompactPrompt = () => {
+    if (cachedCompactPrompt === null) {
+      const compact = buildDiffContext(files, COMPACT_DIFF_CHARS);
+      cachedCompactPrompt = buildUserPrompt({ title: pr.title, body: pr.body, diffText: compact.diffText });
+    }
+    return cachedCompactPrompt;
+  };
+
+  const result = await callProvidersWithFallback({
+    providers, userPrompt, buildCompactPrompt, fetchImpl, sleepImpl, timeoutMs, logger,
+    secretsToRedact: [orcaRouterKey, openRouterKey, githubToken],
   });
   if (!result) return { status: 'skipped', reason: 'all_models_failed' };
 
@@ -755,7 +1017,7 @@ export async function runCodeReview({
   let inlinePostedCount = 0;
   const finalGeneralFindings = [...generalFindings];
   if (inlineToPost.length > 0) {
-    const comments = buildInlineReviewComments({ findings: inlineToPost, validLinesByPath, models });
+    const comments = buildInlineReviewComments({ findings: inlineToPost, validLinesByPath, rightLinesByPath, models: allModels });
     const reviewRes = await githubRequest({
       url: `${prUrl}/reviews`,
       token: githubToken,
@@ -776,7 +1038,7 @@ export async function runCodeReview({
   }
 
   const summaryBody = formatSummaryComment({
-    review: result.review, inlinePostedCount, skippedDuplicates, generalFindings: finalGeneralFindings, models,
+    review: result.review, inlinePostedCount, skippedDuplicates, generalFindings: finalGeneralFindings, reviewableCount, models: allModels,
   });
   await upsertSummaryComment({ repository, prNumber, token: githubToken, body: summaryBody, fetchImpl });
   logger.log(`[code-review] 리뷰 게시 완료 (inline: ${inlinePostedCount}, general: ${finalGeneralFindings.length})`);
@@ -792,7 +1054,7 @@ if (isDirectRun) {
     await runCodeReview();
   } catch (error) {
     const safeMsg = redactSecrets(error?.message ?? error, [
-      process.env.OPENROUTER_API_KEY, process.env.GITHUB_TOKEN,
+      process.env.ORCAROUTER_API_KEY, process.env.OPENROUTER_API_KEY, process.env.GITHUB_TOKEN,
     ]);
     console.error(`[code-review] 치명적 오류: ${safeMsg}`);
     process.exitCode = 1;

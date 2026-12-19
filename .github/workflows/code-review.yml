@@ -30,6 +30,8 @@ jobs:
       - name: PR 자동 코드 리뷰 실행
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
+          ORCAROUTER_MODELS: ${{ vars.ORCAROUTER_MODELS }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           REVIEW_MODELS: ${{ vars.REVIEW_MODELS }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
