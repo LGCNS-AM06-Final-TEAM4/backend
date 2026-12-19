@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -23,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -217,8 +219,9 @@ public class MyCombinationService {
      * ③ is_saved = false (이미 해제된 것은 그대로, unsavedCount에서 뺌). 구매 기록은 건드리지 않는다
      */
     public MyCombinationDto.BatchUnsaveResponse batchUnsave(String userId, MyCombinationDto.BatchUnsaveRequest request) {
-        List<String> ids = request.savedCombinationIds() == null ? List.of()
-                : request.savedCombinationIds().stream().map(String::trim).distinct().toList();
+        List<String> ids = request == null || request.savedCombinationIds() == null ? List.of()
+                : request.savedCombinationIds().stream()
+                        .filter(Objects::nonNull).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
         if (ids.isEmpty()) {
             throw new BusinessException(OrderErrorCode.EMPTY_SELECTION, "저장 해제할 조합을 선택해 주세요.");
         }
@@ -346,7 +349,7 @@ public class MyCombinationService {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("name", l.name());
         m.put("imageUrl", l.imageUrl());
-        m.put("price", l.unitPrice() == null ? null : l.unitPrice().intValue());
+        m.put("price", l.unitPrice() == null ? null : l.unitPrice().setScale(0, RoundingMode.HALF_UP).longValue());
         m.put("discountPrice", null);
         m.put("soldOut", false);
         m.put("skuId", l.skuId());
