@@ -1,0 +1,67 @@
+# AWS 인프라 (Terraform)
+
+기준 문서: AWS 구성도 v41 (서울, ECS Fargate, 2 AZ, 평일 09:00~18:00).
+리소스는 Terraform으로만 만들어요. 콘솔에서 직접 만들거나 고치지 않아요.
+
+## 구조
+
+| 폴더 | 만드는 것 | 상태 저장 |
+|---|---|---|
+| `bootstrap/` | tfstate용 S3 버킷 하나 | 로컬 파일 (커밋 안 함) |
+| `base/` | 나머지 전부 (상시) | bootstrap 버킷 |
+
+`base/`는 단계별로 채워요.
+
+| 단계 | 내용 | 상태 |
+|---|---|---|
+| ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 7개(빈 금고: 공통 1 + 서비스별 6) · GitHub OIDC 역할 | ✅ 코드 · plan |
+| ② 데이터 | RDS PostgreSQL (db.t4g.small, 관리자 비밀번호는 RDS가 Secrets Manager에 직접 보관 → 8번째 비밀) · ElastiCache Valkey 8 (cache.t4g.micro, TLS + AUTH) · 비밀값 생성 · EventBridge RDS 시작·정지 (휴강일 제외 기간 4개) | ✅ 코드 · plan |
+| ③ 실행 | ECS 클러스터 · 서비스 · 비공개 ALB · CloudFront VPC Origin · NAT 인스턴스 · S3 | 예정 |
+
+## 준비
+
+| 필요한 것 | 확인 |
+|---|---|
+| Terraform 1.17 이상 | `terraform version` |
+| AWS CLI 프로필 `yorijori` (서울) | `aws sts get-caller-identity --profile yorijori` |
+
+## 처음 한 번: bootstrap
+
+```bash
+export AWS_PROFILE=yorijori
+cd infra/aws/bootstrap
+terraform init
+terraform plan
+terraform apply
+```
+
+마지막에 나오는 `tfstate_bucket` 이름을 다음 단계에서 써요.
+`bootstrap/terraform.tfstate`는 커밋하지 마세요 (`.gitignore`). 잃어버려도 버킷은 남아 있어요.
+
+## base
+
+```bash
+cd infra/aws/base
+terraform init -backend-config="bucket=yorijori-tfstate-$(aws sts get-caller-identity --query Account --output text)"
+terraform plan -out=base.tfplan
+terraform apply base.tfplan
+```
+
+- `plan` 결과를 끝까지 읽고 `apply` 해요. 특히 `to destroy`가 0인지 봐요.
+- 상태 파일은 S3에 있고 잠금(`use_lockfile`)이 걸려서 두 사람이 동시에 `apply`할 수 없어요.
+
+## 규칙
+
+- 리전은 서울만 (`variables.tf`에서 다른 값을 막아요).
+- 모든 리소스에 `Project=yorijori`, `Env`, `Service` 태그 (`default_tags`).
+- 비밀값은 Terraform 변수 · 코드 · tfstate에 넣지 않아요. 비밀번호는 실행 중에만 만들어(ephemeral) RDS · Valkey · 금고에 쓰기 전용(`*_wo`)으로 보내요. 다시 만들려면 `secret_generation`을 1 올려요.
+- `OPENAI_API_KEY`는 Terraform이 넣지 않아요. combination 금고에 사람이 직접 추가해요.
+- 금고는 서비스가 봐도 되는 값끼리 묶어요: `common`(REDIS_PASSWORD · JWT_SECRET, gateway도 엶) / 서비스별(자기 DB_PASSWORD만, 그 서비스만 엶).
+- GitHub Actions는 OIDC 역할 `yorijori-github-deploy`만 써요. 액세스 키를 만들지 않아요. 지금은 backend 레포 `main` 브랜치에서 ECR에 이미지를 올리는 권한만 있어요.
+- RDS 켜기 · 끄기 기간은 `operation_periods`(`base/variables.tf`)에 있어요. 끝난 기간은 목록에서 빼요. 끝난 일정은 더 돌지 않지만, 남겨 두면 다시 만들거나 고칠 때 AWS가 지난 종료일을 거부할 수 있어요. 빼면 그 기간의 일정 2개가 plan에 삭제로 나와요.
+- 이미 시작한 기간은 시작일 없이 만들어요. 시작일이 지나면 plan에 그 일정의 `start_date`를 지우는 변경이 한 번 나오는데, 정상이에요.
+- 비용이 드는 리소스를 추가하거나 사양을 올리는 변경은 인프라 담당 승인 후에 해요.
+- 프로젝트가 끝나면(1/27 이후) RDS를 그대로 두지 말고 정리해요. 꺼 둔 RDS는 7일 뒤 AWS가 자동으로 다시 켜요.
+- 처음 apply가 중간에 실패해서 다시 실행했다면 `secret_generation`을 1 올려 한 번 더 apply해요. 실패 전에 만들어진 금고와 다시 만든 Valkey의 비밀번호가 달라질 수 있어서예요.
+- `secret_generation`을 올리면 combination 금고가 덮어써져서, 사람이 넣은 `OPENAI_API_KEY`를 다시 넣어야 해요.
+- 프로젝트를 정리할 때는 `-var="rds_deletion_protection=false"`로 apply한 뒤 삭제해요. 마지막 스냅샷은 남아요.

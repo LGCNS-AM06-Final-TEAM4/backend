@@ -32,14 +32,14 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 | 랭킹 / 데이터 | Score-based Ranking, HTTPX | 상품 후보 적합도 계산 및 비동기 외부 호출 |
 | 테스트 / 모니터링 | pytest, pytest-asyncio, Prometheus(`/metrics`), Grafana | 비동기 테스트 및 메트릭 수집 |
 
-### 3. 인프라 · 배포 (`infra/terraform/`, `docker/`, `.github/workflows/`)
+### 3. 인프라 · 배포 (`infra/aws/`, `docker/`, `.github/workflows/`)
 
 | 항목 | 확정 스택 | 비고 |
 | --- | --- | --- |
 | 리전 | AWS 서울 (`ap-northeast-2`) 단일 리전 | 타 리전 미사용 |
 | 배포 구성 | ECS Fargate (9개 서비스), 비공개 ALB(Gateway 단일 진입), CloudFront(S3 OAC + VPC Origin `/api/*`), ECR(`IMMUTABLE` SHA), Secrets Manager | GPU 및 별도 AI 서버 미사용 |
-| IaC / CI/CD | Terraform (단일 상시 스택) + GitHub Actions OIDC (`main` 브랜치 전용) | 고정 AWS 액세스 키 금지 |
-| 운영 시간 | 평일 `09:00~18:00` KST (`08:45` NAT·RDS 선기동) | 외 시간 ECS 태스크 0개 및 NAT·RDS 중지 (Valkey 8은 상시 과금) |
+| IaC / CI/CD | Terraform (`bootstrap` state 버킷 + `base` 상시 스택) + GitHub Actions OIDC (`main` 브랜치 전용) | 고정 AWS 액세스 키 금지 |
+| 운영 시간 | 평일 `09:00~18:00` KST (RDS `08:40` 켜기 · `18:10` 끄기, NAT·ECS 스케줄은 ③단계에서 추가) | 외 시간 ECS 태스크 0개 및 NAT·RDS 중지 (Valkey 8은 상시 과금) |
 | 외부 AI 호출 | OpenAI API, Cloudflare Workers AI | `combination-service`가 NAT 경유 HTTPS 호출 |
 | 캐시 보안 | ElastiCache Valkey 8 TLS + AUTH (`transit_encryption_enabled = true`) | 로컬 `127.0.0.1` + `--requirepass`, 운영 ECS는 `REDIS_SSL_ENABLED=true`/`REDIS_SSL=true` + `REDIS_PASSWORD` 시크릿 |
 | 로컬 개발 | `docker compose` (`config -> eureka -> gateway -> 서비스`) | PostgreSQL 18, Valkey 8, `--profile ai/full` 지원 |
@@ -61,7 +61,7 @@ yorijori-backend/
 ├── docker/
 │   ├── java/Dockerfile     Java 17 MSA 8개 서비스 공용 멀티스테이지 Dockerfile
 │   └── postgres/init.sh    로컬 PostgreSQL 18 스키마 및 계정 초기화 스크립트 (환경변수 주입)
-├── infra/terraform/        AWS 서울(ap-northeast-2) 단일 스택 Terraform IaC
+├── infra/aws/              AWS 서울(ap-northeast-2) Terraform IaC (bootstrap · base)
 ├── docker-compose.local.yml
 ├── .github/workflows/      backend-ci, ai-ci, infra-validate, deploy(OIDC), pr-rules
 └── .githooks/commit-msg    초기 클론 후 1회 활성화하는 커밋 메시지 규칙 훅
@@ -140,11 +140,11 @@ yorijori-backend/
                                                               └─ /api/community/**                  -> community-service (8087)
 ```
 
-- **단일 상시 스택**: AWS 서울(`ap-northeast-2`)에 9개 ECS Fargate 서비스, RDS PostgreSQL 18(6개 스키마), ElastiCache Valkey 8(TLS), Cloud Map(`yorijori.local`)을 단일 Terraform 스택(`infra/terraform/`)으로 관리합니다.
-- **비용 절감 스케줄**: EventBridge Scheduler가 평일 `08:45 KST`에 NAT·RDS를 선기동하고, `09:00 KST`에 9개 ECS 서비스를 1개로 확장하며, `18:00 KST`에 ECS 0개 축소 및 NAT·RDS 중지를 수행합니다(Valkey 8은 상시 과금).
+- **상시 스택**: AWS 서울(`ap-northeast-2`)에 9개 ECS Fargate 서비스, RDS PostgreSQL 18(6개 스키마), ElastiCache Valkey 8(TLS), Cloud Map(`yorijori.local`)을 Terraform(`infra/aws/`)으로 관리합니다. 지금 코드에는 ① 기초(VPC · 보안 그룹 · ECR · Secrets Manager · GitHub OIDC)와 ② 데이터(RDS · Valkey · RDS 켜기/끄기 예약)까지 있고, ECS · ALB · CloudFront · NAT · Cloud Map은 ③단계에서 추가합니다.
+- **비용 절감 스케줄**: EventBridge Scheduler가 평일 `08:40 KST`에 RDS를 켜고 `18:10 KST`에 끕니다(휴강 · 공휴일 제외, Valkey 8은 상시 과금). NAT 켜기/끄기와 ECS 확장 · 0개 축소 스케줄은 ③단계에서 추가합니다.
 
 ## 관련 문서
 
 - [docs/개발환경.md](docs/개발환경.md): JDK 17, Python 3.11, Docker Compose, Terraform, Git 훅 상세 안내
 - [docs/협업규칙.md](docs/협업규칙.md): 팀 공통(FE/BE/AI/Infra) 이슈, 브랜치, 커밋, PR, 코드 리뷰 규칙
-- [infra/terraform/README.md](infra/terraform/README.md): AWS 서울(`ap-northeast-2`) Terraform IaC 구성 및 OIDC 배포 안내
+- [infra/aws/README.md](infra/aws/README.md): AWS 서울(`ap-northeast-2`) Terraform IaC 구성 및 적용 절차
