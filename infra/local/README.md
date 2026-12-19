@@ -3,6 +3,31 @@
 내 컴퓨터에서 요리조리 백엔드 전체(공통 서버 3개 + 업무 서비스 6개 + PostgreSQL · Valkey)를 띄우는 방법이에요.
 AWS(ECS Fargate)와 같은 구조를 작게 줄여 놓았어요. 로컬 compose 관련 파일은 모두 이 폴더(`infra/local/`)에 있어요.
 
+## 0. 예전 `docker-compose.local.yml`을 쓰던 분
+
+예전 루트 compose는 컨테이너 이름을 `yorijori-postgres` 같은 고정 이름으로 쓰고 `127.0.0.1`의 5432 · 6379 · 8080 등을 차지해요.
+띄워 둔 채로 새 설정을 받으면 포트가 겹쳐서 새 compose가 실패해요. 먼저 예전 컨테이너를 내려 주세요.
+
+**pull 하기 전** (레포 맨 위에서, 예전 파일이 아직 있을 때)
+
+```bash
+docker compose -f docker-compose.local.yml --profile full down
+```
+
+**이미 pull 해서 예전 파일이 없다면** (없는 이름은 `No such container`가 나와도 괜찮아요)
+
+```bash
+docker rm -f yorijori-postgres yorijori-valkey yorijori-config-server yorijori-eureka-server yorijori-gateway \
+  yorijori-identity-service yorijori-catalog-service yorijori-preference-service yorijori-order-service \
+  yorijori-community-service yorijori-combination-service
+```
+
+- 새 compose는 예전 볼륨을 쓰지 않아요. 로컬 DB · Valkey는 새로 만들어져요(스키마 · 계정도 새 `.env` 비밀번호로 다시 생성).
+- 예전 볼륨을 지우고 싶으면: `docker volume rm backend_postgres_data backend_valkey_data`
+  (앞부분 `backend`는 레포를 클론한 폴더 이름이에요. 다르면 `docker volume ls | grep _data`로 확인)
+- `docker rm -f`로 지웠다면 예전 네트워크도 남아 있어요. 지우려면: `docker network rm backend_default`
+- 예전 루트 `.env`는 새 compose가 읽지 않아요. 아래 2절대로 `infra/local/.env`를 새로 만들어요.
+
 ## 1. 준비
 
 | 필요한 것 | 확인 |
