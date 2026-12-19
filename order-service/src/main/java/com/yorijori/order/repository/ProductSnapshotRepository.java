@@ -44,8 +44,10 @@ public class ProductSnapshotRepository {
                            SET name = EXCLUDED.name, brand = EXCLUDED.brand, image_url = EXCLUDED.image_url,
                                price_krw = EXCLUDED.price_krw, list_price_krw = EXCLUDED.list_price_krw,
                                is_sold_out = EXCLUDED.is_sold_out, catalog_version = EXCLUDED.catalog_version,
-                               source_revision = EXCLUDED.source_revision, deleted_at = NULL, received_at = now()
+                               source_revision = GREATEST(orders__product_snapshot.source_revision, EXCLUDED.source_revision),
+                               deleted_at = NULL, received_at = now()
                          WHERE EXCLUDED.source_revision >= orders__product_snapshot.source_revision
+                            OR EXCLUDED.source_revision = 0
                         """)
                 .param("id", p.productId())
                 .param("name", p.name() == null ? "(이름 없음)" : p.name())
