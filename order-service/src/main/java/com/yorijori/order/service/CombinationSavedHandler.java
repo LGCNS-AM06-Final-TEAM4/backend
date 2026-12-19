@@ -84,7 +84,11 @@ public class CombinationSavedHandler {
         } else {
             id = found.get().savedCombinationId();
             saved.lockMany(List.of(id));
-            if (e.hasComposition() && e.version() > saved.sourceVersion(id)) {
+            long currentVersion = saved.sourceVersion(id);
+            if (e.version() < currentVersion) {
+                return "구버전 이벤트 무시 " + id;
+            }
+            if (e.hasComposition() && e.version() > currentVersion) {
                 saved.replaceComposition(id, e.situationKey(), e.title(), e.mode(), e.servings(), e.imageUrl(),
                         e.version());
                 insertItems(id, e.items());
