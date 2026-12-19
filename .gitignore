@@ -1,4 +1,4 @@
-# 비밀 정보
+# 비밀 정보 (로컬 compose의 infra/local/.env 포함, 어느 폴더든 무시)
 .env
 .env.*
 !.env.example

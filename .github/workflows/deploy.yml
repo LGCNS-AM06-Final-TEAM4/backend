@@ -70,6 +70,10 @@ jobs:
           TARGET_SERVICE: ${{ inputs.service || 'all' }}
         run: |
           set -euo pipefail
+          # 이미지 버전(JAVA_VERSION, PYTHON_VERSION)은 로컬 compose와 같은 versions.env 한 곳에서 읽는다
+          set -a
+          . infra/local/versions.env
+          set +a
           JAVA_SERVICES="config-server eureka-server gateway identity-service catalog-service preference-service order-service community-service"
 
           image_exists_in_ecr() {
@@ -87,8 +91,9 @@ jobs:
               return 0
             fi
             docker build \
-              -f docker/java/Dockerfile \
-              --build-arg "SERVICE_NAME=${svc}" \
+              -f infra/local/java.Dockerfile \
+              --build-arg "JAVA_VERSION=${JAVA_VERSION}" \
+              --build-arg "MODULE=${svc}" \
               -t "${repo}:${IMAGE_TAG}" \
               .
             docker push "${repo}:${IMAGE_TAG}"
@@ -102,9 +107,11 @@ jobs:
               return 0
             fi
             docker build \
-              -f combination-service/Dockerfile \
+              -f infra/local/python.Dockerfile \
+              --build-arg "PYTHON_VERSION=${PYTHON_VERSION}" \
+              --build-arg "MODULE=${svc}" \
               -t "${repo}:${IMAGE_TAG}" \
-              combination-service
+              .
             docker push "${repo}:${IMAGE_TAG}"
           }
 

@@ -19,10 +19,10 @@ x-service-depends: &service-depends
 # 모든 업무 서비스가 같은 값. DB_PASSWORD만 서비스마다 다르게 각자 적는다.
 x-service-env: &service-env
   SPRING_PROFILES_ACTIVE: dev
-  # 팀 표준 이름 CONFIG_SERVER_URI · EUREKA_URI (PR #10 서비스 코드가 읽는 이름, 12/18 결정)
+  # 서비스 application.yml이 읽는 이름 CONFIG_SERVER_URI · EUREKA_URI
   CONFIG_SERVER_URI: http://config-server:8888
   SPRING_CLOUD_CONFIG_FAIL_FAST: "true"
-  # 아래는 서비스 yml과 config 레포 application-dev.yml의 ${...} 빈칸을 채우는 값
+  # 아래는 서비스 application.yml(과 config 레포 application-dev.yml)의 ${...} 빈칸을 채우는 값
   EUREKA_URI: http://eureka-server:8761/eureka/
   DB_HOST: postgres
   REDIS_HOST: valkey
@@ -44,13 +44,13 @@ services:
         JAVA_VERSION: ${JAVA_VERSION:?versions.env에 JAVA_VERSION 필요}
         MODULE: config-server
     environment:
-      # 로컬에서는 팀 config 레포를 클론한 폴더를 그대로 읽는다 (커밋 · push 전에도 바로 반영).
-      # AWS에서는 git 프로필로 GitHub의 config 레포 main을 읽는다.
-      SPRING_PROFILES_ACTIVE: native
+      # 로컬은 native 프로필로 폴더를 그대로 읽는다 (커밋 · push 전에도 바로 반영).
+      # AWS에서는 git 프로필로 GitHub의 config 레포를 읽는다 (config-server/application.yml).
+      CONFIG_SERVER_PROFILE: native
       SPRING_CLOUD_CONFIG_SERVER_NATIVE_SEARCH_LOCATIONS: file:/config-repo/
     volumes:
-      # backend와 config 레포를 같은 폴더에 나란히 클론했다고 가정 (다르면 .env에 CONFIG_REPO_DIR 지정)
-      - ${CONFIG_REPO_DIR:-../../../config}:/config-repo:ro
+      # 기본은 레포 안 config-server의 기본 설정 폴더. 팀 config 레포를 쓰려면 .env에 CONFIG_REPO_DIR=../../../config
+      - ${CONFIG_REPO_DIR:-../../config-server/src/main/resources/config-repo}:/config-repo:ro
     ports:
       - "127.0.0.1:8888:8888"
     healthcheck:
@@ -62,7 +62,7 @@ services:
       start_period: 20s
 
   # ---------- Eureka: 서비스 주소록 ----------
-  # PR #10의 eureka-server는 Config Server를 쓰지 않아서 config-server를 기다리지 않는다.
+  # eureka-server는 Config Server를 쓰지 않아서 config-server를 기다리지 않는다.
   # 자기 자신은 주소록에 올리지 않는다 (register-with-eureka: false, application.yml).
   eureka-server:
     build:
@@ -81,7 +81,7 @@ services:
       start_period: 20s
 
   # ---------- Gateway: 모든 외부 요청이 들어오는 하나뿐인 입구 ----------
-  # 라우트는 /api/** 경로만 있어서 /internal/** · 서비스들의 /actuator/** 는 밖에서 닿지 않는다 (404).
+  # 라우트는 /api/v1/** 경로만 있어서 /internal/** · 서비스들의 /actuator/** 는 밖에서 닿지 않는다 (404).
   gateway:
     build:
       context: ../..
@@ -99,11 +99,14 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       # 팀 표준 이름 (gateway/application.yml이 읽는 이름)
       CONFIG_SERVER_URI: http://config-server:8888
-      # PR #10은 optional:configserver 라서 config가 없으면 로컬 기본값으로 조용히 뜬다.
+      # gateway는 optional:configserver 라서 config가 없으면 로컬 기본값으로 조용히 뜬다.
       # fail-fast를 켜면 optional이어도 config를 못 받을 때 시작을 멈춘다.
       SPRING_CLOUD_CONFIG_FAIL_FAST: "true"
       # gateway/application.yml과 config 레포 application-dev.yml의 ${EUREKA_URI} 를 채운다
       EUREKA_URI: http://eureka-server:8761/eureka/
+      # combination(Python)은 Eureka에 등록하지 않아서 주소를 직접 넘긴다 (gateway/application.yml의 COMBINATION_SERVICE_URI)
+      COMBINATION_SERVICE_URI: http://combination-service:8085
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
@@ -201,9 +204,8 @@ services:
       test: ["CMD", "curl", "-fsS", "http://localhost:8087/actuator/health"]
 
   # ---------- combination (Python · FastAPI) ----------
-  # Java 공통 틀(x-service-env)을 쓰지 않는다: Spring 전용 값(SPRING_CLOUD_CONFIG_FAIL_FAST 등)이 필요 없고,
-  # Python 코드도 Java와 같은 이름 CONFIG_SERVER_URI · EUREKA_URI를 읽는다. fail-fast + retry는 코드(config_client.py)에 있다.
-  # 폴더 위치: 다른 업무 서비스 5개와 같이 레포 맨 위에 둔다 (12/18 결정)
+  # Java 공통 틀(x-service-env)을 쓰지 않는다. 지금 코드(app/core/config.py)는 Config Server · Eureka를 쓰지 않고
+  # 환경변수만 읽는다. 그래서 gateway가 Eureka 대신 COMBINATION_SERVICE_URI로 찾아온다.
   combination-service:
     profiles: [all, combination]
     build:
@@ -213,14 +215,20 @@ services:
         PYTHON_VERSION: ${PYTHON_VERSION:?versions.env에 PYTHON_VERSION 필요}
         MODULE: combination-service
     depends_on:
-      config-server:
+      postgres:
         condition: service_healthy
-      eureka-server:
+      valkey:
         condition: service_healthy
     environment:
-      SPRING_PROFILES_ACTIVE: dev
-      CONFIG_SERVER_URI: http://config-server:8888
-      EUREKA_URI: http://eureka-server:8761/eureka/
+      DB_HOST: postgres
+      DB_PASSWORD: ${COMBINATION_DB_PASSWORD:?.env에 COMBINATION_DB_PASSWORD 필요}
+      REDIS_HOST: valkey
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?.env에 REDIS_PASSWORD 필요}
+      # 기본은 mock(외부 호출 없음). live로 바꾸면 OPENAI_API_KEY가 없을 때 서비스가 바로 실패한다
+      LLM_MODE: ${LLM_MODE:-mock}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
     healthcheck:
       <<: *service-health
       # slim 이미지에는 curl이 없어서 Python으로 health 주소를 확인한다

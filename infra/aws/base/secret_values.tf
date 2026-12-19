@@ -8,7 +8,7 @@
 # 같은 apply 안에서 같은 ephemeral 값을 Valkey와 금고에 함께 넣어서 둘이 항상 같다.
 #
 # 넣지 않는 것: OPENAI_API_KEY (사람이 직접 combination 금고에 추가), RDS 관리자 비밀번호 (RDS가 직접 관리)
-# TODO(③단계): 서비스별 DB 계정(<스키마>_svc)을 RDS 안에 만드는 일. 로컬 docker/postgres/init.sh처럼
+# TODO(③단계): 서비스별 DB 계정(<스키마>_svc)을 RDS 안에 만드는 일. 로컬 infra/local/db/init/01-schemas.sh처럼
 #              관리자 비밀번호 + 각 금고의 DB_PASSWORD로 계정 · 스키마를 만드는 1회성 ECS 작업으로 할 예정
 
 # 기호를 빼서 JDBC URL · psql · Redis AUTH 어디에 넣어도 따옴표 문제가 없게 한다

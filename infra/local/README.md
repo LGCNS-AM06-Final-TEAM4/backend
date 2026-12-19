@@ -1,23 +1,23 @@
 # 로컬 개발 환경 (docker compose)
 
 내 컴퓨터에서 요리조리 백엔드 전체(공통 서버 3개 + 업무 서비스 6개 + PostgreSQL · Valkey)를 띄우는 방법이에요.
-AWS(ECS Fargate)와 같은 구조를 작게 줄여 놓았어요.
+AWS(ECS Fargate)와 같은 구조를 작게 줄여 놓았어요. 로컬 compose 관련 파일은 모두 이 폴더(`infra/local/`)에 있어요.
 
 ## 1. 준비
 
 | 필요한 것 | 확인 |
 |---|---|
-| Docker Desktop (Compose v2) | `docker compose version` |
+| Docker Desktop (Compose v2.20 이상) | `docker compose version` |
 | Docker 메모리 6GB 이상 권장 | 전부 띄우면 약 4GB를 써요 |
-| config 레포를 backend 옆에 클론 | `../backend`와 `../config`가 나란히 있어야 해요 |
+
+config 레포는 없어도 돼요. Config Server는 기본으로 레포 안 `config-server/src/main/resources/config-repo`를 읽어요.
+팀 config 레포를 backend 옆에 클론해 그 설정으로 띄우려면 `.env`에 `CONFIG_REPO_DIR=../../../config`를 적어요.
 
 ```
 작업폴더/
 ├── backend/     ← 이 레포
-└── config/      ← Config Server가 읽는 설정 레포
+└── config/      ← (선택) CONFIG_REPO_DIR로 지정할 때만
 ```
-
-config 레포를 다른 곳에 두었다면 `CONFIG_REPO_DIR=/경로/config`를 `.env`에 적어요.
 
 ## 2. 처음 한 번
 
@@ -27,6 +27,7 @@ cp .env.example .env
 ```
 
 `.env`의 빈 값을 채워요. 비밀번호는 아무 값이나 괜찮지만 **비워 두면 바로 실패**해요(기본값 없음).
+compose가 `$`를 변수로 읽으니 비밀번호에 `$`는 쓰지 마세요.
 
 ```bash
 openssl rand -hex 16   # 비밀번호 하나 만들기
@@ -36,6 +37,7 @@ openssl rand -hex 16   # 비밀번호 하나 만들기
 
 ## 3. 띄우기 · 내리기
 
+명령은 모두 `infra/local` 폴더에서 실행해요.
 공통(config · eureka · gateway · postgres · valkey)은 항상 뜨고, 업무 서비스는 `--profile`로 고른 것만 떠요.
 
 | 하고 싶은 것 | 명령 |
@@ -43,6 +45,7 @@ openssl rand -hex 16   # 비밀번호 하나 만들기
 | 전부 띄우기 | `docker compose --profile all up -d --build` |
 | 공통 + identity만 | `docker compose --profile identity up -d --build` |
 | 여러 개 | `docker compose --profile identity --profile catalog up -d --build` |
+| DB · 캐시만 | `docker compose up -d postgres valkey` |
 | 상태 보기 | `docker compose --profile all ps` |
 | 로그 보기 | `docker compose logs -f identity-service` |
 | 코드 고친 서비스만 다시 빌드 | `docker compose --profile identity up -d --build identity-service` |
@@ -52,6 +55,8 @@ openssl rand -hex 16   # 비밀번호 하나 만들기
 > ⚠️ 내릴 때도 `--profile all`을 붙여요. 빼면 공통 5개만 꺼지고 업무 서비스는 계속 떠 있어요.
 
 프로필 이름: `identity` · `catalog` · `preference` · `order` · `community` · `combination` · `all`
+
+레포 맨 위에서 실행하고 싶으면 `-f`로 파일을 지정해요: `docker compose -f infra/local/docker-compose.yml --profile all up -d --build`
 
 ## 3-1. IntelliJ로 서비스를 개발할 때
 
@@ -67,20 +72,21 @@ docker compose up -d postgres valkey
 
 ```
 DB_PASSWORD=(.env의 IDENTITY_DB_PASSWORD 값)
-SPRING_DATA_REDIS_PASSWORD=(.env의 REDIS_PASSWORD 값)
+REDIS_PASSWORD=(.env의 REDIS_PASSWORD 값)
+EUREKA_CLIENT_ENABLED=false
 ```
-
-- Redis는 `REDIS_PASSWORD`가 아니라 `SPRING_DATA_REDIS_PASSWORD`예요. 서비스 `application.yml`에 Redis 비밀번호 줄이 없어서 Spring 기본 이름으로 넣어야 해요 (`REDIS_PASSWORD`로 넣으면 health가 DOWN).
-- 로그에 `localhost:8888`(Config) · `localhost:8761`(Eureka) 연결 실패 경고가 나와요. 둘 다 안 띄웠기 때문이고, 서비스는 정상으로 떠요.
 
 - 비밀번호는 서비스마다 달라요: catalog면 `CATALOG_DB_PASSWORD`, order면 `ORDERS_DB_PASSWORD` 값을 `DB_PASSWORD`에 넣어요.
 - 주소는 안 넣어도 돼요. 서비스 `application.yml`의 기본값이 `localhost`예요.
+- `EUREKA_CLIENT_ENABLED=false`면 Eureka 없이 혼자 떠요. Config Server를 안 띄웠다는 경고(`localhost:8888`)는 나와도 서비스는 정상으로 떠요.
 - 실행 설정을 git에 올리지 마세요 (비밀번호가 들어 있어요). IntelliJ EnvFile 플러그인으로 `.env`를 읽게 해도 돼요.
 
 **③ 확인**: gateway를 거치지 않고 서비스에 바로 요청해요. 예) http://localhost:8081/actuator/health
 
 > Config · Eureka도 필요하면 `docker compose up -d postgres valkey config-server eureka-server` 로 같이 띄우고,
-> 환경변수에 `SPRING_PROFILES_ACTIVE=dev`, `DB_HOST=localhost`, `REDIS_HOST=localhost`, `REDIS_PASSWORD=(.env 값)`, `EUREKA_URI=http://localhost:8761/eureka/` 를 더 넣어요 (dev 설정이 이 값들을 읽어요).
+> 환경변수에서 `EUREKA_CLIENT_ENABLED=false`를 빼요.
+
+combination(Python)을 compose 없이 실행하는 방법은 `docs/개발환경.md` 6절을 봐요.
 
 ## 4. 잘 떴는지 확인
 
@@ -88,11 +94,12 @@ SPRING_DATA_REDIS_PASSWORD=(.env의 REDIS_PASSWORD 값)
 
 | 확인 | 주소 | 기대 결과 |
 |---|---|---|
-| Eureka 대시보드 | http://localhost:8761 | 띄운 서비스가 IP로 등록됨 |
+| Eureka 대시보드 | http://localhost:8761 | 띄운 Java 서비스(gateway 포함)가 IP로 등록됨. combination(Python)은 등록하지 않아요 |
 | gateway 상태 | http://localhost:8080/actuator/health | `{"status":"UP"}` |
-| identity 연결 | http://localhost:8080/api/v1/auth/ping | `{"success":true,...}` |
-| combination 연결 | http://localhost:8080/api/v1/combinations/ping | `{"success":true,...}` |
+| gateway → combination | http://localhost:8080/api/v1/combinations/health | `{"status":"UP","service":"combination-service",...}` |
 | Config 설정 | http://localhost:8888/identity-service/dev | 설정 파일 목록(JSON) |
+
+Gateway 경로는 API 명세서 v1.0 기준 `/api/v1/...`예요 (서비스별 경로는 루트 `README.md` 모듈 표).
 
 gateway 응답 코드 읽는 법:
 
@@ -102,7 +109,7 @@ gateway 응답 코드 읽는 법:
 | 404 | 서비스까지 갔지만 그 API가 없음, 또는 gateway에 그 경로 라우트가 없음 |
 | 500 | Eureka 목록에는 있는데 서비스가 막 죽음 (목록이 갱신되면 503으로 바뀜) |
 
-> 서비스를 막 띄우면 **30~60초 동안 503**이 나와요. Eureka와 gateway가 목록을 30초마다 새로 받기 때문이에요. 고장이 아니에요.
+> Java 서비스를 막 띄우면 **30~60초 동안 503**이 나와요. Eureka와 gateway가 목록을 30초마다 새로 받기 때문이에요. 고장이 아니에요.
 
 ## 5. 구성
 
@@ -111,8 +118,8 @@ gateway 응답 코드 읽는 법:
 | gateway | 8080 | - | 공통 |
 | eureka-server | 8761 | - | 공통 |
 | config-server | 8888 | - | 공통 |
-| postgres (PostgreSQL 18) | 5432 | DB `yorijori` | 공통 |
-| valkey (Valkey 8) | 6379 | - | 공통 |
+| postgres | 5432 | DB `yorijori` | 공통 |
+| valkey | 6379 | - | 공통 |
 | identity-service | (안 엶) | `identity` · `identity_svc` | identity |
 | catalog-service | (안 엶) | `catalog` · `catalog_svc` | catalog |
 | preference-service | (안 엶) | `preference` · `preference_svc` | preference |
@@ -120,10 +127,12 @@ gateway 응답 코드 읽는 법:
 | order-service | (안 엶) | `orders` · `orders_svc` | order |
 | community-service | (안 엶) | `community` · `community_svc` | community |
 
+- PostgreSQL · Valkey 이미지 버전은 `versions.env`에 있어요.
 - 포트는 모두 `127.0.0.1`에만 열려 있어서 같은 와이파이의 다른 기기는 접속하지 못해요.
 - 업무 서비스는 Mac에 포트를 열지 않아요. 요청은 gateway(8080)로만 들어가요 (AWS에서 서비스가 비공개 서브넷에 있는 것과 같게).
 - 각 DB 계정은 **자기 스키마만** 읽고 쓸 수 있어요. 다른 스키마는 `permission denied`.
-- 시작 순서: postgres · valkey · config · eureka가 healthy → gateway · 업무 서비스. Config를 못 받으면 서비스는 바로 멈춰요(fail-fast).
+- 시작 순서: postgres · valkey · config · eureka가 healthy → gateway · 업무 서비스. Config를 못 받으면 Java 서비스는 바로 멈춰요(fail-fast).
+- combination은 Config · Eureka를 쓰지 않아요. postgres · valkey가 healthy면 뜨고, gateway는 `COMBINATION_SERVICE_URI`로 찾아가요. 기본 `LLM_MODE=mock`이라 OpenAI 키 없이 떠요.
 
 ## 6. 파일
 
@@ -131,19 +140,22 @@ gateway 응답 코드 읽는 법:
 |---|---|
 | `docker-compose.yml` | 실행 입구. `versions.env`와 `.env`를 읽어서 `stack.yml`에 넘김 |
 | `stack.yml` | 서비스 정의 |
-| `versions.env` | 버전 숫자는 여기 한 곳 (Java · Python · PostgreSQL · Valkey) |
+| `versions.env` | 이미지 버전 숫자는 여기 한 곳 (Java · Python · PostgreSQL · Valkey). 배포(`deploy.yml`)도 이 파일을 읽어요 |
 | `.env.example` → `.env` | 비밀값 이름 (값은 각자, 커밋 금지) |
 | `db/init/01-schemas.sh` | DB를 **처음** 만들 때 스키마 6개 + 서비스 계정 생성 |
-| `java.Dockerfile` | Java 서비스 공통 이미지 (Gradle로 빌드 → JRE에서 실행) |
-| `python.Dockerfile` | combination 이미지 (빌드할 때 단위 테스트도 돌림) |
+| `java.Dockerfile` (+ `.dockerignore`) | Java 서비스 공통 이미지 (Gradle로 빌드 → JRE에서 실행). 배포에서도 같은 파일로 ECR 이미지를 만들어요 |
+| `python.Dockerfile` (+ `.dockerignore`) | combination 이미지 (빌드할 때 pytest도 돌림). 배포에서도 같은 파일을 써요 |
+
+Spring Boot · Spring Cloud 버전은 `gradle/libs.versions.toml`, Gradle 버전은 `gradle/wrapper/gradle-wrapper.properties`에 있어요.
 
 ## 7. 자주 막히는 것
 
 | 증상 | 원인 · 해결 |
 |---|---|
 | `required variable ... is missing a value` | `.env`에 그 값이 비어 있어요 |
+| `env file .../.env not found` | `cp .env.example .env`를 안 했어요 |
 | 서비스가 `exited (1)`, 로그에 `password authentication failed` | `.env` 비밀번호를 DB를 만든 **뒤에** 바꿨어요. DB 계정은 처음 만들 때만 생겨요 → `docker compose --profile all down -v` 후 다시 띄우기 (로컬 데이터 지워짐) |
-| 서비스가 `exited (1)`, 로그에 `ConfigClientFailFastException` | config-server가 안 떠 있거나 config 레포 경로가 틀렸어요 |
+| 서비스가 `exited (1)`, 로그에 `ConfigClientFailFastException` | config-server가 안 떠 있거나 `CONFIG_REPO_DIR` 경로가 틀렸어요 |
 | `port is already allocated` | Mac에서 이미 5432 · 6379 · 8080 등을 쓰는 프로그램이 있어요. 그 프로그램을 끄세요 |
 | 계속 503 | 1분 기다려도 503이면 http://localhost:8761 에 그 서비스가 있는지 확인 |
 | 빌드가 느림 | 처음만 느려요. Gradle · pip 캐시가 남아서 다음부터는 빨라요 |
@@ -153,8 +165,8 @@ gateway 응답 코드 읽는 법:
 | 로컬 | AWS |
 |---|---|
 | `.env` | Secrets Manager → ECS 태스크 `secrets` (환경변수 이름은 같음) |
-| `postgres` 컨테이너 | RDS PostgreSQL 18 |
-| `valkey` 컨테이너 | ElastiCache Valkey 8 |
-| config 레포 폴더(native) | Config Server가 git 레포를 직접 읽음 |
-| `java.Dockerfile` · `python.Dockerfile` | 같은 파일로 빌드해서 ECR에 올림 |
-| `depends_on` 순서 | 없음. 아침 시작 스크립트가 순서를 지킴 |
+| `postgres` 컨테이너 | RDS PostgreSQL |
+| `valkey` 컨테이너 | ElastiCache Valkey |
+| config 폴더(native) | Config Server가 git 레포를 직접 읽음 |
+| `java.Dockerfile` · `python.Dockerfile` | 같은 파일로 빌드해서 ECR에 올림 (`.github/workflows/deploy.yml`) |
+| `depends_on` 순서 | 없음. 아침 시작 스케줄이 순서를 지킴 |
