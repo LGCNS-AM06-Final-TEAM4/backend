@@ -1,0 +1,158 @@
+# 비밀값은 변수로 받지 않는다. 비밀값은 Secrets Manager에만 둔다 (CLAUDE.md 6절).
+
+variable "region" {
+  description = "AWS 리전. 서울만 쓴다 (CLAUDE.md 7절)"
+  type        = string
+  default     = "ap-northeast-2"
+
+  validation {
+    condition     = var.region == "ap-northeast-2"
+    error_message = "리전은 서울(ap-northeast-2)만 쓸 수 있어요."
+  }
+}
+
+variable "env" {
+  description = "환경 이름. 개발 · 시연 공통 환경 하나 (AWS 구성도 v41)"
+  type        = string
+  default     = "dev"
+}
+
+variable "name" {
+  description = "리소스 이름 앞에 붙는 말"
+  type        = string
+  default     = "yorijori"
+}
+
+variable "vpc_cidr" {
+  type    = string
+  default = "10.0.0.0/16"
+}
+
+variable "azs" {
+  description = "가용 영역 2곳 (ALB · RDS 서브넷 그룹이 2곳 이상을 요구)"
+  type        = list(string)
+  default     = ["ap-northeast-2a", "ap-northeast-2c"]
+}
+
+# 층마다 a · c 서브넷 하나씩 (AWS 구성도 v41: Public / Private App / Private Data)
+variable "public_subnet_cidrs" {
+  type    = list(string)
+  default = ["10.0.0.0/24", "10.0.1.0/24"]
+}
+
+variable "app_subnet_cidrs" {
+  type    = list(string)
+  default = ["10.0.10.0/24", "10.0.11.0/24"]
+}
+
+variable "data_subnet_cidrs" {
+  type    = list(string)
+  default = ["10.0.20.0/24", "10.0.21.0/24"]
+}
+
+variable "services" {
+  description = "ECS에 올릴 서비스 = ECR 저장소. 포트는 CLAUDE.md 4절 표"
+  type        = map(number)
+  default = {
+    "config-server"       = 8888
+    "eureka-server"       = 8761
+    "gateway"             = 8080
+    "identity-service"    = 8081
+    "catalog-service"     = 8082
+    "preference-service"  = 8084
+    "combination-service" = 8085
+    "order-service"       = 8086
+    "community-service"   = 8087
+  }
+}
+
+variable "github_org" {
+  type    = string
+  default = "LGCNS-AM06-Final-TEAM4"
+}
+
+variable "github_repo" {
+  type    = string
+  default = "backend"
+}
+
+variable "deploy_branches" {
+  description = "GitHub Actions가 AWS 역할을 받을 수 있는 브랜치 (협업규칙: main = 배포 기준)"
+  type        = list(string)
+  default     = ["main"]
+}
+
+# ---------- ②단계: 데이터 (사양은 클라우드 사용신청서 v2.11) ----------
+variable "db_instance_class" {
+  description = "사용신청서: db.t4g.small (vCPU 2 · 2GiB)"
+  type        = string
+  default     = "db.t4g.small"
+}
+
+variable "db_allocated_storage" {
+  description = "사용신청서: SSD 20GB"
+  type        = number
+  default     = 20
+}
+
+variable "postgres_engine_version" {
+  description = "PostgreSQL 18의 마이너 버전. 로컬 postgres:18 이미지(18.7)와 맞춤"
+  type        = string
+  default     = "18.7"
+}
+
+variable "cache_node_type" {
+  description = "사용신청서: cache.t4g.micro (0.5GiB)"
+  type        = string
+  default     = "cache.t4g.micro"
+}
+
+variable "valkey_engine_version" {
+  description = "Valkey 8의 마이너 버전. 로컬 valkey:8 이미지(8.1)와 맞춤"
+  type        = string
+  default     = "8.1"
+}
+
+variable "secret_generation" {
+  description = <<-EOT
+    비밀번호를 새로 만들어 RDS 계정 · Valkey · Secrets Manager에 넣는 '회차'.
+    값을 올리면(1 → 2) 다음 apply에서 모든 생성 비밀번호를 다시 만든다 (서비스 재배포 필요).
+  EOT
+  type        = number
+  default     = 1
+}
+
+variable "operation_periods" {
+  description = <<-EOT
+    RDS(③단계부터 NAT 인스턴스도)를 평일 아침에 켜고 저녁에 끄는 기간 (한국시간, 양 끝 포함).
+    사용신청서 v2.11: 2026.12.18~2027.01.27, 휴강 · 공휴일 12/21 · 12/25 · 12/31 · 1/1 · 1/18 제외.
+    첫 apply는 12/22(화)라서 12/22부터 둔다. 주말은 cron(MON-FRI)이 거른다.
+    이미 시작한 기간은 시작일 없이 만들어진다 (scheduler.tf). 이미 끝난 기간은 목록에서 뺀다.
+    기간마다 평일이 하루 이상 있어야 한다 (평일이 없는 기간은 일정이 한 번도 실행되지 않음).
+  EOT
+  type        = list(object({ start = string, end = string }))
+  default = [
+    { start = "2026-12-22", end = "2026-12-24" },
+    { start = "2026-12-26", end = "2026-12-30" },
+    { start = "2027-01-02", end = "2027-01-17" },
+    { start = "2027-01-19", end = "2027-01-27" },
+  ]
+}
+
+variable "rds_deletion_protection" {
+  description = "RDS 실수 삭제 방지. 프로젝트 종료 후 정리할 때만 false로 apply한 뒤 삭제한다"
+  type        = bool
+  default     = true
+}
+
+variable "rds_start_cron" {
+  description = "RDS 켜기 (한국시간). 09:00 수업 전에 켜지도록 (켜지는 데 5~10분)"
+  type        = string
+  default     = "cron(40 8 ? * MON-FRI *)"
+}
+
+variable "rds_stop_cron" {
+  description = "RDS 끄기 (한국시간). 18:00에 ECS를 0개로 줄인 뒤 (③단계 night-down)"
+  type        = string
+  default     = "cron(10 18 ? * MON-FRI *)"
+}

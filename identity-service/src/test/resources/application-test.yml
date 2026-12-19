@@ -13,6 +13,9 @@ spring:
     hibernate:
       # V2는 PostgreSQL 전용 문법이라 H2에서는 엔티티 기준으로 테이블을 만듭니다.
       ddl-auto: create-drop
+  data:
+    redis:
+      password: test-only-not-used
 
 eureka:
   client:
