@@ -12,6 +12,9 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+  data:
+    redis:
+      password: test-only-not-used
 
 eureka:
   client:

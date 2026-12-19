@@ -3,17 +3,23 @@ services:
     image: postgres:18-alpine
     container_name: yorijori-postgres
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     environment:
       POSTGRES_DB: ${DB_NAME:-yorijori}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_postgres_pw}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?IDENTITY_DB_PASSWORD is required}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?CATALOG_DB_PASSWORD is required}
+      PREFERENCE_DB_PASSWORD: ${PREFERENCE_DB_PASSWORD:?PREFERENCE_DB_PASSWORD is required}
+      COMBINATION_DB_PASSWORD: ${COMBINATION_DB_PASSWORD:?COMBINATION_DB_PASSWORD is required}
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:?ORDERS_DB_PASSWORD is required}
+      COMMUNITY_DB_PASSWORD: ${COMMUNITY_DB_PASSWORD:?COMMUNITY_DB_PASSWORD is required}
       TZ: Asia/Seoul
     volumes:
       - postgres_data:/var/lib/postgresql
-      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./docker/postgres/init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${DB_NAME:-yorijori}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-postgres} -d ${DB_NAME:-yorijori}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -22,8 +28,15 @@ services:
     image: valkey/valkey:8-alpine
     container_name: yorijori-valkey
     ports:
-      - "${REDIS_PORT:-6379}:6379"
-    command: ["valkey-server", "--appendonly", "yes"]
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    command:
+      - valkey-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     volumes:
       - valkey_data:/data
     healthcheck:
@@ -39,7 +52,7 @@ services:
       dockerfile: Dockerfile
     container_name: yorijori-combination-service
     ports:
-      - "8085:8085"
+      - "127.0.0.1:8085:8085"
     environment:
       SERVER_PORT: 8085
       DB_HOST: postgres
@@ -47,12 +60,14 @@ services:
       DB_NAME: ${DB_NAME:-yorijori}
       DB_SCHEMA: combination
       DB_USERNAME: ${COMBINATION_DB_USERNAME:-combination_svc}
-      DB_PASSWORD: ${COMBINATION_DB_PASSWORD:-combination_local_pw}
+      DB_PASSWORD: ${COMBINATION_DB_PASSWORD:?COMBINATION_DB_PASSWORD is required}
       REDIS_HOST: valkey
       REDIS_PORT: 6379
       REDIS_SSL: "false"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      LLM_MODE: ${LLM_MODE:-mock}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.4}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.4-mini}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
       CLOUDFLARE_IMAGE_MODEL: ${CLOUDFLARE_IMAGE_MODEL:-@cf/black-forest-labs/flux-1-schnell}
@@ -72,7 +87,7 @@ services:
         SERVICE_NAME: config-server
     container_name: yorijori-config-server
     ports:
-      - "8888:8888"
+      - "127.0.0.1:8888:8888"
     environment:
       SERVER_PORT: 8888
       CONFIG_SERVER_PROFILE: ${CONFIG_SERVER_PROFILE:-native}
@@ -91,7 +106,7 @@ services:
         SERVICE_NAME: eureka-server
     container_name: yorijori-eureka-server
     ports:
-      - "8761:8761"
+      - "127.0.0.1:8761:8761"
     environment:
       SERVER_PORT: 8761
       EUREKA_SELF_PRESERVATION: "false"
@@ -113,7 +128,7 @@ services:
         SERVICE_NAME: gateway
     container_name: yorijori-gateway
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       SERVER_PORT: 8080
       CONFIG_SERVER_URI: http://config-server:8888
@@ -133,7 +148,7 @@ services:
         SERVICE_NAME: identity-service
     container_name: yorijori-identity-service
     ports:
-      - "8081:8081"
+      - "127.0.0.1:8081:8081"
     environment:
       SERVER_PORT: 8081
       CONFIG_SERVER_URI: http://config-server:8888
@@ -141,10 +156,11 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-yorijori}
-      IDENTITY_DB_USERNAME: ${IDENTITY_DB_USERNAME:-identity_svc}
-      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:-identity_local_pw}
+      DB_USERNAME: ${IDENTITY_DB_USERNAME:-identity_svc}
+      DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?IDENTITY_DB_PASSWORD is required}
       REDIS_HOST: valkey
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     depends_on:
       postgres:
         condition: service_healthy
@@ -162,7 +178,7 @@ services:
         SERVICE_NAME: catalog-service
     container_name: yorijori-catalog-service
     ports:
-      - "8082:8082"
+      - "127.0.0.1:8082:8082"
     environment:
       SERVER_PORT: 8082
       CONFIG_SERVER_URI: http://config-server:8888
@@ -170,10 +186,11 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-yorijori}
-      CATALOG_DB_USERNAME: ${CATALOG_DB_USERNAME:-catalog_svc}
-      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-catalog_local_pw}
+      DB_USERNAME: ${CATALOG_DB_USERNAME:-catalog_svc}
+      DB_PASSWORD: ${CATALOG_DB_PASSWORD:?CATALOG_DB_PASSWORD is required}
       REDIS_HOST: valkey
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     depends_on:
       postgres:
         condition: service_healthy
@@ -191,7 +208,7 @@ services:
         SERVICE_NAME: preference-service
     container_name: yorijori-preference-service
     ports:
-      - "8084:8084"
+      - "127.0.0.1:8084:8084"
     environment:
       SERVER_PORT: 8084
       CONFIG_SERVER_URI: http://config-server:8888
@@ -199,10 +216,11 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-yorijori}
-      PREFERENCE_DB_USERNAME: ${PREFERENCE_DB_USERNAME:-preference_svc}
-      PREFERENCE_DB_PASSWORD: ${PREFERENCE_DB_PASSWORD:-preference_local_pw}
+      DB_USERNAME: ${PREFERENCE_DB_USERNAME:-preference_svc}
+      DB_PASSWORD: ${PREFERENCE_DB_PASSWORD:?PREFERENCE_DB_PASSWORD is required}
       REDIS_HOST: valkey
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     depends_on:
       postgres:
         condition: service_healthy
@@ -220,7 +238,7 @@ services:
         SERVICE_NAME: order-service
     container_name: yorijori-order-service
     ports:
-      - "8086:8086"
+      - "127.0.0.1:8086:8086"
     environment:
       SERVER_PORT: 8086
       CONFIG_SERVER_URI: http://config-server:8888
@@ -228,10 +246,11 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-yorijori}
-      ORDERS_DB_USERNAME: ${ORDERS_DB_USERNAME:-orders_svc}
-      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:-orders_local_pw}
+      DB_USERNAME: ${ORDERS_DB_USERNAME:-orders_svc}
+      DB_PASSWORD: ${ORDERS_DB_PASSWORD:?ORDERS_DB_PASSWORD is required}
       REDIS_HOST: valkey
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     depends_on:
       postgres:
         condition: service_healthy
@@ -249,7 +268,7 @@ services:
         SERVICE_NAME: community-service
     container_name: yorijori-community-service
     ports:
-      - "8087:8087"
+      - "127.0.0.1:8087:8087"
     environment:
       SERVER_PORT: 8087
       CONFIG_SERVER_URI: http://config-server:8888
@@ -257,10 +276,11 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-yorijori}
-      COMMUNITY_DB_USERNAME: ${COMMUNITY_DB_USERNAME:-community_svc}
-      COMMUNITY_DB_PASSWORD: ${COMMUNITY_DB_PASSWORD:-community_local_pw}
+      DB_USERNAME: ${COMMUNITY_DB_USERNAME:-community_svc}
+      DB_PASSWORD: ${COMMUNITY_DB_PASSWORD:?COMMUNITY_DB_PASSWORD is required}
       REDIS_HOST: valkey
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     depends_on:
       postgres:
         condition: service_healthy
