@@ -8,6 +8,8 @@ import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -78,10 +80,30 @@ class CommunitySchemaPostgresTest {
     }
 
     @Test
-    void blankTitleIsRejected() {
-        assertThatThrownBy(() -> insertPost("p1", "comb-1", "order-1", "   "))
+    void deletedPostStillBlocksRepostingSameCombination() {
+        // 삭제는 상태로 관리하고, 삭제 상태여도 같은 구매 조합은 다시 게시할 수 없다(V2 주석의 의도)
+        insertPost("p1", "comb-1", "order-1", "제목");
+        jdbc.update("UPDATE post SET status = 'DELETED' WHERE post_id = 'p1'");
+
+        assertThatThrownBy(() -> insertPost("p2", "comb-1", "order-1", "다시 게시"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("uq_post__purchase_combination");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"   ", "\t\n", "\u3000\u3000"})
+    void whitespaceOnlyTitleIsRejected(String title) {
+        // 일반 공백뿐 아니라 탭·줄바꿈·전각 공백만 있는 제목도 막는다
+        assertThatThrownBy(() -> insertPost("p1", "comb-1", "order-1", title))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("ck_post__title_not_blank");
+    }
+
+    @Test
+    void titleWithSurroundingSpacesIsAccepted() {
+        insertPost("p1", "comb-1", "order-1", " 캠핑 ");
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM post", Integer.class)).isEqualTo(1);
     }
 
     @Test
@@ -132,24 +154,46 @@ class CommunitySchemaPostgresTest {
                 .hasMessageContaining("uq_post_photo__post_position");
     }
 
-    @Test
-    void deletingPostCascadesToChildrenButKeepsHashtag() {
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "INSERT INTO post_product (post_id, position, product_id, quantity, product_name_snapshot) "
+                + "VALUES ('p1', 1, 'prod-1', 2, '상품')",
+        "INSERT INTO post_photo (photo_id, post_id, position, image_url) VALUES ('ph1', 'p1', 1, 'a')",
+        "INSERT INTO post_hashtag (post_id, hashtag_id, position) VALUES ('p1', 'h1', 1)",
+        "INSERT INTO post_like (user_id, post_id) VALUES ('u2', 'p1')",
+        "INSERT INTO post_bookmark (user_id, post_id) VALUES ('u2', 'p1')"
+    })
+    void deletingPostWithChildRowIsRejected(String insertChild) {
+        // 삭제는 상태로 관리한다. 하위 데이터가 있는 게시글을 실수로 DELETE하면 FK가 거부한다(CASCADE 없음)
         insertPost("p1", "comb-1", "order-1", "제목");
-        jdbc.update("INSERT INTO post_product (post_id, position, product_id, quantity, product_name_snapshot) "
-                + "VALUES ('p1', 1, 'prod-1', 2, '상품')");
-        jdbc.update("INSERT INTO post_photo (photo_id, post_id, position, image_url) VALUES ('ph1', 'p1', 1, 'a')");
         jdbc.update("INSERT INTO hashtag (hashtag_id, name, normalized_name) VALUES ('h1', '캠핑', '캠핑')");
-        jdbc.update("INSERT INTO post_hashtag (post_id, hashtag_id, position) VALUES ('p1', 'h1', 1)");
-        jdbc.update("INSERT INTO post_like (user_id, post_id) VALUES ('u2', 'p1')");
-        jdbc.update("INSERT INTO post_bookmark (user_id, post_id) VALUES ('u2', 'p1')");
+        jdbc.update(insertChild);
 
-        jdbc.update("DELETE FROM post WHERE post_id = 'p1'");
+        // 거부된 뒤에는 PostgreSQL이 트랜잭션을 중단하므로 추가 조회 없이 FK 위반 메시지로 확인한다
+        assertThatThrownBy(() -> jdbc.update("DELETE FROM post WHERE post_id = 'p1'"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("violates foreign key constraint")
+                .hasMessageContaining("__post");
+    }
 
-        for (String child : List.of("post_product", "post_photo", "post_hashtag", "post_like", "post_bookmark")) {
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + child, Integer.class))
-                    .as(child).isZero();
-        }
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM hashtag", Integer.class)).isEqualTo(1);
+    @Test
+    void deletedRecentSearchIsRevivedBySearchingAgain() {
+        // API-COM-010 삭제는 deleted_at 표시, 같은 검색어를 다시 검색하면 같은 행을 되살린다(PK 충돌 없음)
+        jdbc.update("INSERT INTO recent_search (user_id, normalized_query, query_text) VALUES ('u1', '캠핑', '캠핑')");
+        jdbc.update("UPDATE recent_search SET deleted_at = now() WHERE user_id = 'u1' AND normalized_query = '캠핑'");
+        assertThat(activeRecentSearchCount("u1")).isZero();
+
+        jdbc.update("INSERT INTO recent_search (user_id, normalized_query, query_text) VALUES ('u1', '캠핑', '캠핑 ') "
+                + "ON CONFLICT (user_id, normalized_query) "
+                + "DO UPDATE SET deleted_at = NULL, searched_at = now(), query_text = EXCLUDED.query_text");
+
+        assertThat(activeRecentSearchCount("u1")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM recent_search", Integer.class)).isEqualTo(1);
+    }
+
+    private int activeRecentSearchCount(String userId) {
+        return jdbc.queryForObject(
+                "SELECT count(*) FROM recent_search WHERE user_id = ? AND deleted_at IS NULL", Integer.class, userId);
     }
 
     private void insertPost(String postId, String combinationId, String orderId, String title) {
