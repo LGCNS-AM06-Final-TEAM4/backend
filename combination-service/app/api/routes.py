@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from app.core.config import get_settings
 from app.schemas import CombinationHealthResponse
 
-router = APIRouter(prefix="/api/combinations", tags=["combinations"])
+router = APIRouter(prefix="/api/v1/combinations", tags=["combinations"])
 
 
 @router.get("/health", response_model=CombinationHealthResponse)
