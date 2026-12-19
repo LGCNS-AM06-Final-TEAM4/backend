@@ -14,12 +14,11 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.UuidGenerator;
 
 @Entity
-@Table(name = "identity__user_account")
+@Table(name = "user_account")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class UserAccount extends BaseTimeEntity {
 
-    // TODO [미정] 팀 공통 ID 규칙이 정해지면 맞춥니다. 지금은 UUID 문자열을 씁니다.
     @Id
     @UuidGenerator
     @Column(name = "user_id", length = 64)

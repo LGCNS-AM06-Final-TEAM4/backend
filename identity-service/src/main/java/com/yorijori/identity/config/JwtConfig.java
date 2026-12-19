@@ -8,12 +8,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
-// TODO [미정] 서명 방식(HS256 공유키 / RS256 공개키)은 Gateway 담당과 맞춰야 합니다. 지금은 HS256입니다.
+// 서명은 HS256입니다(2026-12-19 회의 결정). 검증은 Gateway가 같은 JWT_SECRET으로 합니다.
 @Slf4j
 @Configuration
 @EnableConfigurationProperties(AuthProperties.class)
@@ -26,7 +24,7 @@ public class JwtConfig {
         String secret = properties.jwt().secret();
         byte[] key;
         if (secret == null || secret.isBlank()) {
-            log.warn("JWT_SECRET이 없어 임시 서명 키를 만듭니다. 재시작하면 기존 access token은 모두 무효가 됩니다.");
+            log.warn("JWT_SECRET이 없어 임시 서명 키를 만듭니다. Gateway가 검증할 수 없으니 함께 실행할 때는 두 곳에 같은 JWT_SECRET을 넣으세요.");
             key = new byte[MIN_SECRET_BYTES];
             new SecureRandom().nextBytes(key);
         } else {
@@ -41,10 +39,5 @@ public class JwtConfig {
     @Bean
     JwtEncoder jwtEncoder(SecretKey jwtSecretKey) {
         return NimbusJwtEncoder.withSecretKey(jwtSecretKey).build();
-    }
-
-    @Bean
-    JwtDecoder jwtDecoder(SecretKey jwtSecretKey) {
-        return NimbusJwtDecoder.withSecretKey(jwtSecretKey).build();
     }
 }

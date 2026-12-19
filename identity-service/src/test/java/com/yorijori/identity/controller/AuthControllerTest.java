@@ -1,12 +1,16 @@
 package com.yorijori.identity.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.matchesPattern;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -24,12 +28,15 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
+import javax.crypto.SecretKey;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -51,6 +58,8 @@ class AuthControllerTest {
     private SocialAccountRepository socialAccounts;
     @Autowired
     private AuthSessionRepository sessions;
+    @Autowired
+    private SecretKey jwtSecretKey;
     @MockitoBean
     private GoogleOAuthClient google;
 
@@ -65,31 +74,43 @@ class AuthControllerTest {
 
     @Test
     void firstLoginRegistersAndSecondLoginKeepsUser() throws Exception {
-        String json = login("GOOGLE", BODY)
+        var response = login("GOOGLE", BODY)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.isNewUser").value(true))
-                .andExpect(jsonPath("$.onboardingCompleted").value(false))
-                .andExpect(jsonPath("$.expiresIn").isNumber())
-                .andExpect(jsonPath("$.user.nickname").value("홍길동"))
-                .andReturn().getResponse().getContentAsString();
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.error").value(nullValue()))
+                .andExpect(jsonPath("$.data.isNewUser").value(true))
+                .andExpect(jsonPath("$.data.onboardingCompleted").value(false))
+                .andExpect(jsonPath("$.data.expiresIn").value(1800))
+                .andExpect(jsonPath("$.data.user.nickname").value("홍길동"))
+                .andReturn().getResponse();
 
-        // refresh token은 원문이 아니라 해시로 저장
-        String refreshToken = JsonPath.read(json, "$.refreshToken");
-        assertThat(sessions.findAll()).singleElement()
-                .satisfies(s -> assertThat(s.getRefreshTokenHash()).hasSize(64).isNotEqualTo(refreshToken));
-
-        // 발급한 access token은 인증을 통과한다(아직 컨트롤러가 없어 404)
-        mockMvc.perform(get("/api/v1/users/me")
-                        .header("Authorization", "Bearer " + JsonPath.<String>read(json, "$.accessToken")))
-                .andExpect(status().isNotFound());
+        // access token의 sub는 사용자 ID이고 Gateway와 같은 키로 검증된다
+        String accessToken = JsonPath.read(response.getContentAsString(), "$.data.accessToken");
+        assertThat(NimbusJwtDecoder.withSecretKey(jwtSecretKey).build().decode(accessToken).getSubject())
+                .isEqualTo(users.findAll().get(0).getUserId());
 
         givenGoogleUser("sub-1", "바뀐이름");
         login("GOOGLE", BODY)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.isNewUser").value(false))
-                .andExpect(jsonPath("$.user.nickname").value("홍길동"));
+                .andExpect(jsonPath("$.data.isNewUser").value(false))
+                .andExpect(jsonPath("$.data.user.nickname").value("홍길동"));
         assertThat(users.count()).isEqualTo(1);
         assertThat(sessions.count()).isEqualTo(2);
+    }
+
+    @Test
+    void refreshTokenIsSentOnlyAsCookieAndStoredAsHash() throws Exception {
+        var response = login("GOOGLE", BODY)
+                .andExpect(jsonPath("$.data.refreshToken").doesNotExist())
+                .andReturn().getResponse();
+
+        assertThat(response.getHeader(HttpHeaders.SET_COOKIE))
+                .contains("HttpOnly", "Secure", "SameSite=Strict", "Path=/api/v1/auth", "Max-Age=1209600");
+        String refreshToken = response.getCookie("refresh_token").getValue();
+        assertThat(refreshToken).isNotBlank();
+        assertThat(response.getContentAsString()).doesNotContain(refreshToken);
+        assertThat(sessions.findAll()).singleElement()
+                .satisfies(s -> assertThat(s.getRefreshTokenHash()).hasSize(64).isNotEqualTo(refreshToken));
     }
 
     @Test
@@ -97,8 +118,8 @@ class AuthControllerTest {
         login("GOOGLE", BODY).andExpect(status().isOk());
         givenGoogleUser("sub-2", "홍길동");
         login("GOOGLE", BODY)
-                .andExpect(jsonPath("$.isNewUser").value(true))
-                .andExpect(jsonPath("$.user.nickname").value(matchesPattern("홍길동\\d{4}")));
+                .andExpect(jsonPath("$.data.isNewUser").value(true))
+                .andExpect(jsonPath("$.data.user.nickname").value(matchesPattern("홍길동\\d{4}")));
     }
 
     @Test
@@ -137,21 +158,49 @@ class AuthControllerTest {
     @Test
     void errorsFollowSpec() throws Exception {
         login("NAVER", BODY).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("UNSUPPORTED_PROVIDER"));
-        login("GOOGLE", "{\"redirectUri\":\"x\"}").andExpect(status().isBadRequest());
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data").value(nullValue()))
+                .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_PROVIDER"))
+                .andExpect(jsonPath("$.error.message").isNotEmpty());
+        login("GOOGLE", "{\"redirectUri\":\"x\"}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("COMMON_400"));
 
         given(google.fetchUser(anyString(), anyString()))
                 .willThrow(new BusinessException(AuthErrorCode.OAUTH_FAILED));
         login("GOOGLE", BODY).andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("OAUTH_FAILED"));
+                .andExpect(jsonPath("$.error.code").value("OAUTH_FAILED"));
         assertThat(users.count()).isZero();
     }
 
     @Test
-    void protectedPathNeedsValidToken() throws Exception {
-        mockMvc.perform(get("/api/v1/users/me")).andExpect(status().isUnauthorized());
-        mockMvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer bad"))
+    void protectedPathNeedsUserIdHeaderFromGateway() throws Exception {
+        // 서비스는 JWT를 검증하지 않으므로 Authorization 헤더만으로는 통과하지 못한다
+        mockMvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer token"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("COMMON_401"));
+        mockMvc.perform(get("/api/v1/users/me").header("X-User-Id", " "))
                 .andExpect(status().isUnauthorized());
+
+        // 아직 컨트롤러가 없어 404
+        mockMvc.perform(get("/api/v1/users/me").header("X-User-Id", "user-1"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("COMMON_404"));
+    }
+
+    @Test
+    void unexpectedErrorUsesCommonFormatWithoutDetails() throws Exception {
+        given(google.fetchUser(anyString(), anyString())).willThrow(new IllegalStateException("db password"));
+        login("GOOGLE", BODY).andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.error.code").value("COMMON_500"))
+                .andExpect(content().string(not(containsString("db password"))));
+    }
+
+    @Test
+    void wrongMethodStaysMethodNotAllowed() throws Exception {
+        mockMvc.perform(get("/api/v1/auth/oauth/GOOGLE/login").header("X-User-Id", "user-1"))
+                .andExpect(status().isMethodNotAllowed());
     }
 
     private void givenGoogleUser(String subject, String name) {

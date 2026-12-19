@@ -53,7 +53,7 @@ identity:
     jwt:
       # 32바이트 이상. 비어 있으면 실행할 때마다 임시 키를 만듭니다(로컬 전용).
       secret: ${JWT_SECRET:}
-      # [미정] 만료 시간은 임시값입니다(FN-NFR-04-01)
+      # access 30분, refresh 14일(2026-12-19 회의 결정)
       access-ttl: ${JWT_ACCESS_TTL:30m}
       refresh-ttl: ${JWT_REFRESH_TTL:14d}
     nickname:

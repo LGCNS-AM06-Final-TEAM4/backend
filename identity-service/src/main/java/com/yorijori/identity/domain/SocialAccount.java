@@ -20,7 +20,7 @@ import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 @Entity
-@Table(name = "identity__social_account",
+@Table(name = "social_account",
         uniqueConstraints = @UniqueConstraint(columnNames = {"provider", "provider_subject"}))
 @EntityListeners(AuditingEntityListener.class)
 @Getter

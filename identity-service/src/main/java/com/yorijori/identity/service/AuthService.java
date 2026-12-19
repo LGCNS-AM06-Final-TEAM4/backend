@@ -37,7 +37,7 @@ public class AuthService {
     private final TransactionTemplate transactionTemplate;
     private final AuthProperties properties;
 
-    public SocialLoginResponse login(String provider, SocialLoginRequest request) {
+    public SocialLoginResult login(String provider, SocialLoginRequest request) {
         // 외부 호출은 DB 트랜잭션 밖에서 합니다.
         OAuthUserInfo userInfo = findClient(provider)
                 .fetchUser(request.authorizationCode(), request.redirectUri());
@@ -46,13 +46,13 @@ public class AuthService {
         LoginResult result = loginWithRetry(userInfo, tokenProvider.hash(refreshToken));
         UserAccount user = result.user();
 
-        return new SocialLoginResponse(
+        SocialLoginResponse response = new SocialLoginResponse(
                 tokenProvider.createAccessToken(user.getUserId()),
-                refreshToken,
                 properties.jwt().accessTtl().toSeconds(),
                 result.isNewUser(),
                 onboardingStatusClient.isCompleted(user.getUserId()),
                 SocialLoginResponse.User.from(user));
+        return new SocialLoginResult(response, refreshToken);
     }
 
     private OAuthClient findClient(String provider) {
