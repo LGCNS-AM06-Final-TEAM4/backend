@@ -1,0 +1,114 @@
+package com.yorijori.order.controller;
+
+import com.yorijori.order.dto.ErrorResponse;
+import com.yorijori.order.dto.InternalDto;
+import com.yorijori.order.service.InternalService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+/**
+ * 4. 내부 API (팀 API 명세서 v1.0): API-ORD-I01~I05. 메서드는 API 번호 순서.
+ * 다른 서비스가 부른다. 사용자는 경로의 {userId} (X-User-Id 헤더 아님). 실제로는 Gateway 밖에서 못 부르게 막는다.
+ * API-ORD-I04만 사용자를 본문의 userId로 받는다.
+ */
+@RestController
+@RequestMapping("/internal/v1")
+public class InternalController {
+
+    private final InternalService service;
+
+    public InternalController(InternalService service) {
+        this.service = service;
+    }
+
+    // ---------------------------------------------------------------- API-ORD-I01
+    @Operation(summary = "API-ORD-I01 장바구니 담은 수·현재 수 조회",
+            description = "preference-service가 탐색 종료 요약의 '장바구니에 담은 상품 수'를 받는다(호출측 FN-HOME-014). "
+                    + "addedCount = since 이후 만든 장바구니 묶음(cart_entry.created_at)의 상품 줄 수 — 근사값(DB-37): "
+                    + "이미 담긴 상품의 수량 증가와 담았다가 지운 상품은 안 센다. 조합은 안의 상품 줄 수만큼 센다 [가정]. "
+                    + "currentCount = 지금 장바구니 상품 줄 수(ORD-005와 같음). since의 '+'는 %2B로 보낸다.")
+    @ApiResponse(responseCode = "200", description = "조회 성공 (장바구니가 없으면 0, 0)")
+    @ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (since 없음·형식 오류)",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @GetMapping("/users/{userId}/cart-additions/count")
+    public InternalDto.CartAdditionCount cartAdditions(
+            @Parameter(description = "사용자 ID", example = "42") @PathVariable String userId,
+            @Parameter(description = "ISO-8601 시각 (필수). 탐색 시작 시각", required = true, example = "2026-12-18T00:00:00+09:00")
+            @RequestParam(required = false) String since) {
+        return service.cartAdditions(userId, since);
+    }
+
+    // ---------------------------------------------------------------- API-ORD-I02
+    @Operation(summary = "API-ORD-I02 구매 조합 구성 조회",
+            description = "community-service가 게시 가능한 내 조합 목록과 실제 결제 구성·대표 이미지를 받는다(호출측 FN-COMM-005·008·017·022). "
+                    + "게시할 때 구성·결제 단가·인원·상황을 복사해 간다. 결제 최신순. 구성은 결제한 줄(order_line) 그대로(품절로 빠진 상품 없음). "
+                    + "shared=false면 아직 공유하지 않은 것만, true면 공유한 것만, 생략하면 전부(ORD-I04가 기록한 공유 상태 기준). "
+                    + "order-service에는 회원 정보가 없어 404 USER_NOT_FOUND 대신 빈 목록 [가정].")
+    @ApiResponse(responseCode = "200", description = "조회 성공")
+    @GetMapping("/users/{userId}/purchased-combinations")
+    public InternalDto.PurchasedCombinations purchasedCombinations(
+            @Parameter(description = "사용자 ID", example = "42") @PathVariable String userId,
+            @Parameter(description = "이것만 (쉼표로 여러 개). 남의 것·없는 것은 빠진다") @RequestParam(required = false) List<String> purchaseCombinationIds,
+            @Parameter(description = "false면 게시하지 않은 것만") @RequestParam(required = false) Boolean shared) {
+        return service.purchasedCombinations(userId, purchaseCombinationIds, shared);
+    }
+
+    // ---------------------------------------------------------------- API-ORD-I03
+    @Operation(summary = "API-ORD-I03 상품 구매 이력 확인",
+            description = "combination-service가 대체 상품 후보 카드의 구매 이력 표시(purchasedBefore)를 위해 상품별 구매 여부를 확인한다(호출측 FN-CMB-021). "
+                    + "일반 상품 결제와 조합 결제를 모두 본다(PAID만). 요청한 순서대로, 중복 ID는 한 번. 최대 100개.")
+    @ApiResponse(responseCode = "200", description = "확인 성공")
+    @ApiResponse(responseCode = "400", description = "TOO_MANY_IDS (100개 초과)",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @PostMapping("/users/{userId}/purchased-products/check")
+    public InternalDto.PurchasedProducts purchasedProducts(
+            @Parameter(description = "사용자 ID", example = "42") @PathVariable String userId,
+            @RequestBody(required = false) InternalDto.PurchasedProductsRequest request) {
+        return service.purchasedProducts(userId, request);
+    }
+
+    // ---------------------------------------------------------------- API-ORD-I04
+    @Operation(summary = "API-ORD-I04 내 조합 공유 상태 반영",
+            description = "community-service가 구매 조합을 피드로 게시한 뒤 공유 여부와 feedId를 기록한다(호출측 FN-COMM-005). "
+                    + "ORD-025의 shared·feedId와 ORD-I02의 shared 필터에 쓰인다. 같은 요청을 다시 보내도 결과가 같다. "
+                    + "다른 feedId가 오면 sharedAt이 더 나중인 것만 반영하고, 응답에는 지금 저장된 feedId를 준다 [가정]. "
+                    + "테스트: pc_9001(사용자 42의 결제한 조합) / sc_s2001(결제하지 않은 저장 조합)")
+    @ApiResponse(responseCode = "200", description = "반영 성공")
+    @ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (userId·feedId·sharedAt 없음, sharedAt 형식 오류)",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "403", description = "FORBIDDEN (본인 조합 아님)",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "MY_COMBINATION_NOT_FOUND (없는 ID) [가정]",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "409", description = "NOT_PURCHASED (결제하지 않은 조합)",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @PutMapping("/purchased-combinations/{purchaseCombinationId}/share")
+    public InternalDto.ShareResponse share(
+            @Parameter(description = "구매 조합 ID", example = "pc_9001") @PathVariable String purchaseCombinationId,
+            @Valid @RequestBody InternalDto.ShareRequest request) {
+        return service.share(purchaseCombinationId, request);
+    }
+
+    // ---------------------------------------------------------------- API-ORD-I05
+    @Operation(summary = "API-ORD-I05 AI 조합의 내 조합 상태 조회",
+            description = "combination-service가 AI 조합 상세(S-08, API-CMB-011)를 열 때 그 조합의 내 조합 상태를 받는다. "
+                    + "C-01·나만의 조합 편집(ORD-021·024)에서 해제한 것도 '내 조합에 저장' / '저장됨' 버튼에 맞게 보여 주기 위해서다. "
+                    + "saved_combination.source_combination_id = combinationId인 행. 여러 개면 가장 최근 수정한 것 [가정, DB-30 유일 제약 없음]. "
+                    + "7일 지난 임시 저장은 없는 것으로 본다(ORD-023과 같은 기준). version = source_version(EVT-005 구독 후 실제 값).")
+    @ApiResponse(responseCode = "200", description = "조회 성공")
+    @ApiResponse(responseCode = "404", description = "MY_COMBINATION_NOT_FOUND (아직 내 조합이 없음)",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @GetMapping("/users/{userId}/my-combinations/by-combination/{combinationId}")
+    public InternalDto.MyCombinationState myCombinationState(
+            @Parameter(description = "사용자 ID", example = "42") @PathVariable String userId,
+            @Parameter(description = "AI 조합 ID", example = "cmb_s2001") @PathVariable String combinationId) {
+        return service.myCombinationState(userId, combinationId);
+    }
+}
