@@ -1,0 +1,54 @@
+plugins {
+    alias(libs.plugins.spring.boot) apply false
+}
+
+allprojects {
+    group = 'com.yorijori'
+    version = '0.0.1-SNAPSHOT'
+
+    repositories {
+        mavenCentral()
+    }
+}
+
+subprojects {
+    apply plugin: 'java'
+    apply plugin: 'org.springframework.boot'
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(17)
+        }
+    }
+
+    configurations {
+        compileOnly {
+            extendsFrom annotationProcessor
+        }
+    }
+
+    dependencies {
+        def bootBom = platform(rootProject.libs.spring.boot.dependencies)
+        def cloudBom = platform(rootProject.libs.spring.cloud.dependencies)
+
+        implementation bootBom
+        implementation cloudBom
+        compileOnly bootBom
+        annotationProcessor bootBom
+        runtimeOnly bootBom
+        testImplementation bootBom
+        testImplementation cloudBom
+        testRuntimeOnly bootBom
+
+        testRuntimeOnly rootProject.libs.junit.platform.launcher
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.compilerArgs.add('-parameters')
+    }
+
+    tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+    }
+}
