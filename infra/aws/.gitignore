@@ -1,0 +1,12 @@
+# Terraform: 상태 파일에는 리소스 정보가 들어 있어서 커밋하지 않는다
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+# 변수 파일은 비밀값이 섞일 수 있어서 기본으로 막는다 (필요하면 *.auto.tfvars.example 로 예시만)
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
