@@ -64,9 +64,9 @@ public class OrderQueryService {
                 combination ? "COMBINATION" : "PRODUCTS", won(o.paidTotal()), items, purchased);
     }
 
-    /** NUMERIC(14,2) → 원 단위 정수 (소수 없음). */
+    /** NUMERIC(14,2) → 원 단위 정수 (반올림 안전 변환). */
     private static long won(java.math.BigDecimal v) {
-        return v == null ? 0 : v.longValueExact();
+        return v == null ? 0 : v.setScale(0, java.math.RoundingMode.HALF_UP).longValue();
     }
 
     /**
@@ -112,6 +112,9 @@ public class OrderQueryService {
         for (OrderRepository.HistoryItemRow it : page) {
             List<OrderRepository.HistoryLineRow> lines =
                     linesByItem.getOrDefault(it.orderId() + "|" + it.itemKey(), List.of());
+            if (lines.isEmpty()) {
+                continue;
+            }
             long amount = lines.stream().mapToLong(l -> won(l.lineTotal())).sum();
             boolean combination = !it.itemKey().equals(PRODUCT_KEY);
             String name;
