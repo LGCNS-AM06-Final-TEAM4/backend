@@ -1,0 +1,11 @@
+# java.Dockerfile로 빌드할 때 이미지 안으로 복사하지 않을 것
+.git
+.gradle
+**/build
+**/.env
+**/.env.*
+!**/.env.example
+docs
+infra
+docker
+*.md

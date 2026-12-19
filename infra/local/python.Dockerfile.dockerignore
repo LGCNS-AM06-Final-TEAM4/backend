@@ -1,0 +1,9 @@
+# python.Dockerfile로 빌드할 때 복사하지 않을 것
+.git
+**/.env
+**/.env.*
+!**/.env.example
+**/__pycache__
+**/*.pyc
+**/.venv
+**/.pytest_cache
