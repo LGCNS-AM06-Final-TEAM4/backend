@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
-# Java 모듈 공통 Dockerfile (멀티 스테이지). 로컬 compose와 배포(deploy.yml → ECR)가 같이 쓴다.
+# Java 모듈 공통 Dockerfile (멀티 스테이지). 로컬 compose(infra/local)와 배포(deploy.yml → ECR)가 같이 쓴다.
 #   1단계(build): JDK 이미지에서 Gradle로 jar를 만든다.
 #   2단계(run)  : JRE만 있는 가벼운 이미지에 jar만 옮긴다. 소스 · Gradle · JDK는 최종 이미지에 없다.
-# 빌드 컨텍스트는 레포 맨 위, 어떤 모듈인지는 MODULE 인자로 받는다. JAVA_VERSION은 versions.env 값.
-#   docker build -f infra/local/java.Dockerfile --build-arg JAVA_VERSION=17 --build-arg MODULE=identity-service .
-# 무시 목록은 같은 폴더의 java.Dockerfile.dockerignore (.env가 이미지에 들어가지 않게).
+# 빌드 컨텍스트는 레포 맨 위, 어떤 모듈인지는 MODULE 인자로 받는다. JAVA_VERSION은 infra/local/versions.env 값.
+#   docker build -f docker/java/Dockerfile --build-arg JAVA_VERSION=17 --build-arg MODULE=identity-service .
+# 무시 목록은 같은 폴더의 Dockerfile.dockerignore (.env가 이미지에 들어가지 않게).
 
 ARG JAVA_VERSION
 

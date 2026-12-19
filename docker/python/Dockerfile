@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
-# Python 서비스(combination) Dockerfile (멀티 스테이지). 로컬 compose와 배포(deploy.yml → ECR)가 같이 쓴다.
+# Python 서비스(combination) Dockerfile (멀티 스테이지). 로컬 compose(infra/local)와 배포(deploy.yml → ECR)가 같이 쓴다.
 #   1단계(build): 가상환경에 라이브러리를 설치하고 pytest를 돌린다 (실패하면 이미지가 안 만들어짐).
 #   2단계(run)  : 가상환경과 app 폴더만 옮긴다. 테스트 코드 · 테스트 도구 · pip 캐시는 최종 이미지에 없다.
-# 빌드 컨텍스트는 레포 맨 위, 어떤 폴더인지는 MODULE 인자로 받는다. PYTHON_VERSION은 versions.env 값.
-#   docker build -f infra/local/python.Dockerfile --build-arg PYTHON_VERSION=3.11 --build-arg MODULE=combination-service .
+# 빌드 컨텍스트는 레포 맨 위, 어떤 폴더인지는 MODULE 인자로 받는다. PYTHON_VERSION은 infra/local/versions.env 값.
+# 무시 목록은 같은 폴더의 Dockerfile.dockerignore (combination-service 폴더만 보냄).
+#   docker build -f docker/python/Dockerfile --build-arg PYTHON_VERSION=3.11 --build-arg MODULE=combination-service .
 
 ARG PYTHON_VERSION
 

@@ -143,8 +143,13 @@ gateway 응답 코드 읽는 법:
 | `versions.env` | 이미지 버전 숫자는 여기 한 곳 (Java · Python · PostgreSQL · Valkey). 배포(`deploy.yml`)도 이 파일을 읽어요 |
 | `.env.example` → `.env` | 비밀값 이름 (값은 각자, 커밋 금지) |
 | `db/init/01-schemas.sh` | DB를 **처음** 만들 때 스키마 6개 + 서비스 계정 생성 |
-| `java.Dockerfile` (+ `.dockerignore`) | Java 서비스 공통 이미지 (Gradle로 빌드 → JRE에서 실행). 배포에서도 같은 파일로 ECR 이미지를 만들어요 |
-| `python.Dockerfile` (+ `.dockerignore`) | combination 이미지 (빌드할 때 pytest도 돌림). 배포에서도 같은 파일을 써요 |
+
+이미지를 만드는 Dockerfile은 배포에도 쓰여서 이 폴더 밖 `docker/`에 있어요.
+
+| 파일 (레포 맨 위 기준) | 역할 |
+|---|---|
+| `docker/java/Dockerfile` (+ `Dockerfile.dockerignore`) | Java 서비스 공통 이미지 (Gradle로 빌드 → JRE에서 실행) |
+| `docker/python/Dockerfile` (+ `Dockerfile.dockerignore`) | combination 이미지 (빌드할 때 pytest도 돌림) |
 
 Spring Boot · Spring Cloud 버전은 `gradle/libs.versions.toml`, Gradle 버전은 `gradle/wrapper/gradle-wrapper.properties`에 있어요.
 
@@ -168,5 +173,5 @@ Spring Boot · Spring Cloud 버전은 `gradle/libs.versions.toml`, Gradle 버전
 | `postgres` 컨테이너 | RDS PostgreSQL |
 | `valkey` 컨테이너 | ElastiCache Valkey |
 | config 폴더(native) | Config Server가 git 레포를 직접 읽음 |
-| `java.Dockerfile` · `python.Dockerfile` | 같은 파일로 빌드해서 ECR에 올림 (`.github/workflows/deploy.yml`) |
+| `docker/java/Dockerfile` · `docker/python/Dockerfile` | 같은 파일로 빌드해서 ECR에 올림 (`.github/workflows/deploy.yml`) |
 | `depends_on` 순서 | 없음. 아침 시작 스케줄이 순서를 지킴 |

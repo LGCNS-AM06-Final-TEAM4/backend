@@ -32,7 +32,7 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 | 랭킹 / 데이터 | Score-based Ranking, HTTPX | 상품 후보 적합도 계산 및 비동기 외부 호출 |
 | 테스트 / 모니터링 | pytest, pytest-asyncio, Prometheus(`/metrics`), Grafana | 비동기 테스트 및 메트릭 수집 |
 
-### 3. 인프라 · 배포 (`infra/aws/`, `infra/local/`, `.github/workflows/`)
+### 3. 인프라 · 배포 (`infra/aws/`, `infra/local/`, `docker/`, `.github/workflows/`)
 
 | 항목 | 확정 스택 | 비고 |
 | --- | --- | --- |
@@ -59,7 +59,10 @@ yorijori-backend/
 ├── order-service/          장바구니 / 주문 (8086)
 ├── community-service/      커뮤니티 (8087)
 ├── infra/aws/              AWS 서울(ap-northeast-2) Terraform IaC (bootstrap · base)
-├── infra/local/            로컬 docker compose, 버전(versions.env), DB 초기화, 공용 Dockerfile(Java · Python, 배포도 사용)
+├── infra/local/            로컬 docker compose, 버전(versions.env), DB 초기화 스크립트
+├── docker/
+│   ├── java/Dockerfile     Java 8개 서비스 공용 멀티스테이지 Dockerfile (로컬 compose · 배포 공용)
+│   └── python/Dockerfile   combination-service Dockerfile (빌드 시 pytest, 로컬 compose · 배포 공용)
 ├── .github/workflows/      backend-ci, ai-ci, infra-validate, deploy(OIDC), pr-rules
 └── .githooks/commit-msg    초기 클론 후 1회 활성화하는 커밋 메시지 규칙 훅
 ```

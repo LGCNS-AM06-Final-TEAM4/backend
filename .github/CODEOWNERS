@@ -17,4 +17,5 @@
 /gradle/ @DFRAKE @JibeomRyu
 /infra/ @DFRAKE @Hamsukwon
 /infra/local/ @DFRAKE @JibeomRyu @jnnxeo
+/docker/ @DFRAKE @JibeomRyu
 /.github/ @jnnxeo @DFRAKE

@@ -1,5 +1,5 @@
 # ECR: 서비스마다 이미지 저장소 하나
-# 이미지는 infra/local/java.Dockerfile(Java 8개) · infra/local/python.Dockerfile(combination)로 빌드해서 올린다 (deploy.yml).
+# 이미지는 docker/java/Dockerfile(Java 8개) · docker/python/Dockerfile(combination)로 빌드해서 올린다 (deploy.yml).
 # 모니터링(Prometheus · Grafana)은 공식 이미지를 그대로 써서 저장소를 만들지 않는다.
 
 resource "aws_ecr_repository" "service" {

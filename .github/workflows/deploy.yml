@@ -91,7 +91,7 @@ jobs:
               return 0
             fi
             docker build \
-              -f infra/local/java.Dockerfile \
+              -f docker/java/Dockerfile \
               --build-arg "JAVA_VERSION=${JAVA_VERSION}" \
               --build-arg "MODULE=${svc}" \
               -t "${repo}:${IMAGE_TAG}" \
@@ -107,7 +107,7 @@ jobs:
               return 0
             fi
             docker build \
-              -f infra/local/python.Dockerfile \
+              -f docker/python/Dockerfile \
               --build-arg "PYTHON_VERSION=${PYTHON_VERSION}" \
               --build-arg "MODULE=${svc}" \
               -t "${repo}:${IMAGE_TAG}" \
