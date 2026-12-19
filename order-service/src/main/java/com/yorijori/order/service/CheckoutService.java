@@ -480,8 +480,9 @@ public class CheckoutService {
             }
             JsonNode savedResponse = json.readTree(r.responsePayload());
             if (savedResponse.has("code")) { // 실패로 끝난 요청 → 처음 오류를 다시 준다
-                throw new BusinessException(OrderErrorCode.valueOf(savedResponse.get("code").asString()),
-                        savedResponse.get("message").asString());
+                OrderErrorCode code = parseErrorCode(savedResponse.get("code").asString());
+                String message = savedResponse.has("message") ? savedResponse.get("message").asString() : code.message();
+                throw new BusinessException(code, message);
             }
             return Optional.of(json.treeToValue(savedResponse, responseType));
         }
@@ -506,6 +507,17 @@ public class CheckoutService {
                         json.writeValueAsString(error));
             }
         });
+    }
+
+    private static OrderErrorCode parseErrorCode(String name) {
+        if (name == null || name.isBlank()) {
+            return OrderErrorCode.INTERNAL_ERROR;
+        }
+        try {
+            return OrderErrorCode.valueOf(name);
+        } catch (IllegalArgumentException e) {
+            return OrderErrorCode.INTERNAL_ERROR;
+        }
     }
 
     private static String format(OffsetDateTime t) {
