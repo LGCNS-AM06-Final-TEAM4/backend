@@ -5,11 +5,14 @@ import {
   DEFAULT_MODELS,
   REVIEW_MARKER,
   buildDiffPayload,
+  buildInlineReviewComments,
+  buildSystemPrompt,
   buildUserPrompt,
   extractReviewJson,
   formatInlineComment,
   formatSummaryComment,
   isExcludedFile,
+  normalizeSuggestedCode,
   parseModels,
   parseValidRightLines,
   partitionFindings,
@@ -683,4 +686,532 @@ test('팀원 코멘트에 마커가 인용되거나 봇 코멘트 중간에만 �
   assert.equal(requests.some((r) => r.method === 'PATCH'), false);
   const postReq = requests.find((r) => r.method === 'POST' && r.url.includes('/issues/21/comments'));
   assert.ok(postReq, '팀원/중간 인용 코멘트는 덮어쓰지 않고 POST로 새 코멘트를 생성해야 합니다');
+});
+
+test('시스템 프롬프트 스키마에 walkthrough, start_line, suggested_code 안내가 포함된다', () => {
+  const prompt = buildSystemPrompt();
+  assert.ok(prompt.includes('"walkthrough"'));
+  assert.ok(prompt.includes('"start_line"'));
+  assert.ok(prompt.includes('"suggested_code"'));
+  assert.ok(prompt.includes('코드 펜스 없이'));
+});
+
+test('walkthrough 파싱 및 표 렌더링: 정상, 파이프·줄바꿈·백틱 이스케이프, 빈 배열 하위 호환', () => {
+  const parsed = extractReviewJson(
+    JSON.stringify({
+      summary: '주문 및 결제 로직을 보강했습니다.',
+      risk: '보통',
+      walkthrough: [
+        { path: './services\\order\\OrderService.java', summary: '결제 멱등성 키 검증 추가' },
+        { path: 'docs/a`b|c.md', summary: '옵션 A | B 정리\n다음 줄 설명\r\n끝' },
+        { path: '   ', summary: '경로 누락 항목' },
+        { path: 'EmptySummary.java', summary: '   ' },
+      ],
+      findings: [],
+    }),
+  );
+
+  assert.deepEqual(parsed.walkthrough, [
+    { path: 'services/order/OrderService.java', summary: '결제 멱등성 키 검증 추가' },
+    { path: 'docs/a`b|c.md', summary: '옵션 A | B 정리\n다음 줄 설명\r\n끝' },
+  ]);
+
+  const summary = formatSummaryComment({ review: parsed, models: DEFAULT_MODELS });
+  assert.ok(summary.includes('<details open>'));
+  assert.ok(summary.includes('<summary>변경 파일 요약 (2개)</summary>'));
+  assert.ok(summary.includes('| 파일 | 변경 요약 |'));
+  assert.ok(summary.includes('| `services/order/OrderService.java` | 결제 멱등성 키 검증 추가 |'));
+  assert.ok(summary.includes('| ``docs/a`b\\|c.md`` | 옵션 A \\| B 정리 다음 줄 설명 끝 |'));
+  assert.ok(summary.includes('</details>'));
+
+  // walkthrough 내 금지 패턴(모델명·AI 표시·엠 대시)도 정제되어야 한다
+  const dirtyWalkthroughSummary = formatSummaryComment({
+    review: {
+      summary: '요약',
+      risk: '낮음',
+      walkthrough: [
+        {
+          path: 'OrderService.java',
+          summary: `gemma 트랜잭션 추가 ${EM_DASH} ${AI_GENERATED} AI \u{1F916}`,
+        },
+      ],
+      findings: [],
+    },
+    models: DEFAULT_MODELS,
+  });
+  assert.ok(dirtyWalkthroughSummary.includes('트랜잭션 추가'));
+  for (const pattern of FORBIDDEN_PATTERNS) {
+    assert.equal(pattern.test(dirtyWalkthroughSummary), false, `금지 패턴(${pattern}) 발견:\n${dirtyWalkthroughSummary}`);
+  }
+
+  // walkthrough 표 셀(path, summary)의 HTML 태그는 이스케이프되어 <details> 조기 종료를 차단한다
+  const htmlWalkthroughSummary = formatSummaryComment({
+    review: {
+      summary: '보안 요약',
+      risk: '낮음',
+      walkthrough: [
+        {
+          path: 'docs/</details>.md',
+          summary: '</details><img src=x>',
+        },
+      ],
+      findings: [],
+    },
+    models: DEFAULT_MODELS,
+  });
+  assert.ok(htmlWalkthroughSummary.includes('| `docs/&lt;/details&gt;.md` | &lt;/details&gt;&lt;img src=x&gt; |'));
+  assert.equal(htmlWalkthroughSummary.match(/<\/details>/g)?.length, 1);
+
+  // walkthrough가 생략되거나 비배열이어도 빈 배열로 안전 처리하며 표를 렌더링하지 않는다
+  const omitted = extractReviewJson(JSON.stringify({ summary: '변경 요약', risk: '낮음', findings: [] }));
+  assert.deepEqual(omitted.walkthrough, []);
+  const nonArray = extractReviewJson(
+    JSON.stringify({ summary: '변경 요약', risk: '낮음', walkthrough: 'invalid', findings: [] }),
+  );
+  assert.deepEqual(nonArray.walkthrough, []);
+
+  const legacySummary = formatSummaryComment({
+    review: { summary: '하위 호환 요약', risk: '낮음', findings: [] },
+    models: DEFAULT_MODELS,
+  });
+  assert.equal(legacySummary.includes('<details open>'), false);
+  assert.equal(legacySummary.includes('변경 파일 요약'), false);
+});
+
+test('suggested_code 정규화: 단일 줄·멀티라인 파싱, start_line 검증, 실수로 감싼 코드 펜스 자동 제거', () => {
+  const parsed = extractReviewJson(
+    JSON.stringify({
+      summary: '트랜잭션 및 타임아웃 수정',
+      risk: '높음',
+      findings: [
+        {
+          path: 'OrderService.java',
+          line: 20,
+          start_line: 18,
+          severity: 'Critical',
+          title: '트랜잭션 누락',
+          body: '원자적 저장이 보장되지 않습니다.',
+          suggestion: '@Transactional을 메서드에 추가하세요.',
+          suggested_code: '```java\n    @Transactional\n    public void createOrder() {\n        repo.save(order);\n```',
+        },
+        {
+          path: 'OrderService.java',
+          line: 30,
+          start_line: 30,
+          severity: 'Major',
+          title: '단일 줄 수정',
+          body: 'null 체크가 필요합니다.',
+          suggested_code: '```suggestion\n        Objects.requireNonNull(orderId);\n```',
+        },
+        {
+          path: 'OrderService.java',
+          line: 40,
+          start_line: 45,
+          severity: 'Major',
+          title: '잘못된 start_line',
+          body: 'start_line >= line은 무시되어야 합니다.',
+          suggested_code: '   \n  ',
+        },
+      ],
+    }),
+  );
+
+  assert.equal(parsed.findings[0].start_line, 18);
+  assert.equal(
+    parsed.findings[0].suggested_code,
+    '    @Transactional\n    public void createOrder() {\n        repo.save(order);',
+  );
+  assert.equal(parsed.findings[1].start_line, null);
+  assert.equal(parsed.findings[1].suggested_code, '        Objects.requireNonNull(orderId);');
+  assert.equal(parsed.findings[2].start_line, null);
+  assert.equal(parsed.findings[2].suggested_code, undefined);
+
+  assert.equal(normalizeSuggestedCode('```python\n    return await client.get(url, timeout=5.0)\n```'), '    return await client.get(url, timeout=5.0)');
+
+  // 코드펜스로 감싼 JSON 응답 안에 ```가 포함된 suggested_code가 있어도 정상 파싱된다
+  const fencedWithInnerBackticks = [
+    '```json',
+    JSON.stringify({
+      summary: '문서 예시 수정',
+      risk: '낮음',
+      findings: [
+        {
+          path: 'README.md',
+          line: 10,
+          severity: 'Major',
+          title: '예시 코드 오타',
+          body: '잘못된 키를 수정해야 합니다.',
+          suggested_code: '예시:\n```json\n{"ok": true}\n```',
+        },
+      ],
+    }),
+    '```',
+  ].join('\n');
+  const extracted = extractReviewJson(fencedWithInnerBackticks);
+  assert.equal(extracted.findings.length, 1);
+  assert.equal(extracted.findings[0].suggested_code, '예시:\n```json\n{"ok": true}\n```');
+});
+
+test('인라인 코멘트 payload: 단일 줄 및 멀티라인(start_line + start_side) suggestion 블록과 범위 밖 폴백', () => {
+  const validLinesByPath = new Map([
+    ['OrderService.java', new Set([10, 11, 12, 20, 22])],
+  ]);
+
+  const findings = [
+    {
+      path: 'OrderService.java',
+      line: 10,
+      start_line: null,
+      severity: 'Major',
+      title: '단일 줄 suggestion',
+      body: '타임아웃을 명시하세요.',
+      suggestion: 'timeout 인자를 추가합니다.',
+      suggested_code: '    return client.get(url, timeout=5.0)',
+    },
+    {
+      path: 'OrderService.java',
+      line: 12,
+      start_line: 10,
+      severity: 'Critical',
+      title: '멀티라인 suggestion',
+      body: '트랜잭션과 검증을 함께 적용하세요.',
+      suggestion: '메서드 상단에 @Transactional을 추가합니다.',
+      suggested_code: '    @Transactional\n    public void save() {\n        repo.save();\n    }',
+    },
+    {
+      path: 'OrderService.java',
+      line: 22,
+      start_line: 20,
+      severity: 'Critical',
+      title: '헝크 갭으로 start_line 범위 밖',
+      body: '중간 라인 21이 diff에 없어 멀티라인 범위를 벗어납니다.',
+      suggestion: '두 구간을 확인해 수동 반영하세요.',
+      suggested_code: '    first();\n    second();\n    third();',
+    },
+    {
+      path: 'OrderService.java',
+      line: 11,
+      start_line: 11,
+      severity: 'Major',
+      title: 'start_line 없는 멀티라인 제안',
+      body: '단일 라인에 여러 줄 치환이 들어온 경우입니다.',
+      suggested_code: 'a();\nb();',
+    },
+    {
+      path: 'OrderService.java',
+      line: 11,
+      start_line: null,
+      severity: 'Major',
+      title: 'start_line null 멀티라인 제안',
+      body: 'start_line이 생략된 멀티라인 치환입니다.',
+      suggested_code: '    x();\n    y();',
+    },
+  ];
+
+  const comments = buildInlineReviewComments({ findings, validLinesByPath, models: DEFAULT_MODELS });
+  assert.equal(comments.length, 5);
+
+  // 1) 단일 줄 suggestion
+  assert.equal(comments[0].line, 10);
+  assert.equal(comments[0].side, 'RIGHT');
+  assert.equal('start_line' in comments[0], false);
+  assert.equal('start_side' in comments[0], false);
+  assert.ok(comments[0].body.includes('```suggestion\n    return client.get(url, timeout=5.0)\n```'));
+
+  // 2) 멀티라인 suggestion (10, 11, 12 모두 validLines 포함)
+  assert.equal(comments[1].line, 12);
+  assert.equal(comments[1].side, 'RIGHT');
+  assert.equal(comments[1].start_line, 10);
+  assert.equal(comments[1].start_side, 'RIGHT');
+  assert.ok(
+    comments[1].body.includes(
+      '```suggestion\n    @Transactional\n    public void save() {\n        repo.save();\n    }\n```',
+    ),
+  );
+
+  // 3) start_line 범위 밖(21 누락) -> start_line 제거 + suggestion 대신 일반 코드 블록 폴백
+  assert.equal(comments[2].line, 22);
+  assert.equal(comments[2].side, 'RIGHT');
+  assert.equal('start_line' in comments[2], false);
+  assert.equal('start_side' in comments[2], false);
+  assert.equal(comments[2].body.includes('```suggestion'), false);
+  assert.ok(comments[2].body.includes('**제안 코드**\n```\n    first();\n    second();\n    third();\n```'));
+
+  // 4) line: 11, start_line: 11 멀티라인 -> start_line/start_side 미포함 + 일반 코드 펜스 폴백
+  assert.equal(comments[3].line, 11);
+  assert.equal(comments[3].side, 'RIGHT');
+  assert.equal('start_line' in comments[3], false);
+  assert.equal('start_side' in comments[3], false);
+  assert.equal(comments[3].body.includes('```suggestion'), false);
+  assert.ok(comments[3].body.includes('**제안 코드**\n```\na();\nb();\n```'));
+
+  // 5) start_line: null 멀티라인 -> 일반 코드 펜스 폴백
+  assert.equal(comments[4].line, 11);
+  assert.equal('start_line' in comments[4], false);
+  assert.equal('start_side' in comments[4], false);
+  assert.equal(comments[4].body.includes('```suggestion'), false);
+  assert.ok(comments[4].body.includes('**제안 코드**\n```\n    x();\n    y();\n```'));
+});
+
+test('suggested_code 들여쓰기·공백 보존, 내부 백틱 3개 일반 코드 펜스 폴백, 정제 변조 시 suggestion 차단', () => {
+  // 1) 정상 코드는 들여쓰기·연속 공백을 보존한 채 suggestion 블록으로 렌더링된다
+  const cleanInline = formatInlineComment(
+    {
+      path: 'Calc.java',
+      line: 10,
+      start_line: null,
+      severity: 'Major',
+      title: '정렬 보존 확인',
+      body: '상수 선언을 수정하세요.',
+      suggested_code: '    const value   = 42;',
+    },
+    DEFAULT_MODELS,
+  );
+  assert.ok(cleanInline.includes('```suggestion\n    const value   = 42;\n```'));
+
+  // 2) 내부에 백틱 3개 이상(```)이 포함된 경우 suggestion 대신 동적 길이 일반 코드 펜스로 폴백한다
+  const backtickInline = formatInlineComment(
+    {
+      path: 'DocHelper.java',
+      line: 15,
+      start_line: 13,
+      severity: 'Major',
+      title: '백틱 포함 코드',
+      body: '문서 템플릿을 수정하세요.',
+      suggested_code: [
+        '    const md   = """',
+        '        ```json',
+        '        {"ok": true}',
+        '        ```',
+        '    """;',
+      ].join('\n'),
+    },
+    DEFAULT_MODELS,
+  );
+  assert.equal(/`{3,}suggestion/.test(backtickInline), false);
+  assert.ok(backtickInline.includes('**제안 코드**\n````\n'));
+  assert.ok(backtickInline.includes('    const md   = """\n'));
+  assert.ok(backtickInline.includes('        ```json\n        {"ok": true}\n        ```\n    """;\n````'));
+
+  // 3) 모델명 토큰 또는 엠 대시 등으로 정제 전후가 달라지면 suggestion 대신 일반 코드 펜스로 내리고 금지 문자열 0건을 보장한다
+  const mutatedByModel = formatInlineComment(
+    {
+      path: 'AiConfig.java',
+      line: 12,
+      start_line: null,
+      severity: 'Major',
+      title: `gemma 점검 ${EM_DASH} 모델 문자열 테스트`,
+      body: `본문 ${EM_DASH} ${AI_GENERATED} test \u{1F916}`,
+      suggestion: `설명 ${EM_DASH} ${AI_CO_AUTHOR}`,
+      suggested_code: '    const model   = "nemotron";',
+    },
+    DEFAULT_MODELS,
+  );
+  assert.equal(/`{3,}suggestion/.test(mutatedByModel), false);
+  assert.ok(mutatedByModel.includes('**제안 코드**\n```\n    const model   = "";\n```'));
+  for (const pattern of FORBIDDEN_PATTERNS) {
+    assert.equal(pattern.test(mutatedByModel), false, `금지 패턴(${pattern})이 발견되었습니다:\n${mutatedByModel}`);
+  }
+
+  const mutatedByEmDash = formatInlineComment(
+    {
+      path: 'Message.java',
+      line: 14,
+      start_line: null,
+      severity: 'Major',
+      title: '메시지 수정',
+      body: '문구 확인이 필요합니다.',
+      suggested_code: `    const label = "a ${EM_DASH} b";`,
+    },
+    DEFAULT_MODELS,
+  );
+  assert.equal(/`{3,}suggestion/.test(mutatedByEmDash), false);
+  assert.ok(mutatedByEmDash.includes('**제안 코드**\n```\n    const label = "a - b";\n```'));
+  for (const pattern of FORBIDDEN_PATTERNS) {
+    assert.equal(pattern.test(mutatedByEmDash), false, `금지 패턴(${pattern})이 발견되었습니다:\n${mutatedByEmDash}`);
+  }
+});
+
+test('runCodeReview 통합: suggested_code가 정제 변조된 경우 원클릭 suggestion 대신 일반 코드 펜스로 게시한다', async () => {
+  const requests = [];
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    requests.push({ method, url, body: init.body ? JSON.parse(init.body) : null });
+
+    if (url.endsWith('/pulls/32')) {
+      return jsonResponse({ title: 'chore: config', body: 'Closes #32', head: { sha: 'beef321' } });
+    }
+    if (url.includes('/pulls/32/files')) {
+      return jsonResponse([
+        {
+          filename: 'Config.java',
+          status: 'modified',
+          patch: '@@ -1,2 +1,3 @@\n class Config {\n+    String label = "old";\n }',
+        },
+      ]);
+    }
+    if (url.includes('openrouter.ai')) {
+      return jsonResponse({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: '설정 문자열 확인 필요',
+                risk: '보통',
+                findings: [
+                  {
+                    path: 'Config.java',
+                    line: 2,
+                    severity: 'Major',
+                    title: '라벨 수정',
+                    body: '기본값을 정리하세요.',
+                    suggested_code: `    String label = "gemma ${EM_DASH} v1";`,
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      });
+    }
+    if (url.includes('/pulls/32/comments')) return jsonResponse([]);
+    if (url.includes('/pulls/32/reviews') && method === 'POST') return jsonResponse({ id: 401 });
+    if (url.includes('/issues/32/comments') && method === 'GET') return jsonResponse([]);
+    if (url.includes('/issues/32/comments') && method === 'POST') return jsonResponse({ id: 402 });
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  };
+
+  const result = await runCodeReview({
+    env: {
+      GITHUB_TOKEN: 'gh-token',
+      OPENROUTER_API_KEY: 'or-key',
+      GITHUB_REPOSITORY: 'LGCNS-AM06-Final-TEAM4/backend',
+      PR_NUMBER: '32',
+    },
+    fetchImpl,
+    logger: { log() {}, warn() {} },
+  });
+
+  assert.equal(result.status, 'completed');
+  const reviewReq = requests.find((r) => r.method === 'POST' && r.url.includes('/pulls/32/reviews'));
+  assert.ok(reviewReq);
+  const postedBody = reviewReq.body.comments[0].body;
+  assert.equal(/`{3,}suggestion/.test(postedBody), false);
+  assert.ok(postedBody.includes('**제안 코드**\n```\n'));
+  for (const pattern of FORBIDDEN_PATTERNS) {
+    assert.equal(pattern.test(postedBody), false, `금지 패턴(${pattern})이 발견되었습니다:\n${postedBody}`);
+  }
+});
+
+test('suggestion 블록이 포함된 기존 인라인 코멘트도 중복 스킵 로직과 100% 호환된다', () => {
+  const validLinesByPath = new Map([['OrderService.java', new Set([10, 11, 12])]]);
+  const existingFinding = {
+    path: 'OrderService.java',
+    start_line: 10,
+    line: 12,
+    severity: 'Critical',
+    title: '트랜잭션 누락',
+    body: '저장 시 롤백이 보장되지 않습니다.',
+    suggestion: '@Transactional을 추가하세요.',
+    suggested_code: '    @Transactional\n    public void save() {\n        repo.save();\n    }',
+  };
+
+  const renderedBody = formatInlineComment(existingFinding, DEFAULT_MODELS);
+  const { inlineToPost, skippedDuplicates } = partitionFindings({
+    findings: [existingFinding],
+    validLinesByPath,
+    existingComments: [
+      {
+        path: 'OrderService.java',
+        start_line: 10,
+        line: 12,
+        body: renderedBody,
+      },
+    ],
+  });
+
+  assert.equal(skippedDuplicates, 1);
+  assert.equal(inlineToPost.length, 0);
+});
+
+test('runCodeReview 통합: walkthrough 표와 멀티라인 start_line/suggestion이 GitHub API payload에 정확히 반영된다', async () => {
+  const requests = [];
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    requests.push({ method, url, body: init.body ? JSON.parse(init.body) : null });
+
+    if (url.endsWith('/pulls/31')) {
+      return jsonResponse({ title: 'feat: 결제 보강', body: 'Closes #31', head: { sha: 'feed123' } });
+    }
+    if (url.includes('/pulls/31/files')) {
+      return jsonResponse([
+        {
+          filename: 'PaymentService.java',
+          status: 'modified',
+          patch: '@@ -1,2 +1,4 @@\n class PaymentService {\n+    public void pay() {\n+        charge();\n+    }\n }',
+        },
+      ]);
+    }
+    if (url.includes('openrouter.ai')) {
+      return jsonResponse({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: '결제 메서드 트랜잭션 누락을 확인했습니다.',
+                risk: '높음',
+                walkthrough: [
+                  { path: 'PaymentService.java', summary: '결제 처리 메서드 추가' },
+                ],
+                findings: [
+                  {
+                    path: 'PaymentService.java',
+                    start_line: 2,
+                    line: 4,
+                    severity: 'Critical',
+                    title: '결제 트랜잭션 누락',
+                    body: '결제 중 예외 발생 시 부분 반영 위험이 있습니다.',
+                    suggestion: '@Transactional을 추가하세요.',
+                    suggested_code: '    @Transactional\n    public void pay() {\n        charge();\n    }',
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      });
+    }
+    if (url.includes('/pulls/31/comments')) return jsonResponse([]);
+    if (url.includes('/pulls/31/reviews') && method === 'POST') return jsonResponse({ id: 301 });
+    if (url.includes('/issues/31/comments') && method === 'GET') return jsonResponse([]);
+    if (url.includes('/issues/31/comments') && method === 'POST') return jsonResponse({ id: 302 });
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  };
+
+  const result = await runCodeReview({
+    env: {
+      GITHUB_TOKEN: 'gh-token',
+      OPENROUTER_API_KEY: 'or-key',
+      GITHUB_REPOSITORY: 'LGCNS-AM06-Final-TEAM4/backend',
+      PR_NUMBER: '31',
+    },
+    fetchImpl,
+    logger: { log() {}, warn() {} },
+  });
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.inlinePostedCount, 1);
+
+  const reviewReq = requests.find((r) => r.method === 'POST' && r.url.includes('/pulls/31/reviews'));
+  assert.ok(reviewReq);
+  assert.equal(reviewReq.body.comments[0].start_line, 2);
+  assert.equal(reviewReq.body.comments[0].start_side, 'RIGHT');
+  assert.equal(reviewReq.body.comments[0].line, 4);
+  assert.equal(reviewReq.body.comments[0].side, 'RIGHT');
+  assert.ok(reviewReq.body.comments[0].body.includes('```suggestion\n    @Transactional'));
+
+  const summaryReq = requests.find((r) => r.method === 'POST' && r.url.includes('/issues/31/comments'));
+  assert.ok(summaryReq);
+  assert.ok(summaryReq.body.body.includes('<details open>'));
+  assert.ok(summaryReq.body.body.includes('| `PaymentService.java` | 결제 처리 메서드 추가 |'));
 });
