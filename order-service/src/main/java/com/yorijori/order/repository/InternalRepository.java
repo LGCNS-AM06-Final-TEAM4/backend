@@ -142,9 +142,9 @@ public class InternalRepository {
                 .param("id", purchaseCombinationId).param("feedId", feedId).param("sharedAt", sharedAt).update();
     }
 
-    public String findSharedPostId(String purchaseCombinationId) {
+    public Optional<String> findSharedPostId(String purchaseCombinationId) {
         return jdbc.sql("SELECT shared_post_id FROM orders__purchased_combination WHERE purchase_combination_id = :id")
-                .param("id", purchaseCombinationId).query(String.class).single();
+                .param("id", purchaseCombinationId).query(String.class).optional();
     }
 
     // ------------------------------------------------------------------ I05

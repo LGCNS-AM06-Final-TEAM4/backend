@@ -8,6 +8,7 @@ import com.yorijori.order.repository.CartRepository;
 import com.yorijori.order.repository.InternalRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -21,6 +22,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 내부 API (팀 API 명세서 v1.0): 다른 서비스가 userId를 경로로 넘겨 부른다 (X-User-Id 헤더 안 씀, Gateway 비노출).
@@ -63,7 +65,7 @@ public class InternalService {
      */
     public InternalDto.PurchasedCombinations purchasedCombinations(String userId, List<String> ids, Boolean shared) {
         List<String> wanted = ids == null ? List.of()
-                : ids.stream().map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
+                : ids.stream().filter(Objects::nonNull).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
         if (ids != null && !ids.isEmpty() && wanted.isEmpty()) {
             return new InternalDto.PurchasedCombinations(List.of());
         }
@@ -103,9 +105,11 @@ public class InternalService {
      * ② 본문 userId가 주인이 아니면 403
      * ③ 공유 표시. 같은 요청을 다시 보내도 결과가 같다. 다른 피드로 다시 오면 sharedAt이 더 나중인 것만 반영 [가정]
      */
+    @Transactional
     public InternalDto.ShareResponse share(String purchaseCombinationId, InternalDto.ShareRequest request) {
         OffsetDateTime sharedAt = parseTime("sharedAt", request.sharedAt());
         String userId = request.userId().trim();
+        String feedId = request.feedId().trim();
         InternalRepository.ShareTarget target = repository.findShareTarget(purchaseCombinationId).orElse(null);
         if (target == null) {
             String owner = saved.find(purchaseCombinationId).map(SavedCombinationRepository.SavedRow::userId)
@@ -118,9 +122,9 @@ public class InternalService {
         if (!"PAID".equals(target.orderStatus())) {
             throw new BusinessException(OrderErrorCode.NOT_PURCHASED);
         }
-        repository.markShared(purchaseCombinationId, request.feedId().trim(), sharedAt);
+        repository.markShared(purchaseCombinationId, feedId, sharedAt);
         return new InternalDto.ShareResponse(purchaseCombinationId, true,
-                repository.findSharedPostId(purchaseCombinationId));
+                repository.findSharedPostId(purchaseCombinationId).orElse(feedId));
     }
 
     /** API-ORD-I05 AI 조합의 내 조합 상태. 없으면(또는 7일 지난 임시 저장) 404 MY_COMBINATION_NOT_FOUND. */
