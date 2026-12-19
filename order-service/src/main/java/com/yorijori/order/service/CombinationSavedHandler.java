@@ -1,0 +1,134 @@
+package com.yorijori.order.service;
+
+import com.yorijori.order.domain.Ids;
+import com.yorijori.order.dto.CombinationSavedEvent;
+import com.yorijori.order.repository.InboxRepository;
+import com.yorijori.order.repository.SavedCombinationRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * EVT-005 처리: AI 조합을 나만의 조합(orders__saved_combination)에 반영한다.
+ * 이벤트 1건 = 트랜잭션 1개. inbox 기록과 저장이 함께 성공하거나 함께 취소된다.
+ */
+@Service
+public class CombinationSavedHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(CombinationSavedHandler.class);
+
+    static final String CONSUMER = "order-service.EVT-005";
+    /** 임시 저장 최대 개수 (FN-CMB-049). */
+    static final int MAX_DRAFTS = 5;
+
+    private final SavedCombinationRepository saved;
+    private final InboxRepository inbox;
+    private final TransactionTemplate tx;
+
+    public CombinationSavedHandler(SavedCombinationRepository saved, InboxRepository inbox, TransactionTemplate tx) {
+        this.saved = saved;
+        this.inbox = inbox;
+        this.tx = tx;
+    }
+
+    /**
+     * ① 사용자 잠금 → ② 이미 처리한 eventId면 끝
+     * ③ 구성: 행이 없으면 만들고, 받은 version이 더 크면 바꾼다. 작거나 같으면 구성은 무시
+     *    저장한 조합도 구성은 바로 바뀐다 [가정: 저장본 동기화 미정]
+     * ④ 저장 여부: SAVE → 저장 (같은 상황의 다른 저장 조합은 임시 저장으로 [가정]), UNSAVE → 임시 저장, DRAFT → 그대로
+     * ⑤ 임시 저장 정리: 7일 지난 것, 5개를 넘은 오래된 것 삭제
+     */
+    public void handle(CombinationSavedEvent e) {
+        e.validate();
+        String result = tx.execute(status -> {
+            saved.lockUser(e.userId());
+            if (!inbox.markProcessed(CONSUMER, e.eventId(), "combination-service", e.combinationId(), e.version())) {
+                return "이미 처리한 이벤트 → 무시";
+            }
+            String what = apply(e);
+            int removed = removeOldDrafts(e.userId());
+            return what + (removed > 0 ? ", 오래된 임시 저장 " + removed + "개 삭제" : "");
+        });
+        log.info("EVT-005 {} user={} combination={} v{}: {}", e.action(), e.userId(), e.combinationId(), e.version(),
+                result);
+    }
+
+    private String apply(CombinationSavedEvent e) {
+        boolean save = e.action().equals("SAVE");
+        Optional<SavedCombinationRepository.SavedRow> found = saved.findBySource(e.userId(), e.combinationId());
+        String id;
+        String what;
+        if (found.isEmpty()) {
+            if (e.action().equals("UNSAVE")) {
+                return "나만의 조합에 없음 → 바꿀 것 없음";
+            }
+            // 지워진(만료·5개 초과) 임시 저장이 늦게 온 옛 이벤트로 되살아나지 않게 한다
+            if (!save && e.version() <= inbox.maxRevision(CONSUMER, e.combinationId(), e.eventId())) {
+                return "이미 지나간 version → 무시";
+            }
+            OffsetDateTime now = OffsetDateTime.now(ZoneOffset.ofHours(9));
+            // 임시 저장 7일은 조합이 만들어진 시각부터. 늦게 받아도 기간이 늘지 않는다
+            OffsetDateTime startedAt = save || e.occurredTime().isAfter(now) ? now : e.occurredTime();
+            id = Ids.next("sc");
+            saved.insertFromEvent(id, e.userId(), e.combinationId(), e.situationKey(), e.title(), e.mode(),
+                    e.servings(), e.imageUrl(), e.version(), save, startedAt);
+            insertItems(id, e.items());
+            what = "새로 만듦 " + id;
+        } else {
+            id = found.get().savedCombinationId();
+            saved.lockMany(List.of(id));
+            long currentVersion = saved.sourceVersion(id);
+            if (e.version() < currentVersion) {
+                return "구버전 이벤트 무시 " + id;
+            }
+            if (e.hasComposition() && e.version() > currentVersion) {
+                saved.replaceComposition(id, e.situationKey(), e.title(), e.mode(), e.servings(), e.imageUrl(),
+                        e.version());
+                insertItems(id, e.items());
+                what = "구성 갱신 " + id;
+            } else {
+                what = "구성 그대로 " + id;
+            }
+            if (!e.action().equals("DRAFT")) {
+                saved.setSaved(List.of(id), save);
+            }
+        }
+        if (save) {
+            saved.unsaveOthersInSituation(e.userId(), id);
+        }
+        return what;
+    }
+
+    private void insertItems(String id, List<CombinationSavedEvent.Item> items) {
+        for (CombinationSavedEvent.Item i : items) {
+            saved.insertItem(Ids.next("sci"), id, i.productId(), i.skuId(), i.role(), i.quantity(), null);
+        }
+    }
+
+    private int removeOldDrafts(String userId) {
+        return saved.deleteDrafts(saved.findDraftsToRemove(userId, draftSince(), MAX_DRAFTS));
+    }
+
+    private static OffsetDateTime draftSince() {
+        return OffsetDateTime.now(ZoneOffset.ofHours(9)).minusDays(MyCombinationService.DRAFT_KEEP_DAYS);
+    }
+
+    /** 1시간마다 7일 지난 임시 저장을 DB에서 지운다 (목록에서는 만료 즉시 안 보인다). 개수는 이벤트 때만 정리. */
+    @Scheduled(initialDelayString = "PT1M", fixedDelayString = "PT1H")
+    public void removeExpiredDrafts() {
+        for (String userId : saved.findUsersWithExpiredDrafts(draftSince())) {
+            Integer removed = tx.execute(status -> {
+                saved.lockUser(userId);
+                return saved.deleteDrafts(saved.findDraftsToRemove(userId, draftSince(), Integer.MAX_VALUE));
+            });
+            log.info("만료된 임시 저장 {}개 삭제 user={}", removed, userId);
+        }
+    }
+}

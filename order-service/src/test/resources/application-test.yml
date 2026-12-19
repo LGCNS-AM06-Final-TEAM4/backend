@@ -24,3 +24,13 @@ management:
   health:
     redis:
       enabled: false
+
+events:
+  outbox:
+    enabled: false
+  combination-saved:
+    enabled: false
+  product-changed:
+    enabled: false
+  user-withdrawn:
+    enabled: false
