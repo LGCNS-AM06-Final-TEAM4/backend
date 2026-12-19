@@ -72,6 +72,9 @@ public abstract class RedisStreamConsumerSupport implements SmartLifecycle {
 
     @Override
     public synchronized void start() {
+        if (running) {
+            return;
+        }
         running = true;
         thread = new Thread(this::loop, threadName);
         thread.start();
