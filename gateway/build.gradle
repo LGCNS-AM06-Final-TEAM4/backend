@@ -1,4 +1,7 @@
 dependencies {
+    implementation project(':common')
+    // JWT 검증만 사용하고 Spring Security 필터는 쓰지 않습니다
+    implementation libs.spring.security.oauth2.jose
     implementation libs.spring.cloud.starter.gateway.server.webflux
     implementation libs.spring.cloud.starter.netflix.eureka.client
     implementation libs.spring.cloud.starter.config

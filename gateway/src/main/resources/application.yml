@@ -53,6 +53,11 @@ spring:
               predicates:
                 - Path=/api/v1/feeds/**, /api/v1/hashtags/**
 
+gateway:
+  auth:
+    # identity-service와 같은 값. 32바이트 이상. 비어 있으면 임시 키를 만들어 모든 토큰을 거부합니다(로컬 전용).
+    jwt-secret: ${JWT_SECRET:}
+
 eureka:
   instance:
     prefer-ip-address: true

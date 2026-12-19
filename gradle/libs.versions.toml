@@ -27,6 +27,9 @@ spring-cloud-starter-gateway-server-webflux = { module = "org.springframework.cl
 spring-cloud-starter-openfeign = { module = "org.springframework.cloud:spring-cloud-starter-openfeign" }
 spring-cloud-starter-circuitbreaker-resilience4j = { module = "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j" }
 
+# Security
+spring-security-oauth2-jose = { module = "org.springframework.security:spring-security-oauth2-jose" }
+
 # Common / Persistence APIs
 jakarta-persistence-api = { module = "jakarta.persistence:jakarta.persistence-api" }
 spring-data-jpa = { module = "org.springframework.data:spring-data-jpa" }
