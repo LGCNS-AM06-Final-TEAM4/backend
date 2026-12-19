@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request, Response
 
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
+from app.core.errors import register_exception_handlers
 from app.core.metrics import metrics_response, record_http_request
 from app.schemas import HealthResponse
 
@@ -53,6 +54,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     async def metrics() -> Response:
         return metrics_response()
 
+    register_exception_handlers(app)
     app.include_router(combinations_router)
     return app
 
