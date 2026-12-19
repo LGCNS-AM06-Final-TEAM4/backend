@@ -48,15 +48,15 @@ config 레포는 없어도 돼요. Config Server는 기본으로 레포 안 `con
 
 ```bash
 cd backend/infra/local
-cp .env.example .env
+scripts/init-env.sh
 ```
 
-`.env`의 빈 값을 채워요. 비밀번호는 아무 값이나 괜찮지만 **비워 두면 바로 실패**해요(기본값 없음).
-compose가 `$`를 변수로 읽으니 비밀번호에 `$`는 쓰지 마세요.
+`.env.example`을 복사해서 `.env`를 만들고, 필수 비밀번호 8개를 칸마다 다른 랜덤 값으로 채워요(값은 화면에 안 찍혀요, 권한 600).
+선택 항목(`LLM_MODE`, `CONFIG_REPO_DIR` 등)은 주석 그대로라 필요할 때 `.env`에서 직접 풀어요.
 
-```bash
-openssl rand -hex 16   # 비밀번호 하나 만들기
-```
+- `.env`가 이미 있으면 아무것도 바꾸지 않고 멈춰요. DB 계정은 처음 만들 때의 비밀번호를 기억하기 때문이에요.
+  새로 만들려면 `docker compose --profile all down -v`로 로컬 데이터를 지우고 `.env`를 지운 뒤 다시 실행해요.
+- 손으로 만들려면: `cp .env.example .env` 한 뒤 빈 칸을 `openssl rand -hex 16` 값으로 채워요(`$`는 쓰지 마세요, 비우면 바로 실패).
 
 `.env`는 git에 올라가지 않아요(`.gitignore`). 절대 커밋하지 마세요.
 
@@ -167,6 +167,7 @@ gateway 응답 코드 읽는 법:
 | `stack.yml` | 서비스 정의 |
 | `versions.env` | 이미지 버전 숫자는 여기 한 곳 (Java · Python · PostgreSQL · Valkey). 배포(`deploy.yml`)도 이 파일을 읽어요 |
 | `.env.example` → `.env` | 비밀값 이름 (값은 각자, 커밋 금지) |
+| `scripts/init-env.sh` | `.env.example`로 `.env`를 만들고 필수 비밀번호 8개를 랜덤으로 채움 (이미 있으면 멈춤) |
 | `db/init/01-schemas.sh` | DB를 **처음** 만들 때 스키마 6개 + 서비스 계정 생성 |
 
 이미지를 만드는 Dockerfile은 배포에도 쓰여서 이 폴더 밖 `docker/`에 있어요.
@@ -183,7 +184,7 @@ Spring Boot · Spring Cloud 버전은 `gradle/libs.versions.toml`, Gradle 버전
 | 증상 | 원인 · 해결 |
 |---|---|
 | `required variable ... is missing a value` | `.env`에 그 값이 비어 있어요 |
-| `env file .../.env not found` | `cp .env.example .env`를 안 했어요 |
+| `env file .../.env not found` | `scripts/init-env.sh`를 안 했어요 |
 | 서비스가 `exited (1)`, 로그에 `password authentication failed` | `.env` 비밀번호를 DB를 만든 **뒤에** 바꿨어요. DB 계정은 처음 만들 때만 생겨요 → `docker compose --profile all down -v` 후 다시 띄우기 (로컬 데이터 지워짐) |
 | 서비스가 `exited (1)`, 로그에 `ConfigClientFailFastException` | config-server가 안 떠 있거나 `CONFIG_REPO_DIR` 경로가 틀렸어요 |
 | `port is already allocated` | Mac에서 이미 5432 · 6379 · 8080 등을 쓰는 프로그램이 있어요. 그 프로그램을 끄세요 |

@@ -84,10 +84,10 @@ yorijori-backend/
 
 사전 준비: **JDK 17 (Temurin 권장)**, **Docker Desktop**, **Python 3.11** (AI 작업 시)
 
-1. Git 훅 활성화 및 로컬 compose 환경변수 파일 생성 (값은 직접 채움, 비우면 compose가 바로 실패)
+1. Git 훅 활성화 및 로컬 compose 환경변수 파일 생성 (필수 비밀번호 8개를 랜덤으로 채움, 이미 있으면 멈춤)
    ```bash
    git config core.hooksPath .githooks
-   cp infra/local/.env.example infra/local/.env
+   infra/local/scripts/init-env.sh
    ```
 2. 로컬 PostgreSQL 18 + Valkey 8.1 실행
    ```bash
