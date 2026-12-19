@@ -30,28 +30,28 @@ spring:
             - id: identity-service
               uri: ${IDENTITY_SERVICE_URI:lb://identity-service}
               predicates:
-                - Path=/api/auth/**, /api/users/**
+                - Path=/api/v1/auth/**, /api/v1/users/**
             - id: catalog-service
               uri: ${CATALOG_SERVICE_URI:lb://catalog-service}
               predicates:
-                - Path=/api/categories/**, /api/products/**, /api/seller/**
+                - Path=/api/v1/products/**
             - id: preference-service
               uri: ${PREFERENCE_SERVICE_URI:lb://preference-service}
               predicates:
-                - Path=/api/preferences/**, /api/cards/**
+                - Path=/api/v1/onboarding/**, /api/v1/allergens/**, /api/v1/preferences/**, /api/v1/home/**, /api/v1/wishes/**, /api/v1/seasonings/**
             - id: combination-service
               # Python FastAPI service (port 8085), added in AI phase
               uri: ${COMBINATION_SERVICE_URI:http://localhost:8085}
               predicates:
-                - Path=/api/combinations/**
+                - Path=/api/v1/ai-shopping/**, /api/v1/combinations/**
             - id: order-service
               uri: ${ORDER_SERVICE_URI:lb://order-service}
               predicates:
-                - Path=/api/cart/**, /api/orders/**
+                - Path=/api/v1/cart/**, /api/v1/orders/**, /api/v1/my-combinations/**
             - id: community-service
               uri: ${COMMUNITY_SERVICE_URI:lb://community-service}
               predicates:
-                - Path=/api/community/**
+                - Path=/api/v1/feeds/**, /api/v1/hashtags/**
 
 eureka:
   instance:
