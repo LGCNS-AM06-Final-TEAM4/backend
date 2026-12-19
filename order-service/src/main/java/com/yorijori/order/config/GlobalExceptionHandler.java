@@ -4,16 +4,20 @@ import com.yorijori.common.exception.BusinessException;
 import com.yorijori.common.exception.ErrorCode;
 import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.dto.ErrorResponse;
+import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponseException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -35,6 +39,20 @@ public class GlobalExceptionHandler {
         return build(OrderErrorCode.VALIDATION_ERROR, message);
     }
 
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ErrorResponse> handleMethodValidation(HandlerMethodValidationException e) {
+        return build(OrderErrorCode.VALIDATION_ERROR, OrderErrorCode.VALIDATION_ERROR.message());
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ErrorResponse> handleConstraintViolation(ConstraintViolationException e) {
+        String message = e.getConstraintViolations().stream()
+                .findFirst()
+                .map(v -> v.getPropertyPath() + ": " + v.getMessage())
+                .orElse(OrderErrorCode.VALIDATION_ERROR.message());
+        return build(OrderErrorCode.VALIDATION_ERROR, message);
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> handleUnreadable(HttpMessageNotReadableException e) {
         return build(OrderErrorCode.VALIDATION_ERROR, "요청 본문(JSON)을 읽을 수 없어요.");
@@ -43,6 +61,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MissingRequestHeaderException.class)
     public ResponseEntity<ErrorResponse> handleMissingHeader(MissingRequestHeaderException e) {
         return build(OrderErrorCode.VALIDATION_ERROR, e.getHeaderName() + " 헤더가 필요해요.");
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorResponse> handleMissingParam(MissingServletRequestParameterException e) {
+        return build(OrderErrorCode.VALIDATION_ERROR, e.getParameterName() + " 파라미터가 필요해요.");
     }
 
     /** 경로 변수 형식 오류. 예: DELETE /api/v1/cart/items/abc */
@@ -69,6 +92,26 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ErrorResponse> handleNoResource(NoResourceFoundException e) {
         return build(OrderErrorCode.NOT_FOUND, OrderErrorCode.NOT_FOUND.message() + " (/" + e.getResourcePath() + ")");
+    }
+
+    /** ResponseStatusException 등 표준 Spring MVC 오류의 HTTP 상태 코드를 500으로 덮지 않고 보존한다. */
+    @ExceptionHandler(ErrorResponseException.class)
+    public ResponseEntity<ErrorResponse> handleSpringErrorResponse(ErrorResponseException e) {
+        int status = e.getStatusCode().value();
+        String code = switch (status) {
+            case 400 -> OrderErrorCode.VALIDATION_ERROR.code();
+            case 401 -> OrderErrorCode.UNAUTHORIZED.code();
+            case 403 -> OrderErrorCode.FORBIDDEN.code();
+            case 404 -> OrderErrorCode.NOT_FOUND.code();
+            case 405 -> OrderErrorCode.METHOD_NOT_ALLOWED.code();
+            case 415 -> OrderErrorCode.UNSUPPORTED_MEDIA_TYPE.code();
+            default -> status >= 500 ? OrderErrorCode.INTERNAL_ERROR.code() : OrderErrorCode.VALIDATION_ERROR.code();
+        };
+        String message = e.getBody().getDetail();
+        if (message == null || message.isBlank()) {
+            message = status >= 500 ? OrderErrorCode.INTERNAL_ERROR.message() : OrderErrorCode.VALIDATION_ERROR.message();
+        }
+        return ResponseEntity.status(status).body(ErrorResponse.of(status, code, message));
     }
 
     @ExceptionHandler(Exception.class)
