@@ -430,8 +430,15 @@ public class CartService {
 
     private static Map<String, Line> mergeLines(List<Composition.Item> items) {
         Map<String, Line> lines = new LinkedHashMap<>();
-        items.forEach(i -> lines.merge(i.productId().trim(), new Line(Math.min(i.quantity(), MAX_QUANTITY), i.role()),
-                Line::plus));
+        if (items == null) {
+            return lines;
+        }
+        for (Composition.Item i : items) {
+            if (i == null || i.productId() == null || i.productId().isBlank() || i.quantity() <= 0) {
+                continue;
+            }
+            lines.merge(i.productId().trim(), new Line(Math.min(i.quantity(), MAX_QUANTITY), i.role()), Line::plus);
+        }
         return lines;
     }
 
