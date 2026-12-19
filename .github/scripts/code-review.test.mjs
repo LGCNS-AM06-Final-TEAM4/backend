@@ -2,16 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  COMPACT_DIFF_CHARS,
   DEFAULT_MODELS,
+  DEFAULT_ORCAROUTER_MODELS,
+  ORCAROUTER_API_URL,
   REVIEW_MARKER,
+  buildDiffContext,
   buildDiffPayload,
   buildInlineReviewComments,
   buildSystemPrompt,
   buildUserPrompt,
+  callProvidersWithFallback,
   extractReviewJson,
   formatInlineComment,
   formatSummaryComment,
   isExcludedFile,
+  isFreeModelId,
   normalizeSuggestedCode,
   parseModels,
   parseValidRightLines,
@@ -1214,4 +1220,605 @@ test('runCodeReview 통합: walkthrough 표와 멀티라인 start_line/suggestio
   assert.ok(summaryReq);
   assert.ok(summaryReq.body.body.includes('<details open>'));
   assert.ok(summaryReq.body.body.includes('| `PaymentService.java` | 결제 처리 메서드 추가 |'));
+});
+
+test('buildDiffContext: [L<줄번호>] 및 [DEL] 포맷을 생성하고 rightLinesByPath에 실제 코드를 저장한다', () => {
+  const patch = [
+    '@@ -10,4 +10,5 @@ public class OrderService {',
+    '     private final OrderRepository repo;',
+    '-    void oldPay() {',
+    '+    @Transactional',
+    '+    void newPay() {',
+    '     }',
+  ].join('\n');
+
+  const { diffText, validLinesByPath, rightLinesByPath, reviewableCount, truncated } = buildDiffContext([
+    { filename: 'OrderService.java', status: 'modified', patch },
+  ]);
+
+  assert.equal(reviewableCount, 1);
+  assert.equal(truncated, false);
+  assert.ok(diffText.includes('@@ -10,4 +10,5 @@ public class OrderService {'));
+  assert.ok(diffText.includes('[L10]      private final OrderRepository repo;'));
+  assert.ok(diffText.includes('[DEL] -    void oldPay() {'));
+  assert.ok(diffText.includes('[L11] +    @Transactional'));
+  assert.ok(diffText.includes('[L12] +    void newPay() {'));
+  assert.ok(diffText.includes('[L13]      }'));
+
+  assert.deepEqual([...validLinesByPath.get('OrderService.java')], [10, 11, 12, 13]);
+  const rightLines = rightLinesByPath.get('OrderService.java');
+  assert.ok(rightLines instanceof Map);
+  assert.equal(rightLines.get(10), '    private final OrderRepository repo;');
+  assert.equal(rightLines.get(11), '    @Transactional');
+  assert.equal(rightLines.get(12), '    void newPay() {');
+  assert.equal(rightLines.get(13), '    }');
+});
+
+test('isFreeModelId 과금 차단 가드: 무료 모델만 허용하고 유료 모델은 모두 거부한다', () => {
+  const allowed = [
+    'deepseek/deepseek-v4.1-flash-1214-free',
+    'orcarouter/free',
+    'openrouter/free',
+    'z-ai/glm-5.3:free',
+    'nvidia/nemotron-3-ultra-550b-a55b:free',
+    'google/gemma-4-31b-it:free',
+    '  DEEPSEEK/DEEPSEEK-V4.1-FLASH-1214-FREE  ',
+  ];
+  for (const model of allowed) {
+    assert.equal(isFreeModelId(model), true, `${model} 는 무료 모델로 허용되어야 합니다`);
+  }
+
+  const rejected = [
+    'openai/gpt-4o',
+    'anthropic/claude-sonnet-4',
+    'deepseek/deepseek-v4.1-flash',
+    'deepseek/deepseek-v4.1-free-pro',
+    'orcarouter/pro',
+    'openrouter/auto',
+    '-free',
+    ':free',
+    '/-free',
+    'foo/:free',
+    '',
+    '   ',
+    null,
+    undefined,
+  ];
+  for (const model of rejected) {
+    assert.equal(isFreeModelId(model), false, `${String(model)} 는 유료/비정상 모델로 거부되어야 합니다`);
+  }
+});
+
+test('callProvidersWithFallback: OrcaRouter 1순위 호출, 413 축약 재시도, 429 Retry-After 존중 및 OpenRouter 폴백', async () => {
+  const calls = [];
+  const sleeps = [];
+  const logs = [];
+  const orcaSecret = ['dummy', 'orca', 'token', '12345'].join('-');
+  const openSecret = ['dummy', 'open', 'token', '67890'].join('-');
+
+  const fetchImpl = async (url, init) => {
+    const payload = JSON.parse(init.body);
+    const userMsg = payload.messages[1].content;
+    calls.push({ url, model: payload.model, promptLen: userMsg.length });
+
+    // 1) OrcaRouter 1순위 모델 첫 호출: 413 프롬프트 초과
+    if (calls.length === 1) {
+      return new Response(`Payload too large ${orcaSecret}`, { status: 413 });
+    }
+    // 2) OrcaRouter 1순위 모델 축약 재시도: 429 + Retry-After: 2
+    if (calls.length === 2) {
+      return new Response('rate limited', { status: 429, headers: { 'retry-after': '2' } });
+    }
+    // 3) OrcaRouter 1순위 모델 429 대기 후 재시도: 429 (Retry-After: 12 -> 5초 초과 즉시 폴백)
+    if (calls.length === 3) {
+      return new Response('rate limited again', { status: 429, headers: { 'retry-after': '12' } });
+    }
+    // 4) OrcaRouter 2순위 모델(orcarouter/free): 500 실패
+    if (calls.length === 4) {
+      return new Response(`orca error ${openSecret}`, { status: 500 });
+    }
+    // 5) OpenRouter 1순위 모델 폴백 성공
+    return jsonResponse({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              summary: 'OpenRouter 폴백으로 검토를 완료했습니다.',
+              score: 9,
+              risk: '낮음',
+              verdict: '머지 가능',
+              highlights: ['트랜잭션 경계가 명확합니다.'],
+              walkthrough: [],
+              findings: [],
+            }),
+          },
+        },
+      ],
+    });
+  };
+
+  const result = await callProvidersWithFallback({
+    providers: [
+      {
+        name: 'orcarouter',
+        apiUrl: ORCAROUTER_API_URL,
+        apiKey: orcaSecret,
+        models: ['openai/gpt-4o', ...DEFAULT_ORCAROUTER_MODELS],
+      },
+      {
+        name: 'openrouter',
+        apiUrl: 'https://openrouter.ai/api/v1/chat/completions',
+        apiKey: openSecret,
+        models: ['anthropic/claude-opus-4', ...DEFAULT_MODELS],
+      },
+    ],
+    repository: 'LGCNS-AM06-Final-TEAM4/backend',
+    userPrompt: 'FULL_PROMPT_'.repeat(500),
+    buildCompactPrompt: () => 'COMPACT_PROMPT',
+    fetchImpl,
+    sleepImpl: async (ms) => {
+      sleeps.push(ms);
+    },
+    logger: {
+      log: (m) => logs.push(String(m)),
+      warn: (m) => logs.push(String(m)),
+    },
+    secretsToRedact: [orcaSecret, openSecret],
+  });
+
+  assert.ok(result);
+  assert.equal(result.provider, 'openrouter');
+  assert.equal(result.model, DEFAULT_MODELS[0]);
+  assert.equal(result.review.score, 9);
+  assert.equal(result.review.verdict, '머지 가능');
+
+  // 유료 모델은 단 한 번도 호출되지 않아야 한다
+  assert.equal(calls.some((c) => c.model === 'openai/gpt-4o' || c.model === 'anthropic/claude-opus-4'), false);
+  // 호출 시퀀스 검증: Orca 1순위(원본) -> Orca 1순위(축약) -> Orca 1순위(429 대기 후) -> Orca 2순위 -> OpenRouter 1순위
+  assert.equal(calls.length, 5);
+  assert.equal(calls[0].url, ORCAROUTER_API_URL);
+  assert.equal(calls[0].model, DEFAULT_ORCAROUTER_MODELS[0]);
+  assert.ok(calls[1].promptLen < calls[0].promptLen, '413 이후 축약된 프롬프트로 1회 재시도해야 합니다');
+  assert.equal(calls[1].model, DEFAULT_ORCAROUTER_MODELS[0]);
+  assert.equal(calls[2].model, DEFAULT_ORCAROUTER_MODELS[0]);
+  assert.equal(calls[3].model, DEFAULT_ORCAROUTER_MODELS[1]);
+  assert.equal(calls[4].model, DEFAULT_MODELS[0]);
+
+  // Retry-After: 2만 1회 대기하고 12초는 대기 없이 즉시 폴백해야 한다
+  assert.deepEqual(sleeps, [2000]);
+
+  // 시크릿 리댁션 검증
+  const combinedLogs = logs.join('\n');
+  assert.equal(combinedLogs.includes(orcaSecret), false);
+  assert.equal(combinedLogs.includes(openSecret), false);
+  assert.ok(combinedLogs.includes('[REDACTED]'));
+});
+
+test('runCodeReview: OrcaRouter와 OpenRouter 키가 모두 없으면 missing_api_keys로 graceful skip한다', async () => {
+  let fetchCalled = false;
+  const result = await runCodeReview({
+    env: {
+      GITHUB_TOKEN: 'gh-token',
+      GITHUB_REPOSITORY: 'LGCNS-AM06-Final-TEAM4/backend',
+      PR_NUMBER: '42',
+      ORCAROUTER_API_KEY: '',
+      OPENROUTER_API_KEY: '',
+    },
+    fetchImpl: async () => {
+      fetchCalled = true;
+      throw new Error('should not be called');
+    },
+    logger: { log() {}, warn() {} },
+  });
+
+  assert.equal(fetchCalled, false);
+  assert.equal(result.status, 'skipped');
+  assert.equal(result.reason, 'missing_api_keys');
+});
+
+test('suggestion 강화 가드: 10줄 초과 차단, 생략 플레이스홀더 차단, 원본 동일(no-op) 생략', () => {
+  const validLines = new Set(Array.from({ length: 20 }, (_, i) => i + 1));
+  const rightLines = new Map(Array.from({ length: 20 }, (_, i) => [i + 1, `    line${i + 1}();`]));
+  const validLinesByPath = new Map([['Service.java', validLines]]);
+  const rightLinesByPath = new Map([['Service.java', rightLines]]);
+
+  const findings = [
+    // 1) 11줄 범위 (1~11) -> 10줄 초과로 일반 코드 펜스 폴백
+    {
+      path: 'Service.java',
+      start_line: 1,
+      line: 11,
+      severity: 'Major',
+      title: '11줄 초과 교체',
+      body: '범위가 10줄을 초과합니다.',
+      suggested_code: '    a();\n    b();',
+    },
+    // 2) 정확히 10줄 범위 (1~10) -> suggestion 허용
+    {
+      path: 'Service.java',
+      start_line: 1,
+      line: 10,
+      severity: 'Major',
+      title: '10줄 상한 이내 교체',
+      body: '정확히 10줄 교체입니다.',
+      suggested_code: '    refactored();\n    done();',
+    },
+    // 3) 생략 플레이스홀더 포함 -> 일반 코드 펜스 폴백
+    {
+      path: 'Service.java',
+      start_line: 1,
+      line: 3,
+      severity: 'Major',
+      title: '생략 표현 포함',
+      body: '중간 생략이 있습니다.',
+      suggested_code: '    init();\n    // ... 기존 로직\n    finish();',
+    },
+    // 4) 한국어 생략 주석(# 기존) -> 일반 코드 펜스 폴백
+    {
+      path: 'Service.java',
+      start_line: 1,
+      line: 2,
+      severity: 'Major',
+      title: '파이썬 생략 표현',
+      body: '기존 코드 생략이 있습니다.',
+      suggested_code: '    validate()\n    # 기존 코드',
+    },
+    // 5) 원본과 동일(no-op) -> suggestion 및 제안 코드 블록 완전 생략
+    {
+      path: 'Service.java',
+      start_line: 5,
+      line: 6,
+      severity: 'Major',
+      title: '원본 동일 제안',
+      body: '동일한 코드입니다.',
+      suggestion: '별도 설명만 유지되어야 합니다.',
+      suggested_code: '    line5();\r\n    line6();  \n',
+    },
+    // 6) 정상 JS spread / Java varargs -> 플레이스홀더로 오탐하지 않고 suggestion 허용
+    {
+      path: 'Service.java',
+      start_line: null,
+      line: 7,
+      severity: 'Major',
+      title: '가변인자 정상 코드',
+      body: '가변인자 선언을 수정하세요.',
+      suggested_code: '    void log(String... args) {}',
+    },
+    // 7) /* ... */ 및 // 나머지 / // 생략 표현 -> 일반 코드 펜스 폴백
+    {
+      path: 'Service.java',
+      start_line: 1,
+      line: 2,
+      severity: 'Major',
+      title: '블록 주석 생략 표현',
+      body: '블록 주석 생략이 있습니다.',
+      suggested_code: '    start();\n    /* ... */',
+    },
+    {
+      path: 'Service.java',
+      start_line: 1,
+      line: 2,
+      severity: 'Major',
+      title: '나머지 생략 표현',
+      body: '나머지 로직이 생략되었습니다.',
+      suggested_code: '    start();\n    // 나머지 생략',
+    },
+  ];
+
+  const comments = buildInlineReviewComments({
+    findings,
+    validLinesByPath,
+    rightLinesByPath,
+    models: DEFAULT_MODELS,
+  });
+
+  // 1) 11줄 초과 -> 폴백
+  assert.equal(comments[0].body.includes('```suggestion'), false);
+  assert.ok(comments[0].body.includes('**제안 코드**\n```'));
+
+  // 2) 10줄 이내 -> suggestion 허용
+  assert.ok(comments[1].body.includes('```suggestion\n    refactored();\n    done();\n```'));
+
+  // 3) // ... 기존 로직 -> 폴백
+  assert.equal(comments[2].body.includes('```suggestion'), false);
+  assert.ok(comments[2].body.includes('**제안 코드**\n```'));
+
+  // 4) # 기존 코드 -> 폴백
+  assert.equal(comments[3].body.includes('```suggestion'), false);
+  assert.ok(comments[3].body.includes('**제안 코드**\n```'));
+
+  // 5) 원본 동일 -> suggestion도 제안 코드도 모두 생략
+  assert.equal(comments[4].body.includes('```suggestion'), false);
+  assert.equal(comments[4].body.includes('**제안 코드**'), false);
+  assert.ok(comments[4].body.includes('별도 설명만 유지되어야 합니다.'));
+
+  // 6) Java varargs -> 오탐 없이 suggestion 허용
+  assert.ok(comments[5].body.includes('```suggestion\n    void log(String... args) {}\n```'));
+
+  // 7) /* ... */ 및 // 나머지 생략 -> 폴백
+  assert.equal(comments[6].body.includes('```suggestion'), false);
+  assert.ok(comments[6].body.includes('**제안 코드**\n```'));
+  assert.equal(comments[7].body.includes('```suggestion'), false);
+  assert.ok(comments[7].body.includes('**제안 코드**\n```'));
+});
+
+test('CodeRabbit 수준 요약 폼: score·verdict·highlights 정규화·렌더링 및 하위 호환 검증', () => {
+  const parsed = extractReviewJson(
+    JSON.stringify({
+      summary: 'Docker 포트 바인딩과 스키마 격리를 점검했습니다.',
+      score: 12, // 10으로 클램프
+      risk: '보통',
+      verdict: '수정 후 머지 권장',
+      highlights: [
+        '서비스별 스키마 격리가 잘 지켜졌습니다.',
+        'Valkey 인증 설정이 명확합니다.',
+        '세 번째 항목은 최대 2개 제한으로 제외되어야 합니다.',
+      ],
+      walkthrough: [{ path: 'docker-compose.yml', summary: '로컬 인프라 구성 추가' }],
+      findings: [
+        {
+          path: 'docker-compose.yml',
+          line: 12,
+          severity: 'Major',
+          title: '포트 바인딩 확인',
+          body: '127.0.0.1로 제한하세요.',
+        },
+      ],
+    }),
+  );
+
+  assert.equal(parsed.score, 10);
+  assert.equal(parsed.verdict, '수정 후 머지 권장');
+  assert.deepEqual(parsed.highlights, [
+    '서비스별 스키마 격리가 잘 지켜졌습니다.',
+    'Valkey 인증 설정이 명확합니다.',
+  ]);
+
+  const summary = formatSummaryComment({
+    review: parsed,
+    inlinePostedCount: 1,
+    reviewableCount: 3,
+    models: [...DEFAULT_ORCAROUTER_MODELS, ...DEFAULT_MODELS],
+  });
+
+  assert.ok(
+    summary.includes(
+      '- 품질 점수: **10/10** | 위험도: **보통** | 판정: **수정 후 머지 권장** | 검토 파일: 3개 | 지적 사항: 1건',
+    ),
+  );
+  assert.ok(summary.includes('**잘한 점**'));
+  assert.ok(summary.includes('- 서비스별 스키마 격리가 잘 지켜졌습니다.'));
+  assert.ok(summary.includes('- Valkey 인증 설정이 명확합니다.'));
+  assert.equal(summary.includes('세 번째 항목'), false);
+  assert.ok(summary.includes('<details open>'));
+
+  // 잘못된 verdict 및 범위 밖 score(0 -> 1, null -> null) 처리
+  const clampedLow = extractReviewJson(
+    JSON.stringify({
+      summary: '점수 하한 테스트',
+      score: 0,
+      risk: '높음',
+      verdict: '임의의 판정',
+      findings: [],
+    }),
+  );
+  assert.equal(clampedLow.score, 1);
+  assert.equal(clampedLow.verdict, null);
+  assert.deepEqual(clampedLow.highlights, []);
+
+  // deepseek/orcarouter 모델명 정제 검증 (일반 단어 'free'는 보존)
+  const sanitizedSummary = formatSummaryComment({
+    review: {
+      summary: `deepseek/deepseek-v4.1-flash-1214-free lock-free 검토 완료 ${EM_DASH} orcarouter/free`,
+      score: 8,
+      risk: '낮음',
+      verdict: '머지 가능',
+      highlights: ['deepseek 분석 없이도 lock-free 구조가 깔끔합니다.'],
+      findings: [],
+    },
+    reviewableCount: 1,
+    models: [...DEFAULT_ORCAROUTER_MODELS, ...DEFAULT_MODELS],
+  });
+  assert.equal(/deepseek|orcarouter\/free/i.test(sanitizedSummary), false);
+  assert.ok(sanitizedSummary.includes('lock-free'));
+});
+
+test('시스템 프롬프트 튜닝: [L숫자]/[DEL] 규칙, score·verdict·highlights 스키마, 팀 리뷰 기준 및 오탐 방지 포함', () => {
+  const prompt = buildSystemPrompt();
+  assert.ok(prompt.includes('[L숫자]') || prompt.includes('[L'));
+  assert.ok(prompt.includes('[DEL]'));
+  assert.ok(prompt.includes('"score"'));
+  assert.ok(prompt.includes('"verdict"'));
+  assert.ok(prompt.includes('"highlights"'));
+  assert.ok(prompt.includes('127.0.0.1'));
+  assert.ok(prompt.includes('prefer-ip-address'));
+  assert.ok(prompt.includes('LLM_MODE=mock'));
+  assert.ok(prompt.includes('Secrets Manager'));
+  assert.ok(prompt.includes('알려진 한계'));
+  assert.ok(prompt.includes('TODO'));
+  assert.equal(COMPACT_DIFF_CHARS, 35_000);
+});
+
+test('runCodeReview 통합: OrcaRouter 1순위 성공 시 OpenRouter 미호출 + [L숫자] diff 전달 + 점수 요약 게시', async () => {
+  const requests = [];
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    requests.push({ method, url, body: init.body ? JSON.parse(init.body) : null });
+
+    if (url.endsWith('/pulls/40')) {
+      return jsonResponse({ title: 'chore: 로컬 인프라 보안 보강', body: 'Closes #40', head: { sha: 'cafe400' } });
+    }
+    if (url.includes('/pulls/40/files')) {
+      return jsonResponse([
+        {
+          filename: 'docker-compose.yml',
+          status: 'modified',
+          patch: '@@ -1,2 +1,3 @@\n services:\n+  valkey:\n+    ports: ["0.0.0.0:6379:6379"]',
+        },
+      ]);
+    }
+    if (url === ORCAROUTER_API_URL) {
+      return jsonResponse({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: 'Valkey 포트 바인딩 범위를 점검했습니다.',
+                score: 7,
+                risk: '높음',
+                verdict: '수정 후 머지 권장',
+                highlights: ['서비스 구성이 간결합니다.'],
+                walkthrough: [{ path: 'docker-compose.yml', summary: 'Valkey 서비스 포트 추가' }],
+                findings: [
+                  {
+                    path: 'docker-compose.yml',
+                    start_line: null,
+                    line: 3,
+                    severity: 'Critical',
+                    title: '0.0.0.0 포트 노출',
+                    body: '로컬 개발용 Valkey가 모든 인터페이스에 노출됩니다.',
+                    suggestion: '127.0.0.1로 바인딩하세요.',
+                    suggested_code: '    ports: ["127.0.0.1:6379:6379"]',
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      });
+    }
+    if (url.includes('/pulls/40/comments')) return jsonResponse([]);
+    if (url.includes('/pulls/40/reviews') && method === 'POST') return jsonResponse({ id: 501 });
+    if (url.includes('/issues/40/comments') && method === 'GET') return jsonResponse([]);
+    if (url.includes('/issues/40/comments') && method === 'POST') return jsonResponse({ id: 502 });
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  };
+
+  const result = await runCodeReview({
+    env: {
+      GITHUB_TOKEN: 'gh-token',
+      ORCAROUTER_API_KEY: 'orca-key',
+      OPENROUTER_API_KEY: 'open-key',
+      GITHUB_REPOSITORY: 'LGCNS-AM06-Final-TEAM4/backend',
+      PR_NUMBER: '40',
+    },
+    fetchImpl,
+    sleepImpl: async () => {},
+    logger: { log() {}, warn() {} },
+  });
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.inlinePostedCount, 1);
+
+  const orcaReq = requests.find((r) => r.url === ORCAROUTER_API_URL);
+  assert.ok(orcaReq, 'OrcaRouter를 1순위로 호출해야 합니다');
+  assert.equal(orcaReq.body.model, DEFAULT_ORCAROUTER_MODELS[0]);
+  assert.ok(orcaReq.body.messages[1].content.includes('[L3] +    ports: ["0.0.0.0:6379:6379"]'));
+  assert.equal(requests.some((r) => r.url.includes('openrouter.ai')), false, 'OrcaRouter 성공 시 OpenRouter를 호출하면 안 됩니다');
+
+  const summaryReq = requests.find((r) => r.method === 'POST' && r.url.includes('/issues/40/comments'));
+  assert.ok(summaryReq);
+  assert.ok(summaryReq.body.body.includes('품질 점수: **7/10**'));
+  assert.ok(summaryReq.body.body.includes('판정: **수정 후 머지 권장**'));
+  assert.ok(summaryReq.body.body.includes('**잘한 점**'));
+});
+
+test('runCodeReview 통합: 대용량 diff 413 축약(35,000자) 재시도 -> 429 OpenRouter 폴백 -> no-op suggestion 생략', async () => {
+  const aiCalls = [];
+  const requests = [];
+  const hugeLines = Array.from({ length: 1200 }, (_, i) => `+    String line${i + 1} = "${'a'.repeat(35)}";`).join('\n');
+  const hugePatch = `@@ -0,0 +1,1200 @@\n${hugeLines}`;
+
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    const parsedBody = init.body ? JSON.parse(init.body) : null;
+    requests.push({ method, url, body: parsedBody });
+
+    if (url.endsWith('/pulls/41')) {
+      return jsonResponse({ title: 'feat: 대용량 변경', body: 'Closes #41', head: { sha: 'dead410' } });
+    }
+    if (url.includes('/pulls/41/files')) {
+      return jsonResponse([{ filename: 'BigService.java', status: 'added', patch: hugePatch }]);
+    }
+    if (url === ORCAROUTER_API_URL) {
+      const promptText = parsedBody.messages[1].content;
+      aiCalls.push({ url, model: parsedBody.model, len: promptText.length, promptText });
+      if (aiCalls.length === 1) {
+        return new Response('Payload Too Large', { status: 413 });
+      }
+      if (aiCalls.length === 2) {
+        return new Response('rate limit', { status: 429 });
+      }
+      return new Response('service unavailable', { status: 503 });
+    }
+    if (url.includes('openrouter.ai')) {
+      const promptText = parsedBody.messages[1].content;
+      aiCalls.push({ url, model: parsedBody.model, len: promptText.length, promptText });
+      return jsonResponse({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                summary: '폴백 모델로 대용량 변경 검토를 마쳤습니다.',
+                score: 8,
+                risk: '보통',
+                verdict: '수정 후 머지 권장',
+                highlights: ['로직 분리가 명확합니다.'],
+                walkthrough: [{ path: 'BigService.java', summary: '대용량 서비스 로직 추가' }],
+                findings: [
+                  {
+                    path: 'BigService.java',
+                    start_line: null,
+                    line: 1,
+                    severity: 'Major',
+                    title: '원본 동일 테스트',
+                    body: '설명은 유지하고 동일 코드 제안은 생략되어야 합니다.',
+                    suggestion: '상수로 분리하는 것을 검토하세요.',
+                    suggested_code: `    String line1 = "${'a'.repeat(35)}";`,
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      });
+    }
+    if (url.includes('/pulls/41/comments')) return jsonResponse([]);
+    if (url.includes('/pulls/41/reviews') && method === 'POST') return jsonResponse({ id: 601 });
+    if (url.includes('/issues/41/comments') && method === 'GET') return jsonResponse([]);
+    if (url.includes('/issues/41/comments') && method === 'POST') return jsonResponse({ id: 602 });
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  };
+
+  const result = await runCodeReview({
+    env: {
+      GITHUB_TOKEN: 'gh-token',
+      ORCAROUTER_API_KEY: 'orca-key',
+      ORCAROUTER_MODELS: 'openai/gpt-4o, deepseek/deepseek-v4.1-flash-1214-free, orcarouter/free',
+      OPENROUTER_API_KEY: 'open-key',
+      GITHUB_REPOSITORY: 'LGCNS-AM06-Final-TEAM4/backend',
+      PR_NUMBER: '41',
+    },
+    fetchImpl,
+    sleepImpl: async () => {},
+    logger: { log() {}, warn() {} },
+  });
+
+  assert.equal(result.status, 'completed');
+  assert.equal(aiCalls.length, 4);
+  // 1) OrcaRouter 1순위(원본 > 35,000자) -> 2) OrcaRouter 1순위(축약 <= 35,000자 diff)
+  assert.equal(aiCalls[0].model, 'deepseek/deepseek-v4.1-flash-1214-free');
+  assert.equal(aiCalls[1].model, 'deepseek/deepseek-v4.1-flash-1214-free');
+  assert.ok(aiCalls[0].len > COMPACT_DIFF_CHARS);
+  assert.ok(aiCalls[1].len < aiCalls[0].len);
+  assert.ok(aiCalls[1].promptText.includes('35,000'));
+  // 3) OrcaRouter 2순위(orcarouter/free) -> 4) OpenRouter 1순위 폴백 성공
+  assert.equal(aiCalls[2].model, 'orcarouter/free');
+  assert.equal(aiCalls[3].model, DEFAULT_MODELS[0]);
+
+  const reviewReq = requests.find((r) => r.method === 'POST' && r.url.includes('/pulls/41/reviews'));
+  assert.ok(reviewReq);
+  assert.equal(reviewReq.body.comments[0].body.includes('```suggestion'), false);
+  assert.equal(reviewReq.body.comments[0].body.includes('**제안 코드**'), false);
+  assert.ok(reviewReq.body.comments[0].body.includes('상수로 분리하는 것을 검토하세요.'));
 });
