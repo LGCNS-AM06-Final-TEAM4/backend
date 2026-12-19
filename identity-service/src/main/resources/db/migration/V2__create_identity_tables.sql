@@ -3,7 +3,7 @@
 -- 위치: identity-service/src/main/resources/db/migration/V2__create_identity_tables.sql
 -- 실행 스키마: identity (application.yml의 spring.flyway.schemas)
 --
--- 테이블 이름에 서비스 접두어를 붙이지 않음(2026-12-19 회의 결정). ERD v2의 identity__ 접두어는 뺐고, 서비스는 스키마로 구분함.
+-- 테이블 이름에는 서비스 접두어를 붙이지 않고 스키마로 구분함(2026-12-19 회의 결정)
 -- [미정] user_account.status 값: 현재 ACTIVE / WITHDRAWN만 사용 예정. 탈퇴 계정 재가입 허용 여부, 익명화 시점 미정.
 -- [미정] withdrawal_task.status 값과 재시도 정책 미정(기본값 PENDING만 ERD에 있음).
 -- [미정] 기본 닉네임 생성 규칙의 숫자 자릿수·재시도 횟수(API-ID-001에 없음). 테이블에는 영향 없음.
