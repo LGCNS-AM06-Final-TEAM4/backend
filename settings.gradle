@@ -4,5 +4,10 @@ include(
     'common',
     'config-server',
     'eureka-server',
-    'gateway'
+    'gateway',
+    'identity-service',
+    'catalog-service',
+    'preference-service',
+    'order-service',
+    'community-service'
 )
