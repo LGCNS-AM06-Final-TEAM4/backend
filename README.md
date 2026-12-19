@@ -32,7 +32,7 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 | 랭킹 / 데이터 | Score-based Ranking, HTTPX | 상품 후보 적합도 계산 및 비동기 외부 호출 |
 | 테스트 / 모니터링 | pytest, pytest-asyncio, Prometheus(`/metrics`), Grafana | 비동기 테스트 및 메트릭 수집 |
 
-### 3. 인프라 · 배포 (`infra/aws/`, `docker/`, `.github/workflows/`)
+### 3. 인프라 · 배포 (`infra/aws/`, `infra/local/`, `docker/`, `.github/workflows/`)
 
 | 항목 | 확정 스택 | 비고 |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 | 운영 시간 | 평일 `09:00~18:00` KST (RDS `08:40` 켜기 · `18:10` 끄기, NAT·ECS 스케줄은 ③단계에서 추가) | 외 시간 ECS 태스크 0개 및 NAT·RDS 중지 (Valkey 8.1은 상시 과금) |
 | 외부 AI 호출 | OpenAI API, Cloudflare Workers AI | `combination-service`가 NAT 경유 HTTPS 호출 |
 | 캐시 보안 | ElastiCache Valkey 8.1 TLS + AUTH (`transit_encryption_enabled = true`) | 로컬 `127.0.0.1` + `--requirepass`, 운영 ECS는 `REDIS_SSL_ENABLED=true`/`REDIS_SSL=true` + `REDIS_PASSWORD` 시크릿 |
-| 로컬 개발 | `docker compose` (`config -> eureka -> gateway -> 서비스`) | PostgreSQL 18, Valkey 8.1, `--profile ai/full` 지원 |
+| 로컬 개발 | `docker compose` (`infra/local/`, `config -> eureka -> gateway -> 서비스`) | PostgreSQL 18, Valkey 8.1, `--profile all` 또는 서비스별 프로필 |
 
 ## 모듈 구성
 
@@ -58,11 +58,11 @@ yorijori-backend/
 ├── combination-service/    AI 조합 추천 FastAPI 서비스 (8085, Python 3.11)
 ├── order-service/          장바구니 / 주문 (8086)
 ├── community-service/      커뮤니티 (8087)
-├── docker/
-│   ├── java/Dockerfile     Java 17 MSA 8개 서비스 공용 멀티스테이지 Dockerfile
-│   └── postgres/init.sh    로컬 PostgreSQL 18 스키마 및 계정 초기화 스크립트 (환경변수 주입)
 ├── infra/aws/              AWS 서울(ap-northeast-2) Terraform IaC (bootstrap · base)
-├── docker-compose.local.yml
+├── infra/local/            로컬 docker compose, 버전(versions.env), DB 초기화 스크립트
+├── docker/
+│   ├── java/Dockerfile     Java 8개 서비스 공용 멀티스테이지 Dockerfile (로컬 compose · 배포 공용)
+│   └── python/Dockerfile   combination-service Dockerfile (빌드 시 pytest, 로컬 compose · 배포 공용)
 ├── .github/workflows/      backend-ci, ai-ci, infra-validate, deploy(OIDC), pr-rules
 └── .githooks/commit-msg    초기 클론 후 1회 활성화하는 커밋 메시지 규칙 훅
 ```
@@ -84,16 +84,18 @@ yorijori-backend/
 
 사전 준비: **JDK 17 (Temurin 권장)**, **Docker Desktop**, **Python 3.11** (AI 작업 시)
 
-1. 환경변수 파일 생성 및 Git 훅 활성화
+1. Git 훅 활성화 및 로컬 compose 환경변수 파일 생성 (필수 비밀번호 8개를 랜덤으로 채움, 이미 있으면 멈춤)
    ```bash
-   cp .env.example .env
    git config core.hooksPath .githooks
+   infra/local/scripts/init-env.sh
    ```
 2. 로컬 PostgreSQL 18 + Valkey 8.1 실행
    ```bash
-   docker compose -f docker-compose.local.yml up -d
+   cd infra/local
+   docker compose up -d postgres valkey          # DB · 캐시만
+   docker compose --profile all up -d --build    # 전체 MSA (config · eureka · gateway · 업무 서비스 6개)
    ```
-   최초 기동 시 `docker/postgres/init.sh`가 `.env`의 비밀번호 환경변수로 6개 스키마와 서비스별 최소 권한 계정을 자동 생성합니다. 모든 로컬 포트는 `127.0.0.1`로만 바인딩되며, `.env`에 DB/Valkey 비밀번호가 누락되면 즉시 실패(fail-fast)합니다. `combination-service`를 컨테이너로 함께 띄우려면 `--profile ai`, 전체 MSA를 컨테이너로 띄우려면 `--profile full`을 붙입니다.
+   최초 기동 시 `infra/local/db/init/01-schemas.sh`가 `.env`의 비밀번호 환경변수로 6개 스키마와 서비스별 최소 권한 계정을 자동 생성합니다. 모든 로컬 포트는 `127.0.0.1`로만 바인딩되며, `.env`에 DB/Valkey 비밀번호가 누락되면 즉시 실패(fail-fast)합니다. 서비스 하나만 띄우려면 `--profile identity`처럼 고릅니다. 자세한 내용은 [`infra/local/README.md`](infra/local/README.md)를 봅니다.
 3. Java 전체 빌드 및 테스트 확인
    ```bash
    ./gradlew build
@@ -110,13 +112,14 @@ yorijori-backend/
 5. Java 서비스 실행 (전체 MSA 기동 순서: `config-server` -> `eureka-server` -> `gateway` -> 각 비즈니스 서비스)
    ```bash
    # 단일 비즈니스 서비스만 빠르게 실행할 때 (Eureka 없이 단독 실행, DB/Valkey 비밀번호 필수)
-   EUREKA_CLIENT_ENABLED=false DB_PASSWORD=identity_local_pw REDIS_PASSWORD=local_valkey_pw ./gradlew :identity-service:bootRun
+   # (값은 infra/local/.env의 IDENTITY_DB_PASSWORD · REDIS_PASSWORD)
+   EUREKA_CLIENT_ENABLED=false DB_PASSWORD=<IDENTITY_DB_PASSWORD> REDIS_PASSWORD=<REDIS_PASSWORD> ./gradlew :identity-service:bootRun
 
    # MSA 전체 순서대로 실행할 때 (각 터미널에서 순차 실행)
    ./gradlew :config-server:bootRun
    ./gradlew :eureka-server:bootRun
    ./gradlew :gateway:bootRun
-   DB_PASSWORD=identity_local_pw REDIS_PASSWORD=local_valkey_pw ./gradlew :identity-service:bootRun
+   DB_PASSWORD=<IDENTITY_DB_PASSWORD> REDIS_PASSWORD=<REDIS_PASSWORD> ./gradlew :identity-service:bootRun
    ```
 6. 헬스 체크 확인
    ```bash

@@ -15,7 +15,7 @@
 /build.gradle @DFRAKE @JibeomRyu
 /settings.gradle @DFRAKE @JibeomRyu
 /gradle/ @DFRAKE @JibeomRyu
-/docker-compose.local.yml @DFRAKE @JibeomRyu @jnnxeo
-/docker/ @DFRAKE @JibeomRyu
 /infra/ @DFRAKE @Hamsukwon
+/infra/local/ @DFRAKE @JibeomRyu @jnnxeo
+/docker/ @DFRAKE @JibeomRyu
 /.github/ @jnnxeo @DFRAKE

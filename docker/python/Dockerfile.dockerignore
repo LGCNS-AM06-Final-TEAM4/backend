@@ -1,0 +1,10 @@
+# docker/python/Dockerfile로 빌드할 때 복사하지 않을 것. combination-service 폴더만 보낸다
+*
+!combination-service
+**/.env
+**/.env.*
+**/__pycache__
+**/*.pyc
+**/.venv
+**/.pytest_cache
+**/*.egg-info
