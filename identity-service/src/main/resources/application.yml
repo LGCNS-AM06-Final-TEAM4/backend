@@ -42,6 +42,25 @@ spring:
             connect-timeout: 2000
             read-timeout: 3000
 
+identity:
+  auth:
+    google:
+      # 값은 환경변수로만 넣습니다. 코드에 적지 않습니다.
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+      token-uri: https://oauth2.googleapis.com/token
+      user-info-uri: https://openidconnect.googleapis.com/v1/userinfo
+    jwt:
+      # 32바이트 이상. 비어 있으면 실행할 때마다 임시 키를 만듭니다(로컬 전용).
+      secret: ${JWT_SECRET:}
+      # [미정] 만료 시간은 임시값입니다(FN-NFR-04-01)
+      access-ttl: ${JWT_ACCESS_TTL:30m}
+      refresh-ttl: ${JWT_REFRESH_TTL:14d}
+    nickname:
+      # [미정] 숫자 자릿수와 재시도 횟수는 명세에 없는 임시값입니다
+      suffix-digits: 4
+      max-attempts: 5
+
 eureka:
   client:
     enabled: ${EUREKA_CLIENT_ENABLED:true}

@@ -1,0 +1,108 @@
+package com.yorijori.identity.service;
+
+import com.yorijori.common.exception.BusinessException;
+import com.yorijori.identity.client.OAuthClient;
+import com.yorijori.identity.client.OAuthUserInfo;
+import com.yorijori.identity.client.OnboardingStatusClient;
+import com.yorijori.identity.config.AuthProperties;
+import com.yorijori.identity.domain.AuthSession;
+import com.yorijori.identity.domain.SocialAccount;
+import com.yorijori.identity.domain.UserAccount;
+import com.yorijori.identity.domain.UserStatus;
+import com.yorijori.identity.dto.SocialLoginRequest;
+import com.yorijori.identity.dto.SocialLoginResponse;
+import com.yorijori.identity.exception.AuthErrorCode;
+import com.yorijori.identity.repository.AuthSessionRepository;
+import com.yorijori.identity.repository.SocialAccountRepository;
+import com.yorijori.identity.repository.UserAccountRepository;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Service
+@RequiredArgsConstructor
+public class AuthService {
+
+    private final List<OAuthClient> oauthClients;
+    private final OnboardingStatusClient onboardingStatusClient;
+    private final NicknameGenerator nicknameGenerator;
+    private final TokenProvider tokenProvider;
+    private final UserAccountRepository userAccountRepository;
+    private final SocialAccountRepository socialAccountRepository;
+    private final AuthSessionRepository authSessionRepository;
+    private final TransactionTemplate transactionTemplate;
+    private final AuthProperties properties;
+
+    public SocialLoginResponse login(String provider, SocialLoginRequest request) {
+        // 외부 호출은 DB 트랜잭션 밖에서 합니다.
+        OAuthUserInfo userInfo = findClient(provider)
+                .fetchUser(request.authorizationCode(), request.redirectUri());
+
+        String refreshToken = tokenProvider.createRefreshToken();
+        LoginResult result = loginWithRetry(userInfo, tokenProvider.hash(refreshToken));
+        UserAccount user = result.user();
+
+        return new SocialLoginResponse(
+                tokenProvider.createAccessToken(user.getUserId()),
+                refreshToken,
+                properties.jwt().accessTtl().toSeconds(),
+                result.isNewUser(),
+                onboardingStatusClient.isCompleted(user.getUserId()),
+                SocialLoginResponse.User.from(user));
+    }
+
+    private OAuthClient findClient(String provider) {
+        // TODO 카카오는 2.2.4에서 KakaoOAuthClient를 추가하면 지원됩니다. 그전까지는 UNSUPPORTED_PROVIDER입니다.
+        return oauthClients.stream()
+                .filter(client -> client.provider().name().equals(provider))
+                .findFirst()
+                .orElseThrow(() -> new BusinessException(AuthErrorCode.UNSUPPORTED_PROVIDER));
+    }
+
+    /**
+     * 동시에 가입하면 소셜 계정이나 닉네임의 UNIQUE 제약에 걸릴 수 있습니다.
+     * 새 트랜잭션에서 처음부터 다시 하면 먼저 만들어진 회원을 찾거나 새 닉네임을 만듭니다.
+     */
+    private LoginResult loginWithRetry(OAuthUserInfo userInfo, String refreshTokenHash) {
+        int maxAttempts = properties.nickname().maxAttempts();
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return transactionTemplate.execute(status -> findOrRegister(userInfo, refreshTokenHash));
+            } catch (DataIntegrityViolationException e) {
+                if (attempt >= maxAttempts) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    private LoginResult findOrRegister(OAuthUserInfo userInfo, String refreshTokenHash) {
+        Optional<SocialAccount> existing = socialAccountRepository
+                .findByProviderAndProviderSubject(userInfo.provider(), userInfo.providerSubject());
+        UserAccount user = existing.map(SocialAccount::getUser).orElseGet(() -> register(userInfo));
+
+        if (user.getStatus() == UserStatus.WITHDRAWN) {
+            // TODO [미정] 탈퇴 계정의 재로그인·재가입 정책과 전용 에러 코드가 없어 로그인만 막습니다.
+            throw new BusinessException(AuthErrorCode.OAUTH_FAILED);
+        }
+
+        authSessionRepository.saveAndFlush(
+                new AuthSession(user, refreshTokenHash, Instant.now().plus(properties.jwt().refreshTtl())));
+        return new LoginResult(user, existing.isEmpty());
+    }
+
+    private UserAccount register(OAuthUserInfo userInfo) {
+        String nickname = nicknameGenerator.generate(userInfo.name(), userAccountRepository::existsByNickname);
+        UserAccount user = userAccountRepository.saveAndFlush(new UserAccount(nickname));
+        socialAccountRepository.saveAndFlush(
+                new SocialAccount(user, userInfo.provider(), userInfo.providerSubject()));
+        return user;
+    }
+
+    private record LoginResult(UserAccount user, boolean isNewUser) {
+    }
+}
