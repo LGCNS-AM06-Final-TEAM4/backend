@@ -73,12 +73,12 @@ yorijori-backend/
 | `config-server` | Java | `8888` | - | - | - | `@DFRAKE` `@JibeomRyu` |
 | `eureka-server` | Java | `8761` | - | - | - | `@DFRAKE` `@JibeomRyu` |
 | `gateway` | Java | `8080` | - | - | 아래 6개 경로 라우팅 | `@DFRAKE` `@JibeomRyu` |
-| `identity-service` | Java | `8081` | `identity` | `identity_svc` | `/api/auth/**`, `/api/users/**` | `@yejun05011` |
-| `catalog-service` | Java | `8082` | `catalog` | `catalog_svc` | `/api/categories/**`, `/api/products/**`, `/api/seller/**` | `@yejun05011` `@JibeomRyu` |
-| `preference-service` | Java | `8084` | `preference` | `preference_svc` | `/api/preferences/**`, `/api/cards/**` | `@JibeomRyu` |
-| `combination-service` | Python 3.11 FastAPI | `8085` | `combination` | `combination_svc` | `/api/combinations/**` | `@kangtaee` `@ljw2869` |
-| `order-service` | Java | `8086` | `orders` | `orders_svc` | `/api/cart/**`, `/api/orders/**` | `@koreannewB` |
-| `community-service` | Java | `8087` | `community` | `community_svc` | `/api/community/**` | `@Hamsukwon` |
+| `identity-service` | Java | `8081` | `identity` | `identity_svc` | `/api/v1/auth/**`, `/api/v1/users/**` | `@yejun05011` |
+| `catalog-service` | Java | `8082` | `catalog` | `catalog_svc` | `/api/v1/products/**` | `@yejun05011` `@JibeomRyu` |
+| `preference-service` | Java | `8084` | `preference` | `preference_svc` | `/api/v1/onboarding/**`, `/api/v1/allergens/**`, `/api/v1/preferences/**`, `/api/v1/home/**`, `/api/v1/wishes/**`, `/api/v1/seasonings/**` | `@JibeomRyu` |
+| `combination-service` | Python 3.11 FastAPI | `8085` | `combination` | `combination_svc` | `/api/v1/ai-shopping/**`, `/api/v1/combinations/**` | `@kangtaee` `@ljw2869` |
+| `order-service` | Java | `8086` | `orders` | `orders_svc` | `/api/v1/cart/**`, `/api/v1/orders/**`, `/api/v1/my-combinations/**` | `@koreannewB` |
+| `community-service` | Java | `8087` | `community` | `community_svc` | `/api/v1/feeds/**`, `/api/v1/hashtags/**` | `@Hamsukwon` |
 
 ## 5분 로컬 실행 가이드
 
@@ -132,12 +132,12 @@ yorijori-backend/
    └─ HTTPS ─> CloudFront
                  ├─ /*       ─> S3 (프론트엔드 정적 자산, OAC 버킷 정책)
                  └─ /api/*   ─> VPC Origin ─> 비공개 ALB ─> gateway (8080, 단일 진입)
-                                                              ├─ /api/auth/**, /api/users/**        -> identity-service (8081)
-                                                              ├─ /api/categories/**, /api/products/** -> catalog-service (8082)
-                                                              ├─ /api/preferences/**, /api/cards/** -> preference-service (8084)
-                                                              ├─ /api/combinations/**               -> combination-service (8085, NAT 경유 OpenAI/Cloudflare AI)
-                                                              ├─ /api/cart/**, /api/orders/**       -> order-service (8086)
-                                                              └─ /api/community/**                  -> community-service (8087)
+                                                              ├─ /api/v1/auth/**, /api/v1/users/**                                    -> identity-service (8081)
+                                                              ├─ /api/v1/products/**                                                  -> catalog-service (8082)
+                                                              ├─ /api/v1/{onboarding,allergens,preferences,home,wishes,seasonings}/** -> preference-service (8084)
+                                                              ├─ /api/v1/ai-shopping/**, /api/v1/combinations/**                      -> combination-service (8085, NAT 경유 OpenAI/Cloudflare AI)
+                                                              ├─ /api/v1/cart/**, /api/v1/orders/**, /api/v1/my-combinations/**       -> order-service (8086)
+                                                              └─ /api/v1/feeds/**, /api/v1/hashtags/**                                -> community-service (8087)
 ```
 
 - **단일 상시 스택**: AWS 서울(`ap-northeast-2`)에 9개 ECS Fargate 서비스, RDS PostgreSQL 18(6개 스키마), ElastiCache Valkey 8(TLS), Cloud Map(`yorijori.local`)을 단일 Terraform 스택(`infra/terraform/`)으로 관리합니다.
