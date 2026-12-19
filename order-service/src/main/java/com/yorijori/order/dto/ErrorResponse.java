@@ -17,7 +17,11 @@ public record ErrorResponse(String code, String message, int status, String trac
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
     public static ErrorResponse of(ErrorCode code, String message) {
-        return new ErrorResponse(code.code(), message, code.status(), UUID.randomUUID().toString(),
+        return of(code.status(), code.code(), message);
+    }
+
+    public static ErrorResponse of(int status, String code, String message) {
+        return new ErrorResponse(code, message, status, UUID.randomUUID().toString(),
                 OffsetDateTime.now(KST).truncatedTo(ChronoUnit.SECONDS).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
     }
 }

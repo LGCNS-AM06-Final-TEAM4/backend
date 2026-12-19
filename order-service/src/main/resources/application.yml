@@ -70,6 +70,7 @@ resilience4j:
     configs:
       default:
         sliding-window-size: 10
+        minimum-number-of-calls: 10
         failure-rate-threshold: 50
         wait-duration-in-open-state: 10s
         ignore-exceptions:           # 404·403 같은 정상 거절은 장애로 세지 않는다

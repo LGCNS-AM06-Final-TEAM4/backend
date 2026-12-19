@@ -3,6 +3,8 @@ package com.yorijori.order.config;
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.order.domain.OrderErrorCode;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 
 /**
@@ -11,8 +13,8 @@ import org.springframework.stereotype.Component;
  * 실제 운영: 앱 → Gateway(토큰 검증) → order-service 로 올 때 Gateway가 X-User-Id 헤더를 넣는다.
  *           order-service는 본문·경로의 userId를 믿지 않고 이 헤더만 쓴다.
  *
- * 로컬 테스트(로그인 없음): 헤더가 없으면 application.yml의 auth.default-user-id 를 쓴다.
- *           로그인을 붙일 때는 그 설정을 지우면 된다. 그러면 헤더가 없을 때 401이 난다.
+ * 로컬 테스트(local/sandbox 프로파일 한정): 헤더가 없으면 auth.default-user-id 를 쓴다.
+ *           그 외 프로파일에 auth.default-user-id 가 설정되면 인증 우회를 막기 위해 기동 시 즉시 실패한다.
  */
 @Component
 public class CurrentUser {
@@ -24,7 +26,11 @@ public class CurrentUser {
 
     private final String defaultUserId;
 
-    public CurrentUser(@Value("${auth.default-user-id:#{null}}") String defaultUserId) {
+    public CurrentUser(@Value("${auth.default-user-id:#{null}}") String defaultUserId, Environment env) {
+        if (defaultUserId != null && !defaultUserId.isBlank()
+                && !env.acceptsProfiles(Profiles.of("local", "sandbox"))) {
+            throw new IllegalStateException("auth.default-user-id는 local 또는 sandbox 프로파일에서만 설정할 수 있습니다.");
+        }
         this.defaultUserId = defaultUserId;
     }
 

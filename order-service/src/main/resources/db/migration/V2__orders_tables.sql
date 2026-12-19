@@ -255,3 +255,45 @@ ALTER TABLE orders__saved_combination_item ADD CONSTRAINT FK_orders__saved_combi
 REFERENCES orders__saved_combination (
     saved_combination_id
 );
+
+
+-- 주요 조회·아웃박스 폴링 성능용 보조 인덱스 (팀 ERD 테이블·컬럼·FK 제약은 원본 유지)
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__OUTBOX_UNPUBLISHED
+    ON orders__outbox_event (occurred_at, event_id)
+    WHERE published_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__CART_USER
+    ON orders__cart (user_id);
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__CART_ENTRY_CART
+    ON orders__cart_entry (cart_id, created_at DESC, entry_id DESC);
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__CART_ITEM_ENTRY
+    ON orders__cart_item (entry_id);
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__PURCHASE_ORDER_USER
+    ON orders__purchase_order (user_id, status, paid_at DESC);
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__ORDER_GROUP_ORDER
+    ON orders__order_group (order_id);
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__ORDER_LINE_GROUP
+    ON orders__order_line (order_group_id);
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__CHECKOUT_EXCLUSION_ORDER
+    ON orders__checkout_exclusion (order_id);
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__SAVED_COMBINATION_USER
+    ON orders__saved_combination (user_id, is_saved, saved_at DESC);
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__SAVED_COMBINATION_SOURCE
+    ON orders__saved_combination (user_id, source_combination_id);
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__PURCHASED_COMBINATION_USER
+    ON orders__purchased_combination (user_id, purchased_at DESC);
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__PURCHASED_COMBINATION_GROUP
+    ON orders__purchased_combination (order_group_id);
+
+CREATE INDEX IF NOT EXISTS IDX_ORDERS__INBOX_CONSUMER_AGG
+    ON orders__inbox_event (consumer_name, aggregate_id, aggregate_revision DESC);
