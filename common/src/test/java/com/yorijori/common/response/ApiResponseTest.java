@@ -4,9 +4,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.common.exception.ErrorResponse;
+import java.lang.reflect.RecordComponent;
 import org.junit.jupiter.api.Test;
 
 class ApiResponseTest {
+
+    @Test
+    void exposesOnlySuccessDataAndError() {
+        assertThat(ApiResponse.class.getRecordComponents())
+                .extracting(RecordComponent::getName)
+                .containsExactly("success", "data", "error");
+    }
 
     @Test
     void okWithoutDataCreatesSuccessEnvelope() {
@@ -15,7 +23,6 @@ class ApiResponseTest {
         assertThat(response.success()).isTrue();
         assertThat(response.data()).isNull();
         assertThat(response.error()).isNull();
-        assertThat(response.timestamp()).isNotNull();
     }
 
     @Test
@@ -25,7 +32,6 @@ class ApiResponseTest {
         assertThat(response.success()).isTrue();
         assertThat(response.data()).isEqualTo("yorijori");
         assertThat(response.error()).isNull();
-        assertThat(response.timestamp()).isNotNull();
     }
 
     @Test
@@ -37,7 +43,6 @@ class ApiResponseTest {
         assertThat(response.error()).isEqualTo(
                 new ErrorResponse(CommonErrorCode.NOT_FOUND.code(), CommonErrorCode.NOT_FOUND.message())
         );
-        assertThat(response.timestamp()).isNotNull();
     }
 
     @Test
