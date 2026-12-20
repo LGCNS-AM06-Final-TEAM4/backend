@@ -11,9 +11,11 @@ body:
         - identity
         - catalog
         - preference
+        - combination
         - order
         - community
         - core/common
+        - infra
     validations:
       required: true
   - type: input

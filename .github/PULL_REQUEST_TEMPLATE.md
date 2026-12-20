@@ -1,7 +1,7 @@
 Closes #
 
 ## 대상 서비스 모듈
-<!-- identity / catalog / preference / order / community / core/common -->
+<!-- identity / catalog / preference / combination / order / community / core/common / infra -->
 
 ## 무엇을 바꿨나요
 

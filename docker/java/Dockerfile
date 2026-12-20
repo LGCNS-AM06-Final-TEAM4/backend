@@ -1,40 +1,31 @@
-# 요리조리 Java 17 MSA 8개 서비스 공용 멀티스테이지 Dockerfile
-# 빌드 예시: docker build -f docker/java/Dockerfile --build-arg SERVICE_NAME=identity-service -t yorijori/identity-service:local .
+# syntax=docker/dockerfile:1
+# Java 모듈 공통 Dockerfile (멀티 스테이지). 로컬 compose(infra/local)와 배포(deploy.yml → ECR)가 같이 쓴다.
+#   1단계(build): JDK 이미지에서 Gradle로 jar를 만든다.
+#   2단계(run)  : JRE만 있는 가벼운 이미지에 jar만 옮긴다. 소스 · Gradle · JDK는 최종 이미지에 없다.
+# 빌드 컨텍스트는 레포 맨 위, 어떤 모듈인지는 MODULE 인자로 받는다. JAVA_VERSION은 infra/local/versions.env 값.
+#   docker build -f docker/java/Dockerfile --build-arg JAVA_VERSION=17 --build-arg MODULE=identity-service .
+# 무시 목록은 같은 폴더의 Dockerfile.dockerignore (.env가 이미지에 들어가지 않게).
 
-FROM eclipse-temurin:17-jdk AS builder
+ARG JAVA_VERSION
 
-ARG SERVICE_NAME
-WORKDIR /workspace
+FROM eclipse-temurin:${JAVA_VERSION}-jdk AS build
+ARG MODULE
+WORKDIR /src
+COPY . .
+# --mount=type=cache: Gradle이 받은 라이브러리를 빌드 사이에 재사용 (두 번째부터 빨라짐)
+RUN --mount=type=cache,target=/root/.gradle \
+    test -n "${MODULE}" \
+ && chmod +x ./gradlew \
+ && ./gradlew ":${MODULE}:bootJar" --no-daemon -x test \
+ && find "${MODULE}/build/libs" -maxdepth 1 -name '*.jar' ! -name '*-plain.jar' -exec cp {} /app.jar \; \
+ && test -f /app.jar
 
-COPY gradlew settings.gradle build.gradle ./
-COPY gradle ./gradle
-COPY common ./common
-COPY config-server ./config-server
-COPY eureka-server ./eureka-server
-COPY gateway ./gateway
-COPY identity-service ./identity-service
-COPY catalog-service ./catalog-service
-COPY preference-service ./preference-service
-COPY order-service ./order-service
-COPY community-service ./community-service
-
-RUN test -n "${SERVICE_NAME}" \
-    && chmod +x ./gradlew \
-    && ./gradlew ":${SERVICE_NAME}:bootJar" --no-daemon -x test \
-    && mkdir -p /out \
-    && find "${SERVICE_NAME}/build/libs" -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar' -exec cp {} /out/app.jar \; \
-    && test -f /out/app.jar
-
-FROM eclipse-temurin:17-jre
-
+FROM eclipse-temurin:${JAVA_VERSION}-jre
+# 컨테이너 메모리 한도의 75%까지 힙으로 쓴다 (ECS 태스크 메모리에 맞춰짐)
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0"
-
+# root가 아닌 일반 계정으로 실행
+RUN useradd --system --uid 10001 app
+USER app
 WORKDIR /app
-
-RUN groupadd --system appuser && useradd --system --gid appuser appuser
-
-COPY --from=builder --chown=appuser:appuser /out/app.jar /app/app.jar
-
-USER appuser
-
+COPY --from=build /app.jar app.jar
 ENTRYPOINT ["sh", "-c", "exec java ${JAVA_OPTS} -jar /app/app.jar"]
