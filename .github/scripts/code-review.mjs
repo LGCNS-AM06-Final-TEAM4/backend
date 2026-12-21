@@ -71,6 +71,7 @@ import {
 } from './review/verifier.mjs';
 
 import { loadLearningMemory } from './review/memory.mjs';
+import { extractServiceBadges, notifyDiscordReview } from './review/discord.mjs';
 
 export {
   CHUNK_TARGET_CHARS,
@@ -574,6 +575,30 @@ export async function runCodeReview({
     fetchImpl,
   });
 
+  const reviewedPaths = (files.length > 0 ? files : prFiles).map((f) => f?.filename).filter(Boolean);
+  await notifyDiscordReview({
+    env,
+    fetchImpl,
+    logger,
+    serviceBadges: extractServiceBadges(reviewedPaths),
+    prNumber,
+    prTitle: pr.title,
+    prUrl: pr.html_url || `https://github.com/${repository}/pull/${prNumber}`,
+    author: pr.user?.login ?? '',
+    score: finalReview.score,
+    risk: finalReview.risk,
+    verdict: finalReview.verdict,
+    reviewedFileCount: reviewableCount,
+    findings: finalReview.findings,
+    summary: finalReview.summary,
+  }).catch((error) => {
+    const safeMsg = redactSecrets(error?.message ?? error, [
+      env.DISCORD_WEBHOOK_PR_REVIEW,
+      env.DISCORD_WEBHOOK_CI_ALERT,
+      githubToken,
+    ]);
+    logger.warn(`[code-review] Discord 알림 전송 생략: ${safeMsg}`);
+  });
 
   logger.log(
     `[code-review] 리뷰 게시 완료 (inline: ${inlinePostedCount}, general: ${finalGeneralFindings.length}, notes: ${verification.notes.length}, pass2: ${verification.pass2Status})`,
@@ -602,6 +627,8 @@ if (isDirectRun) {
       process.env.ORCAROUTER_API_KEY,
       process.env.OPENROUTER_API_KEY,
       process.env.GITHUB_TOKEN,
+      process.env.DISCORD_WEBHOOK_PR_REVIEW,
+      process.env.DISCORD_WEBHOOK_CI_ALERT,
     ]);
     console.error(`[code-review] 치명적 오류: ${safeMsg}`);
     process.exitCode = 1;
