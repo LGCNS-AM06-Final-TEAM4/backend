@@ -1,4 +1,6 @@
 dependencies {
+    // 공통 응답 형식(ApiResponse · CommonErrorCode). common은 JPA를 compileOnly로만 써서 servlet · webmvc를 끌고 오지 않는다
+    implementation project(':common')
     implementation libs.spring.cloud.starter.gateway.server.webflux
     implementation libs.spring.cloud.starter.netflix.eureka.client
     implementation libs.spring.cloud.starter.config

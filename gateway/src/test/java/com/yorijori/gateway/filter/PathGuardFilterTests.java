@@ -7,12 +7,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 실제 포트로 띄운 gateway에 원본 경로 그대로(정규화 없이) HTTP 요청을 보내 PathGuardFilter를 확인한다.
@@ -57,6 +59,25 @@ class PathGuardFilterTests {
         assertThat(statusOf("/actuator/health")).isEqualTo(200);
     }
 
+    // health 하위(probe) 경로는 필터를 통과한다. probe 설정에 따라 200 또는 404
+    @ParameterizedTest
+    @ValueSource(strings = {"/actuator/health/liveness", "/actuator/health/readiness"})
+    void allowsGatewayActuatorHealthGroups(String rawPath) throws IOException {
+        assertThat(statusOf(rawPath)).isNotEqualTo(400).isIn(200, 404);
+    }
+
+    @Test
+    void rejectBodyUsesCommonErrorFormat() throws IOException {
+        Response response = send("/api/v1/combinations/../../internal/x");
+
+        assertThat(response.status()).isEqualTo(400);
+        assertThat(response.headers().toLowerCase()).contains("content-type: application/json");
+        Map<String, Object> body = JsonMapper.builder().build().readValue(response.body(), Map.class);
+        assertThat(body).containsOnlyKeys("success", "data", "error");
+        assertThat(body).containsEntry("success", false).containsEntry("data", null);
+        assertThat(body.get("error")).isEqualTo(Map.of("code", "COMMON_400", "message", "허용되지 않는 요청 경로예요"));
+    }
+
     // API 명세서 v1.0 정상 경로는 필터를 지나 라우팅된다 (테스트에는 서비스가 없어서 400이 아닌 5xx가 난다)
     @ParameterizedTest
     @ValueSource(strings = {
@@ -88,7 +109,9 @@ class PathGuardFilterTests {
             "/api/v1/products/%ED%95%9C%EA%B8%80",
             "/api/v1/products/a.b",
             "/api/v1/products/..x",
-            "/actuator/health"
+            "/actuator/health",
+            "/actuator/health/liveness",
+            "/actuator/health/readiness"
     })
     void rejectReasonIsEmptyForNormalPaths(String rawPath) {
         assertThat(PathGuardFilter.rejectReason(rawPath)).isEmpty();
@@ -100,14 +123,24 @@ class PathGuardFilterTests {
             "/api/v1/products/%2",
             "/api/v1/products/%zz",
             "/actuator",
-            "/actuator/health/liveness"
+            "/actuator/healthx",
+            "/actuator/health/../env",
+            "/actuator/health/%2e%2e/env",
+            "/actuator/health;/../env"
     })
     void rejectReasonIsPresentForEdgeCases(String rawPath) {
         assertThat(PathGuardFilter.rejectReason(rawPath)).isPresent();
     }
 
-    /** 요청 줄을 그대로 보내고 응답 상태 코드만 읽는다. */
     private int statusOf(String rawPath) throws IOException {
+        return send(rawPath).status();
+    }
+
+    private record Response(int status, String headers, String body) {
+    }
+
+    /** 요청 줄을 그대로 보내고 응답을 읽는다 (Connection: close라 끝까지 읽으면 응답 전체). */
+    private Response send(String rawPath) throws IOException {
         try (Socket socket = new Socket("127.0.0.1", port)) {
             socket.setSoTimeout(10_000);
             OutputStream out = socket.getOutputStream();
@@ -117,13 +150,13 @@ class PathGuardFilterTests {
             out.write(request.getBytes(StandardCharsets.ISO_8859_1));
             out.flush();
             InputStream in = socket.getInputStream();
-            StringBuilder statusLine = new StringBuilder();
-            int b;
-            while ((b = in.read()) != -1 && b != '\n') {
-                statusLine.append((char) b);
-            }
+            String raw = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            int split = raw.indexOf("\r\n\r\n");
+            String head = split < 0 ? raw : raw.substring(0, split);
+            String body = split < 0 ? "" : raw.substring(split + 4);
             // "HTTP/1.1 400 Bad Request"
-            return Integer.parseInt(statusLine.toString().split(" ")[1]);
+            int status = Integer.parseInt(head.split(" ")[1]);
+            return new Response(status, head, body);
         }
     }
 }
