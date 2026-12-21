@@ -51,12 +51,16 @@ cd backend/infra/local
 scripts/init-env.sh
 ```
 
-`.env.example`을 복사해서 `.env`를 만들고, 필수 비밀번호 8개를 칸마다 다른 랜덤 값으로 채워요(값은 화면에 안 찍혀요, 권한 600).
+`.env.example`을 복사해서 `.env`를 만들고, DB · Valkey 비밀번호 8개와 JWT 서명 키를 각각 랜덤 값으로 채워요(값은 화면에 안 찍혀요, 권한 600).
 선택 항목(`LLM_MODE`, `CONFIG_REPO_DIR` 등)은 주석 그대로라 필요할 때 `.env`에서 직접 풀어요.
 
 - `.env`가 이미 있으면 아무것도 바꾸지 않고 멈춰요. DB 계정은 처음 만들 때의 비밀번호를 기억하기 때문이에요.
-  새로 만들려면 `docker compose --profile all down -v`로 로컬 데이터를 지우고 `.env`를 지운 뒤 다시 실행해요.
-- 손으로 만들려면: `cp .env.example .env` 한 뒤 빈 칸을 `openssl rand -hex 16` 값으로 채워요(`$`는 쓰지 마세요, 비우면 바로 실패).
+  기존 DB · Valkey 비밀번호는 그대로 두세요. `JWT_SECRET`이 없거나 UTF-8 기준 32바이트보다 짧으면 해당 항목만 `openssl rand -hex 32`로 만든 값으로 채워요. 기존 키가 32바이트 이상이면 그대로 사용해요.
+- 손으로 만들 때는 `.env.example`을 복사한 뒤 DB · Valkey 비밀번호는 `openssl rand -hex 16`으로, `JWT_SECRET`은 `openssl rand -hex 32`로 채워요.
+- `JWT_SECRET`은 `openssl rand -hex 32`가 출력한 64자리 문자열을 그대로 사용해요. 인증 변경이 적용된 Identity와 Gateway는 같은 값을 사용하고, 각각 기동할 때 UTF-8 기준 32바이트 이상인지 확인해요.
+- `--profile identity` 또는 `--profile all`로 띄우기 전에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 모두 채워요. 기존 `.env`에 항목이 없으면 두 항목을 직접 추가해요. 인증 변경이 적용된 Identity는 둘 중 하나라도 비어 있으면 시작하지 않아요. 초기화 스크립트는 두 값을 빈 칸으로 남겨요.
+- `docker compose up -d postgres valkey`에는 JWT와 Google 설정이 필요 없어요. 인증 변경이 적용된 Gateway 기동에는 JWT 키가 필요해요.
+- Gateway는 `COMBINATION_SERVICE_URI`로 combination에 요청을 보내요. 기본 주소는 `http://combination-service:8085`예요. Compose는 같은 값을 order-service에도 전달해요. Order의 주소 소비는 향후 연동 범위예요.
 
 `.env`는 git에 올라가지 않아요(`.gitignore`). 절대 커밋하지 마세요.
 
@@ -98,6 +102,9 @@ docker compose up -d postgres valkey
 ```
 DB_PASSWORD=(.env의 IDENTITY_DB_PASSWORD 값)
 REDIS_PASSWORD=(.env의 REDIS_PASSWORD 값)
+JWT_SECRET=(.env의 JWT_SECRET 값)
+GOOGLE_CLIENT_ID=(.env의 GOOGLE_CLIENT_ID 값)
+GOOGLE_CLIENT_SECRET=(.env의 GOOGLE_CLIENT_SECRET 값)
 EUREKA_CLIENT_ENABLED=false
 ```
 
@@ -121,15 +128,18 @@ combination(Python)을 compose 없이 실행하는 방법은 `docs/개발환경.
 |---|---|---|
 | Eureka 대시보드 | http://localhost:8761 | 띄운 Java 서비스(gateway 포함)가 IP로 등록됨. combination(Python)은 등록하지 않아요 |
 | gateway 상태 | http://localhost:8080/actuator/health | `{"status":"UP"}` |
-| gateway → combination | http://localhost:8080/api/v1/combinations/health | `{"status":"UP","service":"combination-service",...}` |
+| gateway → combination (토큰 없이 GET) | http://localhost:8080/api/v1/combinations/health | Gateway JWT 인증 적용 전에는 서비스가 정상이면 HTTP 200, 적용 후에는 HTTP 401 |
 | Config 설정 | http://localhost:8888/identity-service/dev | 설정 파일 목록(JSON) |
 
 Gateway 경로는 API 명세서 v1.0 기준 `/api/v1/...`예요 (서비스별 경로는 루트 `README.md` 모듈 표).
+
+combination 자체 상태는 컨테이너 내부에서 포트 8085의 `/actuator/health`로 확인해요. `docker compose --profile combination ps combination-service`에서 이 상태 점검의 결과(`healthy`)를 볼 수 있어요.
 
 gateway 응답 코드 읽는 법:
 
 | 코드 | 뜻 |
 |---|---|
+| 400 | PR #50의 경로 차단이 적용된 Gateway에서 `/internal` 및 하위 경로 요청을 라우팅 전에 차단함 |
 | 503 | gateway가 그 서비스를 Eureka에서 못 찾음 (안 띄웠거나, 막 띄워서 아직 목록에 없음) |
 | 404 | 서비스까지 갔지만 그 API가 없음, 또는 gateway에 그 경로 라우트가 없음 |
 | 500 | Eureka 목록에는 있는데 서비스가 막 죽음 (목록이 갱신되면 503으로 바뀜) |
@@ -167,7 +177,7 @@ gateway 응답 코드 읽는 법:
 | `stack.yml` | 서비스 정의 |
 | `versions.env` | 이미지 버전 숫자는 여기 한 곳 (Java · Python · PostgreSQL · Valkey). 배포(`deploy.yml`)도 이 파일을 읽어요 |
 | `.env.example` → `.env` | 비밀값 이름 (값은 각자, 커밋 금지) |
-| `scripts/init-env.sh` | `.env.example`로 `.env`를 만들고 필수 비밀번호 8개를 랜덤으로 채움 (이미 있으면 멈춤) |
+| `scripts/init-env.sh` | `.env.example`로 `.env`를 만들고 DB · Valkey 비밀번호와 JWT 서명 키를 랜덤으로 채움 (이미 있으면 멈춤) |
 | `db/init/01-schemas.sh` | DB를 **처음** 만들 때 스키마 6개 + 서비스 계정 생성 |
 
 이미지를 만드는 Dockerfile은 배포에도 쓰여서 이 폴더 밖 `docker/`에 있어요.
