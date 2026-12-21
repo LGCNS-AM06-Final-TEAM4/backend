@@ -580,6 +580,7 @@ export async function runCodeReview({
     env,
     fetchImpl,
     logger,
+    filePaths: reviewedPaths,
     serviceBadges: extractServiceBadges(reviewedPaths),
     prNumber,
     prTitle: pr.title,
@@ -595,6 +596,9 @@ export async function runCodeReview({
     const safeMsg = redactSecrets(error?.message ?? error, [
       env.DISCORD_WEBHOOK_PR_REVIEW,
       env.DISCORD_WEBHOOK_CI_ALERT,
+      env.DISCORD_WEBHOOK_BE_FEED,
+      env.DISCORD_WEBHOOK_AI_FEED,
+      env.DISCORD_WEBHOOK_INFRA_FEED,
       githubToken,
     ]);
     logger.warn(`[code-review] Discord 알림 전송 생략: ${safeMsg}`);
@@ -629,6 +633,9 @@ if (isDirectRun) {
       process.env.GITHUB_TOKEN,
       process.env.DISCORD_WEBHOOK_PR_REVIEW,
       process.env.DISCORD_WEBHOOK_CI_ALERT,
+      process.env.DISCORD_WEBHOOK_BE_FEED,
+      process.env.DISCORD_WEBHOOK_AI_FEED,
+      process.env.DISCORD_WEBHOOK_INFRA_FEED,
     ]);
     console.error(`[code-review] 치명적 오류: ${safeMsg}`);
     process.exitCode = 1;

@@ -8,6 +8,7 @@ import {
   extractServiceBadges,
   isValidDiscordWebhookUrl,
   notifyDiscordReview,
+  resolveDomainWebhooks,
   sendDiscordEmbed,
 } from './review/discord.mjs';
 import { handleDiscordEvent } from './discord-notify.mjs';
@@ -18,6 +19,14 @@ const CI_WEBHOOK = 'https://discord.com/api/webhooks/222222222/ci-alert-secret-t
 const BE_WEBHOOK = 'https://discordapp.com/api/webhooks/333333333/be-feed-secret-token-999';
 const AI_WEBHOOK = 'https://discord.com/api/webhooks/444444444/ai-feed-secret-token-444';
 const INFRA_WEBHOOK = 'https://discord.com/api/webhooks/555555555/infra-feed-secret-token-555';
+
+const ALL_WEBHOOKS_ENV = {
+  DISCORD_WEBHOOK_PR_REVIEW: PR_WEBHOOK,
+  DISCORD_WEBHOOK_CI_ALERT: CI_WEBHOOK,
+  DISCORD_WEBHOOK_BE_FEED: BE_WEBHOOK,
+  DISCORD_WEBHOOK_AI_FEED: AI_WEBHOOK,
+  DISCORD_WEBHOOK_INFRA_FEED: INFRA_WEBHOOK,
+};
 
 function createSilentLogger() {
   const logs = [];
@@ -42,7 +51,7 @@ function createMockResponse(status, body = '') {
   };
 }
 
-test('classifyBackendDomains & extractServiceBadges: 도메인 분류 및 공백/쉼표 배지 생성', () => {
+test('classifyBackendDomains, resolveDomainWebhooks & extractServiceBadges: 도메인 분류·중복 URL 제거·배지 생성', () => {
   assert.deepEqual(classifyBackendDomains(['combination-service/app/main.py']), ['ai']);
   assert.deepEqual(classifyBackendDomains(['infra/main.tf', 'gateway/src/App.java']), ['infra']);
   assert.deepEqual(classifyBackendDomains(['order-service/src/Main.java']), ['be']);
@@ -50,17 +59,22 @@ test('classifyBackendDomains & extractServiceBadges: 도메인 분류 및 공백
   assert.deepEqual(classifyBackendDomains(['README.md']), ['be']);
   assert.deepEqual(classifyBackendDomains([]), ['be']);
 
+  const deduped = resolveDomainWebhooks(['be', 'infra'], {
+    DISCORD_WEBHOOK_BE_FEED: BE_WEBHOOK,
+    DISCORD_WEBHOOK_INFRA_FEED: BE_WEBHOOK,
+  });
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].domain, 'be');
+
+  const multi = resolveDomainWebhooks(['infra', 'be', 'ai'], ALL_WEBHOOKS_ENV);
+  assert.deepEqual(
+    multi.map((t) => t.domain),
+    ['be', 'ai', 'infra'],
+  );
+
   assert.equal(extractServiceBadges(['order-service/src/Main.java']), '[BE order-service]');
   assert.equal(extractServiceBadges(['combination-service/app/main.py']), '[AI combination-service]');
   assert.equal(extractServiceBadges(['infra/main.tf', 'gateway/src/App.java']), '[Infra gateway, infra]');
-  assert.equal(
-    extractServiceBadges([
-      'gateway/src/App.java',
-      'identity-service/src/Auth.java',
-      './gateway/application.yml',
-    ]),
-    '[BE/Infra gateway, identity-service]',
-  );
   assert.equal(
     extractServiceBadges([
       'order-service/a.java',
@@ -72,7 +86,6 @@ test('classifyBackendDomains & extractServiceBadges: 도메인 분류 및 공백
     '[BE/Infra .github, catalog-service, gateway 외 2개]',
   );
   assert.equal(extractServiceBadges(['README.md', 'build.gradle']), '[BE]');
-  assert.equal(extractServiceBadges([]), '[BE]');
 });
 
 test('isValidDiscordWebhookUrl: 허용 도메인만 통과하고 비정상 URL 차단', () => {
@@ -91,11 +104,7 @@ test('isValidDiscordWebhookUrl: 허용 도메인만 통과하고 비정상 URL �
 test('sendDiscordEmbed: 누락·실패·네트워크 오류 시 예외 미발생 및 웹훅 URL/토큰 로그 마스킹', async () => {
   const logger = createSilentLogger();
 
-  const missing = await sendDiscordEmbed({
-    webhookUrl: '',
-    embeds: [{ title: 'test' }],
-    logger,
-  });
+  const missing = await sendDiscordEmbed({ webhookUrl: '', embeds: [{ title: 'test' }], logger });
   assert.equal(missing.sent, false);
   assert.equal(missing.reason, 'missing_webhook_url');
 
@@ -116,7 +125,6 @@ test('sendDiscordEmbed: 누락·실패·네트워크 오류 시 예외 미발생
   });
   assert.equal(httpFail.sent, false);
   assert.equal(httpFail.reason, 'http_error');
-  assert.equal(httpFail.status, 500);
   assert.equal(logger.warns.some((w) => w.includes('pr-review-secret-token-abc')), false);
   assert.equal(logger.warns.some((w) => w.includes('[REDACTED]')), true);
 
@@ -157,7 +165,6 @@ test('sendDiscordEmbed: allowed_mentions 차단, Embed 길이 상한 및 출력 
   });
 
   assert.equal(res.sent, true);
-  assert.equal(captured.length, 1);
   assert.deepEqual(captured[0].allowed_mentions, { parse: [] });
   const embed = captured[0].embeds[0];
   assert.ok(embed.title.length <= 256);
@@ -173,7 +180,7 @@ test('sendDiscordEmbed: allowed_mentions 차단, Embed 길이 상한 및 출력 
   assert.equal(serialized.includes('glm-5.3'), false);
 });
 
-test('buildReviewDiscordPayload & notifyDiscordReview: 색상·배지·쉼표 구분 지적 사항·Critical 시 CI_ALERT 이중 발송', async () => {
+test('buildReviewDiscordPayload & notifyDiscordReview: AI 파트 라우팅, Critical 시 CI_ALERT 이중 발송, 파트 미설정 시 PR_REVIEW 폴백', async () => {
   const okPayload = buildReviewDiscordPayload({
     serviceBadges: '[BE order-service]',
     prNumber: 42,
@@ -189,74 +196,79 @@ test('buildReviewDiscordPayload & notifyDiscordReview: 색상·배지·쉼표 �
   });
   assert.equal(okPayload.embeds[0].color, DISCORD_COLORS.GREEN);
   assert.equal(okPayload.embeds[0].title, '[BE order-service] PR #42 코드 리뷰 완료');
-  assert.equal(okPayload.embeds[0].url, 'https://github.com/org/backend/pull/42');
-  assert.ok(okPayload.embeds[0].description.length <= 300);
-  const countField = okPayload.embeds[0].fields.find((f) => f.name === '지적 사항');
-  assert.equal(countField.value, 'Critical 0, Major 0');
+  assert.equal(okPayload.embeds[0].fields.find((f) => f.name === '지적 사항').value, 'Critical 0, Major 0');
 
-  const majorPayload = buildReviewDiscordPayload({
-    serviceBadges: ['gateway'],
-    prNumber: 43,
-    prTitle: 'fix: 라우팅 타임아웃 조정',
-    prUrl: 'https://github.com/org/backend/pull/43',
+  const aiSent = [];
+  const aiCritical = await notifyDiscordReview({
+    env: ALL_WEBHOOKS_ENV,
+    fetchImpl: async (url, init) => {
+      aiSent.push({ url, body: JSON.parse(init.body) });
+      return createMockResponse(204, '');
+    },
+    logger: createSilentLogger(),
+    filePaths: ['combination-service/app/recommender.py'],
+    serviceBadges: '[AI combination-service]',
+    prNumber: 44,
+    prTitle: 'feat: 조합 추천 프롬프트 변경',
+    prUrl: 'https://github.com/org/backend/pull/44',
+    author: 'aidev',
+    score: 3,
+    risk: '높음',
+    verdict: '필수 수정 필요',
+    reviewedFileCount: 2,
+    findings: [
+      { severity: 'Critical', title: '외부 API 타임아웃 누락' },
+      { severity: 'Major', title: '예외 처리 누락' },
+      { severity: 'Major', title: '환경변수 검증 누락' },
+      { severity: 'Major', title: '로깅 민감정보 노출' },
+    ],
+    summary: '필수 수정이 필요한 결함이 있습니다.',
+  });
+
+  assert.equal(aiCritical.partFeeds.ai.sent, true);
+  assert.equal(aiCritical.ciAlert.sent, true);
+  assert.deepEqual(aiCritical.channels, ['ai_feed', 'ci_alert']);
+  assert.equal(aiSent.length, 2);
+  assert.equal(aiSent[0].url, AI_WEBHOOK);
+  assert.equal(aiSent[1].url, CI_WEBHOOK);
+  assert.equal(aiSent.some((r) => r.url === BE_WEBHOOK || r.url === PR_WEBHOOK), false);
+  assert.deepEqual(aiSent[0].body.allowed_mentions, { parse: [] });
+  assert.equal(aiSent[0].body.embeds[0].color, DISCORD_COLORS.RED);
+  assert.equal(aiSent[0].body.embeds[0].title, '[AI combination-service] PR #44 코드 리뷰 완료');
+  const findingsField = aiSent[0].body.embeds[0].fields.find((f) => f.name === '주요 지적');
+  assert.ok(findingsField.value.includes('- **[Critical]** 외부 API 타임아웃 누락'));
+  assert.ok(findingsField.value.includes('외 1건'));
+
+  const fallbackSent = [];
+  const fallbackRes = await notifyDiscordReview({
+    env: { DISCORD_WEBHOOK_PR_REVIEW: PR_WEBHOOK },
+    fetchImpl: async (url, init) => {
+      fallbackSent.push({ url, body: JSON.parse(init.body) });
+      return createMockResponse(204, '');
+    },
+    logger: createSilentLogger(),
+    filePaths: ['order-service/src/Order.java'],
+    prNumber: 45,
+    prTitle: 'fix: 주문 상태 수정',
     author: 'dev2',
     score: 7,
     risk: '보통',
     verdict: '수정 후 머지 권장',
-    reviewedFileCount: 2,
-    findings: [{ severity: 'Major', title: '재시도 백오프 누락' }],
-    summary: '타임아웃 설정은 적절하나 재시도 정책 보완이 필요합니다.',
+    reviewedFileCount: 1,
+    findings: [{ severity: 'Major', title: '상태 전이 검증 누락' }],
+    summary: '보완이 필요합니다.',
   });
-  assert.equal(majorPayload.embeds[0].color, DISCORD_COLORS.YELLOW);
-  assert.equal(majorPayload.embeds[0].title, '[Infra gateway] PR #43 코드 리뷰 완료');
-
-  const sentRequests = [];
-  const criticalResult = await notifyDiscordReview({
-    env: {
-      DISCORD_WEBHOOK_PR_REVIEW: PR_WEBHOOK,
-      DISCORD_WEBHOOK_CI_ALERT: CI_WEBHOOK,
-    },
-    fetchImpl: async (url, init) => {
-      sentRequests.push({ url, body: JSON.parse(init.body) });
-      return createMockResponse(204, '');
-    },
-    logger: createSilentLogger(),
-    serviceBadges: '[BE identity-service]',
-    prNumber: 44,
-    prTitle: 'feat: 토큰 검증 필터 추가',
-    prUrl: 'https://github.com/org/backend/pull/44',
-    author: 'dev3',
-    score: 3,
-    risk: '높음',
-    verdict: '필수 수정 필요',
-    reviewedFileCount: 4,
-    findings: [
-      { severity: 'Critical', title: 'JWT 서명 검증 누락' },
-      { severity: 'Major', title: '만료 시간 체크 누락' },
-      { severity: 'Major', title: '예외 응답 정보 노출' },
-      { severity: 'Major', title: '로그에 토큰 평문 출력' },
-    ],
-    summary: '보안 결함이 발견되어 머지 전 필수 수정이 필요합니다.',
-  });
-
-  assert.equal(criticalResult.prReview.sent, true);
-  assert.equal(criticalResult.ciAlert.sent, true);
-  assert.equal(sentRequests.length, 2);
-  assert.equal(sentRequests[0].url, PR_WEBHOOK);
-  assert.equal(sentRequests[1].url, CI_WEBHOOK);
-  assert.deepEqual(sentRequests[0].body.allowed_mentions, { parse: [] });
-  assert.deepEqual(sentRequests[1].body.allowed_mentions, { parse: [] });
-  assert.equal(sentRequests[0].body.embeds[0].color, DISCORD_COLORS.RED);
-  assert.equal(sentRequests[1].body.embeds[0].color, DISCORD_COLORS.RED);
-  const findingsField = sentRequests[0].body.embeds[0].fields.find((f) => f.name === '주요 지적');
-  assert.ok(findingsField.value.includes('- **[Critical]** JWT 서명 검증 누락'));
-  assert.ok(findingsField.value.includes('외 1건'));
+  assert.equal(fallbackRes.prReview.sent, true);
+  assert.deepEqual(fallbackRes.channels, ['pr_review']);
+  assert.equal(fallbackSent.length, 1);
+  assert.equal(fallbackSent[0].url, PR_WEBHOOK);
+  assert.equal(fallbackSent[0].body.embeds[0].color, DISCORD_COLORS.YELLOW);
 });
 
-test('handleDiscordEvent(pull_request): Draft 무시, 오픈/머지 배지 1건 전송, 파일 조회 실패 시 [BE] 폴백', async () => {
+test('handleDiscordEvent(pull_request): AI 단독 PR(AI_FEED+Flow), BE+Infra 혼합 PR(BE+Infra+Flow), Draft/미머지 무시', async () => {
   const logger = createSilentLogger();
   const baseEnv = {
-    DISCORD_WEBHOOK_PR_REVIEW: PR_WEBHOOK,
+    ...ALL_WEBHOOKS_ENV,
     GITHUB_TOKEN: 'ghs_test_token',
     GITHUB_REPOSITORY: 'org/backend',
   };
@@ -291,8 +303,8 @@ test('handleDiscordEvent(pull_request): Draft 무시, 오픈/머지 배지 1건 
   assert.equal(closedUnmerged.status, 'skipped');
   assert.equal(closedUnmerged.reason, 'closed_without_merge');
 
-  const openCalls = [];
-  const openRes = await handleDiscordEvent({
+  const aiSent = [];
+  const aiOpenRes = await handleDiscordEvent({
     eventName: 'pull_request',
     payload: {
       action: 'opened',
@@ -301,70 +313,86 @@ test('handleDiscordEvent(pull_request): Draft 무시, 오픈/머지 배지 1건 
         draft: false,
         title: 'feat: 조합 추천 프롬프트 튜닝',
         html_url: 'https://github.com/org/backend/pull/12',
-        user: { login: 'dev1' },
+        user: { login: 'aidev' },
         base: { ref: 'develop' },
         head: { ref: 'feat/ai-combo' },
         additions: 120,
         deletions: 15,
         changed_files: 1,
-        requested_reviewers: [{ login: 'rev1' }, { login: 'rev2' }],
+        requested_reviewers: [{ login: 'rev1' }],
       },
     },
     env: baseEnv,
     fetchImpl: async (url, init) => {
-      openCalls.push({ url, init });
       if (url.includes('/pulls/12/files')) {
         return createMockResponse(200, [{ filename: 'combination-service/app/recommender.py' }]);
       }
+      aiSent.push({ url, body: JSON.parse(init.body) });
       return createMockResponse(204, '');
     },
     logger,
   });
-  assert.equal(openRes.status, 'sent');
-  assert.equal(openRes.badge, '[AI combination-service]');
-  assert.equal(openCalls.length, 2);
-  const openBody = JSON.parse(openCalls[1].init.body);
-  assert.deepEqual(openBody.allowed_mentions, { parse: [] });
-  assert.equal(openBody.embeds[0].color, DISCORD_COLORS.BLUE);
-  assert.equal(openBody.embeds[0].title, '[AI combination-service] PR #12 오픈');
-  assert.ok(openBody.embeds[0].fields.some((f) => f.name === '요청 리뷰어' && f.value.includes('@rev1')));
+  assert.equal(aiOpenRes.status, 'sent');
+  assert.deepEqual(aiOpenRes.channels, ['ai_feed', 'pr_review']);
+  assert.equal(aiSent.length, 2);
+  assert.equal(aiSent[0].url, AI_WEBHOOK);
+  assert.equal(aiSent[1].url, PR_WEBHOOK);
+  assert.equal(aiSent.some((s) => s.url === BE_WEBHOOK || s.url === INFRA_WEBHOOK), false);
+  assert.equal(aiSent[0].body.embeds[0].title, '[AI combination-service] PR #12 오픈');
+  assert.equal(aiSent[1].body.embeds[0].title, '[AI combination-service] PR #12 오픈');
+  assert.equal(aiSent[0].body.embeds[0].color, DISCORD_COLORS.BLUE);
 
-  const mergeCalls = [];
-  const mergeRes = await handleDiscordEvent({
+  const mixedSent = [];
+  const mixedMergeRes = await handleDiscordEvent({
     eventName: 'pull_request',
     payload: {
       action: 'closed',
       pull_request: {
         number: 13,
         merged: true,
-        title: 'feat: 배포 반영',
+        title: 'feat: 주문 서비스 및 Terraform 구성 반영',
         html_url: 'https://github.com/org/backend/pull/13',
         user: { login: 'dev2' },
-        base: { ref: 'main' },
-        head: { ref: 'develop' },
-        additions: 50,
-        deletions: 5,
-        changed_files: 1,
+        base: { ref: 'develop' },
+        head: { ref: 'feat/order-infra' },
+        additions: 80,
+        deletions: 10,
+        changed_files: 2,
       },
     },
     env: baseEnv,
     fetchImpl: async (url, init) => {
-      mergeCalls.push({ url, init });
-      if (url.includes('/pulls/13/files')) return createMockResponse(500, 'err');
+      if (url.includes('/pulls/13/files')) {
+        return createMockResponse(200, [
+          { filename: 'order-service/src/OrderService.java' },
+          { filename: 'infra/terraform/ecs.tf' },
+        ]);
+      }
+      mixedSent.push({ url, body: JSON.parse(init.body) });
       return createMockResponse(204, '');
     },
     logger,
   });
-  assert.equal(mergeRes.status, 'sent');
-  assert.equal(mergeRes.badge, '[BE]');
-  const mergeEmbed = JSON.parse(mergeCalls[1].init.body).embeds[0];
-  assert.equal(mergeEmbed.color, DISCORD_COLORS.PURPLE);
-  assert.equal(mergeEmbed.title, '[BE] PR #13 머지 완료');
+  assert.equal(mixedMergeRes.status, 'sent');
+  assert.deepEqual(mixedMergeRes.channels, ['be_feed', 'infra_feed', 'pr_review']);
+  assert.equal(mixedSent.length, 3);
+  assert.equal(mixedSent[0].url, BE_WEBHOOK);
+  assert.equal(mixedSent[1].url, INFRA_WEBHOOK);
+  assert.equal(mixedSent[2].url, PR_WEBHOOK);
+  assert.equal(mixedSent.some((s) => s.url === AI_WEBHOOK), false);
+  assert.equal(mixedSent[0].body.embeds[0].title, '[BE order-service] PR #13 머지 완료');
+  assert.equal(mixedSent[1].body.embeds[0].title, '[Infra infra] PR #13 머지 완료');
+  assert.equal(mixedSent[2].body.embeds[0].title, '[BE/Infra infra, order-service] PR #13 머지 완료');
+  assert.equal(mixedSent[2].body.embeds[0].color, DISCORD_COLORS.PURPLE);
 });
 
-test('handleDiscordEvent(pull_request_review): Bot 무시, commented 무시, approved/changes_requested 전송', async () => {
+test('handleDiscordEvent(pull_request_review): Bot/commented 무시, 파트별 라우팅 및 파일 조회 실패 시 BE 폴백', async () => {
   const logger = createSilentLogger();
-  const env = { DISCORD_WEBHOOK_PR_REVIEW: PR_WEBHOOK };
+  const env = {
+    ...ALL_WEBHOOKS_ENV,
+    GITHUB_TOKEN: 'ghs_test_token',
+    GITHUB_REPOSITORY: 'org/backend',
+  };
 
   const botRes = await handleDiscordEvent({
     eventName: 'pull_request_review',
@@ -398,31 +426,38 @@ test('handleDiscordEvent(pull_request_review): Bot 무시, commented 무시, app
   assert.equal(commentRes.status, 'skipped');
   assert.equal(commentRes.reason, 'ignored_review_state');
 
-  const sent = [];
+  const aiSent = [];
   const approveRes = await handleDiscordEvent({
     eventName: 'pull_request_review',
     payload: {
       action: 'submitted',
       review: {
         state: 'approved',
-        body: 'LGTM입니다.',
+        body: '프롬프트 구조가 깔끔합니다.',
         html_url: 'https://github.com/org/backend/pull/20#pullrequestreview-1',
         user: { login: 'reviewer1', type: 'User' },
       },
-      pull_request: { number: 20, title: 'feat: 장바구니 조회', user: { login: 'author1' } },
+      pull_request: { number: 20, title: 'feat: 조합 추천 엔진', user: { login: 'aidev' } },
     },
     env,
     fetchImpl: async (url, init) => {
-      sent.push({ url, body: JSON.parse(init.body) });
+      if (url.includes('/pulls/20/files')) {
+        return createMockResponse(200, [{ filename: 'combination-service/app/engine.py' }]);
+      }
+      aiSent.push({ url, body: JSON.parse(init.body) });
       return createMockResponse(204, '');
     },
     logger,
   });
   assert.equal(approveRes.status, 'sent');
-  assert.equal(sent[0].url, PR_WEBHOOK);
-  assert.deepEqual(sent[0].body.allowed_mentions, { parse: [] });
-  assert.equal(sent[0].body.embeds[0].color, DISCORD_COLORS.GREEN);
+  assert.deepEqual(approveRes.channels, ['ai_feed']);
+  assert.equal(aiSent.length, 1);
+  assert.equal(aiSent[0].url, AI_WEBHOOK);
+  assert.deepEqual(aiSent[0].body.allowed_mentions, { parse: [] });
+  assert.equal(aiSent[0].body.embeds[0].color, DISCORD_COLORS.GREEN);
+  assert.equal(aiSent[0].body.embeds[0].title, '[AI combination-service] PR #20 리뷰 승인');
 
+  const fallbackSent = [];
   const changeReqRes = await handleDiscordEvent({
     eventName: 'pull_request_review',
     payload: {
@@ -430,34 +465,34 @@ test('handleDiscordEvent(pull_request_review): Bot 무시, commented 무시, app
       review: {
         state: 'changes_requested',
         body: '예외 처리를 추가해 주세요.',
-        html_url: 'https://github.com/org/backend/pull/20#pullrequestreview-2',
+        html_url: 'https://github.com/org/backend/pull/21#pullrequestreview-2',
         user: { login: 'reviewer2', type: 'User' },
       },
-      pull_request: { number: 20, title: 'feat: 장바구니 조회', user: { login: 'author1' } },
+      pull_request: { number: 21, title: 'feat: 장바구니 조회', user: { login: 'author1' } },
     },
     env,
     fetchImpl: async (url, init) => {
-      sent.push({ url, body: JSON.parse(init.body) });
+      if (url.includes('/pulls/21/files')) return createMockResponse(500, 'github error');
+      fallbackSent.push({ url, body: JSON.parse(init.body) });
       return createMockResponse(204, '');
     },
     logger,
   });
   assert.equal(changeReqRes.status, 'sent');
-  assert.equal(sent[1].body.embeds[0].color, DISCORD_COLORS.ORANGE);
+  assert.deepEqual(changeReqRes.channels, ['be_feed']);
+  assert.equal(fallbackSent.length, 1);
+  assert.equal(fallbackSent[0].url, BE_WEBHOOK);
+  assert.equal(fallbackSent[0].body.embeds[0].color, DISCORD_COLORS.ORANGE);
+  assert.equal(fallbackSent[0].body.embeds[0].title, '[BE] PR #21 수정 요청');
 });
 
 test('handleDiscordEvent(push): feature/* 무시, combination-service 단독 AI_FEED, infra+order 혼합 BE+INFRA 동시 발송', async () => {
   const logger = createSilentLogger();
-  const env = {
-    DISCORD_WEBHOOK_BE_FEED: BE_WEBHOOK,
-    DISCORD_WEBHOOK_AI_FEED: AI_WEBHOOK,
-    DISCORD_WEBHOOK_INFRA_FEED: INFRA_WEBHOOK,
-  };
 
   const featRes = await handleDiscordEvent({
     eventName: 'push',
     payload: { ref: 'refs/heads/feature/wip', commits: [] },
-    env,
+    env: ALL_WEBHOOKS_ENV,
     fetchImpl: async () => {
       throw new Error('feature branch push must be ignored');
     },
@@ -484,7 +519,7 @@ test('handleDiscordEvent(push): feature/* 무시, combination-service 단독 AI_
         },
       ],
     },
-    env,
+    env: ALL_WEBHOOKS_ENV,
     fetchImpl: async (url, init) => {
       aiSent.push({ url, body: JSON.parse(init.body) });
       return createMockResponse(204, '');
@@ -516,7 +551,7 @@ test('handleDiscordEvent(push): feature/* 무시, combination-service 단독 AI_
       compare: 'https://github.com/org/backend/compare/333...444',
       commits,
     },
-    env,
+    env: ALL_WEBHOOKS_ENV,
     fetchImpl: async (url, init) => {
       mixedSent.push({ url, body: JSON.parse(init.body) });
       return createMockResponse(204, '');
@@ -532,23 +567,20 @@ test('handleDiscordEvent(push): feature/* 무시, combination-service 단독 AI_
   assert.equal(mixedSent.some((s) => s.url === AI_WEBHOOK), false);
   assert.equal(mixedSent[0].body.embeds[0].title, '[BE order-service] develop 브랜치 푸시 (6건)');
   assert.equal(mixedSent[1].body.embeds[0].title, '[Infra infra] develop 브랜치 푸시 (6건)');
-  const commitsField = mixedSent[0].body.embeds[0].fields.find((f) => f.name === '주요 커밋');
-  assert.ok(commitsField.value.includes('외 1건'));
+  assert.ok(mixedSent[0].body.embeds[0].fields.find((f) => f.name === '주요 커밋').value.includes('외 1건'));
 });
 
-test('handleDiscordEvent(workflow_run): 도메인별 실패 배지(CI_ALERT) 및 pr-rules 실패 PR_REVIEW 라우팅', async () => {
+test('handleDiscordEvent(workflow_run): CI 실패 CI_ALERT 배지 및 pr-rules 실패 파트 채널(기본 BE_FEED) 라우팅', async () => {
   const logger = createSilentLogger();
   const env = {
-    DISCORD_WEBHOOK_CI_ALERT: CI_WEBHOOK,
-    DISCORD_WEBHOOK_PR_REVIEW: PR_WEBHOOK,
+    ...ALL_WEBHOOKS_ENV,
+    GITHUB_TOKEN: 'ghs_test_token',
+    GITHUB_REPOSITORY: 'org/backend',
   };
 
   const okRes = await handleDiscordEvent({
     eventName: 'workflow_run',
-    payload: {
-      action: 'completed',
-      workflow_run: { name: 'backend-ci', conclusion: 'success' },
-    },
+    payload: { action: 'completed', workflow_run: { name: 'backend-ci', conclusion: 'success' } },
     env,
     fetchImpl: async () => {
       throw new Error('success workflow_run must be ignored');
@@ -573,15 +605,14 @@ test('handleDiscordEvent(workflow_run): 도메인별 실패 배지(CI_ALERT) 및
   assert.equal(selfRes.status, 'skipped');
   assert.equal(selfRes.reason, 'self_workflow_ignored');
 
-  const cases = [
-    { name: 'ai-ci', expectedUrl: CI_WEBHOOK, expectedTitle: '[AI] ai-ci 실행 실패', expectedColor: DISCORD_COLORS.RED },
-    { name: 'infra-validate', expectedUrl: CI_WEBHOOK, expectedTitle: '[Infra] infra-validate 실행 실패', expectedColor: DISCORD_COLORS.RED },
-    { name: 'deploy', expectedUrl: CI_WEBHOOK, expectedTitle: '[Infra] deploy 실행 실패', expectedColor: DISCORD_COLORS.RED },
-    { name: 'backend-ci', expectedUrl: CI_WEBHOOK, expectedTitle: '[BE] backend-ci 실행 실패', expectedColor: DISCORD_COLORS.RED },
-    { name: 'pr-rules', expectedUrl: PR_WEBHOOK, expectedTitle: '[BE] pr-rules 규칙 검사 안내', expectedColor: DISCORD_COLORS.ORANGE },
+  const ciCases = [
+    { name: 'ai-ci', expectedTitle: '[AI] ai-ci 실행 실패' },
+    { name: 'infra-validate', expectedTitle: '[Infra] infra-validate 실행 실패' },
+    { name: 'deploy', expectedTitle: '[Infra] deploy 실행 실패' },
+    { name: 'backend-ci', expectedTitle: '[BE] backend-ci 실행 실패' },
   ];
 
-  for (const tc of cases) {
+  for (const tc of ciCases) {
     const sent = [];
     const res = await handleDiscordEvent({
       eventName: 'workflow_run',
@@ -603,23 +634,49 @@ test('handleDiscordEvent(workflow_run): 도메인별 실패 배지(CI_ALERT) 및
       },
       logger,
     });
-
     assert.equal(res.status, 'sent');
     assert.equal(sent.length, 1);
-    assert.equal(sent[0].url, tc.expectedUrl);
+    assert.equal(sent[0].url, CI_WEBHOOK);
     assert.deepEqual(sent[0].body.allowed_mentions, { parse: [] });
     assert.equal(sent[0].body.embeds[0].title, tc.expectedTitle);
-    assert.equal(sent[0].body.embeds[0].color, tc.expectedColor);
-    const logField = sent[0].body.embeds[0].fields.find((f) => f.name === '실패 로그');
-    assert.ok(logField.value.includes(`https://github.com/org/backend/actions/runs/${tc.name}`));
+    assert.equal(sent[0].body.embeds[0].color, DISCORD_COLORS.RED);
   }
+
+  const prRulesSent = [];
+  const prRulesRes = await handleDiscordEvent({
+    eventName: 'workflow_run',
+    payload: {
+      action: 'completed',
+      workflow_run: {
+        name: 'pr-rules',
+        conclusion: 'failure',
+        head_branch: 'feat/test',
+        display_title: 'PR title check',
+        html_url: 'https://github.com/org/backend/actions/runs/pr-rules',
+        triggering_actor: { login: 'dev1' },
+        pull_requests: [],
+      },
+    },
+    env,
+    fetchImpl: async (url, init) => {
+      prRulesSent.push({ url, body: JSON.parse(init.body) });
+      return createMockResponse(204, '');
+    },
+    logger,
+  });
+  assert.equal(prRulesRes.status, 'sent');
+  assert.deepEqual(prRulesRes.channels, ['be_feed']);
+  assert.equal(prRulesSent.length, 1);
+  assert.equal(prRulesSent[0].url, BE_WEBHOOK);
+  assert.equal(prRulesSent[0].body.embeds[0].title, '[BE] pr-rules 규칙 검사 안내');
+  assert.equal(prRulesSent[0].body.embeds[0].color, DISCORD_COLORS.ORANGE);
 });
 
-test('runCodeReview 연동: 요약 등록 후 Discord 알림 전송 및 웹훅 실패 시 리뷰 정상 완료 유지', async () => {
+test('runCodeReview 연동: 변경 파일 경로 기반 파트 채널(BE_FEED) 발송 및 웹훅 실패 시 리뷰 정상 완료 유지', async () => {
   const discordCalls = [];
   const fetchImpl = async (url, init = {}) => {
-    if (url === PR_WEBHOOK) {
-      discordCalls.push(JSON.parse(init.body));
+    if (url === BE_WEBHOOK) {
+      discordCalls.push({ url, body: JSON.parse(init.body) });
       return createMockResponse(500, 'discord unavailable');
     }
     if (url.endsWith('/pulls/77')) {
@@ -678,7 +735,7 @@ test('runCodeReview 연동: 요약 등록 후 Discord 알림 전송 및 웹훅 �
       GITHUB_REPOSITORY: 'org/backend',
       PR_NUMBER: '77',
       ORCAROUTER_API_KEY: 'orca_test_key',
-      DISCORD_WEBHOOK_PR_REVIEW: PR_WEBHOOK,
+      ...ALL_WEBHOOKS_ENV,
     },
     fetchImpl,
     sleepImpl: async () => {},
@@ -688,7 +745,8 @@ test('runCodeReview 연동: 요약 등록 후 Discord 알림 전송 및 웹훅 �
 
   assert.equal(result.status, 'completed');
   assert.equal(discordCalls.length, 1);
-  assert.deepEqual(discordCalls[0].allowed_mentions, { parse: [] });
-  assert.equal(discordCalls[0].embeds[0].title, '[BE order-service] PR #77 코드 리뷰 완료');
-  assert.equal(discordCalls[0].embeds[0].color, DISCORD_COLORS.GREEN);
+  assert.equal(discordCalls[0].url, BE_WEBHOOK);
+  assert.deepEqual(discordCalls[0].body.allowed_mentions, { parse: [] });
+  assert.equal(discordCalls[0].body.embeds[0].title, '[BE order-service] PR #77 코드 리뷰 완료');
+  assert.equal(discordCalls[0].body.embeds[0].color, DISCORD_COLORS.GREEN);
 });

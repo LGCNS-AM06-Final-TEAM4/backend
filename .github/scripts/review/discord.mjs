@@ -14,6 +14,12 @@ export const BACKEND_SERVICE_MODULES = new Set([
   ...BE_SERVICE_MODULES,
 ]);
 
+export const DOMAIN_FEED_CHANNELS = {
+  be: { envKey: 'DISCORD_WEBHOOK_BE_FEED', channel: 'be_feed', label: 'BE', username: '요리조리 BE 피드' },
+  ai: { envKey: 'DISCORD_WEBHOOK_AI_FEED', channel: 'ai_feed', label: 'AI', username: '요리조리 AI 피드' },
+  infra: { envKey: 'DISCORD_WEBHOOK_INFRA_FEED', channel: 'infra_feed', label: 'Infra', username: '요리조리 Infra 피드' },
+};
+
 export const DISCORD_COLORS = {
   RED: 0xed4245, YELLOW: 0xfee75c, GREEN: 0x57f287,
   BLUE: 0x5865f2, PURPLE: 0x9b59b6, ORANGE: 0xe67e22,
@@ -54,6 +60,24 @@ export function classifyBackendDomains(filePaths = []) {
   return ordered.length > 0 ? ordered : ['be'];
 }
 
+export function resolveDomainWebhooks(domains = ['be'], env = process.env) {
+  const list = Array.isArray(domains) && domains.length > 0 ? domains : ['be'];
+  const ordered = DOMAIN_ORDER.filter((d) => list.includes(d));
+  const resolved = [];
+  const seenUrls = new Set();
+
+  for (const domain of ordered.length > 0 ? ordered : ['be']) {
+    const meta = DOMAIN_FEED_CHANNELS[domain];
+    if (!meta) continue;
+    const webhookUrl = String(env?.[meta.envKey] ?? '').trim();
+    if (!webhookUrl || seenUrls.has(webhookUrl)) continue;
+    seenUrls.add(webhookUrl);
+    resolved.push({ domain, ...meta, webhookUrl });
+  }
+
+  return resolved;
+}
+
 function formatDomainPrefix(domains) {
   const labels = (Array.isArray(domains) ? domains : [domains])
     .map((d) => DOMAIN_LABELS[d])
@@ -88,6 +112,21 @@ function resolveServiceBadge(serviceBadges) {
     return !trimmed ? '[BE]' : trimmed.startsWith('[') ? trimmed : `[BE ${trimmed}]`;
   }
   return Array.isArray(serviceBadges) ? formatServiceBadgeList(serviceBadges) : '[BE]';
+}
+
+function inferDomainsFromBadge(serviceBadges) {
+  if (Array.isArray(serviceBadges) && serviceBadges.length > 0) {
+    return classifyBackendDomains(serviceBadges);
+  }
+  if (typeof serviceBadges === 'string') {
+    const match = /^\[([A-Za-z/]+)/.exec(serviceBadges.trim());
+    if (match) {
+      const parts = match[1].toLowerCase().split('/');
+      const valid = DOMAIN_ORDER.filter((d) => parts.includes(d));
+      if (valid.length > 0) return valid;
+    }
+  }
+  return ['be'];
 }
 
 export function isValidDiscordWebhookUrl(url) {
@@ -264,30 +303,70 @@ export async function notifyDiscordReview({
   fetchImpl = fetch,
   logger = console,
   timeoutMs = 15_000,
+  filePaths = [],
+  domains = null,
   ...reviewMeta
 } = {}) {
-  const payload = buildReviewDiscordPayload(reviewMeta);
-  const prReview = await sendDiscordEmbed({
-    webhookUrl: env.DISCORD_WEBHOOK_PR_REVIEW,
-    username: payload.username,
-    embeds: payload.embeds,
-    fetchImpl,
-    timeoutMs,
-    logger,
-  });
+  const paths = Array.isArray(filePaths) ? filePaths : [];
+  const targetDomains =
+    Array.isArray(domains) && domains.length > 0
+      ? domains
+      : paths.length > 0
+        ? classifyBackendDomains(paths)
+        : inferDomainsFromBadge(reviewMeta.serviceBadges);
+  const overallBadge = reviewMeta.serviceBadges ? resolveServiceBadge(reviewMeta.serviceBadges) : extractServiceBadges(paths);
+
+  const domainTargets = resolveDomainWebhooks(targetDomains, env);
+  const partFeeds = {};
+  const channels = [];
+  let prReview = null;
+
+  if (domainTargets.length > 0) {
+    for (const target of domainTargets) {
+      const domainPaths = paths.filter((p) => classifyPathDomain(p) === target.domain);
+      const targetBadge =
+        domainPaths.length > 0
+          ? extractServiceBadges(domainPaths, target.domain)
+          : domainTargets.length === 1
+            ? overallBadge
+            : `[${target.label}]`;
+      const payload = buildReviewDiscordPayload({ ...reviewMeta, serviceBadges: targetBadge });
+      const res = await sendDiscordEmbed({
+        webhookUrl: target.webhookUrl,
+        username: payload.username,
+        embeds: payload.embeds,
+        fetchImpl,
+        timeoutMs,
+        logger,
+      });
+      partFeeds[target.domain] = res;
+      if (res.sent) channels.push(target.channel);
+    }
+  } else {
+    const payload = buildReviewDiscordPayload({ ...reviewMeta, serviceBadges: overallBadge });
+    prReview = await sendDiscordEmbed({
+      webhookUrl: env.DISCORD_WEBHOOK_PR_REVIEW,
+      username: payload.username,
+      embeds: payload.embeds,
+      fetchImpl,
+      timeoutMs,
+      logger,
+    });
+    if (prReview.sent) channels.push('pr_review');
+  }
 
   const findings = Array.isArray(reviewMeta.findings) ? reviewMeta.findings : [];
   const isUrgent = reviewMeta.verdict === '필수 수정 필요' || findings.some((f) => f?.severity === 'Critical');
   let ciAlert = null;
   if (isUrgent) {
-    const badge = resolveServiceBadge(reviewMeta.serviceBadges);
+    const basePayload = buildReviewDiscordPayload({ ...reviewMeta, serviceBadges: overallBadge });
     ciAlert = await sendDiscordEmbed({
       webhookUrl: env.DISCORD_WEBHOOK_CI_ALERT,
       username: '요리조리 긴급 리뷰 알림',
       embeds: [
         sanitizeEmbed({
-          ...payload.embeds[0],
-          title: `${badge} [긴급] PR #${reviewMeta.prNumber} 필수 수정 필요`,
+          ...basePayload.embeds[0],
+          title: `${overallBadge} [긴급] PR #${reviewMeta.prNumber} 필수 수정 필요`,
           color: DISCORD_COLORS.RED,
         }),
       ],
@@ -295,7 +374,8 @@ export async function notifyDiscordReview({
       timeoutMs,
       logger,
     });
+    if (ciAlert.sent) channels.push('ci_alert');
   }
 
-  return { prReview, ciAlert };
+  return { domains: targetDomains, channels, partFeeds, prReview, ciAlert };
 }
