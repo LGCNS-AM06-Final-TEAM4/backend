@@ -8,6 +8,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -39,9 +40,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncodingException;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -53,6 +57,8 @@ class AuthControllerTest {
 
     private static final String BODY = "{\"authorizationCode\":\"code\",\"redirectUri\":\"http://localhost:5173/cb\"}";
 
+    @MockitoSpyBean
+    private JwtEncoder jwtEncoder;
     @Autowired
     private MockMvc mockMvc;
     @Autowired
@@ -259,6 +265,18 @@ class AuthControllerTest {
         login("GOOGLE", BODY).andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"))
                 .andExpect(content().string(not(containsString("db password"))));
+    }
+
+    @Test
+    void tokenSigningFailureUsesCommonFormat() throws Exception {
+        given(google.fetchUser(anyString(), anyString()))
+                .willReturn(new OAuthUserInfo(OAuthProvider.GOOGLE, "signing-failure", "홍길동"));
+        willThrow(new JwtEncodingException("signing key detail")).given(jwtEncoder).encode(any());
+
+        login("GOOGLE", BODY).andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"))
+                .andExpect(content().string(not(containsString("signing key detail"))));
     }
 
     @Test
