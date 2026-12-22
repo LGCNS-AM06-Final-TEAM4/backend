@@ -60,8 +60,8 @@ eureka:
 clients:
   catalog:
     url: ${CATALOG_SERVICE_URI:}
-  combination:                  # Python 서비스라 Eureka에 없다 (Gateway와 같은 환경 변수)
-    url: ${COMBINATION_SERVICE_URI:http://localhost:8085}
+  combination:                  # Python 서비스라 Eureka에 없어 주소가 꼭 필요하다 (Gateway와 같은 환경 변수)
+    url: ${COMBINATION_SERVICE_URI}  # 기본값 없음: 운영에서 빠뜨리면 기동 실패. 로컬은 프로파일 설정에 둔다
   community:
     url: ${COMMUNITY_SERVICE_URI:}
 
