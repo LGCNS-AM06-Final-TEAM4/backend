@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * orders__outbox_event 쓰기·읽기.
+ * outbox_event 쓰기·읽기.
  * - CartItemsAdded: 담기가 성공한 트랜잭션에서 남긴다 (내부 기록용, 외부 스트림 발행 대상 아님)
  * - OrderPaid (EVT-002): 결제(ORD-011·012)가 PAID가 된 트랜잭션에서 남긴다
  * - WithdrawalProcessed (EVT-007): 탈퇴(EVT-001) 처리 결과 (예정)
@@ -97,7 +97,7 @@ public class OutboxRepository {
         }
         return jdbc.sql("""
                         SELECT event_id
-                          FROM orders__outbox_event
+                          FROM outbox_event
                          WHERE published_at IS NULL
                            AND event_type IN (:types)
                            AND attempt_count < :maxAttempts
@@ -119,7 +119,7 @@ public class OutboxRepository {
         return jdbc.sql("""
                         SELECT event_id, event_type, aggregate_type, aggregate_id, aggregate_revision,
                                schema_version, payload::text AS payload, occurred_at, attempt_count
-                          FROM orders__outbox_event
+                          FROM outbox_event
                          WHERE event_id = :id AND published_at IS NULL
                          FOR UPDATE SKIP LOCKED
                         """)
@@ -139,7 +139,7 @@ public class OutboxRepository {
 
     public void markPublished(String eventId) {
         jdbc.sql("""
-                        UPDATE orders__outbox_event
+                        UPDATE outbox_event
                            SET published_at = CURRENT_TIMESTAMP,
                                attempt_count = attempt_count + 1
                          WHERE event_id = :id
@@ -150,7 +150,7 @@ public class OutboxRepository {
 
     public void recordAttempt(String eventId) {
         jdbc.sql("""
-                        UPDATE orders__outbox_event
+                        UPDATE outbox_event
                            SET attempt_count = attempt_count + 1
                          WHERE event_id = :id
                         """)
@@ -161,7 +161,7 @@ public class OutboxRepository {
     private void insert(String eventId, String type, String aggregateType, String aggregateId, long revision, String schemaVersion,
                         Map<String, Object> payload, OffsetDateTime occurredAt) {
         jdbc.sql("""
-                        INSERT INTO orders__outbox_event
+                        INSERT INTO outbox_event
                                (event_id, event_type, aggregate_type, aggregate_id, aggregate_revision, schema_version,
                                 payload, occurred_at)
                         VALUES (:id, :type, :aggType, :aggId, :revision, :schema, CAST(:payload AS jsonb), :occurredAt)

@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 장바구니 테이블 접근: orders__cart, orders__cart_entry, orders__cart_item (팀 ERD 그대로).
+ * 장바구니 테이블 접근: cart, cart_entry, cart_item (팀 ERD 그대로).
  *
  * DDL에 FK·UNIQUE·CHECK가 없으므로 이 클래스를 쓰는 쪽이 지킨다.
  * - 바꾸는 작업은 모두 lockCart()로 사용자 잠금을 먼저 잡는다
@@ -40,7 +40,7 @@ public class CartRepository {
         this.jdbc = jdbc;
     }
 
-    // ------------------------------------------------------------------ orders__cart (머리글·잠금·버전)
+    // ------------------------------------------------------------------ cart (머리글·잠금·버전)
 
     /**
      * 사용자 잠금. 장바구니가 없으면 만들고(cart_id = cart_{userId}라 PK로 1개만 생김),
@@ -48,13 +48,13 @@ public class CartRepository {
      */
     public long lockCart(String cartId, String userId) {
         jdbc.sql("""
-                        INSERT INTO orders__cart (cart_id, user_id) VALUES (:cartId, :userId)
+                        INSERT INTO cart (cart_id, user_id) VALUES (:cartId, :userId)
                         ON CONFLICT (cart_id) DO NOTHING
                         """)
                 .param("cartId", cartId)
                 .param("userId", userId)
                 .update();
-        return jdbc.sql("SELECT version FROM orders__cart WHERE cart_id = :cartId FOR UPDATE")
+        return jdbc.sql("SELECT version FROM cart WHERE cart_id = :cartId FOR UPDATE")
                 .param("cartId", cartId)
                 .query(Long.class)
                 .single();
@@ -63,7 +63,7 @@ public class CartRepository {
     /** 장바구니가 바뀌었음을 표시하고 새 version을 돌려준다. */
     public long bumpVersion(String cartId) {
         return jdbc.sql("""
-                        UPDATE orders__cart SET version = version + 1, updated_at = now()
+                        UPDATE cart SET version = version + 1, updated_at = now()
                          WHERE cart_id = :cartId
                         RETURNING version
                         """)
@@ -74,7 +74,7 @@ public class CartRepository {
 
     /** 잠그지 않고 지금 version만 본다. 장바구니가 아직 없으면 0. */
     public long currentVersion(String cartId) {
-        return jdbc.sql("SELECT version FROM orders__cart WHERE cart_id = :cartId")
+        return jdbc.sql("SELECT version FROM cart WHERE cart_id = :cartId")
                 .param("cartId", cartId)
                 .query(Long.class)
                 .optional()
@@ -87,8 +87,8 @@ public class CartRepository {
     public Optional<GeneralLine> findGeneralLine(String cartId, String productId) {
         return jdbc.sql("""
                         SELECT e.entry_id, i.cart_item_id, i.sku_id, i.quantity
-                          FROM orders__cart_entry e
-                          JOIN orders__cart_item i ON i.entry_id = e.entry_id
+                          FROM cart_entry e
+                          JOIN cart_item i ON i.entry_id = e.entry_id
                          WHERE e.cart_id = :cartId AND e.entry_kind = 'PRODUCT' AND i.product_id = :productId
                          ORDER BY e.entry_id
                          LIMIT 1
@@ -103,7 +103,7 @@ public class CartRepository {
     public void insertEntry(String entryId, String cartId, String entryKind, String sourceCombinationId,
                             String sourcePostId, String title) {
         jdbc.sql("""
-                        INSERT INTO orders__cart_entry
+                        INSERT INTO cart_entry
                                (entry_id, cart_id, entry_kind, source_combination_id, source_post_id, title)
                         VALUES (:entryId, :cartId, :entryKind, :sourceCombinationId, :sourcePostId, :title)
                         """)
@@ -120,7 +120,7 @@ public class CartRepository {
     public void insertItem(String cartItemId, String entryId, String productId, String skuId, int quantity,
                            String role, String productPayload) {
         jdbc.sql("""
-                        INSERT INTO orders__cart_item
+                        INSERT INTO cart_item
                                (cart_item_id, entry_id, product_id, sku_id, quantity, role, product_payload)
                         VALUES (:cartItemId, :entryId, :productId, :skuId, :quantity, :role, CAST(:payload AS jsonb))
                         """)
@@ -135,7 +135,7 @@ public class CartRepository {
     }
 
     public void updateQuantity(String cartItemId, int quantity) {
-        jdbc.sql("UPDATE orders__cart_item SET quantity = :quantity WHERE cart_item_id = :id")
+        jdbc.sql("UPDATE cart_item SET quantity = :quantity WHERE cart_item_id = :id")
                 .param("quantity", quantity)
                 .param("id", cartItemId)
                 .update();
@@ -147,7 +147,7 @@ public class CartRepository {
     public List<EntryRow> findEntries(String cartId) {
         return jdbc.sql("""
                         SELECT entry_id, entry_kind, source_combination_id, source_post_id, title, selected
-                          FROM orders__cart_entry
+                          FROM cart_entry
                          WHERE cart_id = :cartId
                          ORDER BY created_at DESC, entry_id DESC
                         """)
@@ -163,8 +163,8 @@ public class CartRepository {
         return jdbc.sql("""
                         SELECT i.cart_item_id, i.entry_id, e.entry_kind, i.product_id, i.sku_id, i.quantity, i.role,
                                i.product_payload::text AS product_payload
-                          FROM orders__cart_entry e
-                          JOIN orders__cart_item i ON i.entry_id = e.entry_id
+                          FROM cart_entry e
+                          JOIN cart_item i ON i.entry_id = e.entry_id
                          WHERE e.cart_id = :cartId
                          ORDER BY e.created_at DESC, e.entry_id DESC, i.cart_item_id
                         """)
@@ -179,8 +179,8 @@ public class CartRepository {
         return jdbc.sql("""
                         SELECT i.cart_item_id, i.entry_id, e.entry_kind, i.product_id, i.sku_id, i.quantity, i.role,
                                i.product_payload::text AS product_payload
-                          FROM orders__cart_item i
-                          JOIN orders__cart_entry e ON e.entry_id = i.entry_id
+                          FROM cart_item i
+                          JOIN cart_entry e ON e.entry_id = i.entry_id
                          WHERE i.entry_id = :entryId
                          ORDER BY i.cart_item_id
                         """)
@@ -194,8 +194,8 @@ public class CartRepository {
     /** 상품 줄 수 = 상품 수 (ORD-005, cartCount, totalCount). */
     public int countLines(String cartId) {
         return jdbc.sql("""
-                        SELECT count(*) FROM orders__cart_item i
-                          JOIN orders__cart_entry e ON e.entry_id = i.entry_id
+                        SELECT count(*) FROM cart_item i
+                          JOIN cart_entry e ON e.entry_id = i.entry_id
                          WHERE e.cart_id = :cartId
                         """)
                 .param("cartId", cartId)
@@ -208,8 +208,8 @@ public class CartRepository {
     public Optional<ItemOwner> findItemOwner(String cartItemId) {
         return jdbc.sql("""
                         SELECT i.cart_item_id, i.entry_id, e.cart_id, i.product_id, i.quantity
-                          FROM orders__cart_item i
-                          JOIN orders__cart_entry e ON e.entry_id = i.entry_id
+                          FROM cart_item i
+                          JOIN cart_entry e ON e.entry_id = i.entry_id
                          WHERE i.cart_item_id = :id
                         """)
                 .param("id", cartItemId)
@@ -222,7 +222,7 @@ public class CartRepository {
         if (entryIds.isEmpty()) {
             return List.of();
         }
-        return jdbc.sql("SELECT entry_id, cart_id, entry_kind FROM orders__cart_entry WHERE entry_id IN (:ids)")
+        return jdbc.sql("SELECT entry_id, cart_id, entry_kind FROM cart_entry WHERE entry_id IN (:ids)")
                 .param("ids", entryIds)
                 .query((rs, i) -> new EntryOwner(rs.getString("entry_id"), rs.getString("cart_id"),
                         rs.getString("entry_kind")))
@@ -232,7 +232,7 @@ public class CartRepository {
     // ------------------------------------------------------------------ 삭제 (ORD-008·009·010)
 
     public int deleteItem(String cartItemId) {
-        return jdbc.sql("DELETE FROM orders__cart_item WHERE cart_item_id = :id")
+        return jdbc.sql("DELETE FROM cart_item WHERE cart_item_id = :id")
                 .param("id", cartItemId)
                 .update();
     }
@@ -240,9 +240,9 @@ public class CartRepository {
     /** entry에 남은 줄이 없으면 entry도 지운다. 지웠으면 1. */
     public int deleteEntryIfEmpty(String entryId) {
         return jdbc.sql("""
-                        DELETE FROM orders__cart_entry e
+                        DELETE FROM cart_entry e
                          WHERE e.entry_id = :entryId
-                           AND NOT EXISTS (SELECT 1 FROM orders__cart_item i WHERE i.entry_id = e.entry_id)
+                           AND NOT EXISTS (SELECT 1 FROM cart_item i WHERE i.entry_id = e.entry_id)
                         """)
                 .param("entryId", entryId)
                 .update();
@@ -253,7 +253,7 @@ public class CartRepository {
         if (entryIds.isEmpty()) {
             return 0;
         }
-        return jdbc.sql("DELETE FROM orders__cart_item WHERE entry_id IN (:ids)")
+        return jdbc.sql("DELETE FROM cart_item WHERE entry_id IN (:ids)")
                 .param("ids", entryIds)
                 .update();
     }
@@ -262,7 +262,7 @@ public class CartRepository {
         if (entryIds.isEmpty()) {
             return 0;
         }
-        return jdbc.sql("DELETE FROM orders__cart_entry WHERE entry_id IN (:ids)")
+        return jdbc.sql("DELETE FROM cart_entry WHERE entry_id IN (:ids)")
                 .param("ids", entryIds)
                 .update();
     }

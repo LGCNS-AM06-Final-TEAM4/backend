@@ -8,8 +8,8 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 주문 기록 읽기·쓰기: orders__purchase_order, orders__order_group, orders__order_line,
- * orders__checkout_exclusion, orders__checkout_stock_result, orders__purchased_combination.
+ * 주문 기록 읽기·쓰기: purchase_order, order_group, order_line,
+ * checkout_exclusion, checkout_stock_result, purchased_combination.
  * 읽기: ORD-003(다시 담기), ORD-013(주문 내역), ORD-014(결제 결과). 쓰기: ORD-011·012 결제.
  * 021·I02·I03 조회는 여기에 추가한다.
  * FK가 checkout_stock_result → purchase_order 하나뿐이라 나머지 연결은 쓰는 쪽(CheckoutService)이 지킨다.
@@ -34,7 +34,7 @@ public class OrderRepository {
     }
 
     public Optional<OrderHead> findOrder(String orderId) {
-        return jdbc.sql("SELECT order_id, user_id, status FROM orders__purchase_order WHERE order_id = :id")
+        return jdbc.sql("SELECT order_id, user_id, status FROM purchase_order WHERE order_id = :id")
                 .param("id", orderId)
                 .query((rs, i) -> new OrderHead(rs.getString("order_id"), rs.getString("user_id"), rs.getString("status")))
                 .optional();
@@ -43,8 +43,8 @@ public class OrderRepository {
     public List<GroupRow> findGroups(String orderId) {
         return jdbc.sql("""
                         SELECT g.order_group_id, g.group_kind, g.title_snapshot, pc.purchase_combination_id
-                          FROM orders__order_group g
-                          LEFT JOIN orders__purchased_combination pc ON pc.order_group_id = g.order_group_id
+                          FROM order_group g
+                          LEFT JOIN purchased_combination pc ON pc.order_group_id = g.order_group_id
                          WHERE g.order_id = :id
                          ORDER BY g.order_group_id
                         """)
@@ -57,8 +57,8 @@ public class OrderRepository {
     public List<LineRow> findLines(String orderId) {
         return jdbc.sql("""
                         SELECT l.order_group_id, l.product_id, l.quantity, l.role
-                          FROM orders__order_line l
-                          JOIN orders__order_group g ON g.order_group_id = l.order_group_id
+                          FROM order_line l
+                          JOIN order_group g ON g.order_group_id = l.order_group_id
                          WHERE g.order_id = :id
                          ORDER BY l.order_group_id, l.order_line_id
                         """)
@@ -70,7 +70,7 @@ public class OrderRepository {
 
     public List<ExclusionRow> findExclusions(String orderId) {
         return jdbc.sql("""
-                        SELECT product_id, quantity FROM orders__checkout_exclusion
+                        SELECT product_id, quantity FROM checkout_exclusion
                          WHERE order_id = :id ORDER BY exclusion_id
                         """)
                 .param("id", orderId)
@@ -86,7 +86,7 @@ public class OrderRepository {
     /** 같은 사용자·같은 Idempotency-Key의 주문 (DDL에 UNIQUE가 없어 잠금 안에서 먼저 찾는다). */
     public Optional<OrderHead> findByCommand(String userId, String commandId) {
         return jdbc.sql("""
-                        SELECT order_id, user_id, status FROM orders__purchase_order
+                        SELECT order_id, user_id, status FROM purchase_order
                          WHERE user_id = :userId AND command_id = :commandId
                          ORDER BY created_at DESC LIMIT 1
                         """)
@@ -98,7 +98,7 @@ public class OrderRepository {
 
     public Optional<PurchasedInfo> findPurchasedInfo(String purchaseCombinationId) {
         return jdbc.sql("""
-                        SELECT title, servings, image_url, situation_code FROM orders__purchased_combination
+                        SELECT title, servings, image_url, situation_code FROM purchased_combination
                          WHERE purchase_combination_id = :id
                         """)
                 .param("id", purchaseCombinationId)
@@ -111,7 +111,7 @@ public class OrderRepository {
     public void insertPendingOrder(String orderId, String userId, String commandId, String requestHash,
                                    String checkoutSource, OffsetDateTime createdAt) {
         jdbc.sql("""
-                        INSERT INTO orders__purchase_order
+                        INSERT INTO purchase_order
                                (order_id, user_id, command_id, request_hash, checkout_source, status, created_at)
                         VALUES (:orderId, :userId, :commandId, :hash, :source, 'PENDING', :createdAt)
                         """)
@@ -127,7 +127,7 @@ public class OrderRepository {
     /** Tx-A: SKU별 1행 (PK sku_id, order_id). 같은 SKU는 부르는 쪽에서 수량을 합쳐 온다. */
     public void insertStockRequest(String skuId, String orderId, String commandId, int quantity) {
         jdbc.sql("""
-                        INSERT INTO orders__checkout_stock_result (sku_id, order_id, command_id, quantity, status)
+                        INSERT INTO checkout_stock_result (sku_id, order_id, command_id, quantity, status)
                         VALUES (:sku, :orderId, :commandId, :quantity, 'REQUESTED')
                         """)
                 .param("sku", skuId)
@@ -140,7 +140,7 @@ public class OrderRepository {
     /** 재고 결과 반영. 재고 API 전에는 NOT_APPLIED. */
     public void updateStockStatus(String orderId, String status, Long inventoryVersion) {
         jdbc.sql("""
-                        UPDATE orders__checkout_stock_result
+                        UPDATE checkout_stock_result
                            SET status = :status, source_inventory_version = :version, updated_at = now()
                          WHERE order_id = :orderId
                         """)
@@ -153,7 +153,7 @@ public class OrderRepository {
     public void insertGroup(String orderGroupId, String orderId, String groupKind, String sourceCombinationId,
                             String sourcePostId, String title, Integer servings, String situationKey) {
         jdbc.sql("""
-                        INSERT INTO orders__order_group
+                        INSERT INTO order_group
                                (order_group_id, order_id, group_kind, source_combination_id, source_post_id,
                                 title_snapshot, servings_snapshot, situation_key_snapshot)
                         VALUES (:id, :orderId, :kind, :combinationId, :postId, :title, :servings, :situation)
@@ -174,7 +174,7 @@ public class OrderRepository {
                            String optionName, String imageUrl, String role, int quantity, long unitPrice,
                            long lineTotal, String catalogVersion) {
         jdbc.sql("""
-                        INSERT INTO orders__order_line
+                        INSERT INTO order_line
                                (order_line_id, order_group_id, product_id, sku_id, product_name_snapshot,
                                 option_name_snapshot, image_url_snapshot, role, quantity, unit_price_krw,
                                 paid_line_total_krw, catalog_version)
@@ -199,7 +199,7 @@ public class OrderRepository {
     /** 결제에서 빠진 상품. 그룹 컬럼이 없다. */
     public void insertExclusion(String exclusionId, String orderId, String productId, int quantity, String reasonCode) {
         jdbc.sql("""
-                        INSERT INTO orders__checkout_exclusion (exclusion_id, order_id, product_id, quantity, reason_code)
+                        INSERT INTO checkout_exclusion (exclusion_id, order_id, product_id, quantity, reason_code)
                         VALUES (:id, :orderId, :productId, :quantity, :reason)
                         """)
                 .param("id", exclusionId)
@@ -215,7 +215,7 @@ public class OrderRepository {
                                            String title, Integer servings, String imageUrl, String situationCode,
                                            OffsetDateTime purchasedAt) {
         jdbc.sql("""
-                        INSERT INTO orders__purchased_combination
+                        INSERT INTO purchased_combination
                                (purchase_combination_id, order_group_id, user_id, title, servings, image_url,
                                 situation_code, purchased_at)
                         VALUES (:id, :groupId, :userId, :title, :servings, :image, :situation, :purchasedAt)
@@ -233,7 +233,7 @@ public class OrderRepository {
 
     public void markPaid(String orderId, long paidTotal, OffsetDateTime paidAt) {
         jdbc.sql("""
-                        UPDATE orders__purchase_order SET status = 'PAID', paid_total_krw = :total, paid_at = :paidAt
+                        UPDATE purchase_order SET status = 'PAID', paid_total_krw = :total, paid_at = :paidAt
                          WHERE order_id = :orderId AND status = 'PENDING'
                         """)
                 .param("total", paidTotal)
@@ -244,7 +244,7 @@ public class OrderRepository {
 
     /** 재고 부족·결제 중 장바구니 변경 등으로 결제를 끝내지 못함. */
     public void markFailed(String orderId) {
-        jdbc.sql("UPDATE orders__purchase_order SET status = 'FAILED' WHERE order_id = :orderId AND status = 'PENDING'")
+        jdbc.sql("UPDATE purchase_order SET status = 'FAILED' WHERE order_id = :orderId AND status = 'PENDING'")
                 .param("orderId", orderId)
                 .update();
     }
@@ -265,7 +265,7 @@ public class OrderRepository {
     public Optional<OrderSummary> findSummary(String orderId) {
         return jdbc.sql("""
                         SELECT order_id, user_id, status, paid_total_krw, paid_at
-                          FROM orders__purchase_order
+                          FROM purchase_order
                          WHERE order_id = :id
                         """)
                 .param("id", orderId)
@@ -279,8 +279,8 @@ public class OrderRepository {
         return jdbc.sql("""
                         SELECT g.group_kind, l.product_id, l.sku_id, l.product_name_snapshot, l.option_name_snapshot,
                                l.image_url_snapshot, l.unit_price_krw, l.quantity, l.paid_line_total_krw
-                          FROM orders__order_group g
-                          JOIN orders__order_line l ON l.order_group_id = g.order_group_id
+                          FROM order_group g
+                          JOIN order_line l ON l.order_group_id = g.order_group_id
                          WHERE g.order_id = :id
                          ORDER BY g.order_group_id, l.order_line_id
                         """)
@@ -300,7 +300,7 @@ public class OrderRepository {
         if (groupIds.isEmpty()) {
             return out;
         }
-        jdbc.sql("SELECT order_group_id, purchase_combination_id FROM orders__purchased_combination WHERE order_group_id IN (:ids)")
+        jdbc.sql("SELECT order_group_id, purchase_combination_id FROM purchased_combination WHERE order_group_id IN (:ids)")
                 .param("ids", groupIds)
                 .query((rs, i) -> out.put(rs.getString("order_group_id"), rs.getString("purchase_combination_id")))
                 .list();
@@ -311,8 +311,8 @@ public class OrderRepository {
     public List<PurchasedRef> findPurchasedRefs(String orderId) {
         return jdbc.sql("""
                         SELECT pc.purchase_combination_id, pc.title
-                          FROM orders__purchased_combination pc
-                          JOIN orders__order_group g ON g.order_group_id = pc.order_group_id
+                          FROM purchased_combination pc
+                          JOIN order_group g ON g.order_group_id = pc.order_group_id
                          WHERE g.order_id = :id
                          ORDER BY g.order_group_id
                         """)
@@ -345,10 +345,10 @@ public class OrderRepository {
                         SELECT order_id, paid_at, item_key FROM (
                             SELECT DISTINCT o.order_id, o.paid_at,
                                    CASE WHEN g.group_kind = 'PRODUCT' THEN '0' ELSE '1' || g.order_group_id END AS item_key
-                              FROM orders__purchase_order o
-                              JOIN orders__order_group g ON g.order_id = o.order_id
+                              FROM purchase_order o
+                              JOIN order_group g ON g.order_id = o.order_id
                              WHERE o.user_id = :userId AND o.status = 'PAID'
-                               AND EXISTS (SELECT 1 FROM orders__order_line l WHERE l.order_group_id = g.order_group_id)
+                               AND EXISTS (SELECT 1 FROM order_line l WHERE l.order_group_id = g.order_group_id)
                         ) it
                          WHERE true
                         """ + after + """
@@ -372,9 +372,9 @@ public class OrderRepository {
                         SELECT g.order_id, g.order_group_id, g.group_kind, g.title_snapshot,
                                pc.image_url AS combination_image, l.product_name_snapshot, l.image_url_snapshot,
                                l.paid_line_total_krw
-                          FROM orders__order_group g
-                          JOIN orders__order_line l ON l.order_group_id = g.order_group_id
-                          LEFT JOIN orders__purchased_combination pc ON pc.order_group_id = g.order_group_id
+                          FROM order_group g
+                          JOIN order_line l ON l.order_group_id = g.order_group_id
+                          LEFT JOIN purchased_combination pc ON pc.order_group_id = g.order_group_id
                          WHERE g.order_id IN (:ids)
                          ORDER BY g.order_id, g.order_group_id, l.order_line_id
                         """)

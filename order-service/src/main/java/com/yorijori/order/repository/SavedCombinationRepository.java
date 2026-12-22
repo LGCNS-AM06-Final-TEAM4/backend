@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * orders__saved_combination, orders__saved_combination_item.
+ * saved_combination, saved_combination_item.
  * 읽는 곳: ORD-002(SAVED_COMBINATION 담기), ORD-011(결제 그룹 정보), 내 조합 ORD-023(목록).
  * is_saved = true → 저장한 조합(SAVED), false → 임시 저장(DRAFT).
  */
@@ -33,7 +33,7 @@ public class SavedCombinationRepository {
     public Optional<SavedHead> findHead(String savedCombinationId) {
         return jdbc.sql("""
                         SELECT saved_combination_id, user_id, source_combination_id, title, image_url, is_saved
-                          FROM orders__saved_combination
+                          FROM saved_combination
                          WHERE saved_combination_id = :id
                         """)
                 .param("id", savedCombinationId)
@@ -47,7 +47,7 @@ public class SavedCombinationRepository {
     public List<SavedItem> findItems(String savedCombinationId) {
         return jdbc.sql("""
                         SELECT product_id, sku_id, role, quantity
-                          FROM orders__saved_combination_item
+                          FROM saved_combination_item
                          WHERE saved_combination_id = :id
                          ORDER BY CASE role WHEN 'MAIN' THEN 0 ELSE 1 END, item_id
                         """)
@@ -59,7 +59,7 @@ public class SavedCombinationRepository {
 
     public Optional<GroupInfo> findGroupInfo(String savedCombinationId) {
         return jdbc.sql("""
-                        SELECT title, servings, situation_key, image_url FROM orders__saved_combination
+                        SELECT title, servings, situation_key, image_url FROM saved_combination
                          WHERE saved_combination_id = :id
                         """)
                 .param("id", savedCombinationId)
@@ -83,7 +83,7 @@ public class SavedCombinationRepository {
             """;
 
     public int countTab(String userId, boolean saved, OffsetDateTime draftSince) {
-        return jdbc.sql("SELECT count(*) FROM orders__saved_combination WHERE " + TAB_FILTER)
+        return jdbc.sql("SELECT count(*) FROM saved_combination WHERE " + TAB_FILTER)
                 .param("userId", userId).param("saved", saved).param("draftSince", draftSince)
                 .query(Integer.class).single();
     }
@@ -96,7 +96,7 @@ public class SavedCombinationRepository {
                                  OffsetDateTime afterAt, String afterId, int limit) {
         String at = saved ? "saved_at" : "updated_at";
         String sql = "SELECT saved_combination_id, source_combination_id, title, image_url, saved_at, updated_at, "
-                + at + " AS at FROM orders__saved_combination WHERE " + TAB_FILTER
+                + at + " AS at FROM saved_combination WHERE " + TAB_FILTER
                 + (afterAt == null ? "" : " AND (" + at + ", saved_combination_id) < (:afterAt, :afterId)")
                 + " ORDER BY " + at + " DESC, saved_combination_id DESC LIMIT :limit";
         var spec = jdbc.sql(sql).param("userId", userId).param("saved", saved).param("draftSince", draftSince)
@@ -118,7 +118,7 @@ public class SavedCombinationRepository {
         }
         return jdbc.sql("""
                         SELECT saved_combination_id, product_id, quantity, saved_product_payload::text AS payload
-                          FROM orders__saved_combination_item
+                          FROM saved_combination_item
                          WHERE saved_combination_id IN (:ids)
                          ORDER BY saved_combination_id, CASE role WHEN 'MAIN' THEN 0 ELSE 1 END, item_id
                         """)
@@ -139,11 +139,11 @@ public class SavedCombinationRepository {
         }
         return jdbc.sql("""
                         SELECT s.saved_combination_id
-                          FROM orders__saved_combination s
+                          FROM saved_combination s
                          WHERE s.saved_combination_id IN (:ids)
                            AND EXISTS (SELECT 1
-                                         FROM orders__order_group g
-                                         JOIN orders__purchase_order o ON o.order_id = g.order_id
+                                         FROM order_group g
+                                         JOIN purchase_order o ON o.order_id = g.order_id
                                         WHERE o.user_id = :userId AND o.status = 'PAID'
                                           AND ((g.group_kind = 'SAVED_COMBINATION' AND g.source_combination_id = s.saved_combination_id)
                                             OR (g.group_kind = 'AI_COMBINATION' AND g.source_combination_id = s.source_combination_id)))
@@ -171,19 +171,19 @@ public class SavedCombinationRepository {
         if (ids.isEmpty()) {
             return List.of();
         }
-        return jdbc.sql("SELECT " + SAVED_COLS + " FROM orders__saved_combination WHERE saved_combination_id IN (:ids) "
+        return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination WHERE saved_combination_id IN (:ids) "
                         + "ORDER BY saved_combination_id FOR UPDATE")
                 .param("ids", ids).query((rs, i) -> savedRow(rs)).list();
     }
 
     public Optional<SavedRow> find(String id) {
-        return jdbc.sql("SELECT " + SAVED_COLS + " FROM orders__saved_combination WHERE saved_combination_id = :id")
+        return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination WHERE saved_combination_id = :id")
                 .param("id", id).query((rs, i) -> savedRow(rs)).optional();
     }
 
     /** 이 사용자의 저장 조합 중 source_combination_id가 같은 것 (가장 최근 수정). */
     public Optional<SavedRow> findBySource(String userId, String sourceCombinationId) {
-        return jdbc.sql("SELECT " + SAVED_COLS + " FROM orders__saved_combination "
+        return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination "
                         + "WHERE user_id = :userId AND source_combination_id = :source "
                         + "ORDER BY updated_at DESC, saved_combination_id DESC LIMIT 1")
                 .param("userId", userId).param("source", sourceCombinationId)
@@ -201,7 +201,7 @@ public class SavedCombinationRepository {
             return 0;
         }
         return jdbc.sql("""
-                        UPDATE orders__saved_combination
+                        UPDATE saved_combination
                            SET is_saved = :saved,
                                updated_at = CURRENT_TIMESTAMP,
                                saved_at = CURRENT_TIMESTAMP
@@ -216,10 +216,10 @@ public class SavedCombinationRepository {
      */
     public List<String> unsaveOthersInSituation(String userId, String keepId) {
         return jdbc.sql("""
-                        UPDATE orders__saved_combination
+                        UPDATE saved_combination
                            SET is_saved = false, updated_at = CURRENT_TIMESTAMP, saved_at = CURRENT_TIMESTAMP
                          WHERE user_id = :userId AND is_saved AND saved_combination_id <> :keep
-                           AND situation_key = (SELECT situation_key FROM orders__saved_combination
+                           AND situation_key = (SELECT situation_key FROM saved_combination
                                                  WHERE saved_combination_id = :keep)
                         RETURNING saved_combination_id
                         """)
@@ -229,7 +229,7 @@ public class SavedCombinationRepository {
     public void insertHead(String id, String userId, String sourceCombinationId, String situationKey, String title,
                            String mode, int servings, String imageUrl, boolean saved) {
         jdbc.sql("""
-                        INSERT INTO orders__saved_combination
+                        INSERT INTO saved_combination
                                (saved_combination_id, user_id, source_combination_id, situation_key, title, mode,
                                 servings, image_url, source_version, is_saved)
                         VALUES (:id, :userId, :source, :situation, :title, :mode, :servings, :image, 0, :saved)
@@ -242,7 +242,7 @@ public class SavedCombinationRepository {
     public void insertItem(String itemId, String savedCombinationId, String productId, String skuId, String role,
                            int quantity, String payloadJson) {
         jdbc.sql("""
-                        INSERT INTO orders__saved_combination_item
+                        INSERT INTO saved_combination_item
                                (item_id, saved_combination_id, product_id, sku_id, role, quantity, saved_product_payload)
                         VALUES (:id, :sc, :productId, :skuId, :role, :quantity, CAST(:payload AS jsonb))
                         """)
@@ -263,7 +263,7 @@ public class SavedCombinationRepository {
     }
 
     public long sourceVersion(String savedCombinationId) {
-        return jdbc.sql("SELECT source_version FROM orders__saved_combination WHERE saved_combination_id = :id")
+        return jdbc.sql("SELECT source_version FROM saved_combination WHERE saved_combination_id = :id")
                 .param("id", savedCombinationId).query(Long.class).single();
     }
 
@@ -272,7 +272,7 @@ public class SavedCombinationRepository {
                                 String mode, int servings, String imageUrl, long version, boolean saved,
                                 OffsetDateTime savedAt) {
         jdbc.sql("""
-                        INSERT INTO orders__saved_combination
+                        INSERT INTO saved_combination
                                (saved_combination_id, user_id, source_combination_id, situation_key, title, mode,
                                 servings, image_url, source_version, is_saved, saved_at)
                         VALUES (:id, :userId, :source, :situation, :title, :mode, :servings, :image, :version, :saved,
@@ -288,14 +288,14 @@ public class SavedCombinationRepository {
     public void replaceComposition(String id, String situationKey, String title, String mode, int servings,
                                    String imageUrl, long version) {
         jdbc.sql("""
-                        UPDATE orders__saved_combination
+                        UPDATE saved_combination
                            SET situation_key = :situation, title = :title, mode = :mode, servings = :servings,
                                image_url = :image, source_version = :version, updated_at = CURRENT_TIMESTAMP
                          WHERE saved_combination_id = :id
                         """)
                 .param("id", id).param("situation", situationKey).param("title", title).param("mode", mode)
                 .param("servings", servings).param("image", imageUrl).param("version", version).update();
-        jdbc.sql("DELETE FROM orders__saved_combination_item WHERE saved_combination_id = :id").param("id", id).update();
+        jdbc.sql("DELETE FROM saved_combination_item WHERE saved_combination_id = :id").param("id", id).update();
     }
 
     /** 이 사용자의 임시 저장 중 기간이 지났거나, 최근 keep개에 들지 못한 것(시작이 오래된 것부터)의 ID. */
@@ -304,7 +304,7 @@ public class SavedCombinationRepository {
                         SELECT saved_combination_id
                           FROM (SELECT saved_combination_id, saved_at,
                                        row_number() OVER (ORDER BY saved_at DESC, saved_combination_id DESC) AS rn
-                                  FROM orders__saved_combination
+                                  FROM saved_combination
                                  WHERE user_id = :userId AND NOT is_saved) d
                          WHERE saved_at < :draftSince OR rn > :keep
                         """)
@@ -315,7 +315,7 @@ public class SavedCombinationRepository {
     /** 기간이 지난 임시 저장이 있는 사용자. */
     public List<String> findUsersWithExpiredDrafts(OffsetDateTime draftSince) {
         return jdbc.sql("""
-                        SELECT DISTINCT user_id FROM orders__saved_combination
+                        SELECT DISTINCT user_id FROM saved_combination
                          WHERE NOT is_saved AND saved_at < :draftSince
                         """)
                 .param("draftSince", draftSince).query(String.class).list();
@@ -327,11 +327,11 @@ public class SavedCombinationRepository {
             return 0;
         }
         jdbc.sql("""
-                        DELETE FROM orders__saved_combination_item
-                         WHERE saved_combination_id IN (SELECT saved_combination_id FROM orders__saved_combination
+                        DELETE FROM saved_combination_item
+                         WHERE saved_combination_id IN (SELECT saved_combination_id FROM saved_combination
                                                          WHERE saved_combination_id IN (:ids) AND NOT is_saved)
                         """).param("ids", ids).update();
-        return jdbc.sql("DELETE FROM orders__saved_combination WHERE saved_combination_id IN (:ids) AND NOT is_saved")
+        return jdbc.sql("DELETE FROM saved_combination WHERE saved_combination_id IN (:ids) AND NOT is_saved")
                 .param("ids", ids).update();
     }
 }

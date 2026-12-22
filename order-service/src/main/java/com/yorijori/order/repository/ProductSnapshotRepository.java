@@ -12,7 +12,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * orders__product_snapshot: 상품 서비스 응답의 캐시 (장애 대비).
+ * product_snapshot: 상품 서비스 응답의 캐시 (장애 대비).
  * 컬럼 대응: list_price_krw = 정가(price), price_krw = 판매가(할인가가 있으면 할인가).
  * catalog_version·source_revision은 NOT NULL이라 받기 전에는 "unversioned"·0을 넣는다.
  */
@@ -36,7 +36,7 @@ public class ProductSnapshotRepository {
     public void upsert(ProductInfo p) {
         Integer sale = p.discountPrice() != null ? p.discountPrice() : p.price();
         jdbc.sql("""
-                        INSERT INTO orders__product_snapshot
+                        INSERT INTO product_snapshot
                                (product_id, name, brand, image_url, price_krw, list_price_krw, is_sold_out,
                                 catalog_version, source_revision, deleted_at, received_at)
                         VALUES (:id, :name, :brand, :image, :sale, :list, :soldOut, :catalogVersion, :revision, NULL, now())
@@ -44,9 +44,9 @@ public class ProductSnapshotRepository {
                            SET name = EXCLUDED.name, brand = EXCLUDED.brand, image_url = EXCLUDED.image_url,
                                price_krw = EXCLUDED.price_krw, list_price_krw = EXCLUDED.list_price_krw,
                                is_sold_out = EXCLUDED.is_sold_out, catalog_version = EXCLUDED.catalog_version,
-                               source_revision = GREATEST(orders__product_snapshot.source_revision, EXCLUDED.source_revision),
+                               source_revision = GREATEST(product_snapshot.source_revision, EXCLUDED.source_revision),
                                deleted_at = NULL, received_at = now()
-                         WHERE EXCLUDED.source_revision >= orders__product_snapshot.source_revision
+                         WHERE EXCLUDED.source_revision >= product_snapshot.source_revision
                             OR EXCLUDED.source_revision = 0
                         """)
                 .param("id", p.productId())
@@ -69,7 +69,7 @@ public class ProductSnapshotRepository {
         jdbc.sql("""
                         SELECT product_id, name, image_url, list_price_krw::int AS list_price, price_krw::int AS sale_price,
                                COALESCE(is_sold_out, false) AS sold_out
-                          FROM orders__product_snapshot
+                          FROM product_snapshot
                          WHERE product_id IN (:ids) AND deleted_at IS NULL
                         """)
                 .param("ids", productIds)
@@ -89,7 +89,7 @@ public class ProductSnapshotRepository {
                                       String allergenLabelsJson, String sourcePayloadJson) {
         BigDecimal sale = p.discountPrice() != null ? p.discountPrice() : p.price();
         return jdbc.sql("""
-                        INSERT INTO orders__product_snapshot
+                        INSERT INTO product_snapshot
                                (product_id, name, brand, department, category_leaf, image_url, product_url, unit,
                                 price_krw, list_price_krw, is_sold_out, recommendable, mode_scope, semantic_id,
                                 allergen_labels, source_review_count, source_average_rating,
@@ -120,7 +120,7 @@ public class ProductSnapshotRepository {
                                source_payload = EXCLUDED.source_payload,
                                deleted_at = NULL,
                                received_at = CURRENT_TIMESTAMP
-                         WHERE EXCLUDED.source_revision > orders__product_snapshot.source_revision
+                         WHERE EXCLUDED.source_revision > product_snapshot.source_revision
                         """)
                 .param("id", p.productId())
                 .param("name", p.name())
@@ -153,7 +153,7 @@ public class ProductSnapshotRepository {
                                String sourcePayloadJson) {
         String name = (p.name() == null || p.name().isBlank()) ? "(삭제된 상품)" : p.name();
         return jdbc.sql("""
-                        INSERT INTO orders__product_snapshot
+                        INSERT INTO product_snapshot
                                (product_id, name, is_sold_out, catalog_version, source_revision,
                                 source_payload, deleted_at, received_at)
                         VALUES (:id, :name, TRUE, :catalogVersion, :revision,
@@ -165,7 +165,7 @@ public class ProductSnapshotRepository {
                                source_payload = EXCLUDED.source_payload,
                                deleted_at = EXCLUDED.deleted_at,
                                received_at = CURRENT_TIMESTAMP
-                         WHERE EXCLUDED.source_revision > orders__product_snapshot.source_revision
+                         WHERE EXCLUDED.source_revision > product_snapshot.source_revision
                         """)
                 .param("id", p.productId())
                 .param("name", name)

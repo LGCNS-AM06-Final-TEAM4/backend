@@ -16,7 +16,7 @@ import java.util.Map;
 
 /**
  * 화면 표시·금액 계산용 상품 정보 조회 (ORD-004 조회, 006 수량 변경, 007 선택 금액).
- * ① 상품 서비스(API-CAT-I01)에 한 번에 묻고, 받은 값으로 orders__product_snapshot을 갱신한다
+ * ① 상품 서비스(API-CAT-I01)에 한 번에 묻고, 받은 값으로 product_snapshot을 갱신한다
  * ② 상품 서비스가 응답하지 않으면 product_snapshot → cart_item.product_payload 순으로 대신 쓰고 stale=true
  * ③ 상품 서비스에 없는 상품(판매 종료)은 품절로 본다
  * 결제(ORD-011)는 이 클래스를 쓰지 않는다. 결제는 대신 값으로 하지 않는다.
