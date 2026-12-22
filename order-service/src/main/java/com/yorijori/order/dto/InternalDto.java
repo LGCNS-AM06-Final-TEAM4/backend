@@ -15,8 +15,8 @@ public final class InternalDto {
     // ---------------------------------------------------------------- API-ORD-I01
     @Schema(description = "API-ORD-I01 응답")
     public record CartAdditionCount(
-            @Schema(description = "since 이후 장바구니에 담은 상품 줄 수 (근사값, DB-37)", example = "3") int addedCount,
-            @Schema(description = "지금 장바구니 상품 줄 수 (ORD-005와 같은 값)", example = "5") int currentCount
+            @Schema(description = "since 이후 만든 장바구니 묶음 수 (일반 상품 행·조합 묶음 각 1개, 근사값 DB-37)", example = "2") int addedCount,
+            @Schema(description = "지금 장바구니 묶음 수 (ORD-005와 같은 값)", example = "3") int currentCount
     ) {}
 
     // ---------------------------------------------------------------- API-ORD-I02

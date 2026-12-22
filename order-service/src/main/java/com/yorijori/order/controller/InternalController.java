@@ -30,9 +30,10 @@ public class InternalController {
     // ---------------------------------------------------------------- API-ORD-I01
     @Operation(summary = "API-ORD-I01 장바구니 담은 수·현재 수 조회",
             description = "preference-service가 탐색 종료 요약의 '장바구니에 담은 상품 수'를 받는다(호출측 FN-HOME-014). "
-                    + "addedCount = since 이후 만든 장바구니 묶음(cart_entry.created_at)의 상품 줄 수 — 근사값(DB-37): "
-                    + "이미 담긴 상품의 수량 증가와 담았다가 지운 상품은 안 센다. 조합은 안의 상품 줄 수만큼 센다 [가정]. "
-                    + "currentCount = 지금 장바구니 상품 줄 수(ORD-005와 같음). since의 '+'는 %2B로 보낸다.")
+                    + "addedCount = 지금 남은 장바구니 묶음 중 since 이후 만든 것(cart_entry.created_at)의 수 — 근사값(DB-37): "
+                    + "이미 담긴 상품의 수량 증가와 담았다가 지운 행은 안 센다. "
+                    + "currentCount = 지금 장바구니 묶음 수(ORD-005와 같음). 둘 다 일반 상품 행·조합 묶음을 각 1개로 세고 품절 행 포함. "
+                    + "since의 '+'는 %2B로 보낸다.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공 (장바구니가 없으면 0, 0)")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (since 없음·형식 오류)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))

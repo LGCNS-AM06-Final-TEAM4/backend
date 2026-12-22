@@ -22,14 +22,15 @@ public class InternalRepository {
     // ------------------------------------------------------------------ I01
 
     /**
-     * since 이후 만든 장바구니 묶음(cart_entry.created_at)에 든 상품 줄 수. 팀 명세 DB-37의 근사값:
-     * 이미 담긴 상품의 수량 증가, 담았다가 지운 상품은 안 센다. 조합은 안의 상품 줄 수만큼 센다 [가정].
+     * 팀 명세 I01 addedCount: 지금 남은 장바구니 묶음(cart_entry) 중 created_at이 since 이상인 수.
+     * 일반 상품 행·조합 묶음을 각 1개로 세고 품절 행 포함. 근사값(DB-37): 이미 담긴 상품의 수량 증가와
+     * 담았다가 지운 행은 안 센다.
      */
     public int countAddedSince(String cartId, OffsetDateTime since) {
         return jdbc.sql("""
-                        SELECT count(*) FROM cart_item i
-                          JOIN cart_entry e ON e.entry_id = i.entry_id
+                        SELECT count(*) FROM cart_entry e
                          WHERE e.cart_id = :cartId AND e.created_at >= :since
+                           AND EXISTS (SELECT 1 FROM cart_item i WHERE i.entry_id = e.entry_id)
                         """)
                 .param("cartId", cartId).param("since", since).query(Integer.class).single();
     }

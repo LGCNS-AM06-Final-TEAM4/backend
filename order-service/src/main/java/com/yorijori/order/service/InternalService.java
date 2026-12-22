@@ -54,7 +54,7 @@ public class InternalService {
         }
         OffsetDateTime from = parseTime("since", since.replace(' ', '+'));
         String cartId = Ids.cartId(userId);
-        return new InternalDto.CartAdditionCount(repository.countAddedSince(cartId, from), cart.countLines(cartId));
+        return new InternalDto.CartAdditionCount(repository.countAddedSince(cartId, from), cart.countEntries(cartId));
     }
 
     /**
