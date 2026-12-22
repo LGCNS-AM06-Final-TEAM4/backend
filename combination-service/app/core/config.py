@@ -13,6 +13,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    stt_enabled: bool = False
+    household_read_url: str | None = None
     trust_gateway: bool = False
     app_name: str = "combination-service"
     app_version: str = "0.1.0"
