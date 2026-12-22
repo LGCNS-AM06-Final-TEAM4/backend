@@ -63,7 +63,7 @@ public record ProductChangedEvent(String eventId, String loadBatchId, String cat
         try {
             return OffsetDateTime.parse(changedAt);
         } catch (DateTimeParseException | NullPointerException e) {
-            throw new InvalidEventException("changedAt: ISO-8601 시각 (예: 2026-12-19T14:00:00+09:00)");
+            throw new InvalidEventException("changedAt: ISO-8601 시각 (예: 2026-12-19T05:00:00Z)");
         }
     }
 

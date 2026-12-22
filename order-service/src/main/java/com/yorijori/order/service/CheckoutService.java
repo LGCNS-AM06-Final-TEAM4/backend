@@ -1,7 +1,6 @@
 package com.yorijori.order.service;
 
 import com.yorijori.common.exception.BusinessException;
-import com.yorijori.common.exception.ErrorCode;
 import com.yorijori.order.client.CatalogClient;
 import com.yorijori.order.client.CombinationClient;
 import com.yorijori.order.client.CommunityClient;
@@ -9,6 +8,7 @@ import com.yorijori.order.client.Composition;
 import com.yorijori.order.client.ProductInfo;
 import com.yorijori.order.domain.Ids;
 import com.yorijori.order.domain.OrderErrorCode;
+import com.yorijori.order.domain.Times;
 import com.yorijori.order.dto.CartDto;
 import com.yorijori.order.dto.OrderDto;
 import com.yorijori.order.repository.CartRepository;
@@ -22,9 +22,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -39,22 +36,26 @@ import java.util.function.Function;
 /**
  * 결제 (팀 API 명세서 v1.0 ORD-011·012). 실제 PG 결제는 하지 않는다 (모의 결제).
  *
- * 두 API의 차이는 "무엇을 결제하나"뿐이고, 기록 과정(Tx-A → 재고 → Tx-B)은 pay()를 같이 쓴다.
+ * 두 API의 차이는 "무엇을 결제하나"뿐이고, 저장 과정은 pay()를 같이 쓴다.
  * | 단계   | ORD-011 (CART)                                   | ORD-012 (DIRECT)                    |
  * | 준비   | 요청의 cartItemIds·cartCombinationIds → entry     | AI 조합 구성 받기, 알레르기 확인     |
- * | Tx-A   | 고른 묶음 내용이 그대로인지 확인                 | 장바구니는 잠금만                    |
- * | Tx-B   | 다시 확인 → 결제한 묶음 삭제                     | 장바구니를 건드리지 않음             |
+ * | 저장   | 고른 묶음이 그대로인지 확인 → 결제한 묶음 삭제 상태 | 장바구니는 잠금만                    |
  *
- * 트랜잭션 나누기
+ * 트랜잭션 (팀 명세 ORD-011: 주문·묶음·상품·구매 조합을 한 트랜잭션에 저장)
  * - 준비 (잠금 짧게): 멱등 확인, 선택 확인
- * - 밖: 상품 서비스(API-CAT-I01)로 지금 가격·품절 확인. 대신 값(snapshot/payload)은 쓰지 않는다 → 실패하면 503
+ * - 밖: 상품 서비스(API-CAT-I01)로 지금 가격·품절 확인. 대신 값(snapshot/payload)은 쓰지 않는다.
+ *        응답이 없거나 판매 상태·판매가를 모르면 503 CHECKOUT_NOT_READY.
  *        조합 그룹의 인원·상황·이미지(조합·커뮤니티 서비스)도 여기서 받는다
- * - Tx-A: purchase_order PENDING + checkout_stock_result REQUESTED
- * - 밖: 재고 예약 (팀 명세 API-CAT-I04). 아직 API가 없어 건너뛰고 NOT_APPLIED
- * - Tx-B: order_group/line/exclusion/purchased_combination → 재고 결과 → PAID → outbox OrderPaid → command_receipt
+ * - 저장 (한 트랜잭션): 사용자 잠금 → 멱등 재확인 → 고른 묶음 비교 → purchase_order PAID, order_group/line,
+ *        checkout_exclusion, purchased_combination, checkout_stock_result(NOT_APPLIED) → 장바구니 정리
+ *        → outbox OrderPaid(EVT-002) → command_receipt.
+ *        중간에 실패하면 모두 되돌아가고 아무것도 남지 않으므로 같은 키로 다시 보내면 처음부터 다시 처리한다.
+ *        처리 중(PENDING) 상태를 커밋하지 않으므로 서버가 중간에 죽어도 409에 갇히지 않는다.
+ *        같은 키가 동시에 오면 사용자 잠금에서 기다렸다가 먼저 끝난 결과(command_receipt)를 돌려받는다.
+ * - 재고: 공개 주문은 재고를 바꾸지 않는다 (명세 API-CAT-I04는 격리 통합 테스트 전용). checkout_stock_result는 NOT_APPLIED.
  *
  * 결제 중 장바구니 변경 감지 (ORD-011): 선택은 저장하지 않으므로(DB-35) 고른 묶음의 줄 목록(줄 ID·상품·수량)을
- * "지문"으로 기억해 Tx-A·Tx-B에서 비교한다. 다르면 409 CART_CHANGED [제안].
+ * "지문"으로 기억해 저장 트랜잭션에서 비교한다. 다르면 409 CART_CHANGED [제안].
  */
 @Service
 public class CheckoutService {
@@ -64,7 +65,6 @@ public class CheckoutService {
     private static final String PRODUCT = "PRODUCT";
     private static final String AI_COMBINATION = "AI_COMBINATION";
     private static final String SAVED_COMBINATION = "SAVED_COMBINATION";
-    private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
     private final CartRepository carts;
     private final CartSelection selection;
@@ -231,15 +231,18 @@ public class CheckoutService {
 
     // ------------------------------------------------------------------ 공통 기록 과정
 
+    /**
+     * 주문 저장 (한 트랜잭션). 실패하면 전부 되돌아가고 주문·영수증이 남지 않는다.
+     * 처리 중(PENDING) 주문을 따로 커밋하지 않으므로, 응답을 못 받은 사용자가 같은 키로 다시 보내면
+     * 끝난 경우 처음 응답을, 아니면 처음부터 다시 처리한 결과를 받는다 (명세 ORD-011·012 재시도 안내).
+     */
     private <T> T pay(Plan plan, Class<T> responseType, Function<PaidResult, T> toResponse) {
         String userId = plan.userId();
         String cartId = Ids.cartId(userId);
         String orderId = Ids.newId();
-        OffsetDateTime createdAt = OffsetDateTime.now(KST);
         Map<String, Integer> stockBySku = stockBySku(plan.groups());
 
-        // Tx-A: PENDING 주문 + 재고 요청 기록
-        T replayed = tx.execute(status -> {
+        return tx.execute(status -> {
             carts.lockCart(cartId, userId);
             Optional<T> replay = replayIfDone(userId, plan.commandId(), plan.commandType(), plan.requestHash(),
                     responseType);
@@ -249,73 +252,50 @@ public class CheckoutService {
             if (plan.fromCart() && !plan.fingerprint().equals(currentFingerprint(cartId, plan.paidEntryIds()))) {
                 throw new BusinessException(OrderErrorCode.CART_CHANGED); // 계산하는 사이 고른 묶음이 바뀜 → 주문을 만들지 않는다
             }
+            OffsetDateTime paidAt = Times.now(); // 응답·이벤트·DB 시각을 같게 (UTC 초 단위)
+
             orders.insertPendingOrder(orderId, userId, plan.commandId(), plan.requestHash(), plan.checkoutSource(),
-                    createdAt);
+                    paidAt); // 같은 트랜잭션 안에서 아래 markPaid로 PAID가 된다. PENDING은 밖에서 보이지 않는다
+            List<OrderDto.PurchasedCombinationRef> purchased = new ArrayList<>();
+            for (Group g : plan.groups()) {
+                String groupId = Ids.newId();
+                orders.insertGroup(groupId, orderId, g.kind(), g.sourceCombinationId(), g.sourcePostId(),
+                        g.isCombination() ? g.title() : null, g.servings(), g.situationKey());
+                for (PaidLine l : g.lines()) {
+                    orders.insertLine(Ids.newId(), groupId, l.productId(), l.skuId(), l.name(), l.optionName(),
+                            l.imageUrl(), l.role(), l.quantity(), l.unitPrice(), l.total(), l.catalogVersion());
+                }
+                if (g.isCombination()) {
+                    String pcId = Ids.newId();
+                    orders.insertPurchasedCombination(pcId, groupId, userId, g.title(), g.servings(),
+                            g.imageUrl() != null ? g.imageUrl() : g.lines().get(0).imageUrl(),
+                            g.situationKey(), paidAt);
+                    purchased.add(new OrderDto.PurchasedCombinationRef(pcId, g.title()));
+                }
+            }
+            plan.excluded().forEach(x -> orders.insertExclusion(Ids.newId(), orderId, x.productId(),
+                    x.skuId(), x.quantity(), x.reasonCode()));
+            // 공개 주문은 재고를 바꾸지 않는다 (API-CAT-I04는 격리 테스트 전용) → 재고 결과는 NOT_APPLIED
             stockBySku.forEach((sku, quantity) -> orders.insertStockRequest(sku, orderId, plan.commandId(), quantity));
-            return null;
+            orders.updateStockStatus(orderId, "NOT_APPLIED", null);
+            orders.markPaid(orderId, plan.payable(), paidAt);
+
+            if (plan.fromCart()) {
+                // 결제한 묶음은 품절 줄까지 통째로 삭제 상태로 (행은 남긴다, 공통 규격 삭제 처리)
+                carts.deleteItemsOfEntries(plan.paidEntryIds());
+                carts.deleteEntries(plan.paidEntryIds());
+                carts.bumpVersion(cartId);
+            }
+
+            T response = toResponse.apply(new PaidResult(orderId, paidAt, purchased));
+            List<String> purchasedIds = purchased.stream()
+                    .map(OrderDto.PurchasedCombinationRef::purchaseCombinationId)
+                    .toList();
+            outbox.orderPaid(orderId, userId, paidAt, purchasedIds);
+            receipts.insert(userId, plan.commandId(), plan.commandType(), plan.requestHash(),
+                    json.writeValueAsString(response));
+            return response;
         });
-        if (replayed != null) {
-            return replayed;
-        }
-
-        // 재고 예약 (API-CAT-I04). 상품 서비스에 재고 API가 아직 없어 건너뛴다 → Tx-B에서 NOT_APPLIED
-        String stockStatus = "NOT_APPLIED";
-        Long inventoryVersion = null;
-
-        // Tx-B
-        try {
-            return tx.execute(status -> {
-                carts.lockCart(cartId, userId);
-                if (plan.fromCart() && !plan.fingerprint().equals(currentFingerprint(cartId, plan.paidEntryIds()))) {
-                    // 결제 중 고른 묶음이 바뀜. (재고 API 이후에는 여기서 재고 복구 → RELEASED)
-                    throw new BusinessException(OrderErrorCode.CART_CHANGED);
-                }
-                OffsetDateTime paidAt = OffsetDateTime.now(KST).truncatedTo(ChronoUnit.SECONDS); // 응답·이벤트 시각을 같게
-                List<OrderDto.PurchasedCombinationRef> purchased = new ArrayList<>();
-                for (Group g : plan.groups()) {
-                    String groupId = Ids.newId();
-                    orders.insertGroup(groupId, orderId, g.kind(), g.sourceCombinationId(), g.sourcePostId(),
-                            g.isCombination() ? g.title() : null, g.servings(), g.situationKey());
-                    for (PaidLine l : g.lines()) {
-                        orders.insertLine(Ids.newId(), groupId, l.productId(), l.skuId(), l.name(), l.optionName(),
-                                l.imageUrl(), l.role(), l.quantity(), l.unitPrice(), l.total(), l.catalogVersion());
-                    }
-                    if (g.isCombination()) {
-                        String pcId = Ids.newId();
-                        orders.insertPurchasedCombination(pcId, groupId, userId, g.title(), g.servings(),
-                                g.imageUrl() != null ? g.imageUrl() : g.lines().get(0).imageUrl(),
-                                g.situationKey(), paidAt);
-                        purchased.add(new OrderDto.PurchasedCombinationRef(pcId, g.title()));
-                    }
-                }
-                plan.excluded().forEach(x -> orders.insertExclusion(Ids.newId(), orderId, x.productId(),
-                        x.skuId(), x.quantity(), x.reasonCode()));
-                orders.updateStockStatus(orderId, stockStatus, inventoryVersion);
-                orders.markPaid(orderId, plan.payable(), paidAt);
-
-                if (plan.fromCart()) {
-                    // 결제한 묶음은 품절 줄까지 통째로 삭제, cart_item → cart_entry 순서
-                    carts.deleteItemsOfEntries(plan.paidEntryIds());
-                    carts.deleteEntries(plan.paidEntryIds());
-                    carts.bumpVersion(cartId);
-                }
-
-                T response = toResponse.apply(new PaidResult(orderId, paidAt, purchased));
-                List<String> purchasedIds = purchased.stream()
-                        .map(OrderDto.PurchasedCombinationRef::purchaseCombinationId)
-                        .toList();
-                outbox.orderPaid(orderId, userId, paidAt, purchasedIds);
-                receipts.insert(userId, plan.commandId(), plan.commandType(), plan.requestHash(),
-                        json.writeValueAsString(response));
-                return response;
-            });
-        } catch (BusinessException e) {
-            fail(plan, orderId, e.getErrorCode(), e.getMessage());
-            throw e;
-        } catch (RuntimeException e) {
-            fail(plan, orderId, OrderErrorCode.INTERNAL_ERROR, OrderErrorCode.INTERNAL_ERROR.message());
-            throw e;
-        }
     }
 
     /** 고른 묶음의 줄 목록 "줄 ID:상품:수량" (정렬). 담기·삭제·수량 변경이 있으면 달라진다. */
@@ -331,12 +311,12 @@ public class CheckoutService {
     // ------------------------------------------------------------------ 그룹·줄 만들기
 
     /**
-     * 결제는 대신 값으로 하지 않는다. 상품 서비스가 응답하지 않거나 판매 상태(soldOut)를 모르는 상품이 있으면
-     * 503 CHECKOUT_NOT_READY (팀 명세 ORD-011·012).
+     * 결제는 대신 값으로 하지 않는다. 상품 서비스가 응답하지 않거나 판매 상태(soldOut)·판매가를 모르는 상품이 있으면
+     * 503 CHECKOUT_NOT_READY (팀 명세 ORD-011·012). 판매가 미확인은 품절이 아니므로 SOLD_OUT으로 빼지 않는다.
      */
     private Map<String, ProductInfo> findLive(List<String> productIds) {
         Map<String, ProductInfo> live = notReady(() -> catalog.findMany(new LinkedHashSet<>(productIds)));
-        if (live.values().stream().anyMatch(ProductInfo::isSaleStatusUnknown)) {
+        if (live.values().stream().anyMatch(p -> p.isSaleStatusUnknown() || p.isSalePriceUnknown())) {
             throw new BusinessException(OrderErrorCode.CHECKOUT_NOT_READY);
         }
         return live;
@@ -354,13 +334,16 @@ public class CheckoutService {
         }
     }
 
-    /** 품절·판매 종료 줄은 excluded(SOLD_OUT)로, 나머지는 지금 판매가로 결제 줄을 만든다. */
+    /**
+     * 품절·판매 종료(상품 서비스에 없음) 줄은 excluded(SOLD_OUT)로, 나머지는 지금 판매가로 결제 줄을 만든다.
+     * 판매가·판매 상태 미확인은 findLive에서 이미 503으로 막았다.
+     */
     private static List<PaidLine> priceLines(List<SourceLine> source, Map<String, ProductInfo> live,
                                              List<OrderDto.ExcludedItem> excluded) {
         List<PaidLine> lines = new ArrayList<>();
         for (SourceLine s : source) {
             ProductInfo p = live.get(s.productId());
-            Integer unit = p == null ? null : (p.discountPrice() != null ? p.discountPrice() : p.price());
+            Integer unit = p == null ? null : p.salePrice();
             if (p == null || unit == null || p.isSoldOut()) {
                 String sku = s.skuId() != null ? s.skuId() : (p != null ? p.skuOrProductId() : s.productId());
                 excluded.add(new OrderDto.ExcludedItem(s.productId(), sku, s.quantity(), "SOLD_OUT"));
@@ -486,8 +469,10 @@ public class CheckoutService {
     /**
      * 잠금 안에서 부른다.
      * ① command_receipt가 있으면: API·본문 해시가 다르면 422 COMMAND_PAYLOAD_MISMATCH,
-     *    같으면 처음 응답(성공이면 그대로, 실패면 같은 오류)
-     * ② 같은 키 주문이 PENDING이면 409 COMMAND_IN_PROGRESS
+     *    같으면 처음 응답(성공이면 그대로, 예전 버전이 남긴 실패 기록이면 같은 오류)
+     * ② 같은 키 주문이 PENDING이면 409 COMMAND_IN_PROGRESS.
+     *    결제 저장이 한 트랜잭션이라 지금은 PENDING이 커밋되지 않는다. 같은 키 동시 요청은 사용자 잠금에서 기다렸다가
+     *    ①로 처음 응답을 받는다. 이 분기는 예전 방식(PENDING 먼저 커밋)으로 남은 주문에만 걸린다.
      */
     private <T> Optional<T> replayIfDone(String userId, String commandId, String commandType, String requestHash,
                                          Class<T> responseType) {
@@ -507,25 +492,9 @@ public class CheckoutService {
         }
         Optional<OrderRepository.OrderHead> order = orders.findByCommand(userId, commandId);
         if (order.isPresent() && "PENDING".equals(order.get().status())) {
-            throw new BusinessException(OrderErrorCode.COMMAND_IN_PROGRESS);
+            throw new BusinessException(OrderErrorCode.COMMAND_IN_PROGRESS); // 예전 방식으로 남은 주문
         }
         return Optional.empty();
-    }
-
-    /** Tx-B가 실패하면 주문을 FAILED로 바꾸고 그 오류를 command_receipt에 남긴다 (같은 키로 다시 오면 같은 오류). */
-    private void fail(Plan plan, String orderId, ErrorCode code, String message) {
-        Map<String, Object> error = new LinkedHashMap<>();
-        error.put("code", code.code());
-        error.put("message", message);
-        error.put("status", code.status());
-        tx.executeWithoutResult(status -> {
-            orders.markFailed(orderId);
-            orders.updateStockStatus(orderId, "FAILED", null);
-            if (receipts.find(plan.userId(), plan.commandId()).isEmpty()) {
-                receipts.insert(plan.userId(), plan.commandId(), plan.commandType(), plan.requestHash(),
-                        json.writeValueAsString(error));
-            }
-        });
     }
 
     private static OrderErrorCode parseErrorCode(String name) {
@@ -539,7 +508,8 @@ public class CheckoutService {
         }
     }
 
+    /** 공통 규격: UTC 초 단위 (예: 2026-12-19T02:25:26Z). */
     private static String format(OffsetDateTime t) {
-        return t.truncatedTo(ChronoUnit.SECONDS).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        return Times.iso(t);
     }
 }

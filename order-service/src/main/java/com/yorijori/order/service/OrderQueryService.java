@@ -4,17 +4,15 @@ import com.yorijori.common.exception.BusinessException;
 import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.dto.OrderDto;
 import com.yorijori.order.repository.OrderRepository;
+import com.yorijori.order.domain.Times;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /**
@@ -29,8 +27,6 @@ import java.util.List;
  */
 @Service
 public class OrderQueryService {
-
-    private static final ZoneOffset KST = ZoneOffset.ofHours(9);
     private static final int DEFAULT_SIZE = 20;
     private static final int MAX_SIZE = 50;
 
@@ -152,7 +148,6 @@ public class OrderQueryService {
     }
 
     private static String format(OffsetDateTime t) {
-        return t == null ? null : t.atZoneSameInstant(KST).toOffsetDateTime().truncatedTo(ChronoUnit.SECONDS)
-                .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        return Times.iso(t);
     }
 }
