@@ -130,15 +130,16 @@ public class InternalRepository {
     }
 
     /**
-     * 공유 표시. 아직 공유 전이거나, 다른 피드가 더 나중 시각으로 왔을 때만 바뀐다.
-     * 조건을 UPDATE 한 문장에 넣어, 재전송·순서가 뒤바뀐 요청이 동시에 와도 가장 나중 것이 남는다.
+     * 공유 표시. 아직 공유 전일 때만 기록하고, 이미 공유된 조합은 먼저 저장된 feedId·sharedAt을 그대로 둔다
+     * (community 합의: 한 구매 조합에 피드 하나, community가 post.purchase_combination_id UNIQUE로 막음).
+     * 조건을 UPDATE 한 문장에 넣어, 재전송·다른 feedId가 동시에 와도 먼저 기록된 것 하나만 남는다.
      */
     public void markShared(String purchaseCombinationId, String feedId, OffsetDateTime sharedAt) {
         jdbc.sql("""
                         UPDATE purchased_combination
                            SET shared_post_id = :feedId, shared_at = :sharedAt
                          WHERE purchase_combination_id = :id
-                           AND (shared_post_id IS NULL OR (shared_post_id <> :feedId AND shared_at < :sharedAt))
+                           AND shared_post_id IS NULL
                         """)
                 .param("id", purchaseCombinationId).param("feedId", feedId).param("sharedAt", sharedAt).update();
     }

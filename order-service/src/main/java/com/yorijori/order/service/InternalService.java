@@ -57,7 +57,7 @@ public class InternalService {
      * API-ORD-I02 구매 조합 구성. community가 게시할 조합을 고를 때·게시할 때 부른다.
      * - purchaseCombinationIds가 있으면 그것만 (남의 것·없는 것은 빠짐)
      * - shared: false → 아직 공유하지 않은 것만, true → 공유한 것만, 생략 → 전부 (I04가 기록한 shared_post_id 기준)
-     * - 사용자가 없는지 order-service는 알 수 없어(회원 테이블 없음) 404 USER_NOT_FOUND 대신 빈 목록 [가정]
+     * - 없거나 탈퇴한 사용자는 빈 목록 (회원 테이블이 없어 구분할 수 없음, community 합의로 404 USER_NOT_FOUND 없음)
      */
     public InternalDto.PurchasedCombinations purchasedCombinations(String userId, List<String> ids, Boolean shared) {
         List<String> wanted = ids == null ? List.of()
@@ -97,9 +97,9 @@ public class InternalService {
 
     /**
      * API-ORD-I04 내 조합 공유 상태 반영.
-     * ① 구매 조합 찾기 — 저장 조합 ID이거나 PAID가 아니면 409 NOT_PURCHASED, 아예 없으면 404 [가정]
+     * ① 구매 조합 찾기 — 저장 조합 ID이거나 PAID가 아니면 409 NOT_PURCHASED, 아예 없거나 탈퇴한 사용자면 404
      * ② 본문 userId가 주인이 아니면 403
-     * ③ 공유 표시. 같은 요청을 다시 보내도 결과가 같다. 다른 피드로 다시 오면 sharedAt이 더 나중인 것만 반영 [가정]
+     * ③ 공유 표시. 같은 요청을 다시 보내도 결과가 같다. 이미 공유된 조합은 바꾸지 않고 먼저 저장된 feedId를 준다 (community 합의)
      */
     @Transactional
     public InternalDto.ShareResponse share(String purchaseCombinationId, InternalDto.ShareRequest request) {
