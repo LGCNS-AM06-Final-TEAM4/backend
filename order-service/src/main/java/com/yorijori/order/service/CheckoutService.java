@@ -206,7 +206,7 @@ public class CheckoutService {
             throw new BusinessException(OrderErrorCode.ALLERGY_CONFIRM_REQUIRED, "알레르기 주의 상품이 있어요. 그래도 결제할까요?");
         }
         List<SourceLine> merged = mergeSameProduct(c.items().stream()
-                .map(i -> new SourceLine(i.productId(), null, i.quantity(), i.role())).toList());
+                .map(i -> new SourceLine(i.productId(), i.skuId(), i.quantity(), i.role())).toList());
         if (merged.isEmpty()) {
             throw new BusinessException(OrderErrorCode.SOURCE_NOT_FOUND, "조합에 담긴 상품이 없어요.");
         }
@@ -362,10 +362,10 @@ public class CheckoutService {
             ProductInfo p = live.get(s.productId());
             Integer unit = p == null ? null : (p.discountPrice() != null ? p.discountPrice() : p.price());
             if (p == null || unit == null || p.isSoldOut()) {
-                String sku = p != null ? p.skuOrProductId() : (s.skuId() != null ? s.skuId() : s.productId());
+                String sku = s.skuId() != null ? s.skuId() : (p != null ? p.skuOrProductId() : s.productId());
                 excluded.add(new OrderDto.ExcludedItem(s.productId(), sku, s.quantity(), "SOLD_OUT"));
             } else {
-                lines.add(new PaidLine(p.productId(), p.skuOrProductId(),
+                lines.add(new PaidLine(p.productId(), s.skuId() != null ? s.skuId() : p.skuOrProductId(),
                         p.name() == null ? "(이름 없음)" : p.name(), p.optionName(), p.firstImageUrl(),
                         s.role(), s.quantity(), unit, p.catalogVersionOrDefault()));
             }
