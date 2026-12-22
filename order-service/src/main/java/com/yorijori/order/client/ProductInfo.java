@@ -50,4 +50,14 @@ public record ProductInfo(
     public boolean isSaleStatusUnknown() {
         return soldOut == null;
     }
+
+    /** 판매가 = 할인가가 있으면 할인가, 없으면 정가. 둘 다 없으면 null (미확인). */
+    public Integer salePrice() {
+        return discountPrice != null ? discountPrice : price;
+    }
+
+    /** 판매가를 모른다. 명세(ORD-001·011·012): 품절과 구분해 503으로 막는다. */
+    public boolean isSalePriceUnknown() {
+        return salePrice() == null;
+    }
 }
