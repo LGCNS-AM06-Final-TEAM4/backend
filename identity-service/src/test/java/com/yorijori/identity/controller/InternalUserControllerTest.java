@@ -134,7 +134,9 @@ class InternalUserControllerTest {
         @Test
         void rejectsMissingOrMalformedIds() throws Exception {
             for (String body : List.of("{}", "{\"userIds\":null}", "{\"userIds\":[null]}", "{\"userIds\":[\"\"]}",
-                    "{\"userIds\":[\"not-a-uuid\"]}", "{\"userIds\":\"text\"}", "{")) {
+                    "{\"userIds\":[\"not-a-uuid\"]}",
+                    // 저장된 ID는 소문자라 대문자는 있는 사용자도 찾지 못한다. 조용히 notFoundIds로 보내지 않는다
+                    "{\"userIds\":[\"3F2B8C1E-6D4A-4F0B-9A57-1C2D3E4F5A6B\"]}", "{\"userIds\":\"text\"}", "{")) {
                 expectError(mockMvc.perform(batch(body).header(KEY_HEADER, KEY)), 400, "VALIDATION_ERROR");
             }
         }
