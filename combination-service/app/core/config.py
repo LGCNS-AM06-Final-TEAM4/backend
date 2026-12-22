@@ -13,6 +13,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    trust_gateway: bool = False
     app_name: str = "combination-service"
     app_version: str = "0.1.0"
     app_env: str = "local"
@@ -67,7 +68,9 @@ class Settings(BaseSettings):
     def database_url(self) -> str:
         user = quote(self.db_username, safe="")
         password = quote(self.db_password, safe="")
-        return f"postgresql+psycopg://{user}:{password}@{self.db_host}:{self.db_port}/{self.db_name}"
+        return (
+            f"postgresql+psycopg://{user}:{password}@{self.db_host}:{self.db_port}/{self.db_name}"
+        )
 
     @property
     def resolved_redis_url(self) -> str:

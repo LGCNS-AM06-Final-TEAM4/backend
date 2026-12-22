@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 
+from app.api.common import install
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
@@ -22,8 +23,8 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             entries()
         except (OSError, ValueError) as error:
             raise RuntimeError(
-                f'Ingredient dictionary load failed at {dictionary_path()}: {error}. '
-                'Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT.'
+                f"Ingredient dictionary load failed at {dictionary_path()}: {error}. "
+                "Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT."
             ) from error
         yield
 
@@ -61,6 +62,8 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     async def metrics() -> Response:
         return metrics_response()
 
+    app.state.settings = app_settings
+    install(app)
     app.include_router(combinations_router)
     return app
 
