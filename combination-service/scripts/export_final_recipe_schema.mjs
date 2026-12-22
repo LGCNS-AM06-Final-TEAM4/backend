@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
+import {publishOutput} from './publish_output.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const input=process.argv[2];
 if(!input)throw Error('Usage: node scripts/export_final_recipe_schema.mjs <input.jsonl> [output-directory]');
@@ -53,10 +54,11 @@ const manifest={input_sha256:crypto.createHash('sha256').update(bytes).digest('h
   quantity_policy:'Source quantity/unit retained; assumed recipe-total, not converted to grams or verified servings',
   checks:{unique_recipe_ids:true,unique_recipe_lines:true,known_source_fields:true,concept_references:true}};
 // Validate the complete input before creating any output files.
-fs.mkdirSync(out,{recursive:true});
-const write=(file,data)=>fs.writeFileSync(path.join(out,file),data.map(x=>JSON.stringify(x)).join('\n')+(data.length?'\n':''));
-write('recipe.jsonl',recipes);
-write('recipe_ingredient.jsonl',ingredients);
-write('referenced_ingredient_concepts.jsonl',[...concepts.values()]);
-fs.writeFileSync(path.join(out,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
+const jsonl=data=>data.map(x=>JSON.stringify(x)).join('\n')+(data.length?'\n':'');
+publishOutput(out, {
+  'recipe.jsonl': jsonl(recipes),
+  'recipe_ingredient.jsonl': jsonl(ingredients),
+  'referenced_ingredient_concepts.jsonl': jsonl([...concepts.values()]),
+  'manifest.json': JSON.stringify(manifest,null,2)+'\n',
+});
 console.log(JSON.stringify(manifest,null,2));

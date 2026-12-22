@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from app.data_pipeline.ingredient_aliases import canonical_name, entry_for, entries, semantic_id_for
 from app.data_pipeline.product_eligibility import is_candidate
@@ -13,6 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DataPipelineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which('node'):
+            raise RuntimeError('Node.js is required: exporter regression tests must not be skipped')
+
     def test_aliases_preserve_reviewed_semantic_ids(self):
         for entry in json.loads((ROOT / 'data/curated/ingredient_synonyms.json').read_text(encoding='utf-8'))['entries']:
             for alias in [entry['canonical_name'], *entry['aliases']]:
@@ -28,13 +34,17 @@ class DataPipelineTests(unittest.TestCase):
         self.assertIsNone(semantic_id_for('   '))
         self.assertTrue(entries())
 
+    def test_missing_node_is_a_failure_instead_of_a_skip(self):
+        with patch('shutil.which', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, 'must not be skipped'):
+                type(self).setUpClass()
+
     def test_explicit_denial_overrides_demo_eligibility(self):
         self.assertFalse(is_candidate({'recommendable': False, 'project_candidate_eligible': True}))
         self.assertFalse(is_candidate({'recommendable': True, 'is_sold_out': True}))
         self.assertFalse(is_candidate({}))
         self.assertTrue(is_candidate({'recommendable': None, 'project_candidate_eligible': True}))
 
-    @unittest.skipUnless(shutil.which('node'), 'Node is required for the recipe exporter')
     def test_recipe_export_preserves_quantities_and_separates_unknown_concepts(self):
         fixture = {
             'recipe_id': 'TEST-RECIPE-001', 'name': '검증용 달걀 요리',
@@ -62,7 +72,6 @@ class DataPipelineTests(unittest.TestCase):
             self.assertEqual({p.name for p in output.iterdir()}, {'recipe.jsonl', 'recipe_ingredient.jsonl', 'referenced_ingredient_concepts.jsonl', 'manifest.json'})
 
 
-    @unittest.skipUnless(shutil.which('node'), 'Node is required for the recipe exporter')
     def test_export_rejects_invalid_ids_and_fields_before_writing(self):
         base = {'recipe_id': 'TEST-001', 'base_servings': 2, 'ingredients': []}
         missing = dict(base)
@@ -81,7 +90,6 @@ class DataPipelineTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertFalse(output.exists())
 
-    @unittest.skipUnless(shutil.which('node'), 'Node is required for the recipe exporter')
     def test_export_duplicate_id_preserves_existing_output(self):
         base = {'recipe_id': 'TEST-001', 'base_servings': 2, 'ingredients': []}
         with tempfile.TemporaryDirectory() as temp:

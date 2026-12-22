@@ -36,6 +36,14 @@ jobs:
           cache: "pip"
           cache-dependency-path: combination-service/requirements.txt
 
+      - name: Set up Node 22 for data exporter tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test output publication rollback
+        run: node --test tests/test_publish_output.mjs
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
