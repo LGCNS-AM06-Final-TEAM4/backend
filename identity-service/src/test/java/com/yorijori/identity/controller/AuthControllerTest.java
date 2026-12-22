@@ -242,7 +242,7 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer token"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.error.code").value("COMMON_401"));
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
         mockMvc.perform(get("/api/v1/users/me").header("X-User-Id", " "))
                 .andExpect(status().isUnauthorized());
 
