@@ -36,8 +36,9 @@ import tools.jackson.databind.json.JsonMapper;
 @ActiveProfiles("test")
 class PathGuardFilterTests extends TestJwtProperties {
 
-    // API 명세서 v1.0의 비로그인 허용 경로 (아래 SPEC_PATHS 중)
-    private static final Set<String> ANONYMOUS_SPEC_PATHS = Set.of("/api/v1/feeds/1", "/api/v1/hashtags/popular");
+    // API 명세서 v1.0의 비로그인 허용 GET 경로
+    private static final Set<String> ANONYMOUS_SPEC_PATHS = Set.of(
+            "/api/v1/products/1", "/api/v1/products/1/reviews", "/api/v1/products/search/popular");
 
     private static final String FORGED_USER_ID = "X-User-Id: forged";
 
@@ -126,6 +127,9 @@ class PathGuardFilterTests extends TestJwtProperties {
             "/api/v1/auth/oauth/google/login",
             "/api/v1/users/me",
             "/api/v1/products/search",
+            "/api/v1/products/1",
+            "/api/v1/products/1/reviews",
+            "/api/v1/products/search/popular",
             "/api/v1/onboarding/options",
             "/api/v1/allergens",
             "/api/v1/preferences/me/seasonings",
