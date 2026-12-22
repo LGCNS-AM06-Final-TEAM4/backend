@@ -1,14 +1,13 @@
 package com.yorijori.order.controller;
 
+import com.yorijori.common.response.ApiResponse;
 import com.yorijori.order.config.CurrentUser;
-import com.yorijori.order.dto.ErrorResponse;
 import com.yorijori.order.dto.MyCombinationDto;
 import com.yorijori.order.service.MyCombinationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
-import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
@@ -39,22 +38,22 @@ public class MyCombinationController {
                     + "하나의 상황에는 조합 하나만 저장한다: 저장하면 같은 상황으로 저장돼 있던 다른 조합은 저장 해제된다(임시 저장 탭) [가정]. "
                     + "AI 조합 상세(S-08)의 저장은 이 API가 아니라 API-CMB-018 → EVT-005. "
                     + "테스트: sc_s2001(저장) / sc_u2002(해제) / sc_o7001(남의 것) / pc_9001(결제한 조합)")
-    @ApiResponse(responseCode = "200", description = "반영 성공")
-    @ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (type 없음·잘못된 값, saved 없음)",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @ApiResponse(responseCode = "403", description = "FORBIDDEN (남의 조합)",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @ApiResponse(responseCode = "404", description = "MY_COMBINATION_NOT_FOUND (없는 ID, type과 ID 종류가 안 맞음)",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "반영 성공")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (type 없음·잘못된 값, saved 없음)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "FORBIDDEN (남의 조합)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "MY_COMBINATION_NOT_FOUND (없는 ID, type과 ID 종류가 안 맞음)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @PutMapping("/{myCombinationId}/saved")
-    public MyCombinationDto.SavedResponse setSaved(
+    public ApiResponse<MyCombinationDto.SavedResponse> setSaved(
             @Parameter(description = USER_HEADER_DESC)
             @RequestHeader(value = CurrentUser.HEADER, required = false) String userId,
             @Parameter(description = "type=SAVED면 savedCombinationId(sc_…), PURCHASED면 purchaseCombinationId(pc_…)", example = "sc_s2001")
             @PathVariable String myCombinationId,
             @Parameter(description = "SAVED | PURCHASED", required = true, example = "SAVED") @RequestParam(required = false) String type,
             @Valid @RequestBody MyCombinationDto.SavedRequest request) {
-        return service.setSaved(currentUser.resolve(userId), myCombinationId, type, request.saved());
+        return ApiResponse.ok(service.setSaved(currentUser.resolve(userId), myCombinationId, type, request.saved()));
     }
 
     // ---------------------------------------------------------------- API-ORD-023
@@ -65,37 +64,37 @@ public class MyCombinationController {
                     + "DRAFT 항목: savedCombinationId, combinationId(S-08에서 이어서 수정), title, imageUrl, itemCount, totalAmount, updatedAt, expiresAt. "
                     + "임시 저장은 시작된 시각부터 7일이 지나면 목록에서 빠진다(수정해도 만료 시각은 그대로, FN-CMB-049). 5개 제한·만료 삭제는 EVT-005 구독에서 처리(구현 전). "
                     + "마이페이지 카드는 tab=SAVED&size=3, 이벤트 제안 배너(S-06a)는 tab=DRAFT&size=1.")
-    @ApiResponse(responseCode = "200", description = "조회 성공 (없으면 items: [], totalCount 0)")
-    @ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (잘못된 tab, size가 1~50 밖, cursor 형식 오류)",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공 (없으면 items: [], totalCount 0)")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (잘못된 tab, size가 1~50 밖, cursor 형식 오류)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @GetMapping
-    public MyCombinationDto.ListResponse list(
+    public ApiResponse<MyCombinationDto.ListResponse> list(
             @Parameter(description = USER_HEADER_DESC)
             @RequestHeader(value = CurrentUser.HEADER, required = false) String userId,
             @Parameter(description = "SAVED(기본) | DRAFT", example = "SAVED") @RequestParam(required = false) String tab,
             @Parameter(description = "이전 응답의 nextCursor (첫 페이지는 비움)") @RequestParam(required = false) String cursor,
             @Parameter(description = "한 번에 볼 개수 (기본 20, 최대 50)", example = "20")
             @RequestParam(required = false) Integer size) {
-        return service.list(currentUser.resolve(userId), tab, cursor, size);
+        return ApiResponse.ok(service.list(currentUser.resolve(userId), tab, cursor, size));
     }
 
     // ---------------------------------------------------------------- API-ORD-024
     @Operation(summary = "API-ORD-024 나만의 조합 선택 해제",
             description = "저장한 조합 탭 편집 모드에서 고른 조합을 한 번에 저장 해제한다(is_saved=false → 임시 저장 탭). 구매 기록은 지우지 않는다. "
                     + "없는 ID나 남의 조합이 하나라도 있으면 아무것도 바꾸지 않는다 [가정]. 이미 해제된 조합은 unsavedCount에서 뺀다.")
-    @ApiResponse(responseCode = "200", description = "해제 성공")
-    @ApiResponse(responseCode = "400", description = "EMPTY_SELECTION (선택 없음)",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @ApiResponse(responseCode = "403", description = "FORBIDDEN (남의 조합이 섞임) [가정]",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @ApiResponse(responseCode = "404", description = "MY_COMBINATION_NOT_FOUND (없는 ID가 섞임) [가정]",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "해제 성공")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "EMPTY_SELECTION (선택 없음)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "FORBIDDEN (남의 조합이 섞임) [가정]",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "MY_COMBINATION_NOT_FOUND (없는 ID가 섞임) [가정]",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @PostMapping("/batch-unsave")
-    public MyCombinationDto.BatchUnsaveResponse batchUnsave(
+    public ApiResponse<MyCombinationDto.BatchUnsaveResponse> batchUnsave(
             @Parameter(description = USER_HEADER_DESC)
             @RequestHeader(value = CurrentUser.HEADER, required = false) String userId,
             @Valid @RequestBody MyCombinationDto.BatchUnsaveRequest request) {
-        return service.batchUnsave(currentUser.resolve(userId), request);
+        return ApiResponse.ok(service.batchUnsave(currentUser.resolve(userId), request));
     }
 
     // ---------------------------------------------------------------- API-ORD-025
@@ -104,19 +103,19 @@ public class MyCombinationController {
                     + "합계는 지금 가격으로 다시 계산하고 품절은 뺀다. 결제한 조합은 결제한 실제 구성(품절로 빠진 상품 없음)과 purchasedAt. "
                     + "shared·feedId는 커뮤니티에 올린 결제 조합이면 true·피드 ID(ORD-I04가 기록), 아니면 false·null. "
                     + "테스트: sc_s2001?type=SAVED / pc_9001?type=PURCHASED / sc_o7001(남의 것)")
-    @ApiResponse(responseCode = "200", description = "조회 성공")
-    @ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (type 없음·잘못된 값)",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @ApiResponse(responseCode = "403", description = "FORBIDDEN (남의 조합)",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
-    @ApiResponse(responseCode = "404", description = "MY_COMBINATION_NOT_FOUND (없는 ID, type과 ID 종류가 안 맞음)",
-            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (type 없음·잘못된 값)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "FORBIDDEN (남의 조합)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "MY_COMBINATION_NOT_FOUND (없는 ID, type과 ID 종류가 안 맞음)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @GetMapping("/{myCombinationId}")
-    public MyCombinationDto.DetailResponse detail(
+    public ApiResponse<MyCombinationDto.DetailResponse> detail(
             @Parameter(description = USER_HEADER_DESC)
             @RequestHeader(value = CurrentUser.HEADER, required = false) String userId,
             @Parameter(description = "sc_… 또는 pc_…", example = "sc_s2001") @PathVariable String myCombinationId,
             @Parameter(description = "SAVED | PURCHASED", required = true, example = "SAVED") @RequestParam(required = false) String type) {
-        return service.detail(currentUser.resolve(userId), myCombinationId, type);
+        return ApiResponse.ok(service.detail(currentUser.resolve(userId), myCombinationId, type));
     }
 }
