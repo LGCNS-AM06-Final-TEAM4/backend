@@ -19,6 +19,7 @@ class SwaggerTest {
 
     private static final String LOGIN = "$.paths['/api/v1/auth/oauth/{provider}/login'].post";
     private static final String REFRESH = "$.paths['/api/v1/auth/token/refresh'].post";
+    private static final String USER_BATCH = "$.paths['/internal/v1/users/batch'].post";
 
     @Nested
     @SpringBootTest(properties = "SWAGGER_ENABLED=true")
@@ -64,6 +65,21 @@ class SwaggerTest {
                     .andExpect(jsonPath(REFRESH + ".responses['401'].description",
                             containsString("INVALID_REFRESH_TOKEN")))
                     .andExpect(jsonPath(REFRESH + ".responses['500'].description", containsString("INTERNAL_ERROR")));
+        }
+
+        @Test
+        void documentsUserBatchWithInternalKey() throws Exception {
+            mockMvc.perform(get("/v3/api-docs"))
+                    .andExpect(jsonPath(USER_BATCH + ".summary").value("API-ID-I01 사용자 프로필 일괄 조회"))
+                    .andExpect(jsonPath(USER_BATCH + ".security[0]", hasKey("internalKey")))
+                    .andExpect(jsonPath("$.components.securitySchemes.internalKey.in").value("header"))
+                    .andExpect(jsonPath("$.components.securitySchemes.internalKey.name").value("X-Internal-Key"))
+                    .andExpect(jsonPath(USER_BATCH + ".responses['400'].description", containsString("TOO_MANY_IDS")))
+                    .andExpect(jsonPath(USER_BATCH + ".responses['400'].description",
+                            containsString("VALIDATION_ERROR")))
+                    .andExpect(jsonPath(USER_BATCH + ".responses['401'].description", containsString("UNAUTHORIZED")))
+                    .andExpect(jsonPath(USER_BATCH + ".responses['500'].description",
+                            containsString("INTERNAL_ERROR")));
         }
     }
 

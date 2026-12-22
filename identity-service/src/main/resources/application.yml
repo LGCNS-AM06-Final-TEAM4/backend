@@ -44,6 +44,10 @@ spring:
             read-timeout: 3000
 
 identity:
+  internal:
+    # 서비스 간 API(/internal/**)의 공유 키. 비어 있으면 내부 API 호출을 모두 401로 거절합니다.
+    # [미정] 환경변수 이름은 제안값입니다
+    api-key: ${INTERNAL_API_KEY:}
   auth:
     google:
       # 값은 환경변수로만 넣습니다. 코드에 적지 않습니다.
