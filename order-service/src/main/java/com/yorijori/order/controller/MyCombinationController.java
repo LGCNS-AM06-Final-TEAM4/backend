@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.*;
 
 /**
  * 3. 내 조합 API (팀 API 명세서 v1.0): API-ORD-021·023~025. 메서드는 API 번호 순서.
- * 저장한 조합·임시 저장 조합은 saved_combination(sc_…), 결제한 조합은 purchased_combination(pc_…).
+ * 저장한 조합·임시 저장 조합은 saved_combination, 결제한 조합은 purchased_combination.
  */
 @RestController
 @RequestMapping("/api/v1/my-combinations")
@@ -49,7 +49,7 @@ public class MyCombinationController {
     public ApiResponse<MyCombinationDto.SavedResponse> setSaved(
             @Parameter(description = USER_HEADER_DESC)
             @RequestHeader(value = CurrentUser.HEADER, required = false) String userId,
-            @Parameter(description = "type=SAVED면 savedCombinationId(sc_…), PURCHASED면 purchaseCombinationId(pc_…)", example = "sc_s2001")
+            @Parameter(description = "type=SAVED면 savedCombinationId, PURCHASED면 purchaseCombinationId", example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd")
             @PathVariable String myCombinationId,
             @Parameter(description = "SAVED | PURCHASED", required = true, example = "SAVED") @RequestParam(required = false) String type,
             @Valid @RequestBody MyCombinationDto.SavedRequest request) {
@@ -99,7 +99,7 @@ public class MyCombinationController {
 
     // ---------------------------------------------------------------- API-ORD-025
     @Operation(summary = "API-ORD-025 저장·구매 조합 상세 조회",
-            description = "C-01. 저장한 조합(type=SAVED, sc_…) 또는 결제한 조합(type=PURCHASED, pc_…)의 이름·이미지·구성 상품·수량·지금 판매가·합계. "
+            description = "C-01. 저장한 조합(type=SAVED) 또는 결제한 조합(type=PURCHASED)의 이름·이미지·구성 상품·수량·지금 판매가·합계. "
                     + "합계는 지금 가격으로 다시 계산하고 품절은 뺀다. 결제한 조합은 결제한 실제 구성(품절로 빠진 상품 없음)과 purchasedAt. "
                     + "shared·feedId는 커뮤니티에 올린 결제 조합이면 true·피드 ID(ORD-I04가 기록), 아니면 false·null. "
                     + "테스트: sc_s2001?type=SAVED / pc_9001?type=PURCHASED / sc_o7001(남의 것)")
@@ -114,7 +114,7 @@ public class MyCombinationController {
     public ApiResponse<MyCombinationDto.DetailResponse> detail(
             @Parameter(description = USER_HEADER_DESC)
             @RequestHeader(value = CurrentUser.HEADER, required = false) String userId,
-            @Parameter(description = "sc_… 또는 pc_…", example = "sc_s2001") @PathVariable String myCombinationId,
+            @Parameter(description = "저장 조합 ID 또는 구매 조합 ID", example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") @PathVariable String myCombinationId,
             @Parameter(description = "SAVED | PURCHASED", required = true, example = "SAVED") @RequestParam(required = false) String type) {
         return ApiResponse.ok(service.detail(currentUser.resolve(userId), myCombinationId, type));
     }

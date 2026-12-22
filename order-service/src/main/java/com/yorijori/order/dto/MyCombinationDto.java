@@ -23,7 +23,7 @@ public final class MyCombinationDto {
 
     @Schema(description = "저장한 조합 탭(tab=SAVED) 항목")
     public record SavedItem(
-            @Schema(example = "sc_s2001") String savedCombinationId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String savedCombinationId,
             @Schema(example = "주말 파스타 2인") String title,
             String imageUrl,
             @Schema(description = "구성 상품 줄 수 (품절 포함)", example = "3") int itemCount,
@@ -35,7 +35,7 @@ public final class MyCombinationDto {
 
     @Schema(description = "임시 저장 탭(tab=DRAFT) 항목")
     public record DraftItem(
-            @Schema(example = "sc_u2002") String savedCombinationId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String savedCombinationId,
             @Schema(description = "AI 조합 ID. 누르면 S-08(API-CMB-011)에서 이어서 수정. 결제한 피드 조합 등 AI 조합이 없으면 null", example = "cmb_9c10")
             String combinationId,
             String title,
@@ -55,17 +55,17 @@ public final class MyCombinationDto {
 
     @Schema(description = "API-ORD-021 응답")
     public record SavedResponse(
-            @Schema(example = "sc_s2001") String myCombinationId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String myCombinationId,
             @Schema(example = "SAVED") String type,
             @Schema(description = "저장 표시가 붙은 저장 조합 ID. PURCHASED에서 이어진 저장 조합이 없고 saved=false면 null",
-                    example = "sc_s2001") String savedCombinationId,
+                    example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String savedCombinationId,
             boolean saved,
             @Schema(description = "DRAFT | SAVED | PURCHASED (잠정)", example = "DRAFT") String status
     ) {}
 
     // ---------------------------------------------------------------- API-ORD-024
     public record BatchUnsaveRequest(
-            @Schema(description = "저장 해제할 저장 조합 ID (1개 이상)", example = "[\"sc_s2001\"]")
+            @Schema(description = "저장 해제할 저장 조합 ID (1개 이상)", example = "[\"0193f2a4-5b6c-7d8e-9f01-23456789abcd\"]")
             @Size(max = 200) List<@NotBlank @Size(max = 64) String> savedCombinationIds
     ) {}
 
@@ -78,7 +78,7 @@ public final class MyCombinationDto {
     // ---------------------------------------------------------------- API-ORD-025
     @Schema(description = "API-ORD-025 응답 (C-01 저장·구매 조합 상세)")
     public record DetailResponse(
-            @Schema(example = "sc_s2001") String myCombinationId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String myCombinationId,
             @Schema(example = "SAVED") String type,
             String title,
             String imageUrl,

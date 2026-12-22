@@ -5,8 +5,11 @@ import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 결제한 조합 읽기 (ORD-025·021). purchased_combination + 그 주문 그룹(order_group) + 결제 줄(order_line).
@@ -45,6 +48,21 @@ public class PurchasedCombinationRepository {
                         rs.getString("order_group_id"), rs.getString("group_kind"),
                         rs.getString("source_combination_id"), rs.getString("shared_post_id")))
                 .optional();
+    }
+
+    /** 주어진 ID 중 이 사용자의 구매 조합 ID인 것. ID가 UUID라 접두어로 구분할 수 없어 테이블로 확인한다. */
+    public Set<String> findExistingIds(String userId, Collection<String> ids) {
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        return new HashSet<>(jdbc.sql("""
+                        SELECT purchase_combination_id FROM purchased_combination
+                         WHERE user_id = :userId AND purchase_combination_id IN (:ids)
+                        """)
+                .param("userId", userId)
+                .param("ids", ids)
+                .query(String.class)
+                .list());
     }
 
     /** 결제한 구성 (품절로 빠진 상품은 처음부터 없다). 메인 먼저, 그다음 결제 줄 순서. */

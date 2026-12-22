@@ -101,7 +101,7 @@ public class InternalService {
 
     /**
      * API-ORD-I04 내 조합 공유 상태 반영.
-     * ① 구매 조합 찾기 — 저장 조합(sc_…)이거나 PAID가 아니면 409 NOT_PURCHASED, 아예 없으면 404 [가정]
+     * ① 구매 조합 찾기 — 저장 조합 ID이거나 PAID가 아니면 409 NOT_PURCHASED, 아예 없으면 404 [가정]
      * ② 본문 userId가 주인이 아니면 403
      * ③ 공유 표시. 같은 요청을 다시 보내도 결과가 같다. 다른 피드로 다시 오면 sharedAt이 더 나중인 것만 반영 [가정]
      */

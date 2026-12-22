@@ -116,6 +116,9 @@ public class MyCombinationService {
             }
         }
         Set<String> bought = isSaved ? new HashSet<>(saved.findPurchased(userId, ids)) : Set.of();
+        // 결제한 피드·다시 담기 조합으로 만든 임시 저장은 출처가 구매 조합 ID라 S-08에서 열 AI 조합이 없다
+        Set<String> fromPurchase = isSaved ? Set.of() : purchased.findExistingIds(userId, page.stream()
+                .map(SavedCombinationRepository.ListRow::sourceCombinationId).filter(Objects::nonNull).toList());
 
         List<Object> out = new ArrayList<>();
         for (SavedCombinationRepository.ListRow r : page) {
@@ -126,9 +129,7 @@ public class MyCombinationService {
                 out.add(new MyCombinationDto.SavedItem(id, r.title(), r.imageUrl(), itemCount, totalAmount,
                         format(r.savedAt()), bought.contains(id)));
             } else {
-                // 결제한 피드·다시 담기 조합으로 만든 저장 조합은 출처가 pc_… 라 S-08에서 열 AI 조합이 없다 → null
-                String combinationId = r.sourceCombinationId() != null && r.sourceCombinationId().startsWith("pc_")
-                        ? null : r.sourceCombinationId();
+                String combinationId = fromPurchase.contains(r.sourceCombinationId()) ? null : r.sourceCombinationId();
                 out.add(new MyCombinationDto.DraftItem(id, combinationId, r.title(), r.imageUrl(),
                         itemCount, totalAmount, format(r.updatedAt()), format(r.savedAt().plusDays(DRAFT_KEEP_DAYS))));
             }
@@ -289,14 +290,14 @@ public class MyCombinationService {
 
     /** 결제한 구성으로 저장 조합을 새로 만든다. NOT NULL 컬럼 중 구매 기록에 없는 값은 [가정] 기본값. */
     private String createFromPurchase(String userId, PurchasedCombinationRepository.PurchasedRow p) {
-        String id = Ids.next("sc");
+        String id = Ids.newId();
         // AI 조합이면 그 AI 조합 ID를 출처로 → 나중에 EVT-005가 같은 행을 갱신한다
         String source = "AI_COMBINATION".equals(p.groupKind()) && p.groupSource() != null
                 ? p.groupSource() : p.purchaseCombinationId();
         saved.insertHead(id, userId, source, p.situationCode() != null ? p.situationCode() : "GENERAL", p.title(),
                 "COOK", p.servings() != null ? p.servings() : 1, p.imageUrl(), true);
         for (PurchasedCombinationRepository.LineRow l : purchased.findLines(p.orderGroupId())) {
-            saved.insertItem(Ids.next("sci"), id, l.productId(), l.skuId(), l.role() != null ? l.role() : "MAIN",
+            saved.insertItem(Ids.newId(), id, l.productId(), l.skuId(), l.role() != null ? l.role() : "MAIN",
                     l.quantity(), payloadOf(l));
         }
         return id;

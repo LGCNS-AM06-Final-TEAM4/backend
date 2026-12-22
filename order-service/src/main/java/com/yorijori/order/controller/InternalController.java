@@ -90,7 +90,7 @@ public class InternalController {
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @PutMapping("/purchased-combinations/{purchaseCombinationId}/share")
     public ApiResponse<InternalDto.ShareResponse> share(
-            @Parameter(description = "구매 조합 ID", example = "pc_9001") @PathVariable String purchaseCombinationId,
+            @Parameter(description = "구매 조합 ID", example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") @PathVariable String purchaseCombinationId,
             @Valid @RequestBody InternalDto.ShareRequest request) {
         return ApiResponse.ok(service.share(purchaseCombinationId, request));
     }

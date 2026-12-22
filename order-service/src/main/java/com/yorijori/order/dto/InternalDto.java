@@ -24,8 +24,8 @@ public final class InternalDto {
     public record PurchasedCombinations(List<PurchasedCombination> items) {}
 
     public record PurchasedCombination(
-            @Schema(example = "pc_01MA…") String purchaseCombinationId,
-            @Schema(example = "ord_01MA…") String orderId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String purchaseCombinationId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String orderId,
             @Schema(example = "2026-12-18T15:27:42+09:00") String purchasedAt,
             String title,
             String imageUrl,
@@ -69,7 +69,7 @@ public final class InternalDto {
 
     @Schema(description = "API-ORD-I04 응답")
     public record ShareResponse(
-            @Schema(example = "pc_9001") String purchaseCombinationId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String purchaseCombinationId,
             boolean shared,
             @Schema(description = "지금 저장된 피드 ID", example = "553") String feedId
     ) {}
@@ -77,7 +77,7 @@ public final class InternalDto {
     // ---------------------------------------------------------------- API-ORD-I05
     @Schema(description = "API-ORD-I05 응답")
     public record MyCombinationState(
-            @Schema(example = "sc_s2001") String savedCombinationId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String savedCombinationId,
             boolean saved,
             @Schema(description = "DRAFT | SAVED (is_saved 기준, 잠정 코드)", example = "SAVED") String status,
             @Schema(description = "마지막으로 반영한 EVT-005 버전 (saved_combination.source_version)", example = "3") long version
