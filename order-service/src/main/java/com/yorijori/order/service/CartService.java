@@ -133,12 +133,12 @@ public class CartService {
         });
     }
 
-    /** ORD-001: 상품 서비스 장애(503 DEPENDENCY_UNAVAILABLE)는 팀 명세대로 503 PRODUCT_NOT_READY로 바꾼다. */
+    /** ORD-001: 상품 서비스 장애(503 SERVICE_UNAVAILABLE)는 팀 명세대로 503 PRODUCT_NOT_READY로 바꾼다. */
     private Optional<ProductInfo> findForAdd(String productId) {
         try {
             return catalog.findOne(productId);
         } catch (BusinessException e) {
-            if (e.getErrorCode() == OrderErrorCode.DEPENDENCY_UNAVAILABLE) {
+            if (e.getErrorCode() == OrderErrorCode.SERVICE_UNAVAILABLE) {
                 throw new BusinessException(OrderErrorCode.PRODUCT_NOT_READY, null, e);
             }
             throw e;

@@ -49,7 +49,7 @@ public class CartController {
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "PRODUCT_SOLD_OUT",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "DEPENDENCY_UNAVAILABLE (상품 서비스 응답 없음)",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "SERVICE_UNAVAILABLE (상품 서비스 응답 없음)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @PostMapping("/cart/items")
     @ResponseStatus(HttpStatus.CREATED)
@@ -74,7 +74,7 @@ public class CartController {
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "ALLERGY_CONFIRM_REQUIRED (AI 조합에 알레르기 경고. allergyWarningConfirmed=true로 다시 보내면 담김)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "DEPENDENCY_UNAVAILABLE (조합·커뮤니티·상품 서비스 응답 없음)",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "SERVICE_UNAVAILABLE (조합·커뮤니티·상품 서비스 응답 없음)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @PostMapping("/cart/combinations")
     @ResponseStatus(HttpStatus.CREATED)
@@ -96,7 +96,7 @@ public class CartController {
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "ORDER_NOT_FOUND (없거나 결제 완료가 아닌 주문)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "DEPENDENCY_UNAVAILABLE (상품 서비스 응답 없음)",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "SERVICE_UNAVAILABLE (상품 서비스 응답 없음)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @PostMapping("/orders/{orderId}/reorder")
     @ResponseStatus(HttpStatus.CREATED)
