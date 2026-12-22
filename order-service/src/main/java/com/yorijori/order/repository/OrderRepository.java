@@ -108,7 +108,10 @@ public class OrderRepository {
                 .optional();
     }
 
-    /** Tx-A: status PENDING. 결제 금액·시각은 PAID 때 채운다. */
+    /**
+     * status PENDING으로 넣고 같은 트랜잭션에서 markPaid로 PAID가 된다 (결제 저장은 한 트랜잭션).
+     * 결제 금액·시각은 markPaid에서 채운다.
+     */
     public void insertPendingOrder(String orderId, String userId, String commandId, String requestHash,
                                    String checkoutSource, OffsetDateTime createdAt) {
         jdbc.sql("""
@@ -125,7 +128,7 @@ public class OrderRepository {
                 .update();
     }
 
-    /** Tx-A: SKU별 1행 (PK sku_id, order_id). 같은 SKU는 부르는 쪽에서 수량을 합쳐 온다. */
+    /** SKU별 1행 (PK sku_id, order_id). 같은 SKU는 부르는 쪽에서 수량을 합쳐 온다. */
     public void insertStockRequest(String skuId, String orderId, String commandId, int quantity) {
         jdbc.sql("""
                         INSERT INTO checkout_stock_result (sku_id, order_id, command_id, quantity, status)
@@ -138,7 +141,7 @@ public class OrderRepository {
                 .update();
     }
 
-    /** 재고 결과 반영. 재고 API 전에는 NOT_APPLIED. */
+    /** 재고 결과 반영. 공개 주문은 재고를 바꾸지 않으므로 NOT_APPLIED (API-CAT-I04는 격리 테스트 전용). */
     public void updateStockStatus(String orderId, String status, Long inventoryVersion) {
         jdbc.sql("""
                         UPDATE checkout_stock_result
@@ -241,13 +244,6 @@ public class OrderRepository {
                         """)
                 .param("total", paidTotal)
                 .param("paidAt", paidAt)
-                .param("orderId", orderId)
-                .update();
-    }
-
-    /** 재고 부족·결제 중 장바구니 변경 등으로 결제를 끝내지 못함. */
-    public void markFailed(String orderId) {
-        jdbc.sql("UPDATE purchase_order SET status = 'FAILED' WHERE order_id = :orderId AND status = 'PENDING'")
                 .param("orderId", orderId)
                 .update();
     }
