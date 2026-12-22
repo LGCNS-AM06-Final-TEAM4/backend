@@ -49,6 +49,7 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 ```text
 yorijori-backend/
 ├── common/                 공통 응답(ApiResponse), 에러 모델(BusinessException), BaseTimeEntity
+├── common-event/           Redis Streams 발행 · 구독, inbox · outbox 공통 모듈 (이벤트를 쓰는 서비스만 의존)
 ├── config-server/          Spring Cloud Config Server (8888)
 ├── eureka-server/          Netflix Eureka Discovery Server (8761)
 ├── gateway/                Spring Cloud Gateway WebFlux (8080)
@@ -70,6 +71,7 @@ yorijori-backend/
 | 모듈명 | 유형 | 포트 | DB 스키마 | DB 계정 | Gateway 경로 | 담당자 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `common` | Java 라이브러리 | - | - | - | - | `@JibeomRyu` `@DFRAKE` |
+| `common-event` | Java 라이브러리 | - | - | - | - | 팀 확인 중 |
 | `config-server` | Java | `8888` | - | - | - | `@DFRAKE` `@JibeomRyu` |
 | `eureka-server` | Java | `8761` | - | - | - | `@DFRAKE` `@JibeomRyu` |
 | `gateway` | Java | `8080` | - | - | 아래 6개 경로 라우팅 | `@DFRAKE` `@JibeomRyu` |
