@@ -51,9 +51,12 @@ public record ProductInfo(
         return soldOut == null;
     }
 
-    /** 판매가 = 할인가가 있으면 할인가, 없으면 정가. 둘 다 없으면 null (미확인). */
+    /**
+     * 판매가. CAT-I01 명세: price=정가(list_price_krw), discountPrice=판매가(price_krw), 미확인은 각각 null.
+     * 할인이 없어도 discountPrice에 판매가가 온다. null이면 판매가 미확인이므로 정가로 대신하지 않는다.
+     */
     public Integer salePrice() {
-        return discountPrice != null ? discountPrice : price;
+        return discountPrice;
     }
 
     /** 판매가를 모른다. 명세(ORD-001·011·012): 품절과 구분해 503으로 막는다. */
