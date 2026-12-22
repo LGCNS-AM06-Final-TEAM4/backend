@@ -70,8 +70,29 @@ import {
   verifyFindingsWithPass2,
 } from './review/verifier.mjs';
 
+import {
+  collectSecrets,
+  createCallBudget,
+  createSafeLogger,
+  describeScope,
+  explainFailure,
+  findFilesWithoutDiff,
+  findStartBlocker,
+  hasDiff,
+  readUnseenMarker,
+  rebalanceChunks,
+  reserveDeadline,
+  reviewInChunks,
+  skipReview,
+  writeStepSummary,
+} from './review/core.mjs';
+import { dedupeFindings } from './review/text.mjs';
 import { loadLearningMemory } from './review/memory.mjs';
-import { extractServiceBadges, notifyDiscordReview } from './review/discord.mjs';
+import {
+  extractServiceBadges,
+  notifyDiscordReview,
+  notifyDiscordReviewFailure,
+} from './review/discord.mjs';
 
 export {
   CHUNK_TARGET_CHARS,
@@ -138,6 +159,8 @@ export async function callProvidersWithFallback({
   deadline = null,
   logger = console,
   secretsToRedact = [],
+  failureEvents = null,
+  budget = undefined,
 }) {
   const result = await callLlmJson({
     providers,
@@ -153,8 +176,12 @@ export async function callProvidersWithFallback({
     logger,
     secretsToRedact,
     label: 'code-review',
+    failureEvents,
+    budget,
   });
-  return result ? { provider: result.provider, model: result.model, review: result.data } : null;
+  return result
+    ? { provider: result.provider, model: result.model, review: result.data, usedCompactDiff: result.usedCompactDiff }
+    : null;
 }
 
 export async function requestReviewWithFallback({
@@ -193,10 +220,8 @@ export async function requestReviewWithFallback({
   return result ? { model: result.model, review: result.review } : null;
 }
 
-function mergeChunkReviews(reviews) {
+export function mergeChunkReviews(reviews) {
   if (reviews.length === 1) return reviews[0];
-
-  const summaries = [];
   const highlights = [];
   const seenHighlights = new Set();
   const walkthrough = [];
@@ -208,7 +233,6 @@ function mergeChunkReviews(reviews) {
   let worstVerdict = null;
 
   for (const rev of reviews) {
-    if (rev.summary) summaries.push(rev.summary);
     if (typeof rev.score === 'number') {
       minScore = minScore === null ? rev.score : Math.min(minScore, rev.score);
     }
@@ -234,7 +258,8 @@ function mergeChunkReviews(reviews) {
   }
 
   return {
-    summary: summaries.slice(0, 3).join(' '),
+    summary: [...new Set(reviews.map((rev) => rev.summary))].join(' '),
+    judgements: reviews.map(({ score, verdict }) => ({ score, verdict })),
     score: minScore,
     risk: maxRisk,
     verdict: worstVerdict,
@@ -242,6 +267,35 @@ function mergeChunkReviews(reviews) {
     walkthrough,
     findings,
   };
+}
+
+/** 리뷰를 남기지 못한 실행을 작업 요약과 Discord에 알린다. 비밀값과 웹훅 주소는 가린다. */
+async function reportReviewFailure({ env, repository, prNumber, pr = {}, reason, failures = [], filePaths, models, fetchImpl, logger }) {
+  const details = failures.slice(0, 6).map((event) => `${event.provider}: ${event.reason}`);
+  writeStepSummary({
+    env,
+    logger,
+    lines: [
+      '### PR 코드 리뷰 실패',
+      '',
+      `- PR: ${repository}#${prNumber}`,
+      `- 사유: ${reason}`,
+      ...details.map((detail) => `- ${detail}`),
+    ],
+  });
+  await notifyDiscordReviewFailure({
+    env,
+    fetchImpl,
+    logger,
+    filePaths,
+    prNumber,
+    prTitle: pr.title,
+    prUrl: pr.html_url || `https://github.com/${repository}/pull/${prNumber}`,
+    reason,
+    failureSummary: details.join('\n'),
+    models,
+    secretsToRedact: collectSecrets(env),
+  });
 }
 
 async function upsertSummaryComment({
@@ -286,7 +340,7 @@ export async function runCodeReview({
   env = process.env,
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
-  logger = console,
+  logger: rawLogger = console,
   timeoutMs = REQUEST_TIMEOUT_MS,
   deadlineMs = GLOBAL_DEADLINE_MS,
   nowFn = Date.now,
@@ -294,6 +348,8 @@ export async function runCodeReview({
   forceFullDiff = false,
   useLocalCheckout = true,
 } = {}) {
+  const allSecrets = collectSecrets(env);
+  const logger = createSafeLogger(rawLogger, allSecrets);
   const githubToken = String(env.GITHUB_TOKEN ?? '').trim();
   const repository = String(env.GITHUB_REPOSITORY ?? '').trim();
   const prNumber = Number.parseInt(String(env.PR_NUMBER ?? '').trim(), 10);
@@ -321,6 +377,8 @@ export async function runCodeReview({
   if (!prRes.ok) throw new Error(`PR 정보 조회 실패 (${prRes.status})`);
   const pr = await prRes.json();
   const headSha = pr?.head?.sha ?? '';
+  const blocker = findStartBlocker({ pr, repository, checkoutSha: useLocalCheckout ? env.CHECKOUT_SHA : '' });
+  if (blocker) return skipReview({ env, logger, reason: blocker });
 
   // Fetch existing PR comments once for incremental SHA detection, discussion context, and summary upsert
   let existingIssueComments = [];
@@ -371,19 +429,27 @@ export async function runCodeReview({
     }
   }
 
-  const targetDiffMeta = incremental ? buildDiffContext(files) : prDiffMeta;
-  const reviewableCount = targetDiffMeta.reviewableCount;
+  files = files.filter((file) => hasDiff(file) && !isExcludedFile(file.filename));
+  const targetPaths = files.map((file) => file.filename);
+  // 이번에 다시 보지 않는 파일 가운데 앞에서 못 본 것은 계속 못 본 파일로 남긴다.
+  const prPaths = new Set(prFiles.map((file) => file.filename));
+  const alreadyUnseen = [
+    ...findFilesWithoutDiff(prFiles, isExcludedFile),
+    ...readUnseenMarker(existingSummary?.body).filter((p) => prPaths.has(p) && !targetPaths.includes(p)),
+  ];
 
-  if (reviewableCount === 0) {
+  if (files.length === 0) {
     const body = formatSummaryComment({
       review: {
         summary: incremental
           ? '이전 리뷰 이후 새로 검토할 코드 변경 사항이 없습니다.'
           : '검토 대상 코드 변경 사항이 없습니다.',
-        risk: '낮음',
+        risk: alreadyUnseen.length > 0 ? '보통' : '낮음',
         walkthrough: [],
         findings: [],
       },
+      omittedPaths: alreadyUnseen,
+      incomplete: alreadyUnseen.length > 0,
       reviewableCount: 0,
       headSha,
       models: allModels,
@@ -410,95 +476,95 @@ export async function runCodeReview({
 
   const dependencySummary = extractDependencySummary({ files, repoRoot });
   const oneHop = useLocalCheckout ? collectOneHopContext({ files, repoRoot }) : { references: [], text: '' };
-  const chunks = chunkReviewFiles(files, CHUNK_TARGET_CHARS, MAX_CHUNKS);
-
-  const chunkReviews = [];
+  const moduleChunks = chunkReviewFiles(files, CHUNK_TARGET_CHARS, MAX_CHUNKS);
+  const chunks = rebalanceChunks(moduleChunks);
   const mergedFullFileMap = new Map();
+  const failureEvents = [];
+  // v3가 길이 초과 뒤 줄여 보낼 수 있던 묶음만 센다. 줄여도 같은 요청이면 v3도 다시 보내지 않았다.
+  const compactable = moduleChunks.filter(
+    (group) =>
+      linkedIssues.text ||
+      oneHop.text ||
+      (useLocalCheckout && collectLocalFileContexts({ files: group, repoRoot }).text) ||
+      buildDiffContext(group, COMPACT_DIFF_CHARS).truncated,
+  );
+  const modelCount = providers.flatMap((provider) => provider.models).length;
+  const budget = createCallBudget({ compactRetries: compactable.length * modelCount });
+  const chunkDeadline = reserveDeadline(deadline);
 
-  for (let idx = 0; idx < chunks.length; idx += 1) {
-    if (deadline.isExpired()) {
-      logger.warn(`[code-review] 전역 실행 예산 초과로 청크 ${idx + 1}/${chunks.length} 검토를 중단합니다.`);
-      break;
-    }
-    if (idx > 0 && deadline.remainingMs() < PASS2_RESERVE_MS) {
-      logger.warn(
-        `[code-review] Pass 2 검증 예산(${PASS2_RESERVE_MS}ms) 확보를 위해 추가 청크 ${idx + 1}/${chunks.length}를 건너뜁니다 (잔여 ${deadline.remainingMs()}ms).`,
-      );
-      break;
-    }
-
-    const chunkFiles = chunks[idx];
-    const chunkDiff = buildDiffContext(chunkFiles, MAX_DIFF_CHARS);
-    if (!chunkDiff.diffText.trim()) continue;
-
+  const callChunk = async (chunkFiles, { total, timeoutMs: chunkTimeoutMs, allowCompact = false, useCompact = false }) => {
     const localCtx = useLocalCheckout
       ? collectLocalFileContexts({ files: chunkFiles, repoRoot })
       : await collectRemoteFileContexts({ files: chunkFiles, repository, headSha, token: githubToken, fetchImpl });
-    for (const [k, v] of localCtx.fullFileMap.entries()) mergedFullFileMap.set(k, v);
+    for (const [filePath, content] of localCtx.fullFileMap) mergedFullFileMap.set(filePath, content);
 
-    const chunkInfo = chunks.length > 1 ? { index: idx + 1, total: chunks.length } : null;
-    const userPrompt = buildUserPrompt({
+    const promptBase = {
       title: pr.title,
       body: pr.body,
-      diffText: chunkDiff.diffText,
       dependencySummary,
-      linkedIssuesText: linkedIssues.text,
       discussionsText: discussions.text,
       memoryContext: memory.text,
+      scopeNote: describeScope(chunkFiles.length, total),
+    };
+    const fullDiff = buildDiffContext(chunkFiles, MAX_DIFF_CHARS);
+    const compactDiff = buildDiffContext(chunkFiles, COMPACT_DIFF_CHARS);
+    const compactPrompt = buildUserPrompt({ ...promptBase, diffText: compactDiff.diffText });
+    const fullPrompt = buildUserPrompt({
+      ...promptBase,
+      diffText: fullDiff.diffText,
+      linkedIssuesText: linkedIssues.text,
       localFilesText: localCtx.text,
       oneHopText: oneHop.text,
-      chunkInfo,
     });
 
-    let cachedCompactPrompt = undefined;
-    const buildCompactPrompt = () => {
-      if (cachedCompactPrompt === undefined) {
-        const compact = buildDiffContext(chunkFiles, COMPACT_DIFF_CHARS);
-        if (!compact.diffText.trim()) {
-          cachedCompactPrompt = null;
-        } else {
-          cachedCompactPrompt = buildUserPrompt({
-            title: pr.title,
-            body: pr.body,
-            diffText: compact.diffText,
-            dependencySummary,
-            discussionsText: discussions.text,
-            memoryContext: memory.text,
-            chunkInfo,
-          });
-        }
-      }
-      return cachedCompactPrompt;
-    };
-
-    const remainingMs = deadline.remainingMs();
-    const chunkTimeoutMs =
-      remainingMs > PASS2_RESERVE_MS
-        ? Math.min(timeoutMs, Math.max(15_000, remainingMs - PASS2_RESERVE_MS))
-        : Math.min(timeoutMs, remainingMs);
-
-    const chunkResult = await callProvidersWithFallback({
+    const chunkFailures = [];
+    const result = await callProvidersWithFallback({
       providers,
-      userPrompt,
-      buildCompactPrompt,
+      userPrompt: useCompact ? compactPrompt : fullPrompt,
+      compactUserPrompt: allowCompact ? compactPrompt : null,
       fetchImpl,
       sleepImpl,
       timeoutMs: chunkTimeoutMs,
-      deadline,
+      deadline: chunkDeadline,
       logger,
-      secretsToRedact: [orcaRouterKey, openRouterKey, githubToken],
+      secretsToRedact: allSecrets,
+      failureEvents: chunkFailures,
+      budget,
     });
+    failureEvents.push(...chunkFailures);
+    return {
+      review: result?.review,
+      failure: chunkFailures.at(-1)?.kind,
+      omittedPaths: (useCompact || result?.usedCompactDiff ? compactDiff : fullDiff).omittedPaths,
+    };
+  };
 
-    if (chunkResult?.review) {
-      chunkReviews.push(chunkResult.review);
-    }
+  const { reviews, failedPaths, omittedPaths } = await reviewInChunks({
+    chunks,
+    callChunk,
+    budget,
+    requestTimeoutMs: timeoutMs,
+  });
+
+  if (reviews.length === 0) {
+    const reason = explainFailure(failureEvents, chunkDeadline);
+    await reportReviewFailure({
+      env,
+      repository,
+      prNumber,
+      pr,
+      reason,
+      failures: failureEvents,
+      filePaths: targetPaths,
+      models: allModels,
+      fetchImpl,
+      logger,
+    });
+    return { status: 'skipped', reason, llmCalls: budget.used };
   }
 
-  if (chunkReviews.length === 0) {
-    return { status: 'skipped', reason: deadline.isExpired() ? 'deadline_exceeded' : 'all_models_failed' };
-  }
-
-  const mergedReview = mergeChunkReviews(chunkReviews);
+  const mergedReview = mergeChunkReviews(reviews);
+  mergedReview.findings = dedupeFindings(mergedReview.findings);
 
   // Conditional Pass 2 skeptical verifier (0 LLM calls if Pass 1 has 0 Critical/Major candidates)
   const verification = await verifyFindingsWithPass2({
@@ -516,10 +582,38 @@ export async function runCodeReview({
     timeoutMs,
     deadline,
     logger,
-    secretsToRedact: [orcaRouterKey, openRouterKey, githubToken],
+    secretsToRedact: allSecrets,
+    budget,
+  });
+  const verificationFailed = Boolean(verification.pass2FallbackNotice);
+  const unseenPaths = [...omittedPaths, ...alreadyUnseen];
+  const incomplete = failedPaths.length > 0 || unseenPaths.length > 0 || verificationFailed;
+  const reviewedFileCount = targetPaths.filter((p) => !failedPaths.includes(p) && !omittedPaths.includes(p)).length;
+
+  const finalReview = reconcileReviewSummary(mergedReview, verification.verifiedFindings, {
+    incomplete,
+    reviewedFileCount,
+    unseenFileCount: new Set([...failedPaths, ...unseenPaths]).size,
   });
 
-  const finalReview = reconcileReviewSummary(mergedReview, verification.verifiedFindings);
+  // 검토하는 동안 새 커밋이 왔거나 다른 실행이 댓글을 남겼을 수 있어, 올리기 직전에 다시 읽는다.
+  try {
+    const latestPr = await githubRequest({ url: prUrl, token: githubToken, fetchImpl });
+    const latestSha = latestPr.ok ? (await latestPr.json())?.head?.sha : headSha;
+    if (latestSha && latestSha !== headSha) return skipReview({ env, logger, budget, reason: 'superseded' });
+    [existingIssueComments, existingReviewComments] = await Promise.all(
+      [`${GITHUB_API_BASE}/repos/${repository}/issues/${prNumber}/comments`, `${prUrl}/comments`].map((baseUrl) =>
+        fetchAllGithubPages({ baseUrl, token: githubToken, fetchImpl }),
+      ),
+    );
+  } catch (error) {
+    logger.warn(`[code-review] 게시 전 상태 재확인 생략: ${error?.message ?? error}`);
+  }
+
+  const latestReviewedSha = parseLastReviewedSha(existingIssueComments.find(isSummaryComment)?.body);
+  if (latestReviewedSha === headSha && (failedPaths.length > 0 || verificationFailed || incremental)) {
+    return skipReview({ env, logger, budget, reason: 'already_reviewed' });
+  }
 
   const { inlineToPost, generalFindings, skippedDuplicates } = partitionFindings({
     findings: finalReview.findings,
@@ -562,8 +656,11 @@ export async function runCodeReview({
     generalFindings: finalGeneralFindings,
     notes: verification.notes,
     pass2FallbackNotice: verification.pass2FallbackNotice,
-    reviewableCount,
-    headSha,
+    failedPaths,
+    omittedPaths: unseenPaths,
+    incomplete,
+    reviewableCount: reviewedFileCount,
+    headSha: failedPaths.length > 0 ? (latestReviewedSha ?? '') : headSha,
     models: allModels,
   });
   await upsertSummaryComment({
@@ -575,13 +672,12 @@ export async function runCodeReview({
     fetchImpl,
   });
 
-  const reviewedPaths = (files.length > 0 ? files : prFiles).map((f) => f?.filename).filter(Boolean);
   await notifyDiscordReview({
     env,
     fetchImpl,
     logger,
-    filePaths: reviewedPaths,
-    serviceBadges: extractServiceBadges(reviewedPaths),
+    filePaths: targetPaths,
+    serviceBadges: extractServiceBadges(targetPaths),
     prNumber,
     prTitle: pr.title,
     prUrl: pr.html_url || `https://github.com/${repository}/pull/${prNumber}`,
@@ -589,23 +685,16 @@ export async function runCodeReview({
     score: finalReview.score,
     risk: finalReview.risk,
     verdict: finalReview.verdict,
-    reviewedFileCount: reviewableCount,
+    reviewedFileCount,
     findings: finalReview.findings,
     summary: finalReview.summary,
   }).catch((error) => {
-    const safeMsg = redactSecrets(error?.message ?? error, [
-      env.DISCORD_WEBHOOK_PR_REVIEW,
-      env.DISCORD_WEBHOOK_CI_ALERT,
-      env.DISCORD_WEBHOOK_BE_FEED,
-      env.DISCORD_WEBHOOK_AI_FEED,
-      env.DISCORD_WEBHOOK_INFRA_FEED,
-      githubToken,
-    ]);
+    const safeMsg = redactSecrets(error?.message ?? error, allSecrets);
     logger.warn(`[code-review] Discord 알림 전송 생략: ${safeMsg}`);
   });
 
   logger.log(
-    `[code-review] 리뷰 게시 완료 (inline: ${inlinePostedCount}, general: ${finalGeneralFindings.length}, notes: ${verification.notes.length}, pass2: ${verification.pass2Status})`,
+    `[code-review] 리뷰 게시 완료 (inline: ${inlinePostedCount}, general: ${finalGeneralFindings.length}, notes: ${verification.notes.length}, pass2: ${verification.pass2Status}, LLM 호출: ${budget.used}회)`,
   );
   return {
     status: 'completed',
@@ -616,6 +705,7 @@ export async function runCodeReview({
     pass2Status: verification.pass2Status,
     incremental,
     chunksCount: chunks.length,
+    llmCalls: budget.used,
   };
 }
 
@@ -627,17 +717,18 @@ if (isDirectRun) {
   try {
     await runCodeReview();
   } catch (error) {
-    const safeMsg = redactSecrets(error?.message ?? error, [
-      process.env.ORCAROUTER_API_KEY,
-      process.env.OPENROUTER_API_KEY,
-      process.env.GITHUB_TOKEN,
-      process.env.DISCORD_WEBHOOK_PR_REVIEW,
-      process.env.DISCORD_WEBHOOK_CI_ALERT,
-      process.env.DISCORD_WEBHOOK_BE_FEED,
-      process.env.DISCORD_WEBHOOK_AI_FEED,
-      process.env.DISCORD_WEBHOOK_INFRA_FEED,
-    ]);
+    const safeMsg = redactSecrets(error?.message ?? error, collectSecrets(process.env));
     console.error(`[code-review] 치명적 오류: ${safeMsg}`);
     process.exitCode = 1;
+    await reportReviewFailure({
+      env: process.env,
+      repository: process.env.GITHUB_REPOSITORY,
+      prNumber: process.env.PR_NUMBER,
+      reason: 'unexpected_error',
+      failures: [{ provider: 'github', reason: safeMsg }],
+      models: DEFAULT_ORCAROUTER_MODELS,
+      fetchImpl: fetch,
+      logger: console,
+    });
   }
 }

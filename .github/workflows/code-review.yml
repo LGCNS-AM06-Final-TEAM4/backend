@@ -2,7 +2,6 @@ name: code-review
 
 on:
   pull_request:
-    branches: [develop, main]
     types: [opened, reopened, synchronize, ready_for_review]
 
 concurrency:
@@ -17,13 +16,14 @@ permissions:
 jobs:
   review:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - name: 코드 체크아웃
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
 
       - name: Node.js 22 설정
         uses: actions/setup-node@v4
@@ -39,6 +39,7 @@ jobs:
           REVIEW_MODELS: ${{ vars.REVIEW_MODELS }}
           ALLOW_FALLBACK_PROVIDER: ${{ vars.ALLOW_FALLBACK_PROVIDER }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          CHECKOUT_SHA: ${{ github.event.pull_request.head.sha }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           DISCORD_WEBHOOK_PR_REVIEW: ${{ secrets.DISCORD_WEBHOOK_PR_REVIEW }}
           DISCORD_WEBHOOK_CI_ALERT: ${{ secrets.DISCORD_WEBHOOK_CI_ALERT }}
