@@ -46,7 +46,7 @@ public class GoogleOAuthClient implements OAuthClient {
     public OAuthUserInfo fetchUser(String authorizationCode, String redirectUri) {
         if (!StringUtils.hasText(google.clientId()) || !StringUtils.hasText(google.clientSecret())) {
             log.error("GOOGLE_CLIENT_ID 또는 GOOGLE_CLIENT_SECRET 환경변수가 없습니다.");
-            throw new BusinessException(CommonErrorCode.INTERNAL_SERVER_ERROR);
+            throw new BusinessException(CommonErrorCode.INTERNAL_ERROR);
         }
         try {
             UserInfoResponse user = requestUserInfo(exchangeToken(authorizationCode, redirectUri));

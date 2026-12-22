@@ -227,7 +227,7 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_PROVIDER"))
                 .andExpect(jsonPath("$.error.message").isNotEmpty());
         login("GOOGLE", "{\"redirectUri\":\"x\"}").andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.code").value("COMMON_400"));
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
 
         given(google.fetchUser(anyString(), anyString()))
                 .willThrow(new BusinessException(AuthErrorCode.OAUTH_FAILED));
@@ -250,21 +250,27 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/v1/users/me").header("X-User-Id", "user-1"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.error.code").value("COMMON_404"));
+                .andExpect(jsonPath("$.error.code").value("ENDPOINT_NOT_FOUND"));
     }
 
     @Test
     void unexpectedErrorUsesCommonFormatWithoutDetails() throws Exception {
         given(google.fetchUser(anyString(), anyString())).willThrow(new IllegalStateException("db password"));
         login("GOOGLE", BODY).andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.error.code").value("COMMON_500"))
+                .andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"))
                 .andExpect(content().string(not(containsString("db password"))));
     }
 
     @Test
-    void wrongMethodStaysMethodNotAllowed() throws Exception {
+    void wrongMethodAndContentTypeUseCommonFormat() throws Exception {
         mockMvc.perform(get("/api/v1/auth/oauth/GOOGLE/login").header("X-User-Id", "user-1"))
-                .andExpect(status().isMethodNotAllowed());
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("METHOD_NOT_ALLOWED"));
+        mockMvc.perform(post("/api/v1/auth/oauth/GOOGLE/login").contentType(MediaType.TEXT_PLAIN).content(BODY))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_MEDIA_TYPE"));
     }
 
     private String loginAndGetRefreshToken() throws Exception {

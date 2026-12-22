@@ -66,7 +66,7 @@ class GoogleOAuthClientTest {
     void missingClientIdIsServerError() {
         assertThatThrownBy(() -> client("").fetchUser("code", REDIRECT_URI))
                 .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.INTERNAL_SERVER_ERROR));
+                        e -> assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.INTERNAL_ERROR));
     }
 
     private GoogleOAuthClient client(String clientId) {
