@@ -40,7 +40,13 @@ public record ProductInfo(
         return revision == null ? 0 : revision;
     }
 
+    /** 품절로 확인된 경우만 true. 판매 상태를 모르면(null) false이므로 담기·결제 전에 isSaleStatusUnknown()으로 먼저 막는다. */
     public boolean isSoldOut() {
         return Boolean.TRUE.equals(soldOut);
+    }
+
+    /** 상품 서비스가 판매 상태(soldOut)를 보내지 않았다. 명세: 담기·결제는 503으로 막는다. */
+    public boolean isSaleStatusUnknown() {
+        return soldOut == null;
     }
 }

@@ -1,5 +1,7 @@
 package com.yorijori.order.client;
 
+import com.yorijori.common.exception.BusinessException;
+import com.yorijori.order.domain.OrderErrorCode;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
@@ -35,9 +37,11 @@ public class CatalogClient {
         for (int from = 0; from < ids.size(); from += MAX_BATCH) {
             List<String> part = ids.subList(from, Math.min(from + MAX_BATCH, ids.size()));
             CatalogApi.BatchResponse body = RemoteCall.get(() -> api.findProducts(new CatalogApi.BatchRequest(part)));
-            if (body != null && body.items() != null) {
-                body.items().forEach(p -> result.put(p.productId(), p));
+            if (body == null || body.items() == null) {
+                // 성공 응답인데 data·items가 없으면 "상품 없음"으로 보지 않는다 (규격 위반 → 503)
+                throw new BusinessException(OrderErrorCode.DEPENDENCY_UNAVAILABLE);
             }
+            body.items().forEach(p -> result.put(p.productId(), p));
         }
         return result;
     }

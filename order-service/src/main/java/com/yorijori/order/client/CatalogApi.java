@@ -1,5 +1,6 @@
 package com.yorijori.order.client;
 
+import com.yorijori.common.response.ApiResponse;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -14,7 +15,7 @@ public interface CatalogApi {
 
     record BatchResponse(List<ProductInfo> items, List<String> notFoundIds) {}
 
-    /** API-CAT-I01 상품 일괄 조회 (한 번에 최대 200개) */
+    /** API-CAT-I01 상품 일괄 조회 (한 번에 최대 200개). 응답은 공통 형식, data가 BatchResponse. */
     @PostMapping("/internal/v1/products/batch")
-    BatchResponse findProducts(@RequestBody BatchRequest request);
+    ApiResponse<BatchResponse> findProducts(@RequestBody BatchRequest request);
 }

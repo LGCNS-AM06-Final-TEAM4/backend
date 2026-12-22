@@ -52,6 +52,7 @@ CREATE TABLE checkout_exclusion (
     exclusion_id    VARCHAR(64)    NOT NULL,
     order_id    VARCHAR(64)    NOT NULL,
     product_id    VARCHAR(64)    NOT NULL,
+    sku_id    VARCHAR(64)    NULL,
     quantity    INT    NOT NULL,
     reason_code    VARCHAR(40)    NOT NULL
 );

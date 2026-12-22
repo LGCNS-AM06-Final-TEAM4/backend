@@ -1,5 +1,6 @@
 package com.yorijori.order.client;
 
+import com.yorijori.common.response.ApiResponse;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,7 +19,7 @@ public interface CombinationApi {
 
     record SnapshotItem(String productId, Integer quantity, String section) {}
 
-    /** API-CMB-I01 조합 구성 스냅샷 */
+    /** API-CMB-I01 조합 구성 스냅샷. 응답은 공통 형식, data가 Snapshot. */
     @GetMapping("/internal/v1/combinations/{combinationId}/snapshot")
-    Snapshot getSnapshot(@PathVariable("combinationId") String combinationId, @RequestParam("userId") String userId);
+    ApiResponse<Snapshot> getSnapshot(@PathVariable("combinationId") String combinationId, @RequestParam("userId") String userId);
 }

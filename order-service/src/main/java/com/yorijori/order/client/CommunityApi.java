@@ -1,5 +1,6 @@
 package com.yorijori.order.client;
 
+import com.yorijori.common.response.ApiResponse;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -16,7 +17,7 @@ public interface CommunityApi {
 
     record FeedItem(String productId, Integer quantity) {}
 
-    /** API-COM-I01 피드 조합 구성 조회 */
+    /** API-COM-I01 피드 조합 구성 조회. 응답은 공통 형식, data가 FeedComposition. */
     @GetMapping("/internal/v1/feeds/{feedId}/composition")
-    FeedComposition getComposition(@PathVariable("feedId") String feedId);
+    ApiResponse<FeedComposition> getComposition(@PathVariable("feedId") String feedId);
 }
