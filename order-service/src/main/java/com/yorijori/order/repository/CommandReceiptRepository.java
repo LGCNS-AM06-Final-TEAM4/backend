@@ -10,7 +10,7 @@ import java.util.HexFormat;
 import java.util.Optional;
 
 /**
- * orders__command_receipt: 같은 Idempotency-Key 요청을 두 번 처리하지 않게 처음 응답을 보관한다.
+ * command_receipt: 같은 Idempotency-Key 요청을 두 번 처리하지 않게 처음 응답을 보관한다.
  * PK (user_id, command_id). response_payload가 NOT NULL이라 "처리 중"은 여기에 남기지 않는다
  * (처리 중 = purchase_order.status PENDING).
  */
@@ -28,7 +28,7 @@ public class CommandReceiptRepository {
     public Optional<Receipt> find(String userId, String commandId) {
         return jdbc.sql("""
                         SELECT command_type, request_hash, response_payload::text AS payload
-                          FROM orders__command_receipt
+                          FROM command_receipt
                          WHERE user_id = :userId AND command_id = :commandId
                         """)
                 .param("userId", userId)
@@ -40,7 +40,7 @@ public class CommandReceiptRepository {
 
     public void insert(String userId, String commandId, String commandType, String requestHash, String responseJson) {
         jdbc.sql("""
-                        INSERT INTO orders__command_receipt (user_id, command_id, command_type, request_hash, response_payload)
+                        INSERT INTO command_receipt (user_id, command_id, command_type, request_hash, response_payload)
                         VALUES (:userId, :commandId, :type, :hash, CAST(:payload AS jsonb))
                         """)
                 .param("userId", userId)
