@@ -197,14 +197,16 @@ public class OrderRepository {
     }
 
     /** 결제에서 빠진 상품. 그룹 컬럼이 없다. */
-    public void insertExclusion(String exclusionId, String orderId, String productId, int quantity, String reasonCode) {
+    public void insertExclusion(String exclusionId, String orderId, String productId, String skuId, int quantity,
+                                String reasonCode) {
         jdbc.sql("""
-                        INSERT INTO checkout_exclusion (exclusion_id, order_id, product_id, quantity, reason_code)
-                        VALUES (:id, :orderId, :productId, :quantity, :reason)
+                        INSERT INTO checkout_exclusion (exclusion_id, order_id, product_id, sku_id, quantity, reason_code)
+                        VALUES (:id, :orderId, :productId, :skuId, :quantity, :reason)
                         """)
                 .param("id", exclusionId)
                 .param("orderId", orderId)
                 .param("productId", productId)
+                .param("skuId", skuId)
                 .param("quantity", quantity)
                 .param("reason", reasonCode)
                 .update();
