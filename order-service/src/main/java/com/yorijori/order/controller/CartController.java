@@ -88,7 +88,7 @@ public class CartController {
     // ---------------------------------------------------------------- API-ORD-003
     @Operation(summary = "API-ORD-003 주문 상품 다시 담기",
             description = "주문 내역의 장바구니 아이콘. 주문했던 상품을 같은 구성으로 다시 담는다(품절로 빠졌던 상품 포함). "
-                    + "일반 상품은 일반 상품으로(이미 있으면 수량 합침), 조합은 REORDER entry로 담는다(sourceId = 구매 조합 ID pc_…). "
+                    + "일반 상품은 일반 상품으로(이미 있으면 수량 합침), 조합은 REORDER entry로 담는다(sourceId = 구매 조합 ID). "
                     + "품절로 빠졌던 상품(checkout_exclusion)은 어느 조합 소속인지 저장되지 않아 일반 상품으로 담는다. "
                     + "테스트: 주문 ord_9001(사용자 42), ord_9002(사용자 7, 403), ord_9003(결제 안 됨, 404)")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "다시 담기 성공")
@@ -103,7 +103,7 @@ public class CartController {
     public ApiResponse<CartDto.ReorderResponse> reorder(
             @Parameter(description = USER_HEADER_DESC)
             @RequestHeader(value = CurrentUser.HEADER, required = false) String userId,
-            @Parameter(description = "주문 ID (ord_…)") @PathVariable String orderId) {
+            @Parameter(description = "주문 ID") @PathVariable String orderId) {
         return ApiResponse.ok(cartService.reorder(currentUser.resolve(userId), orderId));
     }
 
@@ -145,7 +145,7 @@ public class CartController {
     public ApiResponse<CartDto.ChangeQuantityResponse> changeQuantity(
             @Parameter(description = USER_HEADER_DESC)
             @RequestHeader(value = CurrentUser.HEADER, required = false) String userId,
-            @Parameter(description = "장바구니 상품 줄 ID (API-ORD-004 응답의 cartItemId, ci_…)")
+            @Parameter(description = "장바구니 상품 줄 ID (API-ORD-004 응답의 cartItemId)")
             @PathVariable String cartItemId,
             @Valid @RequestBody CartDto.ChangeQuantityRequest request) {
         return ApiResponse.ok(cartService.changeQuantity(currentUser.resolve(userId), cartItemId, request));
@@ -181,7 +181,7 @@ public class CartController {
     public ApiResponse<Void> deleteItem(
             @Parameter(description = USER_HEADER_DESC)
             @RequestHeader(value = CurrentUser.HEADER, required = false) String userId,
-            @Parameter(description = "장바구니 상품 줄 ID (ci_…)") @PathVariable String cartItemId) {
+            @Parameter(description = "장바구니 상품 줄 ID") @PathVariable String cartItemId) {
         cartService.deleteItem(currentUser.resolve(userId), cartItemId);
         return ApiResponse.ok();
     }
@@ -198,7 +198,7 @@ public class CartController {
     public ApiResponse<Void> deleteEntry(
             @Parameter(description = USER_HEADER_DESC)
             @RequestHeader(value = CurrentUser.HEADER, required = false) String userId,
-            @Parameter(description = "장바구니 조합 ID (API-ORD-004 응답의 cartCombinationId, ent_…)")
+            @Parameter(description = "장바구니 조합 ID (API-ORD-004 응답의 cartCombinationId)")
             @PathVariable String cartCombinationId) {
         cartService.deleteEntry(currentUser.resolve(userId), cartCombinationId);
         return ApiResponse.ok();

@@ -21,7 +21,7 @@ public final class CartDto {
             @Pattern(regexp = "AI_COMBINATION|FEED|SAVED_COMBINATION",
                     message = "AI_COMBINATION, FEED, SAVED_COMBINATION 중 하나여야 해요.")
             String sourceType,
-            @Schema(description = "조합 ID(cmb_…), 피드 ID, 저장 조합 ID(sc_…)", example = "cmb_9c10")
+            @Schema(description = "조합 ID(cmb_…), 피드 ID, 저장 조합 ID", example = "cmb_9c10")
             @NotBlank(message = "필수 값이에요.") @Size(max = 64)
             String sourceId,
             @Schema(description = "알레르기 경고를 사용자가 확인했는지 (기본 false, AI 조합만 확인)", example = "false")
@@ -34,7 +34,7 @@ public final class CartDto {
 
     @Schema(description = "API-ORD-002 응답")
     public record AddCombinationResponse(
-            @Schema(description = "장바구니 조합 ID (= entry_id)", example = "ent_01JFB2Q8M6Y5X3T9N0R4K7W2CD") String cartCombinationId,
+            @Schema(description = "장바구니 조합 ID (= entry_id)", example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String cartCombinationId,
             @Schema(example = "캠핑 바비큐 4인") String title,
             @Schema(description = "담은 상품 줄 수 (품절 포함)", example = "6") int itemCount,
             @Schema(description = "장바구니 전체 상품 줄 수", example = "11") int cartCount
@@ -73,11 +73,11 @@ public final class CartDto {
     @Schema(description = "체크박스로 고른 항목. 일반 상품은 cartItemIds, 조합은 cartCombinationIds. "
             + "조합 체크박스가 안의 상품 전부의 선택을 정한다 (체크 해제 = 목록에서 뺌, 장바구니에는 남음). 조합 안 상품 ID는 넣지 않는다")
     public record SelectionRequest(
-            @Schema(description = "일반 상품의 cartItemId 목록 (ORD-004 items[].cartItemId)", example = "[\"ci_01JFB2Q8M6Y5X3T9N0R4K7W2CE\"]")
+            @Schema(description = "일반 상품의 cartItemId 목록 (ORD-004 items[].cartItemId)", example = "[\"0193f2a4-5b6c-7d8e-9f01-23456789abcd\"]")
             @Size(max = 200)
             List<@NotBlank @Size(max = 64) String> cartItemIds,
             @Schema(description = "조합의 cartCombinationId 목록 (ORD-004 combinations[].cartCombinationId)",
-                    example = "[\"ent_01JFB2Q8M6Y5X3T9N0R4K7W2CD\"]")
+                    example = "[\"0193f2a4-5b6c-7d8e-9f01-23456789abcd\"]")
             @Size(max = 200)
             List<@NotBlank @Size(max = 64) String> cartCombinationIds
     ) {

@@ -17,10 +17,10 @@ public final class CartView {
     ) {}
 
     public record Combination(
-            @Schema(description = "장바구니 조합 ID (= cart_entry.entry_id)", example = "ent_01JFB2Q8M6Y5X3T9N0R4K7W2CD")
+            @Schema(description = "장바구니 조합 ID (= cart_entry.entry_id)", example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd")
             String cartCombinationId,
             @Schema(description = "AI_COMBINATION | FEED | SAVED_COMBINATION | REORDER") String sourceType,
-            @Schema(description = "출처 ID (cmb_… / 피드 ID / sc_… / pc_…)") String sourceId,
+            @Schema(description = "출처 ID (조합 ID / 피드 ID / 저장 조합 ID / 구매 조합 ID)") String sourceId,
             @Schema(description = "조합 상세 보기(C-01)용. AI 조합은 null (상세는 S-08)") DetailRef detailRef,
             String title,
             @Schema(description = "FEED만. 조회 때 받음, 실패하면 null") String authorNickname,
@@ -30,8 +30,8 @@ public final class CartView {
             List<Item> items
     ) {}
 
-    /** type: SAVED(sc_…) | PURCHASED(pc_…) | FEED(피드 ID). */
-    public record DetailRef(@Schema(example = "SAVED") String type, @Schema(example = "sc_502") String id) {}
+    /** type: SAVED(저장 조합 ID) | PURCHASED(구매 조합 ID) | FEED(피드 ID). */
+    public record DetailRef(@Schema(example = "SAVED") String type, @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String id) {}
 
     /** 장바구니 상품 (일반 상품, 조합 안 상품 공통). */
     public record Item(

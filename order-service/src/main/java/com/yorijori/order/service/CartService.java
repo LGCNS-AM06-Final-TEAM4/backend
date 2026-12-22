@@ -84,14 +84,17 @@ public class CartService {
 
     /**
      * API-ORD-001 일반 상품 담기
-     * ① 상품 서비스로 확인 (없으면 404, 품절이면 409) — 트랜잭션 밖
+     * ① 상품 서비스로 확인 (없으면 404, 품절이면 409, 장애·판매 상태 모름이면 503 PRODUCT_NOT_READY) — 트랜잭션 밖
      * ② 사용자 잠금 → 같은 상품의 PRODUCT entry가 있으면 수량 더하기(99 초과면 400), 없으면 entry + 줄 INSERT
      * ③ version + 1, outbox CartItemsAdded(1), 상품 캐시 갱신
      */
     public AddCartItemResponse addItem(String userId, AddCartItemRequest request) {
         String productId = request.productId().trim();
-        ProductInfo product = catalog.findOne(productId)
+        ProductInfo product = findForAdd(productId)
                 .orElseThrow(() -> new BusinessException(OrderErrorCode.PRODUCT_NOT_FOUND));
+        if (product.isSaleStatusUnknown()) {
+            throw new BusinessException(OrderErrorCode.PRODUCT_NOT_READY); // 판매 상태를 모르면 담지 않는다
+        }
         if (product.isSoldOut()) {
             throw new BusinessException(OrderErrorCode.PRODUCT_SOLD_OUT);
         }
@@ -128,6 +131,18 @@ public class CartService {
             snapshots.upsert(product);
             return new AddCartItemResponse(cartItemId, productId, skuId, quantity, repository.countLines(cartId));
         });
+    }
+
+    /** ORD-001: 상품 서비스 장애(503 DEPENDENCY_UNAVAILABLE)는 팀 명세대로 503 PRODUCT_NOT_READY로 바꾼다. */
+    private Optional<ProductInfo> findForAdd(String productId) {
+        try {
+            return catalog.findOne(productId);
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == OrderErrorCode.DEPENDENCY_UNAVAILABLE) {
+                throw new BusinessException(OrderErrorCode.PRODUCT_NOT_READY, null, e);
+            }
+            throw e;
+        }
     }
 
     /**
@@ -183,7 +198,7 @@ public class CartService {
      * ① 주문 확인: 없거나 PAID가 아니면 404, 남의 주문이면 403
      * ② PRODUCT 그룹의 줄 + 품절로 빠진 상품(checkout_exclusion) → 일반 상품으로 (이미 있으면 합침, 99에서 멈춤)
      *    품절 제외 상품은 어느 조합에서 빠졌는지 DDL에 없어 일반 상품으로 담는다
-     * ③ 조합 그룹 → 그룹마다 REORDER entry (source_combination_id = 구매 조합 ID pc_…)
+     * ③ 조합 그룹 → 그룹마다 REORDER entry (source_combination_id = 구매 조합 ID)
      * ④ 상품 서비스에 없는 상품(판매 종료)은 담지 않는다. version + 1, outbox CartItemsAdded(담은 줄 수)
      */
     public CartDto.ReorderResponse reorder(String userId, String orderId) {
@@ -252,7 +267,7 @@ public class CartService {
      * ① entry·줄을 같은 시점으로 읽는다
      * ② 상품 정보를 한 번에 받는다 (장애면 product_snapshot → product_payload로 채움)
      * ③ FEED entry는 커뮤니티에서 작성자 닉네임을 받는다 (저장하지 않음). 실패하면 null
-     * ④ detailRef (C-01 조합 상세용): SAVED_COMBINATION → SAVED sc_…, REORDER → PURCHASED pc_…, FEED → FEED 피드 ID,
+     * ④ detailRef (C-01 조합 상세용): SAVED_COMBINATION → SAVED 저장 조합 ID, REORDER → PURCHASED 구매 조합 ID, FEED → FEED 피드 ID,
      *    AI_COMBINATION → null (AI 조합 상세는 S-08, 팀 미정 FN-CMB-002)
      */
     public CartView.Cart getCart(String userId) {
