@@ -1,13 +1,11 @@
 package com.yorijori.preference;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.yorijori.preference.client.AccountDirectory;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -25,9 +23,9 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -52,7 +50,6 @@ class OnboardingPostgresTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired DataSource dataSource;
-    @MockitoBean AccountDirectory accounts;
 
     private static final String BODY = """
             {"shoppingType":"FAMILY","shoppingSituations":["KIDS_LUNCH","SOLO"],
@@ -92,7 +89,9 @@ class OnboardingPostgresTest {
                 .andExpect(jsonPath("$.data.householdSizes.length()").value(4))
                 .andExpect(jsonPath("$.data.cookingFrequencies.length()").value(4))
                 .andExpect(jsonPath("$.data.foodCards.length()").value(6))
-                .andExpect(jsonPath("$.data.foodCards[0].imageUrl").doesNotExist());
+                .andExpect(jsonPath("$.data.foodCards[0].foodId").value("KOREAN"))
+                .andExpect(jsonPath("$.data.foodCards[0].name").value("한식"))
+                .andExpect(jsonPath("$.data.foodCards[*].imageUrl").doesNotHaveJsonPath());
         mvc.perform(get("/api/v1/allergens").principal(() -> user))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalCount").value(22))
                 .andExpect(jsonPath("$.data.items[8].isMajor").value(true))
@@ -115,14 +114,22 @@ class OnboardingPostgresTest {
     }
 
     @Test
-    void statusDistinguishesNewUnknownAndUnavailable() throws Exception {
-        when(accounts.exists(user)).thenReturn(true).thenReturn(false).thenThrow(new IllegalStateException());
+    void newIdentityAccountIsIncompleteWithoutCreatingPreferenceRows() throws Exception {
         mvc.perform(lookup()).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.onboardingCompleted").value(false))
                 .andExpect(jsonPath("$.data.completedAt").value(org.hamcrest.Matchers.nullValue()));
-        mvc.perform(lookup()).andExpect(status().isNotFound()).andExpect(jsonPath("$.error.code").value("USER_NOT_FOUND"));
+        assertThat(count("user_preference")).isZero();
+        assertThat(count("onboarding")).isZero();
+    }
+
+    @Test
+    @Transactional
+    void databaseFailureIsNotReportedAsIncomplete() throws Exception {
+        // 이 테스트 트랜잭션에서만 조회를 실패시키고 종료 시 테이블명을 복원한다.
+        jdbc.execute("ALTER TABLE preference.onboarding RENAME TO onboarding_unavailable");
         mvc.perform(lookup()).andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.error.code").value("PROFILE_READ_UNAVAILABLE"));
+                .andExpect(jsonPath("$.error.code").value("PROFILE_READ_UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.onboardingCompleted").doesNotExist());
     }
 
     @Test
@@ -180,6 +187,8 @@ class OnboardingPostgresTest {
                 .andExpect(status().isBadRequest());
         mvc.perform(submit("1-1-1-1-1", BODY)).andExpect(status().isBadRequest());
         for (String invalid : List.of(BODY.replace("false", "true"), BODY.replace("false", "\"false\""),
+                BODY.replace("\"favoriteFoodIds\":[\"KOREAN\",\"BUNSIK\"],", ""),
+                BODY.replace("KOREAN", "UNKNOWN"),
                 BODY.replace("\"KOREAN\",\"BUNSIK\"", ""), BODY.replace("\"KIDS_LUNCH\",\"SOLO\"", ""),
                 BODY.replace("WEEKLY_3_5", "sometimes"), BODY.replace("THREE_FOUR", "4"),
                 BODY.replace("MILK", "UNKNOWN"), BODY.replace("TEST-CUCUMBER", "3855"),
@@ -198,7 +207,8 @@ class OnboardingPostgresTest {
                 VALUES (?,?,'first','BLOCKED')
                 """, key, user);
         mvc.perform(submit(key, BODY)).andExpect(status().isUnauthorized());
-        mvc.perform(lookup()).andExpect(status().isNotFound());
+        mvc.perform(lookup()).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("USER_NOT_FOUND"));
         assertThat(count("user_preference")).isZero();
     }
 

@@ -2,7 +2,6 @@ package com.yorijori.preference.service;
 
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.common.exception.CommonErrorCode;
-import com.yorijori.preference.client.AccountDirectory;
 import com.yorijori.preference.dto.OnboardingRequest;
 import com.yorijori.preference.dto.OnboardingStatusResponse;
 import com.yorijori.preference.exception.OnboardingErrorCode;
@@ -12,7 +11,6 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.SQLException;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -30,14 +28,12 @@ public class OnboardingService {
     private final OnboardingValidator validator;
     private final OnboardingRepository repository;
     private final TransactionTemplate transactions;
-    private final Optional<AccountDirectory> accounts;
 
     OnboardingService(OnboardingValidator validator, OnboardingRepository repository,
-                      TransactionTemplate transactions, Optional<AccountDirectory> accounts) {
+                      TransactionTemplate transactions) {
         this.validator = validator;
         this.repository = repository;
         this.transactions = transactions;
-        this.accounts = accounts;
     }
 
     public void complete(String userId, UUID key, OnboardingRequest request) {
@@ -76,25 +72,12 @@ public class OnboardingService {
             if (repository.withdrawn(userId)) {
                 throw new BusinessException(OnboardingErrorCode.USER_NOT_FOUND);
             }
+            // 로그인 중 Identity가 확인한 계정이다. 완료 기록이 없으면 역호출 없이 미완료로 응답한다.
             var completed = repository.completedAt(userId);
-            if (completed.isPresent()) {
-                return new OnboardingStatusResponse(true, completed.get());
-            }
+            return new OnboardingStatusResponse(completed.isPresent(), completed.orElse(null));
         } catch (DataAccessException | TransactionException e) {
             throw new BusinessException(OnboardingErrorCode.PROFILE_READ_UNAVAILABLE);
         }
-        // 로컬 기록이 없다는 사실만으로 신규 회원인지 미가입자인지 판정할 수 없다.
-        var directory = accounts.orElseThrow(() -> new BusinessException(OnboardingErrorCode.PROFILE_READ_UNAVAILABLE));
-        boolean exists;
-        try {
-            exists = directory.exists(userId);
-        } catch (RuntimeException e) {
-            throw new BusinessException(OnboardingErrorCode.PROFILE_READ_UNAVAILABLE);
-        }
-        if (!exists) {
-            throw new BusinessException(OnboardingErrorCode.USER_NOT_FOUND);
-        }
-        return new OnboardingStatusResponse(false, null);
     }
 
     private String requestHash(OnboardingRequest request) {
