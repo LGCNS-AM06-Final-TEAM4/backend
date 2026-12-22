@@ -3,7 +3,7 @@ package com.yorijori.order.client;
 import java.util.List;
 
 /**
- * 조합 서비스(API-CMB-I01), 커뮤니티 서비스(API-COM-I01), 우리 저장 조합(orders__saved_combination)에서 받은
+ * 조합 서비스(API-CMB-I01), 커뮤니티 서비스(API-COM-I01), 우리 저장 조합(saved_combination)에서 받은
  * "조합 구성"을 장바구니에 담기 좋은 한 모양으로 맞춘 것.
  */
 public record Composition(

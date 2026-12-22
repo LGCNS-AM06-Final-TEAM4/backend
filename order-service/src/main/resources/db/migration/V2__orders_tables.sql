@@ -1,6 +1,6 @@
 -- order-service 테이블 (스키마: orders). 팀 ERD DDL 그대로이며 PostgreSQL 실행을 위해 백틱만 지웠다.
 
-CREATE TABLE orders__order_group (
+CREATE TABLE order_group (
     order_group_id    VARCHAR(64)    NOT NULL,
     order_id    VARCHAR(64)    NOT NULL,
     group_kind    VARCHAR(30)    NOT NULL,
@@ -11,7 +11,7 @@ CREATE TABLE orders__order_group (
     situation_key_snapshot    VARCHAR(100)    NULL
 );
 
-CREATE TABLE orders__outbox_event (
+CREATE TABLE outbox_event (
     event_id    VARCHAR(64)    NOT NULL,
     event_type    VARCHAR(100)    NOT NULL,
     aggregate_type    VARCHAR(60)    NOT NULL,
@@ -24,7 +24,7 @@ CREATE TABLE orders__outbox_event (
     attempt_count    INT    NOT NULL    DEFAULT 0
 );
 
-CREATE TABLE orders__saved_combination (
+CREATE TABLE saved_combination (
     saved_combination_id    VARCHAR(64)    NOT NULL,
     user_id    VARCHAR(64)    NOT NULL,
     source_combination_id    VARCHAR(64)    NOT NULL,
@@ -39,7 +39,7 @@ CREATE TABLE orders__saved_combination (
     updated_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE orders__command_receipt (
+CREATE TABLE command_receipt (
     user_id    VARCHAR(64)    NOT NULL,
     command_id    VARCHAR(64)    NOT NULL,
     command_type    VARCHAR(60)    NOT NULL,
@@ -48,7 +48,7 @@ CREATE TABLE orders__command_receipt (
     created_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE orders__checkout_exclusion (
+CREATE TABLE checkout_exclusion (
     exclusion_id    VARCHAR(64)    NOT NULL,
     order_id    VARCHAR(64)    NOT NULL,
     product_id    VARCHAR(64)    NOT NULL,
@@ -56,7 +56,7 @@ CREATE TABLE orders__checkout_exclusion (
     reason_code    VARCHAR(40)    NOT NULL
 );
 
-CREATE TABLE orders__order_line (
+CREATE TABLE order_line (
     order_line_id    VARCHAR(64)    NOT NULL,
     order_group_id    VARCHAR(64)    NOT NULL,
     product_id    VARCHAR(64)    NOT NULL,
@@ -71,14 +71,14 @@ CREATE TABLE orders__order_line (
     catalog_version    VARCHAR(100)    NOT NULL
 );
 
-CREATE TABLE orders__cart (
+CREATE TABLE cart (
     cart_id    VARCHAR(64)    NOT NULL,
     user_id    VARCHAR(64)    NOT NULL,
     version    BIGINT    NOT NULL    DEFAULT 0,
     updated_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE orders__checkout_stock_result (
+CREATE TABLE checkout_stock_result (
     sku_id    VARCHAR(64)    NOT NULL,
     order_id    VARCHAR(64)    NOT NULL,
     command_id    VARCHAR(64)    NOT NULL,
@@ -88,7 +88,7 @@ CREATE TABLE orders__checkout_stock_result (
     updated_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE orders__cart_entry (
+CREATE TABLE cart_entry (
     entry_id    VARCHAR(64)    NOT NULL,
     cart_id    VARCHAR(64)    NOT NULL,
     entry_kind    VARCHAR(30)    NOT NULL,
@@ -99,7 +99,7 @@ CREATE TABLE orders__cart_entry (
     created_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE orders__cart_item (
+CREATE TABLE cart_item (
     cart_item_id    VARCHAR(64)    NOT NULL,
     entry_id    VARCHAR(64)    NOT NULL,
     product_id    VARCHAR(64)    NOT NULL,
@@ -109,7 +109,7 @@ CREATE TABLE orders__cart_item (
     product_payload    JSONB    NULL
 );
 
-CREATE TABLE orders__purchase_order (
+CREATE TABLE purchase_order (
     order_id    VARCHAR(64)    NOT NULL,
     user_id    VARCHAR(64)    NOT NULL,
     command_id    VARCHAR(64)    NOT NULL,
@@ -121,7 +121,7 @@ CREATE TABLE orders__purchase_order (
     paid_at    TIMESTAMPTZ    NULL
 );
 
-CREATE TABLE orders__product_snapshot (
+CREATE TABLE product_snapshot (
     product_id    VARCHAR(64)    NOT NULL,
     name    TEXT    NOT NULL,
     brand    VARCHAR(255)    NULL,
@@ -146,7 +146,7 @@ CREATE TABLE orders__product_snapshot (
     received_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE orders__saved_combination_item (
+CREATE TABLE saved_combination_item (
     item_id    VARCHAR(64)    NOT NULL,
     saved_combination_id    VARCHAR(64)    NOT NULL,
     product_id    VARCHAR(64)    NOT NULL,
@@ -156,7 +156,7 @@ CREATE TABLE orders__saved_combination_item (
     saved_product_payload    JSONB    NULL
 );
 
-CREATE TABLE orders__purchased_combination (
+CREATE TABLE purchased_combination (
     purchase_combination_id    VARCHAR(64)    NOT NULL,
     order_group_id    VARCHAR(64)    NOT NULL,
     user_id    VARCHAR(64)    NOT NULL,
@@ -169,7 +169,7 @@ CREATE TABLE orders__purchased_combination (
     shared_at    TIMESTAMPTZ    NULL
 );
 
-CREATE TABLE orders__inbox_event (
+CREATE TABLE inbox_event (
     consumer_name    VARCHAR(100)    NOT NULL,
     event_id    VARCHAR(64)    NOT NULL,
     source_service    VARCHAR(30)    NOT NULL,
@@ -178,122 +178,122 @@ CREATE TABLE orders__inbox_event (
     processed_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP
 );
 
-ALTER TABLE orders__order_group ADD CONSTRAINT PK_ORDERS__ORDER_GROUP PRIMARY KEY (
+ALTER TABLE order_group ADD CONSTRAINT PK_ORDER_GROUP PRIMARY KEY (
     order_group_id
 );
 
-ALTER TABLE orders__outbox_event ADD CONSTRAINT PK_ORDERS__OUTBOX_EVENT PRIMARY KEY (
+ALTER TABLE outbox_event ADD CONSTRAINT PK_OUTBOX_EVENT PRIMARY KEY (
     event_id
 );
 
-ALTER TABLE orders__saved_combination ADD CONSTRAINT PK_ORDERS__SAVED_COMBINATION PRIMARY KEY (
+ALTER TABLE saved_combination ADD CONSTRAINT PK_SAVED_COMBINATION PRIMARY KEY (
     saved_combination_id
 );
 
-ALTER TABLE orders__command_receipt ADD CONSTRAINT PK_ORDERS__COMMAND_RECEIPT PRIMARY KEY (
+ALTER TABLE command_receipt ADD CONSTRAINT PK_COMMAND_RECEIPT PRIMARY KEY (
     user_id,
     command_id
 );
 
-ALTER TABLE orders__checkout_exclusion ADD CONSTRAINT PK_ORDERS__CHECKOUT_EXCLUSION PRIMARY KEY (
+ALTER TABLE checkout_exclusion ADD CONSTRAINT PK_CHECKOUT_EXCLUSION PRIMARY KEY (
     exclusion_id
 );
 
-ALTER TABLE orders__order_line ADD CONSTRAINT PK_ORDERS__ORDER_LINE PRIMARY KEY (
+ALTER TABLE order_line ADD CONSTRAINT PK_ORDER_LINE PRIMARY KEY (
     order_line_id
 );
 
-ALTER TABLE orders__cart ADD CONSTRAINT PK_ORDERS__CART PRIMARY KEY (
+ALTER TABLE cart ADD CONSTRAINT PK_CART PRIMARY KEY (
     cart_id
 );
 
-ALTER TABLE orders__checkout_stock_result ADD CONSTRAINT PK_ORDERS__CHECKOUT_STOCK_RESULT PRIMARY KEY (
+ALTER TABLE checkout_stock_result ADD CONSTRAINT PK_CHECKOUT_STOCK_RESULT PRIMARY KEY (
     sku_id,
     order_id
 );
 
-ALTER TABLE orders__cart_entry ADD CONSTRAINT PK_ORDERS__CART_ENTRY PRIMARY KEY (
+ALTER TABLE cart_entry ADD CONSTRAINT PK_CART_ENTRY PRIMARY KEY (
     entry_id
 );
 
-ALTER TABLE orders__cart_item ADD CONSTRAINT PK_ORDERS__CART_ITEM PRIMARY KEY (
+ALTER TABLE cart_item ADD CONSTRAINT PK_CART_ITEM PRIMARY KEY (
     cart_item_id
 );
 
-ALTER TABLE orders__purchase_order ADD CONSTRAINT PK_ORDERS__PURCHASE_ORDER PRIMARY KEY (
+ALTER TABLE purchase_order ADD CONSTRAINT PK_PURCHASE_ORDER PRIMARY KEY (
     order_id
 );
 
-ALTER TABLE orders__product_snapshot ADD CONSTRAINT PK_ORDERS__PRODUCT_SNAPSHOT PRIMARY KEY (
+ALTER TABLE product_snapshot ADD CONSTRAINT PK_PRODUCT_SNAPSHOT PRIMARY KEY (
     product_id
 );
 
-ALTER TABLE orders__saved_combination_item ADD CONSTRAINT PK_ORDERS__SAVED_COMBINATION_ITEM PRIMARY KEY (
+ALTER TABLE saved_combination_item ADD CONSTRAINT PK_SAVED_COMBINATION_ITEM PRIMARY KEY (
     item_id,
     saved_combination_id
 );
 
-ALTER TABLE orders__purchased_combination ADD CONSTRAINT PK_ORDERS__PURCHASED_COMBINATION PRIMARY KEY (
+ALTER TABLE purchased_combination ADD CONSTRAINT PK_PURCHASED_COMBINATION PRIMARY KEY (
     purchase_combination_id
 );
 
-ALTER TABLE orders__inbox_event ADD CONSTRAINT PK_ORDERS__INBOX_EVENT PRIMARY KEY (
+ALTER TABLE inbox_event ADD CONSTRAINT PK_INBOX_EVENT PRIMARY KEY (
     consumer_name,
     event_id
 );
 
-ALTER TABLE orders__checkout_stock_result ADD CONSTRAINT FK_orders__purchase_order_TO_orders__checkout_stock_result_1 FOREIGN KEY (
+ALTER TABLE checkout_stock_result ADD CONSTRAINT FK_purchase_order_TO_checkout_stock_result_1 FOREIGN KEY (
     order_id
 )
-REFERENCES orders__purchase_order (
+REFERENCES purchase_order (
     order_id
 );
 
-ALTER TABLE orders__saved_combination_item ADD CONSTRAINT FK_orders__saved_combination_TO_orders__saved_combination_item_1 FOREIGN KEY (
+ALTER TABLE saved_combination_item ADD CONSTRAINT FK_saved_combination_TO_saved_combination_item_1 FOREIGN KEY (
     saved_combination_id
 )
-REFERENCES orders__saved_combination (
+REFERENCES saved_combination (
     saved_combination_id
 );
 
 
 -- 주요 조회·아웃박스 폴링 성능용 보조 인덱스 (팀 ERD 테이블·컬럼·FK 제약은 원본 유지)
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__OUTBOX_UNPUBLISHED
-    ON orders__outbox_event (occurred_at, event_id)
+CREATE INDEX IF NOT EXISTS IDX_OUTBOX_UNPUBLISHED
+    ON outbox_event (occurred_at, event_id)
     WHERE published_at IS NULL;
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__CART_USER
-    ON orders__cart (user_id);
+CREATE INDEX IF NOT EXISTS IDX_CART_USER
+    ON cart (user_id);
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__CART_ENTRY_CART
-    ON orders__cart_entry (cart_id, created_at DESC, entry_id DESC);
+CREATE INDEX IF NOT EXISTS IDX_CART_ENTRY_CART
+    ON cart_entry (cart_id, created_at DESC, entry_id DESC);
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__CART_ITEM_ENTRY
-    ON orders__cart_item (entry_id);
+CREATE INDEX IF NOT EXISTS IDX_CART_ITEM_ENTRY
+    ON cart_item (entry_id);
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__PURCHASE_ORDER_USER
-    ON orders__purchase_order (user_id, status, paid_at DESC);
+CREATE INDEX IF NOT EXISTS IDX_PURCHASE_ORDER_USER
+    ON purchase_order (user_id, status, paid_at DESC);
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__ORDER_GROUP_ORDER
-    ON orders__order_group (order_id);
+CREATE INDEX IF NOT EXISTS IDX_ORDER_GROUP_ORDER
+    ON order_group (order_id);
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__ORDER_LINE_GROUP
-    ON orders__order_line (order_group_id);
+CREATE INDEX IF NOT EXISTS IDX_ORDER_LINE_GROUP
+    ON order_line (order_group_id);
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__CHECKOUT_EXCLUSION_ORDER
-    ON orders__checkout_exclusion (order_id);
+CREATE INDEX IF NOT EXISTS IDX_CHECKOUT_EXCLUSION_ORDER
+    ON checkout_exclusion (order_id);
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__SAVED_COMBINATION_USER
-    ON orders__saved_combination (user_id, is_saved, saved_at DESC);
+CREATE INDEX IF NOT EXISTS IDX_SAVED_COMBINATION_USER
+    ON saved_combination (user_id, is_saved, saved_at DESC);
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__SAVED_COMBINATION_SOURCE
-    ON orders__saved_combination (user_id, source_combination_id);
+CREATE INDEX IF NOT EXISTS IDX_SAVED_COMBINATION_SOURCE
+    ON saved_combination (user_id, source_combination_id);
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__PURCHASED_COMBINATION_USER
-    ON orders__purchased_combination (user_id, purchased_at DESC);
+CREATE INDEX IF NOT EXISTS IDX_PURCHASED_COMBINATION_USER
+    ON purchased_combination (user_id, purchased_at DESC);
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__PURCHASED_COMBINATION_GROUP
-    ON orders__purchased_combination (order_group_id);
+CREATE INDEX IF NOT EXISTS IDX_PURCHASED_COMBINATION_GROUP
+    ON purchased_combination (order_group_id);
 
-CREATE INDEX IF NOT EXISTS IDX_ORDERS__INBOX_CONSUMER_AGG
-    ON orders__inbox_event (consumer_name, aggregate_id, aggregate_revision DESC);
+CREATE INDEX IF NOT EXISTS IDX_INBOX_CONSUMER_AGG
+    ON inbox_event (consumer_name, aggregate_id, aggregate_revision DESC);
