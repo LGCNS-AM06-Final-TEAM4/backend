@@ -1,10 +1,12 @@
 package com.yorijori.gateway.docs;
 
+import com.yorijori.gateway.filter.PublicApiPaths;
 import java.net.URI;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -14,7 +16,9 @@ import org.springdoc.core.properties.SwaggerUiConfigProperties;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.cloud.client.loadbalancer.reactive.ReactorLoadBalancerExchangeFilterFunction;
 import org.springframework.cloud.gateway.config.GatewayProperties;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.server.PathContainer;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,6 +26,8 @@ import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.UriComponentsBuilder;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -29,6 +35,7 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>Gateway 라우트로 만들지 않아서 로그인 확인 필터에 문서용 예외를 둘 필요가 없다.
  * 서비스가 준 설명에서 외부 경로(/api/)만 남기고, 화면의 "실행"이 Gateway로 나가도록 서버 주소를 바꾼다.
+ * 토큰은 Gateway가 확인하므로 access token 입력칸도 서비스가 아니라 여기서 넣는다.
  */
 @RestController
 @ConditionalOnBooleanProperty("springdoc.api-docs.enabled")
@@ -39,6 +46,8 @@ class ApiDocsController {
     private static final String FASTAPI_SERVICE = "combination-service";
     private static final String FASTAPI_DOCS_PATH = "/openapi.json";
     private static final String PUBLIC_PATH_PREFIX = "/api/";
+    // 모든 서비스에 같은 이름을 써야 화면에서 서비스를 바꿔도 넣은 토큰이 이어진다
+    private static final String ACCESS_TOKEN = "accessToken";
     private static final int MAX_DOCS_BYTES = 5 * 1024 * 1024;
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
@@ -81,8 +90,28 @@ class ApiDocsController {
             List<String> hidden = paths.propertyNames().stream()
                     .filter(path -> !path.startsWith(PUBLIC_PATH_PREFIX)).toList();
             paths.remove(hidden);
+            paths.properties().forEach(path -> requireAccessToken(path.getKey(), path.getValue()));
         }
+        docs.withObjectProperty("components").withObjectProperty("securitySchemes").putObject(ACCESS_TOKEN)
+                .put("type", "http").put("scheme", "bearer").put("bearerFormat", "JWT")
+                .put("description", "로그인 응답의 access token. Bearer는 빼고 토큰만 넣습니다.");
         docs.putArray("servers").addObject().put("url", "/");
         return docs;
+    }
+
+    /** 로그인과 토큰 재발급을 뺀 모든 API에 access token이 필요하다고 표시한다. */
+    private static void requireAccessToken(String path, JsonNode pathItem) {
+        for (HttpMethod method : HttpMethod.values()) {
+            if (!(pathItem.get(method.name().toLowerCase(Locale.ROOT)) instanceof ObjectNode operation)
+                    || PublicApiPaths.isAnonymousAuthPost(method, PathContainer.parsePath(path))) {
+                continue;
+            }
+            // 서비스가 적어 둔 다른 인증 표시는 지우지 않고 access token을 함께 요구한다
+            ArrayNode security = operation.withArrayProperty("security");
+            if (security.isEmpty()) {
+                security.addObject();
+            }
+            security.forEach(requirement -> ((ObjectNode) requirement).putArray(ACCESS_TOKEN));
+        }
     }
 }
