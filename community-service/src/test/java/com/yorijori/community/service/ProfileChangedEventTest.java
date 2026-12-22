@@ -3,13 +3,19 @@ package com.yorijori.community.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.yorijori.community.FakeIdentityServer;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,13 +25,19 @@ import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** EVT-004를 Valkey 스트림에 직접 넣어 확인한다. identity-service의 발행은 WBS 3.1.4에서 구현한다. */
-@SpringBootTest(properties = {"events.enabled=true", "events.retry-delay=100ms"})
+@SpringBootTest(properties = {
+        "events.enabled=true",
+        "events.retry-delay=100ms",
+        "clients.internal-key=test-key",
+        "resilience4j.circuitbreaker.configs.default.wait-duration-in-open-state=300ms"})
 @ActiveProfiles("pgtest")
 @Testcontainers(disabledWithoutDocker = true)
 @Tag("postgres")
@@ -44,6 +56,8 @@ class ProfileChangedEventTest {
     @ServiceConnection(name = "redis")
     static GenericContainer<?> valkey = new GenericContainer<>("valkey/valkey:8.1").withExposedPorts(6379);
 
+    private static final FakeIdentityServer identity = new FakeIdentityServer();
+
     @Autowired
     private StringRedisTemplate redis;
 
@@ -51,12 +65,28 @@ class ProfileChangedEventTest {
     private JdbcTemplate jdbc;
 
     @Autowired
+    private CircuitBreakerRegistry circuitBreakers;
+
+    @Autowired
     @Qualifier("identityEventSubscriber")
     private EventStreamSubscriber subscriber;
+
+    @DynamicPropertySource
+    static void identityUrl(DynamicPropertyRegistry registry) {
+        registry.add("clients.identity.url", identity::url);
+    }
+
+    @AfterAll
+    static void stopIdentity() {
+        identity.stop();
+    }
 
     @BeforeEach
     void setUp() {
         subscriber.stop();
+        identity.requests.clear();
+        identity.returnsUser("u1", "새이름", "https://img/me.png");
+        circuitBreakers.getAllCircuitBreakers().forEach(CircuitBreaker::reset);
         redis.delete(List.of(STREAM, DEAD_STREAM));
         jdbc.execute("TRUNCATE post, post_product, post_photo, post_hashtag, post_like, post_bookmark, inbox_event");
         insertPost("mine-1", "u1");
@@ -72,42 +102,80 @@ class ProfileChangedEventTest {
 
     @Test
     void changesNicknameOfAllPostsByAuthor() {
-        publish("e1", "u1", 1, "새이름");
+        identity.returnsUser("u1", "새이름", "https://img/me.png");
+        publish("e1", "u1", 1);
         awaitAcknowledged();
 
         assertThat(nickname("mine-1")).isEqualTo("새이름");
         assertThat(nickname("mine-2")).isEqualTo("새이름");
         assertThat(nickname("other")).isEqualTo("처음");
+        assertThat(identity.requests).containsExactly("POST /internal/v1/users/batch test-key {\"userIds\":[\"u1\"]}");
     }
 
     @Test
     void ignoresDuplicateAndOutdatedEventsPerUser() {
-        publish("e2", "u1", 2, "둘째");
-        publish("e1", "u1", 1, "첫째");
-        publish("e2-again", "u1", 2, "같은판");
-        publish("e2", "u1", 3, "중복");
-        // 다른 사용자의 revision과는 비교하지 않는다
-        publish("other-1", "u2", 1, "남");
+        identity.returnsUser("u1", "둘째", "https://img/me.png");
+        publish("e2", "u1", 2);
         awaitAcknowledged();
 
+        identity.returnsUser("u1", "셋째", "https://img/me.png");
+        publish("e1", "u1", 1);
+        publish("e2-again", "u1", 2);
+        publish("e2", "u1", 3);
+        awaitAcknowledged();
         assertThat(nickname("mine-1")).isEqualTo("둘째");
-        assertThat(nickname("other")).isEqualTo("남");
+        assertThat(identity.requests).hasSize(1);
 
-        publish("e3", "u1", 3, "셋째");
+        publish("e3", "u1", 3);
         awaitAcknowledged();
         assertThat(nickname("mine-1")).isEqualTo("셋째");
+
+        // 다른 사용자의 revision과는 비교하지 않는다
+        identity.returnsUser("u2", "남", "https://img/u2.png");
+        publish("other-1", "u2", 1);
+        awaitAcknowledged();
+        assertThat(nickname("other")).isEqualTo("남");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {401, 429, 500})
+    void keepsRetryingUntilIdentityRecovers(int status) {
+        identity.status = status;
+        publish("e1", "u1", 1);
+
+        // 그 밖의 오류를 포기하는 횟수(5번)를 넘겨도 버리지 않는다
+        await().atMost(Duration.ofSeconds(15)).until(() -> identity.requests.size() > 7);
+        assertThat(redis.hasKey(DEAD_STREAM)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM inbox_event", Integer.class)).isZero();
+        assertThat(nickname("mine-1")).isEqualTo("처음");
+
+        identity.returnsUser("u1", "새이름", "https://img/me.png");
+        awaitAcknowledged();
+        assertThat(nickname("mine-1")).isEqualTo("새이름");
     }
 
     @Test
     void invalidEventIsSetAsideAndNextEventIsProcessed() {
-        publishRaw("no-nickname", "ProfileChanged", "u1", 1, "{\"userId\":\"u1\"}");
+        publishRaw("no-user", "ProfileChanged", "u1", 1, "{\"changedAt\":\"2026-12-22T05:00:00Z\"}");
         publishRaw("null-payload", "ProfileChanged", "u1", 1, "null");
-        publish("too-long", "u1", 1, "열한글자가넘는아주긴닉네임");
         publishRaw("other-type", "SomethingElse", "u1", 9, "x");
-        publish("ok", "u1", 1, "정상");
         awaitAcknowledged();
+        assertThat(redis.opsForStream().size(DEAD_STREAM)).isEqualTo(2);
+        assertThat(identity.requests).isEmpty();
 
+        identity.status = 400; // identity가 받지 않는 형식의 ID
+        publish("bad-id", "u1", 1);
+        awaitAcknowledged();
         assertThat(redis.opsForStream().size(DEAD_STREAM)).isEqualTo(3);
+
+        identity.returnsUser("someone-else", "남", "https://img/x.png");
+        publish("unknown-user", "u1", 1);
+        awaitAcknowledged();
+        assertThat(redis.opsForStream().size(DEAD_STREAM)).isEqualTo(4);
+
+        identity.returnsUser("u1", "정상", "https://img/me.png");
+        publish("ok", "u1", 1);
+        awaitAcknowledged();
         assertThat(nickname("mine-1")).isEqualTo("정상");
     }
 
@@ -122,10 +190,9 @@ class ProfileChangedEventTest {
         return jdbc.queryForObject("SELECT author_nickname_snapshot FROM post WHERE post_id = ?", String.class, feedId);
     }
 
-    private void publish(String eventId, String userId, int revision, String nickname) {
+    private void publish(String eventId, String userId, int revision) {
         publishRaw(eventId, "ProfileChanged", userId, revision, """
-                {"userId":"%s","nickname":"%s","profileImageUrl":null,"changedAt":"2026-12-22T05:00:00Z"}"""
-                .formatted(userId, nickname));
+                {"userId":"%s","changedAt":"2026-12-22T05:00:00Z"}""".formatted(userId));
     }
 
     private void publishRaw(String eventId, String eventType, String userId, int revision, String payload) {

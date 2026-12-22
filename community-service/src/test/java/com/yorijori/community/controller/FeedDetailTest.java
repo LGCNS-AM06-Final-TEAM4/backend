@@ -6,17 +6,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
+import com.yorijori.community.FakeIdentityServer;
 import com.yorijori.community.config.ApiPaths;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
-import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -48,20 +42,12 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @Tag("postgres")
 class FeedDetailTest {
 
-    private static final String PROFILE = """
-            {"success":true,"data":{"items":[{"userId":"author","nickname":"새이름","profileImageUrl":"https://img/me.png"}],
-             "notFoundIds":[]},"error":null}""";
-
     @Container
     @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
             .withUrlParam("currentSchema", "community");
 
-    private static final List<String> identityRequests = new CopyOnWriteArrayList<>();
-    private static final HttpServer identity = startIdentity();
-    private static volatile int identityStatus;
-    private static volatile String identityBody;
-    private static volatile long identityDelay;
+    private static final FakeIdentityServer identity = new FakeIdentityServer();
 
     @Autowired
     private MockMvc mockMvc;
@@ -74,20 +60,18 @@ class FeedDetailTest {
 
     @DynamicPropertySource
     static void identityUrl(DynamicPropertyRegistry registry) {
-        registry.add("clients.identity.url", () -> "http://localhost:" + identity.getAddress().getPort());
+        registry.add("clients.identity.url", identity::url);
     }
 
     @AfterAll
     static void stopIdentity() {
-        identity.stop(0);
+        identity.stop();
     }
 
     @BeforeEach
     void setUp() {
-        identityRequests.clear();
-        identityStatus = 200;
-        identityBody = PROFILE;
-        identityDelay = 0;
+        identity.requests.clear();
+        identity.returnsUser("author", "새이름", "https://img/me.png");
         circuitBreakers.getAllCircuitBreakers().forEach(CircuitBreaker::reset);
 
         jdbc.execute("TRUNCATE post, post_product, post_photo, post_hashtag, hashtag, post_like, post_bookmark, "
@@ -119,7 +103,7 @@ class FeedDetailTest {
                      "price":9000,"discountPrice":9000,"soldOut":true}],
                   "totalAmount":7500,"soldOutCount":1}}""", JsonCompareMode.STRICT));
 
-        assertThat(identityRequests).containsExactly("POST /internal/v1/users/batch test-key {\"userIds\":[\"author\"]}");
+        assertThat(identity.requests).containsExactly("POST /internal/v1/users/batch test-key {\"userIds\":[\"author\"]}");
     }
 
     @Test
@@ -160,7 +144,7 @@ class FeedDetailTest {
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.error.code").value("FEED_NOT_FOUND"));
         }
-        assertThat(identityRequests).isEmpty();
+        assertThat(identity.requests).isEmpty();
     }
 
     @Test
@@ -177,20 +161,20 @@ class FeedDetailTest {
             "{\"success\":true,\"data\":null,\"error\":null}",
             "not json"})
     void showsFeedWithoutImageWhenProfileIsMissing(String body) throws Exception {
-        identityBody = body;
+        identity.body = body;
         expectNoProfileImage();
     }
 
     @ParameterizedTest
     @ValueSource(ints = {401, 500})
     void showsFeedWithoutImageWhenIdentityFails(int status) throws Exception {
-        identityStatus = status;
+        identity.status = status;
         expectNoProfileImage();
     }
 
     @Test
     void showsFeedWithoutImageWhenIdentityIsSlow() throws Exception {
-        identityDelay = 1500;
+        identity.delayMillis = 1500;
         long startedAt = System.nanoTime();
         expectNoProfileImage();
         assertThat(System.nanoTime() - startedAt).isLessThan(1_400_000_000L);
@@ -198,20 +182,20 @@ class FeedDetailTest {
 
     @Test
     void stopsCallingIdentityAfterRepeatedServerErrors() throws Exception {
-        identityStatus = 500;
+        identity.status = 500;
         for (int i = 0; i < 12; i++) {
             expectNoProfileImage();
         }
-        assertThat(identityRequests).hasSize(10);
+        assertThat(identity.requests).hasSize(10);
     }
 
     @Test
     void clientErrorsDoNotOpenCircuit() throws Exception {
-        identityStatus = 401;
+        identity.status = 401;
         for (int i = 0; i < 12; i++) {
             expectNoProfileImage();
         }
-        assertThat(identityRequests).hasSize(12);
+        assertThat(identity.requests).hasSize(12);
     }
 
     private ResultActions getDetail(String userId) throws Exception {
@@ -251,36 +235,5 @@ class FeedDetailTest {
                                               deleted_at, catalog_version, source_revision)
                 VALUES (?, '현재 이름', ?, %s, %s, %s, %s, 'v1', 1)""".formatted(listPrice, salePrice, soldOut, deletedAt),
                 productId, "https://img/" + productId + ".png");
-    }
-
-    private static HttpServer startIdentity() {
-        try {
-            HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-            server.setExecutor(Executors.newCachedThreadPool(task -> {
-                Thread thread = new Thread(task);
-                thread.setDaemon(true);
-                return thread;
-            }));
-            server.createContext("/", FeedDetailTest::respond);
-            server.start();
-            return server;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static void respond(HttpExchange exchange) throws IOException {
-        String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        identityRequests.add(String.join(" ", exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
-                exchange.getRequestHeaders().getFirst("X-Internal-Key"), request));
-        byte[] body = identityBody.getBytes(StandardCharsets.UTF_8);
-        try (exchange) {
-            Thread.sleep(identityDelay);
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(identityStatus, body.length);
-            exchange.getResponseBody().write(body);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

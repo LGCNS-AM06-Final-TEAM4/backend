@@ -18,7 +18,7 @@ public interface IdentityApi {
     record UserBatch(List<UserProfile> items) {
     }
 
-    record UserProfile(String userId, String profileImageUrl) {
+    record UserProfile(String userId, String nickname, String profileImageUrl) {
     }
 
     /** API-ID-I01 사용자 프로필 일괄 조회 */

@@ -2,6 +2,7 @@ package com.yorijori.community.service;
 
 import com.yorijori.community.dto.EventEnvelope;
 import com.yorijori.community.exception.InvalidEventException;
+import com.yorijori.community.exception.TemporaryFailureException;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -29,7 +30,7 @@ import tools.jackson.core.JacksonException;
  *
  * <ul>
  *   <li>처리가 끝난 뒤에만 확인(XACK)한다. 확인하지 못한 이벤트는 다음 읽기나 재시작 뒤에 다시 받는다.
- *   <li>DB·Redis 장애는 풀릴 때까지 다시 시도한다. 고칠 수 없는 이벤트는 "{stream}:{group}:dead"로 옮기고 넘어간다.
+ *   <li>DB·Redis나 호출한 서비스의 장애는 풀릴 때까지 다시 시도한다. 고칠 수 없는 이벤트는 "{stream}:{group}:dead"로 옮기고 넘어간다.
  *   <li>같은 이벤트를 두 번 받을 수 있으므로 handler가 inbox_event로 중복을 막아야 한다.
  *   <li>handlers에 없는 eventType은 확인만 하고 넘어간다. 같은 그룹으로 구독자를 둘 만들면 서로의 이벤트를 넘겨 버리므로,
  *       한 스트림에서 여러 종류를 받을 때는 handlers에 함께 넣는다.
@@ -140,7 +141,7 @@ public class EventStreamSubscriber implements SmartLifecycle {
                 handler.accept(EventEnvelope.from(fields));
             } catch (InvalidEventException | JacksonException | DataIntegrityViolationException e) {
                 moveToDead(message, e);
-            } catch (DataAccessResourceFailureException | TransientDataAccessException
+            } catch (TemporaryFailureException | DataAccessResourceFailureException | TransientDataAccessException
                      | RecoverableDataAccessException | TransactionException e) {
                 throw e; // 장애가 풀리면 처리할 수 있으므로 횟수를 세지 않는다
             } catch (RuntimeException e) {
