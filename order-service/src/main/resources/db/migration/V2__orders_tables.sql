@@ -36,7 +36,8 @@ CREATE TABLE saved_combination (
     source_version    BIGINT    NOT NULL,
     is_saved    BOOLEAN    NOT NULL    DEFAULT TRUE,
     saved_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP,
-    updated_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP
+    updated_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP,
+    deleted_at    TIMESTAMPTZ    NULL    -- 임시 저장 만료·5개 초과 시각 (행은 지우지 않음, NULL = 유효)
 );
 
 CREATE TABLE command_receipt (
