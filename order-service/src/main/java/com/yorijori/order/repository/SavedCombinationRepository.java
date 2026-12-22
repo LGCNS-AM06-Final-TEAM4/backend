@@ -187,7 +187,7 @@ public class SavedCombinationRepository {
     }
 
     /**
-     * EVT-005용: 삭제 상태(만료·5개 초과)인 임시 저장도 찾는다. 사라진 임시 저장이 새 DRAFT로 다시 생기지 않게
+     * EVT-005용: 삭제 상태(7일 만료)인 임시 저장도 찾는다. 사라진 임시 저장이 새 DRAFT로 다시 생기지 않게
      * (7일은 처음 만든 때부터, 팀 명세 ORD-023) 같은 행을 갱신하기 위해서다. 살아 있는 행을 먼저 고른다.
      */
     public Optional<SavedRow> findBySourceIncludingDeleted(String userId, String sourceCombinationId) {
@@ -337,7 +337,7 @@ public class SavedCombinationRepository {
     }
 
     /**
-     * 임시 저장을 삭제 상태로 바꾼다. 팀 명세(ORD-023·EVT-005): 만료·5개 초과된 임시 조합의 행은 지우지 않는다.
+     * 임시 저장을 삭제 상태로 바꾼다. 팀 명세(ORD-023·EVT-005): 7일 지난 임시 조합의 행은 지우지 않는다 (개수 제한은 없음, 팀 결정).
      * 구성 줄도 그대로 둔다. lockUser를 잡은 트랜잭션 안에서만 부른다.
      */
     public int markDraftsDeleted(Collection<String> ids) {

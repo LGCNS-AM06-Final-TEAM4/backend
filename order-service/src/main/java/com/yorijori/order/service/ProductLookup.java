@@ -97,7 +97,8 @@ public class ProductLookup {
             ProductSnapshotRepository.SnapshotRow c = cached.get(id);
             Payload saved = parse(payloads.get(id));
             if (c != null) {
-                shown.put(id, new Shown(c.name(), c.imageUrl(), c.listPrice(), c.discountPrice(),
+                // discountPrice 자리에는 판매가(salePrice)를 넣는다 (CAT-I01: discountPrice=판매가). 정가가 없어도 0원이 되지 않는다
+                shown.put(id, new Shown(c.name(), c.imageUrl(), c.listPrice(), c.salePrice(),
                         !stale || Boolean.TRUE.equals(c.soldOut())));
             } else if (saved != null) {
                 shown.put(id, new Shown(saved.name(), saved.imageUrl(), saved.price(), saved.discountPrice(),
@@ -128,7 +129,7 @@ public class ProductLookup {
         for (String id : productIds) {
             ProductSnapshotRepository.SnapshotRow c = cached.get(id);
             if (c != null && c.soldOut() != null && c.salePrice() != null) {
-                shown.put(id, new Shown(c.name(), c.imageUrl(), c.listPrice(), c.discountPrice(), c.soldOut()));
+                shown.put(id, new Shown(c.name(), c.imageUrl(), c.listPrice(), c.salePrice(), c.soldOut()));
             } else {
                 missing.add(id);
             }

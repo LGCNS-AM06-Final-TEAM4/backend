@@ -1,6 +1,8 @@
 package com.yorijori.order.service;
 
+import com.yorijori.common.exception.BusinessException;
 import com.yorijori.order.client.CatalogClient;
+import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.client.ProductInfo;
 import com.yorijori.order.repository.ProductSnapshotRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,5 +63,47 @@ class ProductLookupTest {
         assertThat(r.get("p2").soldOut()).isTrue();
         assertThat(r.get("p2").price()).isEqualTo(1200);
         assertThat(r.get("p3").amount(1)).isEqualTo(2000);
+    }
+
+    @Test
+    void 정가가_없어도_복사본의_판매가로_계산한다_0원이_아니다() {
+        // 리뷰 예: price=null, discountPrice=5000, 수량 2 → 처음 조회도 복사본 조회도 10000원
+        when(snapshots.find(anyCollection())).thenReturn(Map.of(
+                "p1", new ProductSnapshotRepository.SnapshotRow("p1", "두부", null, null, 5000, false)));
+
+        ProductLookup.Result r = lookup.lookupSnapshotFirst(List.of("p1"), Map.of());
+
+        verify(catalog, never()).findMany(anyCollection());
+        assertThat(r.get("p1").amount(2)).isEqualTo(10_000);
+        assertThat(r.get("p1").discountPrice()).isEqualTo(5000);
+        assertThat(r.get("p1").price()).isNull();
+    }
+
+    @Test
+    void 처음_조회와_복사본_조회의_금액이_같다() {
+        ProductInfo live = new ProductInfo("p1", null, null, "두부", null, List.of(), null, 5000, null, false, 1L, "v1");
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of("p1", live));
+        when(snapshots.find(anyCollection())).thenReturn(Map.of());
+        long first = lookup.lookupSnapshotFirst(List.of("p1"), Map.of()).get("p1").amount(2);
+
+        when(snapshots.find(anyCollection())).thenReturn(Map.of(
+                "p1", new ProductSnapshotRepository.SnapshotRow("p1", "두부", null, null, 5000, false)));
+        long cached = lookup.lookupSnapshotFirst(List.of("p1"), Map.of()).get("p1").amount(2);
+
+        assertThat(first).isEqualTo(10_000);
+        assertThat(cached).isEqualTo(first);
+    }
+
+    @Test
+    void 상품_서비스_장애로_복사본을_대신_쓸_때도_정가가_없으면_판매가로_계산한다() {
+        when(catalog.findMany(anyCollection()))
+                .thenThrow(new BusinessException(OrderErrorCode.SERVICE_UNAVAILABLE));
+        when(snapshots.find(anyCollection())).thenReturn(Map.of(
+                "p1", new ProductSnapshotRepository.SnapshotRow("p1", "두부", null, null, 5000, false)));
+
+        ProductLookup.Result r = lookup.lookup(List.of("p1"), Map.of());
+
+        assertThat(r.stale()).isTrue();
+        assertThat(r.get("p1").amount(2)).isEqualTo(10_000);
     }
 }

@@ -50,7 +50,7 @@ public class InternalController {
             description = "community-service가 게시 가능한 내 조합 목록과 실제 결제 구성·대표 이미지를 받는다(호출측 FN-COMM-005·008·017·022). "
                     + "게시할 때 구성·결제 단가·인원·상황을 복사해 간다. 결제 최신순. 구성은 결제한 줄(order_line) 그대로(품절로 빠진 상품 없음). "
                     + "shared=false면 아직 공유하지 않은 것만, true면 공유한 것만, 생략하면 전부(ORD-I04가 기록한 공유 상태 기준). "
-                    + "order-service에는 회원 정보가 없어 404 USER_NOT_FOUND 대신 빈 목록 [가정].")
+                    + "없거나 탈퇴한 사용자는 200 빈 목록(order-service에는 회원 정보가 없음, community 합의).")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공")
     @GetMapping("/users/{userId}/purchased-combinations")
     public ApiResponse<InternalDto.PurchasedCombinations> purchasedCombinations(
@@ -78,14 +78,15 @@ public class InternalController {
     @Operation(summary = "API-ORD-I04 내 조합 공유 상태 반영",
             description = "community-service가 구매 조합을 피드로 게시한 뒤 공유 여부와 feedId를 기록한다(호출측 FN-COMM-005). "
                     + "ORD-025의 shared·feedId와 ORD-I02의 shared 필터에 쓰인다. 같은 요청을 다시 보내도 결과가 같다. "
-                    + "다른 feedId가 오면 sharedAt이 더 나중인 것만 반영하고, 응답에는 지금 저장된 feedId를 준다 [가정]. "
+                    + "이미 공유된 조합에 다른 feedId가 오면 바꾸지 않고, 200과 먼저 저장된 feedId를 준다(community 합의). "
+                    + "community outbox는 5xx·타임아웃(과 401·408·429)만 다시 보내고 그 밖의 4xx는 멈춘다. "
                     + "테스트: pc_9001(사용자 42의 결제한 조합) / sc_s2001(결제하지 않은 저장 조합)")
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "반영 성공")
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (userId·feedId·sharedAt 없음, sharedAt 형식 오류)",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "반영 성공 (이미 공유됐으면 먼저 저장된 feedId)")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (userId·feedId·sharedAt 없음, feedId 64자 초과, sharedAt 형식 오류)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "FORBIDDEN (본인 조합 아님)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "MY_COMBINATION_NOT_FOUND (없는 ID) [가정]",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "MY_COMBINATION_NOT_FOUND (없는 ID, 탈퇴한 사용자)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "NOT_PURCHASED (결제하지 않은 조합)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
