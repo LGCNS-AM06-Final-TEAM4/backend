@@ -4,6 +4,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {publishOutput} from '../scripts/publish_output.mjs';
+import {ingredientLookup} from '../scripts/ingredient_dictionary.mjs';
+
+test('exporter dictionary rejects missing, empty, and invalid semantic IDs', () => {
+  for (const semantic_id of [undefined, null, '', '   ', 123]) {
+    assert.throws(() => ingredientLookup({entries: [{canonical_name: '테스트 재료', aliases: [], semantic_id}]}), /semantic_id/);
+  }
+  assert.throws(() => ingredientLookup({entries: [
+    {canonical_name: '첫재료', aliases: ['공통'], semantic_id: 'SEM-1'},
+    {canonical_name: '둘째재료', aliases: ['공통'], semantic_id: 'SEM-2'},
+  ]}), /Conflicting ingredient alias/);
+});
 
 const files = {'recipe.jsonl': 'new recipes\n', 'recipe_ingredient.jsonl': 'new ingredients\n',
   'referenced_ingredient_concepts.jsonl': 'new concepts\n', 'manifest.json': '{"generation":2}\n'};

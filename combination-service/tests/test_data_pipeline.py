@@ -73,7 +73,7 @@ class DataPipelineTests(unittest.TestCase):
 
 
     def test_export_rejects_invalid_ids_and_fields_before_writing(self):
-        base = {'recipe_id': 'TEST-001', 'base_servings': 2, 'ingredients': []}
+        base = {'recipe_id': 'TEST-001', 'base_servings': 2, 'ingredients': [{'key': '계란', 'quantity': 1, 'unit': '개'}]}
         missing = dict(base)
         del missing['recipe_id']
         cases = [(missing, 'recipe_id must be a non-empty string')]
@@ -91,7 +91,7 @@ class DataPipelineTests(unittest.TestCase):
                 self.assertFalse(output.exists())
 
     def test_export_duplicate_id_preserves_existing_output(self):
-        base = {'recipe_id': 'TEST-001', 'base_servings': 2, 'ingredients': []}
+        base = {'recipe_id': 'TEST-001', 'base_servings': 2, 'ingredients': [{'key': '계란', 'quantity': 1, 'unit': '개'}]}
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             source = directory / 'input.jsonl'
@@ -112,6 +112,53 @@ class DataPipelineTests(unittest.TestCase):
                 policy = json.loads((ROOT / 'data/curated' / name).read_text(encoding='utf-8'))
                 self.assertIsInstance(policy, dict)
                 self.assertTrue(policy.get('version'))
+
+    def test_shared_api_sold_out_alias_blocks_candidates(self):
+        for fields in [{'soldOut': True}, {'soldOut': True, 'is_sold_out': False}, {'soldOut': False, 'is_sold_out': True}]:
+            with self.subTest(fields=fields):
+                self.assertFalse(is_candidate({'recommendable': True, **fields}))
+        self.assertTrue(is_candidate({'recommendable': True, 'soldOut': False}))
+        for field in ['soldOut', 'is_sold_out']:
+            with self.assertRaises(ValueError):
+                is_candidate({'recommendable': True, field: 'false'})
+
+    def test_invalid_recipe_values_do_not_replace_output(self):
+        base = {'recipe_id': 'TEST-001', 'base_servings': 2, 'ingredients': [{'key': '계란', 'quantity': 1, 'unit': '개'}]}
+        invalid = [{**base, 'base_servings': value} for value in [None, True, '2', 0, -1, float('inf')]]
+        invalid += [{**base, 'ingredients': value} for value in [None, [], {}, [None], [{'key': ' ', 'quantity': 1}], [{'key': '계란', 'quantity': True}], [{'key': '계란', 'quantity': -1}], [{'key': '계란', 'quantity': 0}], [{'key': '계란', 'quantity': '1'}], [{'key': '계란', 'quantity': 1, 'unit': 3}]]]
+        for value in ['', '\n  \n', *[json.dumps(row) for row in invalid]]:
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as temp:
+                source = Path(temp) / 'input.jsonl'
+                source.write_text(value, encoding='utf-8')
+                output = Path(temp) / 'output'
+                output.mkdir()
+                marker = output / 'recipe.jsonl'
+                marker.write_text('previous generation', encoding='utf-8')
+                result = subprocess.run(['node', str(ROOT / 'scripts/export_final_recipe_schema.mjs'), str(source), str(output)], capture_output=True, text=True, encoding='utf-8')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(marker.read_text(encoding='utf-8'), 'previous generation')
+                self.assertEqual(list(output.iterdir()), [marker])
+
+    def test_reviewed_exclusions_are_applied_before_export(self):
+        policy = json.loads((ROOT / 'data/curated/recipe_review_policy.json').read_text(encoding='utf-8'))
+        excluded = next(iter(policy['excluded_recipe_ids']))
+        base = {'recipe_id': 'TEST-KEEP', 'base_servings': 2, 'ingredients': [{'key': '계란', 'quantity': 1, 'unit': '개'}]}
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / 'input.jsonl'
+            output = Path(temp) / 'output'
+            source.write_text(json.dumps(base) + '\n' + json.dumps({**base, 'recipe_id': excluded}) + '\n', encoding='utf-8')
+            command = ['node', str(ROOT / 'scripts/export_final_recipe_schema.mjs'), str(source), str(output)]
+            result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest = json.loads((output / 'manifest.json').read_text(encoding='utf-8'))
+            self.assertEqual((manifest['input_recipe_rows'], manifest['excluded_recipe_rows'], manifest['recipes']), (2, 1, 1))
+            self.assertEqual(manifest['review_policy_version'], policy['version'])
+            before = {p.name: p.read_bytes() for p in output.iterdir()}
+            source.write_text(json.dumps({**base, 'recipe_id': excluded}) + '\n', encoding='utf-8')
+            result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('no recipes remain', result.stderr)
+            self.assertEqual({p.name: p.read_bytes() for p in output.iterdir()}, before)
 
 
 if __name__ == '__main__':
