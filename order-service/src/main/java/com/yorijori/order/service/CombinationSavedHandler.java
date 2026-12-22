@@ -47,7 +47,8 @@ public class CombinationSavedHandler {
      * ③ 구성: 행이 없으면 만들고, 받은 version이 더 크면 바꾼다. 작거나 같으면 구성은 무시
      *    저장한 조합도 구성은 바로 바뀐다 [가정: 저장본 동기화 미정]
      * ④ 저장 여부: SAVE → 저장 (같은 상황의 다른 저장 조합은 임시 저장으로 [가정]), UNSAVE → 임시 저장, DRAFT → 그대로
-     * ⑤ 임시 저장 정리: 7일 지난 것, 5개를 넘은 오래된 것 삭제
+     * ⑤ 임시 저장 정리: 7일 지난 것, 5개를 넘은 오래된 것을 삭제 상태로 (행은 지우지 않음, 팀 명세 ORD-023)
+     *    삭제 상태인 임시 저장에 DRAFT가 와도 숨은 채로 구성만 갱신, SAVE가 오면 되살려 저장
      */
     public void handle(CombinationSavedEvent e) {
         e.validate();
@@ -61,7 +62,7 @@ public class CombinationSavedHandler {
             }
             String what = apply(e);
             int removed = removeOldDrafts(e.userId());
-            return what + (removed > 0 ? ", 오래된 임시 저장 " + removed + "개 삭제" : "");
+            return what + (removed > 0 ? ", 오래된 임시 저장 " + removed + "개 삭제 상태로" : "");
         });
         log.info("EVT-005 {} user={} combination={} v{}: {}", e.action(), e.userId(), e.combinationId(), e.version(),
                 result);
@@ -69,7 +70,7 @@ public class CombinationSavedHandler {
 
     private String apply(CombinationSavedEvent e) {
         boolean save = e.action().equals("SAVE");
-        Optional<SavedCombinationRepository.SavedRow> found = saved.findBySource(e.userId(), e.combinationId());
+        Optional<SavedCombinationRepository.SavedRow> found = saved.findBySourceIncludingDeleted(e.userId(), e.combinationId());
         String id;
         String what;
         if (found.isEmpty()) {
@@ -120,22 +121,22 @@ public class CombinationSavedHandler {
     }
 
     private int removeOldDrafts(String userId) {
-        return saved.deleteDrafts(saved.findDraftsToRemove(userId, draftSince(), MAX_DRAFTS));
+        return saved.markDraftsDeleted(saved.findDraftsToRemove(userId, draftSince(), MAX_DRAFTS));
     }
 
     private static OffsetDateTime draftSince() {
         return OffsetDateTime.now(ZoneOffset.ofHours(9)).minusDays(MyCombinationService.DRAFT_KEEP_DAYS);
     }
 
-    /** 1시간마다 7일 지난 임시 저장을 DB에서 지운다 (목록에서는 만료 즉시 안 보인다). 개수는 이벤트 때만 정리. */
+    /** 1시간마다 7일 지난 임시 저장을 삭제 상태로 바꾼다 (목록에서는 만료 즉시 안 보인다). 개수는 이벤트 때만 정리. */
     @Scheduled(initialDelayString = "PT1M", fixedDelayString = "PT1H")
     public void removeExpiredDrafts() {
         for (String userId : saved.findUsersWithExpiredDrafts(draftSince())) {
             Integer removed = tx.execute(status -> {
                 saved.lockUser(userId);
-                return saved.deleteDrafts(saved.findDraftsToRemove(userId, draftSince(), Integer.MAX_VALUE));
+                return saved.markDraftsDeleted(saved.findDraftsToRemove(userId, draftSince(), Integer.MAX_VALUE));
             });
-            log.info("만료된 임시 저장 {}개 삭제 user={}", removed, userId);
+            log.info("만료된 임시 저장 {}개 삭제 상태로 user={}", removed, userId);
         }
     }
 }
