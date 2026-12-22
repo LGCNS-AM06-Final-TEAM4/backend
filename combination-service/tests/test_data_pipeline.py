@@ -78,6 +78,7 @@ class DataPipelineTests(unittest.TestCase):
         del missing['recipe_id']
         cases = [(missing, 'recipe_id must be a non-empty string')]
         cases += [({**base, 'recipe_id': value}, 'recipe_id must be a non-empty string') for value in [None, '', '   ', 123]]
+        cases += [({**base, 'recipe_id': value}, 'recipe_id must not have surrounding whitespace') for value in [' TEST-001', 'TEST-001 ']]
         cases += [({**base, 'recipe_id': 'TEST-002', 'unexpected': True}, 'unexpected')]
         for invalid, message in cases:
             with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as temp:
