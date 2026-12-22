@@ -1,12 +1,6 @@
 server:
   port: ${SERVER_PORT:8082}
 
-# 승인된 상품 원본만 공개한다. 운영 데이터는 배포 설정에서 목록을 공급한다.
-# 예시: catalog.visibility.approvals[0]의 product-id, catalog-version, source-revision을 함께 지정한다.
-catalog:
-  visibility:
-    approvals: []
-
 spring:
   application:
     name: catalog-service

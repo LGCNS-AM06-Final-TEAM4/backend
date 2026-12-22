@@ -1,6 +1,5 @@
 package com.yorijori.catalog.service;
 
-import com.yorijori.catalog.config.ProductVisibility;
 import com.yorijori.catalog.domain.Product;
 import com.yorijori.catalog.domain.ProductPrice;
 import com.yorijori.catalog.domain.SaleStatus;
@@ -21,13 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class ProductQueryService {
 
     private final ProductQueryRepository repository;
-    private final ProductVisibility visibility;
 
     // 상품, 이미지, 옵션을 같은 PostgreSQL 스냅샷에서 읽어 변경 전후 값이 섞이지 않게 한다.
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ProductDetailResponse detail(String productId) {
         Product product = repository.findProduct(productId)
-                .filter(visibility::isPublic)
                 .orElseThrow(() -> new BusinessException(ProductErrorCode.PRODUCT_NOT_FOUND));
 
         var gallery = new LinkedHashSet<String>();

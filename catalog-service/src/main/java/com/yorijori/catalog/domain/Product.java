@@ -15,9 +15,7 @@ public record Product(
         BigDecimal priceKrw,
         Boolean isSoldOut,
         BigDecimal sourceAverageRating,
-        Long sourceReviewCount,
-        String catalogVersion,
-        long sourceRevision
+        Long sourceReviewCount
 ) {
 
     public String description() {

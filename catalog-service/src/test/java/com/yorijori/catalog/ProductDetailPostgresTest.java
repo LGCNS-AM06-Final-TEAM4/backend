@@ -10,8 +10,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -27,10 +25,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
         "spring.cloud.config.enabled=false",
         "eureka.client.enabled=false",
         "spring.data.redis.password=test-only-not-used",
-        "management.health.redis.enabled=false",
-        "catalog.visibility.approvals[0].product-id=00042",
-        "catalog.visibility.approvals[0].catalog-version=v1",
-        "catalog.visibility.approvals[0].source-revision=7"
+        "management.health.redis.enabled=false"
 })
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)
@@ -53,7 +48,7 @@ class ProductDetailPostgresTest {
     void setUp() {
         jdbc.update("""
                 INSERT INTO catalog.product (product_id, name, catalog_version, source_revision, recommendable)
-                VALUES ('00042', '두유', 'v1', 7, false), ('42', '비공개', 'v1', 7, true)
+                VALUES ('00042', '두유', 'v1', 7, false), ('42', '우유', 'v1', 0, true)
                 """);
     }
 
@@ -75,7 +70,7 @@ class ProductDetailPostgresTest {
                     ('b', '00042', 'url?x=2', 'GALLERY', 2), ('a', '00042', 'url?x=1', 'GALLERY', 2),
                     ('c', '00042', 'url?x=1', 'GALLERY', 3), ('m', '00042', 'main', 'GALLERY', 1),
                     ('x', '00042', 'ignored', 'UNKNOWN', 0), ('z', '00042', 'invalid', 'GALLERY', -1),
-                    ('other', '42', 'private', 'GALLERY', 0)
+                    ('other', '42', 'other-product', 'GALLERY', 0)
                 """);
         jdbc.update("""
                 INSERT INTO catalog.product_option (sku_id, product_id, option_name, price_krw, sale_status) VALUES
@@ -145,19 +140,34 @@ class ProductDetailPostgresTest {
                 .andExpect(jsonPath("$.data.options[0].saleStatus").value("SOLD_OUT"));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"42", "missing"})
-    void privateAndMissingAreIndistinguishable(String id) throws Exception {
-        assertNotFound(id);
+    @Test
+    void memberCanReadAnotherActiveProductWithoutApproval() throws Exception {
+        mvc.perform(get("/api/v1/products/42").principal(() -> "member-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.productId").value("42"))
+                .andExpect(jsonPath("$.data.name").value("우유"));
     }
 
     @Test
-    void deletionAndVersionChangesInvalidatePublicAccess() throws Exception {
-        jdbc.update("UPDATE catalog.product SET source_revision = 8 WHERE product_id = '00042'");
-        assertNotFound("00042");
-        jdbc.update("UPDATE catalog.product SET source_revision = 7, catalog_version = 'v2' WHERE product_id = '00042'");
-        assertNotFound("00042");
-        jdbc.update("UPDATE catalog.product SET catalog_version = 'v1', deleted_at = now() WHERE product_id = '00042'");
+    void versionChangesKeepLatestOriginalVisible() throws Exception {
+        jdbc.update("UPDATE catalog.product SET source_revision = 8, name = '검은콩 두유' WHERE product_id = '00042'");
+        mvc.perform(get("/api/v1/products/00042").principal(() -> "member-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("검은콩 두유"));
+        jdbc.update("UPDATE catalog.product SET catalog_version = 'v2', price_krw = 2500 WHERE product_id = '00042'");
+        mvc.perform(get("/api/v1/products/00042").principal(() -> "member-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.discountPrice").value(2500));
+    }
+
+    @Test
+    void missingProductReturnsNotFound() throws Exception {
+        assertNotFound("missing");
+    }
+
+    @Test
+    void softDeletedProductReturnsNotFound() throws Exception {
+        jdbc.update("UPDATE catalog.product SET deleted_at = now() WHERE product_id = '00042'");
         assertNotFound("00042");
     }
 

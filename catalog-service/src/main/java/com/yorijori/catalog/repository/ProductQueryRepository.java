@@ -18,7 +18,7 @@ public class ProductQueryRepository {
         return jdbc.sql("""
                 SELECT product_id, name, brand, description_text, image_url, ingredients_text,
                        allergens_text, storage_text, list_price_krw, price_krw, is_sold_out,
-                       source_average_rating, source_review_count, catalog_version, source_revision
+                       source_average_rating, source_review_count
                   FROM catalog.product
                  WHERE product_id = :id AND deleted_at IS NULL
                 """)
