@@ -10,22 +10,11 @@ import org.springframework.web.util.pattern.PathPatternParser;
 
 final class PublicApiPaths {
 
-    // API 명세서 v1.0의 '비로그인 허용' GET 경로입니다.
-    private static final List<PathPattern> PUBLIC_GET = patterns(
-            "/api/v1/products/{productId}", "/api/v1/products/{productId}/reviews",
-            "/api/v1/products/search/popular");
+    // 로그인 전에 부르는 API라 토큰 없이 통과시킵니다. 나머지는 모두 로그인이 필요합니다.
     private static final List<PathPattern> ANONYMOUS_AUTH_POST = patterns(
             "/api/v1/auth/oauth/{provider}/login", "/api/v1/auth/token/refresh");
-    // 상품 상세의 단일 ID 패턴과 겹치는 로그인 필수 GET 경로입니다.
-    private static final List<PathPattern> PROTECTED_GET = patterns("/api/v1/products/search");
 
     private PublicApiPaths() {
-    }
-
-    static boolean allowsAnonymous(ServerHttpRequest request) {
-        PathContainer path = request.getPath().pathWithinApplication();
-        return (request.getMethod() == HttpMethod.GET || request.getMethod() == HttpMethod.HEAD)
-                && isUnambiguous(path) && !matches(PROTECTED_GET, path) && matches(PUBLIC_GET, path);
     }
 
     static boolean isAnonymousAuthPost(ServerHttpRequest request) {

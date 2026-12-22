@@ -49,10 +49,6 @@ public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
         }
 
         List<String> authorization = request.getHeaders().getOrEmpty(HttpHeaders.AUTHORIZATION);
-        if (authorization.isEmpty()) {
-            return PublicApiPaths.allowsAnonymous(request)
-                    ? forward(exchange, chain, null) : unauthorized(exchange);
-        }
         if (authorization.size() != 1) {
             return unauthorized(exchange);
         }

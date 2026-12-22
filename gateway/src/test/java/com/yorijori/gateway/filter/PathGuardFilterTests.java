@@ -13,7 +13,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -35,10 +34,6 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 class PathGuardFilterTests extends TestJwtProperties {
-
-    // API 명세서 v1.0의 비로그인 허용 GET 경로
-    private static final Set<String> ANONYMOUS_SPEC_PATHS = Set.of(
-            "/api/v1/products/1", "/api/v1/products/1/reviews", "/api/v1/products/search/popular");
 
     private static final String FORGED_USER_ID = "X-User-Id: forged";
 
@@ -121,7 +116,7 @@ class PathGuardFilterTests extends TestJwtProperties {
         assertThat(send(rawPath, bearer()).status()).isGreaterThanOrEqualTo(500);
     }
 
-    // 토큰이 없으면 로그인 필수 경로는 인증 필터가 401로 막고(경로 차단 400 아님), 비로그인 허용 경로만 업스트림까지 간다.
+    // 토큰이 없으면 모든 GET 경로를 인증 필터가 401로 막는다 (경로 차단 400 아님).
     @ParameterizedTest
     @ValueSource(strings = {
             "/api/v1/auth/oauth/google/login",
@@ -147,10 +142,6 @@ class PathGuardFilterTests extends TestJwtProperties {
     void specPathsWithoutTokenAreRoutedThenAuthenticated(String rawPath) throws IOException {
         Response response = send(rawPath);
 
-        if (ANONYMOUS_SPEC_PATHS.contains(rawPath)) {
-            assertThat(response.status()).isGreaterThanOrEqualTo(500);
-            return;
-        }
         assertThat(response.status()).isEqualTo(401);
         Map<String, Object> body = JsonMapper.builder().build().readValue(response.body(), Map.class);
         assertThat(body.get("error")).isEqualTo(Map.of("code", CommonErrorCode.UNAUTHORIZED.code(), "message", CommonErrorCode.UNAUTHORIZED.message()));

@@ -120,10 +120,7 @@ class GatewayApplicationTests extends TestJwtProperties {
 
     @ParameterizedTest
     @CsvSource({
-            "POST, /api/v1/auth/oauth/google/login", "POST, /api/v1/auth/token/refresh",
-            "GET, /api/v1/products/food-1", "GET, /api/v1/products/food-1/reviews",
-            "GET, /api/v1/products/search/popular",
-            "HEAD, /api/v1/products/food-1"
+            "POST, /api/v1/auth/oauth/google/login", "POST, /api/v1/auth/token/refresh"
     })
     void anonymousRoutesDiscardExternalUserIds(String method, String path) {
         client().method(HttpMethod.valueOf(method)).uri(path)
@@ -136,6 +133,8 @@ class GatewayApplicationTests extends TestJwtProperties {
     @ParameterizedTest
     @CsvSource({
             "GET, /api/v1/users/me", "GET, /api/v1/products/search", "GET, /api/v1/products/%73earch",
+            "GET, /api/v1/products/food-1", "GET, /api/v1/products/food-1/reviews",
+            "GET, /api/v1/products/search/popular",
             "GET, /api/v1/feeds", "GET, /api/v1/feeds/feed-1", "GET, /api/v1/feeds/popular-combinations",
             "GET, /api/v1/feeds/search", "GET, /api/v1/feeds/search/autocomplete",
             "GET, /api/v1/hashtags/popular",
@@ -161,7 +160,8 @@ class GatewayApplicationTests extends TestJwtProperties {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            PROTECTED_PATH, "/api/v1/products/food-1",
+            PROTECTED_PATH,
+            "/api/v1/products/food-1", "/api/v1/products/food-1/reviews", "/api/v1/products/search/popular",
             "/api/v1/feeds", "/api/v1/feeds/feed-1", "/api/v1/feeds/popular-combinations",
             "/api/v1/feeds/search", "/api/v1/feeds/search/autocomplete", "/api/v1/hashtags/popular"
     })
@@ -223,12 +223,31 @@ class GatewayApplicationTests extends TestJwtProperties {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/api/v1/feeds", "/api/v1/feeds/me", "/api/v1/combinations/health"})
+    @ValueSource(strings = {
+            "/api/v1/products/food-1", "/api/v1/products/food-1/reviews", "/api/v1/products/search/popular",
+            "/api/v1/feeds", "/api/v1/feeds/feed-1", "/api/v1/feeds/popular-combinations",
+            "/api/v1/feeds/search", "/api/v1/feeds/search/autocomplete", "/api/v1/hashtags/popular",
+            "/api/v1/feeds/me", "/api/v1/combinations/health"
+    })
     void protectedHeadNeedsAccessToken(String path) {
         client().head().uri(path)
                 .exchange().expectStatus().isUnauthorized()
                 .expectHeader().valueEquals(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
                 .expectBody().isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/api/v1/products/food-1", "/api/v1/products/food-1/reviews", "/api/v1/products/search/popular",
+            "/api/v1/feeds", "/api/v1/feeds/feed-1", "/api/v1/feeds/popular-combinations",
+            "/api/v1/feeds/search", "/api/v1/feeds/search/autocomplete", "/api/v1/hashtags/popular"
+    })
+    void headWithAccessTokenForwardsVerifiedSubject(String path) {
+        String token = token(TEST_JWT_SECRET, SUBJECT, Instant.now().plusSeconds(60));
+        client().head().uri(path).headers(headers -> headers.setBearerAuth(token))
+                .exchange()
+                .expectStatus().isNoContent()
+                .expectHeader().valueEquals(USER_ID_HEADER, SUBJECT);
     }
 
     @ParameterizedTest
