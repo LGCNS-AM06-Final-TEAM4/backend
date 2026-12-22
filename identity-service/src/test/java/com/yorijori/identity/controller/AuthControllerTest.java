@@ -8,6 +8,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -39,9 +40,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncodingException;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -53,6 +57,8 @@ class AuthControllerTest {
 
     private static final String BODY = "{\"authorizationCode\":\"code\",\"redirectUri\":\"http://localhost:5173/cb\"}";
 
+    @MockitoSpyBean
+    private JwtEncoder jwtEncoder;
     @Autowired
     private MockMvc mockMvc;
     @Autowired
@@ -227,7 +233,7 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_PROVIDER"))
                 .andExpect(jsonPath("$.error.message").isNotEmpty());
         login("GOOGLE", "{\"redirectUri\":\"x\"}").andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.code").value("COMMON_400"));
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
 
         given(google.fetchUser(anyString(), anyString()))
                 .willThrow(new BusinessException(AuthErrorCode.OAUTH_FAILED));
@@ -250,21 +256,39 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/v1/users/me").header("X-User-Id", "user-1"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.error.code").value("COMMON_404"));
+                .andExpect(jsonPath("$.error.code").value("ENDPOINT_NOT_FOUND"));
     }
 
     @Test
     void unexpectedErrorUsesCommonFormatWithoutDetails() throws Exception {
         given(google.fetchUser(anyString(), anyString())).willThrow(new IllegalStateException("db password"));
         login("GOOGLE", BODY).andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.error.code").value("COMMON_500"))
+                .andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"))
                 .andExpect(content().string(not(containsString("db password"))));
     }
 
     @Test
-    void wrongMethodStaysMethodNotAllowed() throws Exception {
+    void tokenSigningFailureUsesCommonFormat() throws Exception {
+        given(google.fetchUser(anyString(), anyString()))
+                .willReturn(new OAuthUserInfo(OAuthProvider.GOOGLE, "signing-failure", "홍길동"));
+        willThrow(new JwtEncodingException("signing key detail")).given(jwtEncoder).encode(any());
+
+        login("GOOGLE", BODY).andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"))
+                .andExpect(content().string(not(containsString("signing key detail"))));
+    }
+
+    @Test
+    void wrongMethodAndContentTypeUseCommonFormat() throws Exception {
         mockMvc.perform(get("/api/v1/auth/oauth/GOOGLE/login").header("X-User-Id", "user-1"))
-                .andExpect(status().isMethodNotAllowed());
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("METHOD_NOT_ALLOWED"));
+        mockMvc.perform(post("/api/v1/auth/oauth/GOOGLE/login").contentType(MediaType.TEXT_PLAIN).content(BODY))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_MEDIA_TYPE"));
     }
 
     private String loginAndGetRefreshToken() throws Exception {
