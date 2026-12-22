@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # infra/local/.env를 처음 한 번 만든다.
-# - .env.example을 복사하고, 필수 비밀번호 8칸을 칸마다 다른 랜덤 값(openssl rand -hex 16)으로 채운다.
+# - .env.example을 복사하고, DB · Valkey 비밀번호 8개와 JWT 서명 키를 랜덤으로 채운다.
 # - 주석 처리된 선택 항목은 그대로 둔다.
 # - .env가 이미 있으면 아무것도 바꾸지 않고 실패로 끝난다 (DB는 처음 만들 때의 비밀번호를 기억하므로 덮어쓰지 않는다).
 # - 비밀번호 값은 화면에 찍지 않는다. 만든 .env의 권한은 600.
@@ -21,6 +21,7 @@ required_keys=(
     ORDERS_DB_PASSWORD
     COMMUNITY_DB_PASSWORD
     REDIS_PASSWORD
+    JWT_SECRET
 )
 
 fail() {
@@ -51,8 +52,12 @@ while IFS= read -r line || [ -n "${line}" ]; do
     for key in "${required_keys[@]}"; do
         # 값이 비어 있는 "KEY=" 줄만 채운다 (주석 줄 "# KEY=" 는 건드리지 않음)
         if [ "${line}" = "${key}=" ]; then
-            value="$(openssl rand -hex 16)"
-            [ "${#value}" -eq 32 ] || fail "openssl이 랜덤 값을 만들지 못했어요."
+            bytes=16
+            if [ "${key}" = JWT_SECRET ]; then
+                bytes=32
+            fi
+            value="$(openssl rand -hex "${bytes}")"
+            [ "${#value}" -eq "$((bytes * 2))" ] || fail "openssl이 랜덤 값을 만들지 못했어요."
             out="${key}=${value}"
             filled=$((filled + 1))
             break
@@ -70,4 +75,4 @@ cat "${tmp_file}" >"${env_file}" \
     || fail "${env_file} 을(를) 만들지 못했어요 (그 사이에 파일이 생겼다면 그대로 두었어요)."
 chmod 600 "${env_file}"
 
-echo "init-env: ${env_file} 을(를) 만들었어요. 필수 비밀번호 ${filled}개 채웠어요."
+echo "init-env: ${env_file} 을(를) 만들었어요. 필수 값 ${filled}개 채웠어요."
