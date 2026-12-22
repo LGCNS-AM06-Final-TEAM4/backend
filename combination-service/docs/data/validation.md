@@ -2,6 +2,7 @@
 
 상품 원본·상품별 속성·리뷰·알레르기 근거는 저장소와 Docker 컨텍스트에 포함하지 않는다.
 Dockerfile.dockerignore는 앱·테스트·도구 및 검토된 JSON 세 파일만 허용한다.
+상위 combination-service·data·curated 디렉터리를 통째로 재포함하지 않는다.
 
 ## 실행
 
@@ -51,6 +52,18 @@ recommendable과 project_candidate_eligible도 boolean 또는 null만 허용한�
 ```sh
 python combination-service/scripts/check_container.py
 ```
+
+컨텍스트만 먼저 검사하려면:
+
+```sh
+python combination-service/scripts/check_build_context.py
+```
+
+검증 도구는 임시 폴더에 공개 허용 파일 9개와 가상 비공개 파일 20개를 만들고 실제 ignore 규칙을 적용한다.
+FROM scratch / COPY .만 사용하는 Docker 빌드의 결과를 로컬로 내보내 정확히 허용 파일만 있는지 검사한다.
+실제 저장소나 상품 원본을 테스트 컨텍스트로 보내지 않고, 이미지를 내려받거나 컨테이너를 실행하지 않는다.
+성공하면 Docker context isolation OK와 허용·제외 파일 목록을 출력한다.
+check_container.py도 이미지 빌드에 앞서 이 검사를 실행한다.
 
 공용 Dockerfile로 빌드하면서 Node 테스트와 pytest를 실행하고,
 최종 이미지로 컨테이너를 띄워 실제 lifespan 이후 health=UP을 확인한다.

@@ -1,6 +1,5 @@
 # Only application sources, test tools, and reviewed reference files.
 **
-!combination-service/
 !combination-service/requirements.txt
 !combination-service/pyproject.toml
 !combination-service/app/
@@ -9,11 +8,12 @@
 !combination-service/tests/**
 !combination-service/scripts/
 !combination-service/scripts/**
-!combination-service/data/
-!combination-service/data/curated/
 !combination-service/data/curated/ingredient_synonyms.json
 !combination-service/data/curated/recipe_review_policy.json
 !combination-service/data/curated/recipe_manual_classification_decisions.json
+# Never send known private source datasets, even under an allowed source tree.
+**/by-department-json-v1.1.0/**
+**/dy-department-json-v1.1.0/**
 **/.env
 **/.env.*
 **/__pycache__/**

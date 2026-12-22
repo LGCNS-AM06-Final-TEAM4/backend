@@ -1,6 +1,7 @@
 """Build the shared Docker image and check its real lifespan and health route."""
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -10,6 +11,7 @@ def main():
     if not shutil.which('docker'):
         raise SystemExit('Docker CLI and a running Docker daemon are required.')
     repository = Path(__file__).resolve().parents[2]
+    subprocess.run([sys.executable, str(Path(__file__).with_name('check_build_context.py'))], check=True)
     image = 'yorijori-combination:review-check'
     container = 'combination-check-' + uuid.uuid4().hex[:12]
 
