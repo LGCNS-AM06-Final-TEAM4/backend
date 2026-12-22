@@ -32,6 +32,9 @@ spring-cloud-starter-openfeign = { module = "org.springframework.cloud:spring-cl
 spring-cloud-starter-circuitbreaker-resilience4j = { module = "org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j" }
 
 # API Documentation (Swagger UI)
+# 서비스는 webmvc-api(설명만), 통합 화면은 gateway의 webflux-ui 하나만 쓴다
+springdoc-openapi-starter-webmvc-api = { module = "org.springdoc:springdoc-openapi-starter-webmvc-api", version.ref = "springdoc" }
+springdoc-openapi-starter-webflux-ui = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui", version.ref = "springdoc" }
 springdoc-openapi-starter-webmvc-ui = { module = "org.springdoc:springdoc-openapi-starter-webmvc-ui", version.ref = "springdoc" }
 
 # Common / Persistence APIs
