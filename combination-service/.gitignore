@@ -1,0 +1,20 @@
+# Private source datasets and generated outputs
+by-department-json-v1.1.0/
+dy-department-json-v1.1.0/
+data/*
+!data/curated/
+data/curated/*
+!data/curated/ingredient_synonyms.json
+!data/curated/recipe_review_policy.json
+!data/curated/recipe_manual_classification_decisions.json
+reports/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
