@@ -34,7 +34,7 @@ public class SavedCombinationRepository {
         return jdbc.sql("""
                         SELECT saved_combination_id, user_id, source_combination_id, title, image_url, is_saved
                           FROM saved_combination
-                         WHERE saved_combination_id = :id
+                         WHERE saved_combination_id = :id AND deleted_at IS NULL
                         """)
                 .param("id", savedCombinationId)
                 .query((rs, i) -> new SavedHead(rs.getString("saved_combination_id"), rs.getString("user_id"),
@@ -76,9 +76,9 @@ public class SavedCombinationRepository {
 
     public record ItemRow(String savedCombinationId, String productId, int quantity, String payload) {}
 
-    /** DRAFT는 보관 기간(7일)이 지난 것을 뺀다 [가정 FN-CMB-049]. */
+    /** 삭제 상태(deleted_at)는 빼고, DRAFT는 보관 기간(7일)이 지난 것도 뺀다 (FN-CMB-049). */
     private static final String TAB_FILTER = """
-            user_id = :userId AND is_saved = :saved
+            user_id = :userId AND is_saved = :saved AND deleted_at IS NULL
             AND (:saved OR saved_at >= :draftSince)
             """;
 
@@ -171,21 +171,34 @@ public class SavedCombinationRepository {
         if (ids.isEmpty()) {
             return List.of();
         }
-        return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination WHERE saved_combination_id IN (:ids) "
+        return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination WHERE saved_combination_id IN (:ids) AND deleted_at IS NULL "
                         + "ORDER BY saved_combination_id FOR UPDATE")
                 .param("ids", ids).query((rs, i) -> savedRow(rs)).list();
     }
 
     public Optional<SavedRow> find(String id) {
-        return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination WHERE saved_combination_id = :id")
+        return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination WHERE saved_combination_id = :id AND deleted_at IS NULL")
                 .param("id", id).query((rs, i) -> savedRow(rs)).optional();
     }
 
-    /** 이 사용자의 저장 조합 중 source_combination_id가 같은 것 (가장 최근 수정). */
+    /** 이 사용자의 저장 조합 중 source_combination_id가 같은 것 (가장 최근 수정). 삭제 상태는 뺀다. */
     public Optional<SavedRow> findBySource(String userId, String sourceCombinationId) {
+        return findBySource(userId, sourceCombinationId, false);
+    }
+
+    /**
+     * EVT-005용: 삭제 상태(만료·5개 초과)인 임시 저장도 찾는다. 사라진 임시 저장이 새 DRAFT로 다시 생기지 않게
+     * (7일은 처음 만든 때부터, 팀 명세 ORD-023) 같은 행을 갱신하기 위해서다. 살아 있는 행을 먼저 고른다.
+     */
+    public Optional<SavedRow> findBySourceIncludingDeleted(String userId, String sourceCombinationId) {
+        return findBySource(userId, sourceCombinationId, true);
+    }
+
+    private Optional<SavedRow> findBySource(String userId, String sourceCombinationId, boolean includeDeleted) {
         return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination "
                         + "WHERE user_id = :userId AND source_combination_id = :source "
-                        + "ORDER BY updated_at DESC, saved_combination_id DESC LIMIT 1")
+                        + (includeDeleted ? "" : "AND deleted_at IS NULL ")
+                        + "ORDER BY (deleted_at IS NULL) DESC, updated_at DESC, saved_combination_id DESC LIMIT 1")
                 .param("userId", userId).param("source", sourceCombinationId)
                 .query((rs, i) -> savedRow(rs)).optional();
     }
@@ -195,6 +208,7 @@ public class SavedCombinationRepository {
      * saved_at = 지금 상태가 시작된 시각 [가정]: SAVED면 저장한 시각(저장한 조합 탭 정렬),
      * DRAFT면 임시 저장이 시작된 시각(만료 = saved_at + 7일, 수정해도 안 바뀜 — 팀 명세 ORD-023 비고).
      * 저장 해제된 조합은 그때부터 새 임시 저장처럼 7일 (FN-CMB-002 미정).
+     * 저장하면 삭제 상태였던 임시 저장도 되살린다 (EVT-005 SAVE).
      */
     public int setSaved(Collection<String> ids, boolean saved) {
         if (ids.isEmpty()) {
@@ -203,6 +217,7 @@ public class SavedCombinationRepository {
         return jdbc.sql("""
                         UPDATE saved_combination
                            SET is_saved = :saved,
+                               deleted_at = CASE WHEN :saved THEN NULL ELSE deleted_at END,
                                updated_at = CURRENT_TIMESTAMP,
                                saved_at = CURRENT_TIMESTAMP
                          WHERE saved_combination_id IN (:ids) AND is_saved <> :saved
@@ -298,14 +313,14 @@ public class SavedCombinationRepository {
         jdbc.sql("DELETE FROM saved_combination_item WHERE saved_combination_id = :id").param("id", id).update();
     }
 
-    /** 이 사용자의 임시 저장 중 기간이 지났거나, 최근 keep개에 들지 못한 것(시작이 오래된 것부터)의 ID. */
+    /** 이 사용자의 (삭제 상태가 아닌) 임시 저장 중 기간이 지났거나, 최근 keep개에 들지 못한 것의 ID. */
     public List<String> findDraftsToRemove(String userId, OffsetDateTime draftSince, int keep) {
         return jdbc.sql("""
                         SELECT saved_combination_id
                           FROM (SELECT saved_combination_id, saved_at,
                                        row_number() OVER (ORDER BY saved_at DESC, saved_combination_id DESC) AS rn
                                   FROM saved_combination
-                                 WHERE user_id = :userId AND NOT is_saved) d
+                                 WHERE user_id = :userId AND NOT is_saved AND deleted_at IS NULL) d
                          WHERE saved_at < :draftSince OR rn > :keep
                         """)
                 .param("userId", userId).param("draftSince", draftSince).param("keep", keep)
@@ -316,22 +331,24 @@ public class SavedCombinationRepository {
     public List<String> findUsersWithExpiredDrafts(OffsetDateTime draftSince) {
         return jdbc.sql("""
                         SELECT DISTINCT user_id FROM saved_combination
-                         WHERE NOT is_saved AND saved_at < :draftSince
+                         WHERE NOT is_saved AND saved_at < :draftSince AND deleted_at IS NULL
                         """)
                 .param("draftSince", draftSince).query(String.class).list();
     }
 
-    /** 임시 저장만 지운다. lockUser를 잡은 트랜잭션 안에서만 부른다. */
-    public int deleteDrafts(Collection<String> ids) {
+    /**
+     * 임시 저장을 삭제 상태로 바꾼다. 팀 명세(ORD-023·EVT-005): 만료·5개 초과된 임시 조합의 행은 지우지 않는다.
+     * 구성 줄도 그대로 둔다. lockUser를 잡은 트랜잭션 안에서만 부른다.
+     */
+    public int markDraftsDeleted(Collection<String> ids) {
         if (ids.isEmpty()) {
             return 0;
         }
-        jdbc.sql("""
-                        DELETE FROM saved_combination_item
-                         WHERE saved_combination_id IN (SELECT saved_combination_id FROM saved_combination
-                                                         WHERE saved_combination_id IN (:ids) AND NOT is_saved)
-                        """).param("ids", ids).update();
-        return jdbc.sql("DELETE FROM saved_combination WHERE saved_combination_id IN (:ids) AND NOT is_saved")
+        return jdbc.sql("""
+                        UPDATE saved_combination
+                           SET deleted_at = CURRENT_TIMESTAMP
+                         WHERE saved_combination_id IN (:ids) AND NOT is_saved AND deleted_at IS NULL
+                        """)
                 .param("ids", ids).update();
     }
 }
