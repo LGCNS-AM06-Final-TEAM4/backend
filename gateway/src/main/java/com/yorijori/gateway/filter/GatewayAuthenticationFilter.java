@@ -23,7 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class GatewayAuthenticationFilter implements GlobalFilter, Ordered {
 
-    // 임시 이름은 identity의 GatewayUserIdFilter와 맞춥니다.
+    // 헤더 이름은 identity의 GatewayUserIdFilter와 같아야 합니다.
     private static final String USER_ID_HEADER = "X-User-Id";
     private static final Pattern BEARER = Pattern.compile("Bearer ([A-Za-z0-9._-]+)", Pattern.CASE_INSENSITIVE);
 
