@@ -62,6 +62,17 @@ identity:
       suffix-digits: 4
       max-attempts: 5
 
+# Swagger 문서. 운영에 공개되지 않도록 기본은 끄고, 로컬에서 볼 때만 SWAGGER_ENABLED=true로 켭니다.
+# 주소: http://localhost:8081/swagger-ui.html
+springdoc:
+  default-produces-media-type: application/json
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}
+    # 주소 순서로 정렬합니다. 지정하지 않으면 재발급이 로그인보다 먼저 나옵니다.
+    operations-sorter: alpha
+
 eureka:
   instance:
     prefer-ip-address: true
