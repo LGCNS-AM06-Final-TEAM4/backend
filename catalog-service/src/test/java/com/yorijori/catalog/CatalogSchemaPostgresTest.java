@@ -48,8 +48,57 @@ class CatalogSchemaPostgresTest {
         assertThat(jdbc.queryForList("""
                 SELECT version FROM catalog.flyway_schema_history
                 WHERE success AND version IS NOT NULL ORDER BY installed_rank
-                """, String.class)).startsWith("1", "2");
+                """, String.class)).startsWith("1", "2", "3");
         assertThat(jdbc.queryForObject("SELECT current_schema()", String.class)).isEqualTo("catalog");
+    }
+
+    @Test
+    void softDeletedSearchCanBeRestoredWithoutCreatingAnotherRow() {
+        String recordSearch = """
+                INSERT INTO catalog.recent_search (user_id, normalized_query, query_text)
+                VALUES ('user-1', 'milk', ?)
+                ON CONFLICT (user_id, normalized_query) DO UPDATE
+                SET query_text = EXCLUDED.query_text, searched_at = CURRENT_TIMESTAMP, deleted_at = NULL
+                """;
+        String visibleSearches = """
+                SELECT query_text FROM catalog.recent_search
+                WHERE user_id = 'user-1' AND deleted_at IS NULL
+                ORDER BY searched_at DESC, normalized_query LIMIT 10
+                """;
+        jdbc.update(recordSearch, "Milk");
+        assertThat(jdbc.queryForList(visibleSearches, String.class)).containsExactly("Milk");
+
+        assertThat(jdbc.update("""
+                UPDATE catalog.recent_search SET deleted_at = CURRENT_TIMESTAMP
+                WHERE user_id = 'user-1' AND normalized_query = 'milk' AND deleted_at IS NULL
+                """)).isOne();
+        assertThat(jdbc.queryForList(visibleSearches, String.class)).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT deleted_at IS NOT NULL FROM catalog.recent_search
+                WHERE user_id = 'user-1' AND normalized_query = 'milk'
+                """, Boolean.class)).isTrue();
+
+        jdbc.update(recordSearch, "MILK");
+        assertThat(jdbc.queryForList(visibleSearches, String.class)).containsExactly("MILK");
+    }
+
+    @Test
+    void recentSearchIndexOnlyCoversActiveRowsInDisplayOrder() {
+        assertThat(jdbc.queryForObject("""
+                SELECT indexdef FROM pg_indexes
+                WHERE schemaname = 'catalog' AND tablename = 'recent_search'
+                  AND indexname = 'ix_recent_search_order'
+                """, String.class))
+                .contains("(user_id, searched_at DESC, normalized_query)", "WHERE (deleted_at IS NULL)");
+    }
+
+    @Test
+    void productOptionsAreIndexedByProductId() {
+        assertThat(jdbc.queryForObject("""
+                SELECT indexdef FROM pg_indexes
+                WHERE schemaname = 'catalog' AND tablename = 'product_option'
+                  AND indexname = 'ix_product_option_product_id'
+                """, String.class)).endsWith("(product_id)");
     }
 
     @Test
