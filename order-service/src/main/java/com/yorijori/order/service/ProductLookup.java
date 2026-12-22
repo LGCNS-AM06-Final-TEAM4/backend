@@ -60,7 +60,7 @@ public class ProductLookup {
 
     public String payloadOf(ProductInfo p) {
         return json.writeValueAsString(new Payload(p.name(), p.firstImageUrl(), p.price(), p.discountPrice(),
-                p.isSoldOut(), p.skuOrProductId(), p.catalogVersionOrDefault()));
+                p.soldOut(), p.skuOrProductId(), p.catalogVersionOrDefault())); // 판매 상태 미확인은 null로 남긴다
     }
 
     public Result lookup(Collection<String> productIds) {
@@ -95,7 +95,8 @@ public class ProductLookup {
             ProductSnapshotRepository.SnapshotRow c = cached.get(id);
             Payload saved = parse(payloads.get(id));
             if (c != null) {
-                shown.put(id, new Shown(c.name(), c.imageUrl(), c.listPrice(), c.discountPrice(), !stale || c.soldOut()));
+                shown.put(id, new Shown(c.name(), c.imageUrl(), c.listPrice(), c.discountPrice(),
+                        !stale || Boolean.TRUE.equals(c.soldOut())));
             } else if (saved != null) {
                 shown.put(id, new Shown(saved.name(), saved.imageUrl(), saved.price(), saved.discountPrice(),
                         !stale || Boolean.TRUE.equals(saved.soldOut())));

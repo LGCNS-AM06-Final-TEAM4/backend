@@ -1,14 +1,12 @@
 package com.yorijori.order.repository;
 
 import com.yorijori.order.domain.Ids;
+import com.yorijori.order.domain.Times;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,13 +42,13 @@ public class OutboxRepository {
     /** aggregateRevision = 담은 뒤의 cart.version */
     public void cartItemsAdded(String cartId, long cartVersion, String userId, String entryId, String entryKind,
                                int addedProductCount) {
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.ofHours(9));
+        OffsetDateTime now = Times.now();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("userId", userId);
         payload.put("entryId", entryId);
         payload.put("entryKind", entryKind);
         payload.put("addedProductCount", addedProductCount);
-        payload.put("occurredAt", now.toString());
+        payload.put("occurredAt", Times.iso(now));
         insert(Ids.eventId(), CART_ITEMS_ADDED, "cart", cartId, cartVersion, "cart-items-added.v1", payload, now);
     }
 
@@ -65,9 +63,8 @@ public class OutboxRepository {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("orderId", orderId);
         payload.put("userId", userId);
-        // toString()은 초가 0이면 "11:23+09:00"처럼 초를 빼므로 형식을 고정한다 (API 응답 orderedAt과 같게)
-        payload.put("orderedAt", orderedAt.truncatedTo(ChronoUnit.SECONDS)
-                .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+        // 공통 규격: UTC 초 단위 (예: 2026-12-19T02:25:26Z). API 응답 orderedAt과 같은 형식
+        payload.put("orderedAt", Times.iso(orderedAt));
         payload.put("purchaseCombinationIds", purchaseCombinationIds);
         insert(eventId, ORDER_PAID, "purchase_order", orderId, 2, "evt-002.v1", payload, orderedAt);
     }
@@ -84,8 +81,7 @@ public class OutboxRepository {
         payload.put("serviceName", "order-service");
         payload.put("status", status);
         payload.put("errorCode", errorCode);
-        payload.put("processedAt", processedAt.truncatedTo(ChronoUnit.SECONDS)
-                .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+        payload.put("processedAt", Times.iso(processedAt));
         insert(eventId, WITHDRAWAL_PROCESSED, "withdrawal_request", requestId, revision,
                 "evt-007.v1", payload, processedAt);
     }

@@ -19,8 +19,9 @@ import java.util.Map;
 @Repository
 public class ProductSnapshotRepository {
 
+    /** soldOut: true 품절, false 판매 중, null 미확인 (상품 서비스가 판매 상태를 보내지 않음). */
     public record SnapshotRow(String productId, String name, String imageUrl, Integer listPrice, Integer salePrice,
-                              boolean soldOut) {
+                              Boolean soldOut) {
         /** 정가와 판매가가 다를 때만 할인가가 있다. */
         public Integer discountPrice() {
             return salePrice != null && listPrice != null && salePrice < listPrice ? salePrice : null;
@@ -33,8 +34,9 @@ public class ProductSnapshotRepository {
         this.jdbc = jdbc;
     }
 
+    /** 판매 상태를 모르면(soldOut null) is_sold_out도 NULL로 남긴다. false(판매 중)로 바꾸지 않는다. */
     public void upsert(ProductInfo p) {
-        Integer sale = p.discountPrice() != null ? p.discountPrice() : p.price();
+        Integer sale = p.salePrice();
         jdbc.sql("""
                         INSERT INTO product_snapshot
                                (product_id, name, brand, image_url, price_krw, list_price_krw, is_sold_out,
@@ -55,7 +57,7 @@ public class ProductSnapshotRepository {
                 .param("image", p.firstImageUrl())
                 .param("sale", sale)
                 .param("list", p.price())
-                .param("soldOut", p.isSoldOut())
+                .param("soldOut", p.soldOut())
                 .param("catalogVersion", p.catalogVersionOrDefault())
                 .param("revision", p.sourceRevisionOrZero())
                 .update();
@@ -68,14 +70,14 @@ public class ProductSnapshotRepository {
         }
         jdbc.sql("""
                         SELECT product_id, name, image_url, list_price_krw::int AS list_price, price_krw::int AS sale_price,
-                               COALESCE(is_sold_out, false) AS sold_out
+                               is_sold_out AS sold_out
                           FROM product_snapshot
                          WHERE product_id IN (:ids) AND deleted_at IS NULL
                         """)
                 .param("ids", productIds)
                 .query((rs, i) -> new SnapshotRow(rs.getString("product_id"), rs.getString("name"),
                         rs.getString("image_url"), (Integer) rs.getObject("list_price"),
-                        (Integer) rs.getObject("sale_price"), rs.getBoolean("sold_out")))
+                        (Integer) rs.getObject("sale_price"), (Boolean) rs.getObject("sold_out")))
                 .list()
                 .forEach(r -> result.put(r.productId(), r));
         return result;
