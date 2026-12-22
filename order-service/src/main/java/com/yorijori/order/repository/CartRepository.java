@@ -83,19 +83,24 @@ public class CartRepository {
 
     // ------------------------------------------------------------------ 담기 (ORD-001·002·003)
 
-    /** 같은 상품의 일반 상품(PRODUCT) entry 줄. 잠금 안에서 불러야 중복 줄이 생기지 않는다. */
-    public Optional<GeneralLine> findGeneralLine(String cartId, String productId) {
+    /**
+     * 같은 상품·같은 옵션(SKU)의 일반 상품(PRODUCT) entry 줄 (ORD-001 "이미 담긴 같은 옵션이면 수량을 1 늘린다").
+     * 같은 상품이라도 SKU가 다르면 다른 줄이다. 잠금 안에서 불러야 중복 줄이 생기지 않는다.
+     */
+    public Optional<GeneralLine> findGeneralLine(String cartId, String productId, String skuId) {
         return jdbc.sql("""
                         SELECT e.entry_id, i.cart_item_id, i.sku_id, i.quantity
                           FROM cart_entry e
                           JOIN cart_item i ON i.entry_id = e.entry_id
                          WHERE e.cart_id = :cartId AND e.entry_kind = 'PRODUCT' AND i.product_id = :productId
+                           AND COALESCE(i.sku_id, i.product_id) = :skuId
                            AND e.deleted_at IS NULL AND i.deleted_at IS NULL
                          ORDER BY e.entry_id
                          LIMIT 1
                         """)
                 .param("cartId", cartId)
                 .param("productId", productId)
+                .param("skuId", skuId)
                 .query((rs, i) -> new GeneralLine(rs.getString("entry_id"), rs.getString("cart_item_id"),
                         rs.getString("sku_id"), rs.getInt("quantity")))
                 .optional();

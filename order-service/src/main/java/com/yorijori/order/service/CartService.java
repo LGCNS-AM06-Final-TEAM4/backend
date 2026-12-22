@@ -84,32 +84,34 @@ public class CartService {
 
     /**
      * API-ORD-001 일반 상품 담기
-     * ① 상품 서비스로 확인 (없으면 404, 품절이면 409, 장애·판매 상태 모름이면 503 PRODUCT_NOT_READY) — 트랜잭션 밖
-     * ② 사용자 잠금 → 같은 상품의 PRODUCT entry가 있으면 수량 더하기(99 초과면 400), 없으면 entry + 줄 INSERT
-     * ③ version + 1, outbox CartItemsAdded(1), 상품 캐시 갱신
+     * ① 상품 서비스로 확인 (없으면 404, 품절이면 409, 장애·판매 상태·판매가 모름이면 503 PRODUCT_NOT_READY) — 트랜잭션 밖
+     * ② SKU를 정한다: 요청의 skuId, 없으면 상품 기본 SKU
+     * ③ 사용자 잠금 → 같은 상품·같은 SKU의 PRODUCT entry가 있으면 수량 더하기(99 초과면 400), 없으면 entry + 줄 INSERT
+     *    (같은 상품이라도 옵션이 다르면 다른 줄)
+     * ④ version + 1, outbox CartItemsAdded(1), 상품 캐시 갱신
      */
     public AddCartItemResponse addItem(String userId, AddCartItemRequest request) {
         String productId = request.productId().trim();
         ProductInfo product = findForAdd(productId)
                 .orElseThrow(() -> new BusinessException(OrderErrorCode.PRODUCT_NOT_FOUND));
-        if (product.isSaleStatusUnknown()) {
-            throw new BusinessException(OrderErrorCode.PRODUCT_NOT_READY); // 판매 상태를 모르면 담지 않는다
+        if (product.isSaleStatusUnknown() || product.isSalePriceUnknown()) {
+            throw new BusinessException(OrderErrorCode.PRODUCT_NOT_READY); // 판매 상태나 판매가를 모르면 담지 않는다
         }
         if (product.isSoldOut()) {
             throw new BusinessException(OrderErrorCode.PRODUCT_SOLD_OUT);
         }
         int add = request.quantityOrDefault();
         String cartId = Ids.cartId(userId);
+        String skuId = request.skuId() == null || request.skuId().isBlank()
+                ? product.skuOrProductId() : request.skuId().trim();
 
         return tx.execute(status -> {
             repository.lockCart(cartId, userId);
-            Optional<CartRepository.GeneralLine> existing = repository.findGeneralLine(cartId, productId);
+            Optional<CartRepository.GeneralLine> existing = repository.findGeneralLine(cartId, productId, skuId);
             String entryId;
             String cartItemId;
-            String skuId;
             int quantity;
             if (existing.isPresent()) {
-                skuId = existing.get().skuId();
                 entryId = existing.get().entryId();
                 cartItemId = existing.get().cartItemId();
                 quantity = existing.get().quantity() + add;
@@ -122,7 +124,6 @@ public class CartService {
                 cartItemId = Ids.cartItem();
                 quantity = add;
                 repository.insertEntry(entryId, cartId, PRODUCT, null, null, null);
-                skuId = request.skuId() == null || request.skuId().isBlank() ? product.skuOrProductId() : request.skuId().trim();
                 repository.insertItem(cartItemId, entryId, productId, skuId, quantity, null,
                         products.payloadOf(product));
             }
@@ -196,10 +197,11 @@ public class CartService {
     /**
      * API-ORD-003 주문 상품 다시 담기
      * ① 주문 확인: 없거나 PAID가 아니면 404, 남의 주문이면 403
-     * ② PRODUCT 그룹의 줄 + 품절로 빠진 상품(checkout_exclusion) → 일반 상품으로 (이미 있으면 합침, 99에서 멈춤)
+     * ② PRODUCT 그룹의 줄 + 품절로 빠진 상품(checkout_exclusion) → 일반 상품으로 (같은 상품·같은 SKU면 합침, 99에서 멈춤)
      *    품절 제외 상품은 어느 조합에서 빠졌는지 DDL에 없어 일반 상품으로 담는다
      * ③ 조합 그룹 → 그룹마다 REORDER entry (source_combination_id = 구매 조합 ID)
      * ④ 상품 서비스에 없는 상품(판매 종료)은 담지 않는다. version + 1, outbox CartItemsAdded(담은 줄 수)
+     * 명세 "같은 구성으로": 주문 때의 SKU(order_line·checkout_exclusion.sku_id)로 담는다. 없으면 상품 기본 SKU.
      */
     public CartDto.ReorderResponse reorder(String userId, String orderId) {
         OrderRepository.OrderHead order = orders.findOrder(orderId)
@@ -212,7 +214,7 @@ public class CartService {
         }
 
         record Combo(String title, String purchaseCombinationId, Map<String, Line> lines) {}
-        Map<String, Integer> general = new LinkedHashMap<>();
+        Map<GeneralKey, Integer> general = new LinkedHashMap<>();
         Map<String, Combo> combos = new LinkedHashMap<>();
         Map<String, String> kindOf = new LinkedHashMap<>();
         for (OrderRepository.GroupRow g : orders.findGroups(orderId)) {
@@ -223,17 +225,20 @@ public class CartService {
         }
         for (OrderRepository.LineRow l : orders.findLines(orderId)) {
             if (PRODUCT.equals(kindOf.get(l.orderGroupId()))) {
-                general.merge(l.productId(), l.quantity(), CartService::addCapped);
+                general.merge(new GeneralKey(l.productId(), l.skuId()), l.quantity(), CartService::addCapped);
             } else if (combos.containsKey(l.orderGroupId())) {
-                combos.get(l.orderGroupId()).lines().merge(l.productId(), new Line(l.quantity(), l.role(), null), Line::plus);
+                combos.get(l.orderGroupId()).lines().merge(l.productId(), new Line(l.quantity(), l.role(), l.skuId()),
+                        Line::plus);
             }
         }
-        orders.findExclusions(orderId).forEach(x -> general.merge(x.productId(), x.quantity(), CartService::addCapped));
+        orders.findExclusions(orderId).forEach(x ->
+                general.merge(new GeneralKey(x.productId(), x.skuId()), x.quantity(), CartService::addCapped));
 
-        Set<String> productIds = new LinkedHashSet<>(general.keySet());
+        Set<String> productIds = new LinkedHashSet<>();
+        general.keySet().forEach(k -> productIds.add(k.productId()));
         combos.values().forEach(c -> productIds.addAll(c.lines().keySet()));
         Map<String, ProductInfo> found = catalog.findMany(productIds);
-        general.keySet().retainAll(found.keySet());
+        general.keySet().removeIf(k -> !found.containsKey(k.productId()));
         combos.values().forEach(c -> c.lines().keySet().retainAll(found.keySet()));
         combos.values().removeIf(c -> c.lines().isEmpty());
 
@@ -241,14 +246,14 @@ public class CartService {
         if (lineCount == 0) {
             throw new BusinessException(OrderErrorCode.PRODUCT_NOT_FOUND, "다시 담을 수 있는 상품이 없어요.");
         }
-        int soldOutCount = (int) general.keySet().stream().filter(id -> found.get(id).isSoldOut()).count()
+        int soldOutCount = (int) general.keySet().stream().filter(k -> found.get(k.productId()).isSoldOut()).count()
                 + (int) combos.values().stream().flatMap(c -> c.lines().keySet().stream())
                 .filter(id -> found.get(id).isSoldOut()).count();
         String cartId = Ids.cartId(userId);
 
         return tx.execute(status -> {
             repository.lockCart(cartId, userId);
-            general.forEach((productId, quantity) -> addGeneralCapped(cartId, found.get(productId), quantity));
+            general.forEach((key, quantity) -> addGeneralCapped(cartId, found.get(key.productId()), key.skuId(), quantity));
             for (Combo c : combos.values()) {
                 String entryId = Ids.entry();
                 repository.insertEntry(entryId, cartId, "REORDER", c.purchaseCombinationId(), null, c.title());
@@ -468,16 +473,20 @@ public class CartService {
         });
     }
 
-    /** 다시 담기용 일반 상품 담기: 이미 있으면 합치되 99에서 멈춘다. 잠금 안에서만 부른다. */
-    private void addGeneralCapped(String cartId, ProductInfo product, int quantity) {
-        Optional<CartRepository.GeneralLine> existing = repository.findGeneralLine(cartId, product.productId());
+    /** 다시 담기에서 일반 상품 하나: 상품 ID + 주문 때 SKU (없으면 null → 상품 기본 SKU). */
+    private record GeneralKey(String productId, String skuId) {}
+
+    /** 다시 담기용 일반 상품 담기: 같은 상품·같은 SKU가 있으면 합치되 99에서 멈춘다. 잠금 안에서만 부른다. */
+    private void addGeneralCapped(String cartId, ProductInfo product, String orderedSkuId, int quantity) {
+        String skuId = orderedSkuId == null || orderedSkuId.isBlank() ? product.skuOrProductId() : orderedSkuId;
+        Optional<CartRepository.GeneralLine> existing = repository.findGeneralLine(cartId, product.productId(), skuId);
         if (existing.isPresent()) {
             repository.updateQuantity(existing.get().cartItemId(), addCapped(existing.get().quantity(), quantity));
             return;
         }
         String entryId = Ids.entry();
         repository.insertEntry(entryId, cartId, PRODUCT, null, null, null);
-        repository.insertItem(Ids.cartItem(), entryId, product.productId(), product.skuOrProductId(),
+        repository.insertItem(Ids.cartItem(), entryId, product.productId(), skuId,
                 Math.min(quantity, MAX_QUANTITY), null, products.payloadOf(product));
     }
 
