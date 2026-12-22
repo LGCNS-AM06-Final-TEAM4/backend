@@ -20,7 +20,7 @@ public final class OrderDto {
     ) {}
 
     public record PurchasedCombinationRef(
-            @Schema(example = "pc_01JFB3A2C4D5E6F7G8H9J0K1M3") String purchaseCombinationId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String purchaseCombinationId,
             @Schema(example = "캠핑 바비큐 4인") String title
     ) {}
 
@@ -29,7 +29,7 @@ public final class OrderDto {
 
     @Schema(description = "API-ORD-011 응답 (결제 완료 화면 S-13)")
     public record CheckoutResponse(
-            @Schema(example = "ord_01JFB3A2C4D5E6F7G8H9J0K1M2") String orderId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String orderId,
             @Schema(description = "결제 시각", example = "2026-12-17T14:12:30+09:00") String orderedAt,
             @Schema(description = "결제 금액 (품절 제외)", example = "60180") long paidAmount,
             @Schema(description = "결제된 상품 줄 수", example = "6") int paidItemCount,
@@ -56,11 +56,11 @@ public final class OrderDto {
 
     @Schema(description = "API-ORD-012 응답 (결제 완료 화면 S-13)")
     public record DirectCheckoutResponse(
-            @Schema(example = "ord_01JFB3A2C4D5E6F7G8H9J0K1M2") String orderId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String orderId,
             @Schema(example = "2026-12-17T14:20:11+09:00") String orderedAt,
             @Schema(description = "결제 금액 (품절 제외)", example = "59380") long paidAmount,
             @Schema(description = "품절 등으로 결제에서 빠진 상품") List<ExcludedItem> excludedItems,
-            @Schema(description = "이번 결제로 만든 구매 조합 ID", example = "pc_01JFB3A2C4D5E6F7G8H9J0K1M3")
+            @Schema(description = "이번 결제로 만든 구매 조합 ID", example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd")
             String purchaseCombinationId
     ) {}
 
@@ -73,7 +73,7 @@ public final class OrderDto {
     ) {}
 
     public record OrderHistoryItem(
-            @Schema(example = "ord_01JFB3A2C4D5E6F7G8H9J0K1M2") String orderId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String orderId,
             @Schema(description = "결제 시각 (paid_at)", example = "2026-12-17T14:20:11+09:00") String orderedAt,
             @Schema(example = "PAID") String status,
             @Schema(description = "이 항목 몫의 결제 금액 (주문 전체가 아님)", example = "43820") long paidAmount,
@@ -89,7 +89,7 @@ public final class OrderDto {
     // ---------------------------------------------------------------- API-ORD-014
     @Schema(description = "API-ORD-014 응답 (결제 완료 S-13, 주문 상세 M-05a). 상품 정보는 주문 당시 스냅숏(order_line)")
     public record OrderDetailResponse(
-            @Schema(example = "ord_01MA3N9ED2MNFK9Q3M1QMSBG09") String orderId,
+            @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String orderId,
             @Schema(description = "결제 시각 (paid_at)", example = "2026-12-17T14:12:30+09:00") String orderedAt,
             @Schema(description = "외부에는 PAID만 나온다", example = "PAID") String status,
             @Schema(description = "PRODUCTS | COMBINATION", example = "PRODUCTS") String orderType,

@@ -201,7 +201,7 @@ public class CheckoutService {
         }
 
         // 구성 받기 + 알레르기
-        Composition c = combinations.getSnapshot(combinationId, userId); // 404·403·503
+        Composition c = notReady(() -> combinations.getSnapshot(combinationId, userId)); // 404·403·503
         if (c.allergyWarningCount() > 0 && !request.confirmed()) {
             throw new BusinessException(OrderErrorCode.ALLERGY_CONFIRM_REQUIRED, "알레르기 주의 상품이 있어요. 그래도 결제할까요?");
         }
@@ -234,7 +234,7 @@ public class CheckoutService {
     private <T> T pay(Plan plan, Class<T> responseType, Function<PaidResult, T> toResponse) {
         String userId = plan.userId();
         String cartId = Ids.cartId(userId);
-        String orderId = Ids.next("ord");
+        String orderId = Ids.newId();
         OffsetDateTime createdAt = OffsetDateTime.now(KST);
         Map<String, Integer> stockBySku = stockBySku(plan.groups());
 
@@ -273,23 +273,23 @@ public class CheckoutService {
                 OffsetDateTime paidAt = OffsetDateTime.now(KST).truncatedTo(ChronoUnit.SECONDS); // 응답·이벤트 시각을 같게
                 List<OrderDto.PurchasedCombinationRef> purchased = new ArrayList<>();
                 for (Group g : plan.groups()) {
-                    String groupId = Ids.next("og");
+                    String groupId = Ids.newId();
                     orders.insertGroup(groupId, orderId, g.kind(), g.sourceCombinationId(), g.sourcePostId(),
                             g.isCombination() ? g.title() : null, g.servings(), g.situationKey());
                     for (PaidLine l : g.lines()) {
-                        orders.insertLine(Ids.next("ol"), groupId, l.productId(), l.skuId(), l.name(), l.optionName(),
+                        orders.insertLine(Ids.newId(), groupId, l.productId(), l.skuId(), l.name(), l.optionName(),
                                 l.imageUrl(), l.role(), l.quantity(), l.unitPrice(), l.total(), l.catalogVersion());
                     }
                     if (g.isCombination()) {
-                        String pcId = Ids.next("pc");
+                        String pcId = Ids.newId();
                         orders.insertPurchasedCombination(pcId, groupId, userId, g.title(), g.servings(),
                                 g.imageUrl() != null ? g.imageUrl() : g.lines().get(0).imageUrl(),
                                 g.situationKey(), paidAt);
                         purchased.add(new OrderDto.PurchasedCombinationRef(pcId, g.title()));
                     }
                 }
-                plan.excluded().forEach(x -> orders.insertExclusion(Ids.next("ex"), orderId, x.productId(),
-                        x.quantity(), x.reasonCode()));
+                plan.excluded().forEach(x -> orders.insertExclusion(Ids.newId(), orderId, x.productId(),
+                        x.skuId(), x.quantity(), x.reasonCode()));
                 orders.updateStockStatus(orderId, stockStatus, inventoryVersion);
                 orders.markPaid(orderId, plan.payable(), paidAt);
 
@@ -330,9 +330,28 @@ public class CheckoutService {
 
     // ------------------------------------------------------------------ 그룹·줄 만들기
 
-    /** 상품 서비스가 응답하지 않으면 CatalogClient가 503을 던진다. 결제는 대신 값으로 하지 않는다. */
+    /**
+     * 결제는 대신 값으로 하지 않는다. 상품 서비스가 응답하지 않거나 판매 상태(soldOut)를 모르는 상품이 있으면
+     * 503 CHECKOUT_NOT_READY (팀 명세 ORD-011·012).
+     */
     private Map<String, ProductInfo> findLive(List<String> productIds) {
-        return catalog.findMany(new LinkedHashSet<>(productIds));
+        Map<String, ProductInfo> live = notReady(() -> catalog.findMany(new LinkedHashSet<>(productIds)));
+        if (live.values().stream().anyMatch(ProductInfo::isSaleStatusUnknown)) {
+            throw new BusinessException(OrderErrorCode.CHECKOUT_NOT_READY);
+        }
+        return live;
+    }
+
+    /** 다른 서비스 장애(503 DEPENDENCY_UNAVAILABLE)를 결제 API의 503 CHECKOUT_NOT_READY로 바꾼다. */
+    private static <T> T notReady(java.util.function.Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == OrderErrorCode.DEPENDENCY_UNAVAILABLE) {
+                throw new BusinessException(OrderErrorCode.CHECKOUT_NOT_READY, null, e);
+            }
+            throw e;
+        }
     }
 
     /** 품절·판매 종료 줄은 excluded(SOLD_OUT)로, 나머지는 지금 판매가로 결제 줄을 만든다. */
@@ -466,9 +485,9 @@ public class CheckoutService {
 
     /**
      * 잠금 안에서 부른다.
-     * ① command_receipt가 있으면: API·본문 해시가 다르면 422 IDEMPOTENCY_KEY_REUSED,
+     * ① command_receipt가 있으면: API·본문 해시가 다르면 422 COMMAND_PAYLOAD_MISMATCH,
      *    같으면 처음 응답(성공이면 그대로, 실패면 같은 오류)
-     * ② 같은 키 주문이 PENDING이면 409 REQUEST_IN_PROGRESS
+     * ② 같은 키 주문이 PENDING이면 409 COMMAND_IN_PROGRESS
      */
     private <T> Optional<T> replayIfDone(String userId, String commandId, String commandType, String requestHash,
                                          Class<T> responseType) {
@@ -476,7 +495,7 @@ public class CheckoutService {
         if (receipt.isPresent()) {
             CommandReceiptRepository.Receipt r = receipt.get();
             if (!commandType.equals(r.commandType()) || !requestHash.equals(r.requestHash())) {
-                throw new BusinessException(OrderErrorCode.IDEMPOTENCY_KEY_REUSED);
+                throw new BusinessException(OrderErrorCode.COMMAND_PAYLOAD_MISMATCH);
             }
             JsonNode savedResponse = json.readTree(r.responsePayload());
             if (savedResponse.has("code")) { // 실패로 끝난 요청 → 처음 오류를 다시 준다
@@ -488,7 +507,7 @@ public class CheckoutService {
         }
         Optional<OrderRepository.OrderHead> order = orders.findByCommand(userId, commandId);
         if (order.isPresent() && "PENDING".equals(order.get().status())) {
-            throw new BusinessException(OrderErrorCode.REQUEST_IN_PROGRESS);
+            throw new BusinessException(OrderErrorCode.COMMAND_IN_PROGRESS);
         }
         return Optional.empty();
     }

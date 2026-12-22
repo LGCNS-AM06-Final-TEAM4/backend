@@ -40,15 +40,15 @@ public class OrderController {
     // ---------------------------------------------------------------- API-ORD-011
     @Operation(summary = "API-ORD-011 장바구니 결제",
             description = "체크한 일반 상품(cartItemIds)과 조합(cartCombinationIds, 묶음 단위)을 모의 결제한다. 체크 해제한 조합·상품은 결제하지 않고 장바구니에 남는다. 지금 가격·품절을 상품 서비스에서 다시 확인하고, "
-                    + "품절 상품은 빼고 결제한다(excludedItems). 조합 묶음마다 구매 조합(pc_…)을 만든다. "
+                    + "품절 상품은 빼고 결제한다(excludedItems). 조합 묶음마다 구매 조합을 만든다. "
                     + "결제한 묶음은 품절 줄까지 장바구니에서 지운다. 같은 Idempotency-Key로 다시 보내면 처음 응답을 그대로 준다. "
                     + "재고 예약 API(API-CAT-I04)가 아직 없어 재고는 NOT_APPLIED로 기록한다.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "결제 완료 (같은 키 재요청도 201, 주문은 1건)")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "EMPTY_SELECTION (둘 다 비었음) / VALIDATION_ERROR (Idempotency-Key 없음, 장바구니에 없는 ID)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "NOTHING_PAYABLE (모두 품절) / REQUEST_IN_PROGRESS (같은 키 처리 중) / CART_CHANGED [제안] (결제 중 고른 묶음이 바뀜)",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "NOTHING_PAYABLE (모두 품절) / COMMAND_IN_PROGRESS (같은 키 처리 중) / CART_CHANGED [제안] (결제 중 고른 묶음이 바뀜)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "422", description = "IDEMPOTENCY_KEY_REUSED (같은 키에 다른 본문)",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "422", description = "COMMAND_PAYLOAD_MISMATCH (같은 키에 다른 본문)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "DEPENDENCY_UNAVAILABLE (상품 서비스 응답 없음. 결제는 대신 값으로 하지 않는다)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
@@ -67,7 +67,7 @@ public class OrderController {
     // ---------------------------------------------------------------- API-ORD-012
     @Operation(summary = "API-ORD-012 조합 바로 구매",
             description = "AI 조합 상세(S-08)의 \"바로 구매\". 장바구니를 거치지 않고 그 조합만 모의 결제한다(구성은 API-CMB-I01). "
-                    + "장바구니는 바뀌지 않는다. 품절 상품은 빼고 결제하고, 구매 조합(pc_…)을 1개 만든다. "
+                    + "장바구니는 바뀌지 않는다. 품절 상품은 빼고 결제하고, 구매 조합을 1개 만든다. "
                     + "알레르기 경고가 있으면 allergyWarningConfirmed=true가 필요하다. "
                     + "테스트: cmb_9c10(품절 1) / cmb_a3001(알레르기 경고) / cmb_o7001(남의 조합)")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "결제 완료 (같은 키 재요청도 201, 주문은 1건)")
@@ -77,9 +77,9 @@ public class OrderController {
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "SOURCE_NOT_FOUND (없는 조합)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "ALLERGY_CONFIRM_REQUIRED / NOTHING_PAYABLE / REQUEST_IN_PROGRESS",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "ALLERGY_CONFIRM_REQUIRED / NOTHING_PAYABLE / COMMAND_IN_PROGRESS",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "422", description = "IDEMPOTENCY_KEY_REUSED (같은 키에 다른 본문)",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "422", description = "COMMAND_PAYLOAD_MISMATCH (같은 키에 다른 본문)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "DEPENDENCY_UNAVAILABLE (상품·조합 서비스 응답 없음)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
@@ -129,7 +129,7 @@ public class OrderController {
     public ApiResponse<OrderDto.OrderDetailResponse> getResult(
             @Parameter(description = USER_HEADER_DESC)
             @RequestHeader(value = CurrentUser.HEADER, required = false) String userId,
-            @Parameter(description = "주문 ID (ORD-011·012 응답의 orderId)", example = "ord_9001")
+            @Parameter(description = "주문 ID (ORD-011·012 응답의 orderId)", example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd")
             @PathVariable String orderId) {
         return ApiResponse.ok(queryService.getResult(currentUser.resolve(userId), orderId));
     }
