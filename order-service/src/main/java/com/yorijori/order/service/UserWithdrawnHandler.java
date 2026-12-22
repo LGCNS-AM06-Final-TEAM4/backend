@@ -21,14 +21,19 @@ import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 
 /**
- * EVT-001(회원 탈퇴) 처리 및 EVT-007(탈퇴 데이터 삭제 결과) Outbox 기록.
+ * EVT-001(회원 탈퇴) 처리 및 EVT-007(탈퇴 처리 결과) Outbox 기록.
+ *
+ * 팀 결정: 회원 탈퇴는 데이터를 바로 지우지 않고 상태로 관리한다. order-service는 사용자 데이터를 보관한 채
+ * withdrawal_state로 이 사용자를 탈퇴 상태로 표시하고, 이후 API 요청(WithdrawnUserInterceptor·장바구니 잠금)과
+ * EVT-005를 막는다. 보관 기간 이후 파기는 팀 결정 후 추가한다.
  *
  * 처리 단계 (팀 API 명세서 '서비스 간 연동'):
- * 1) payload 검증: requestId·userId·lifecycleKey 누락/형식 오류 시 임의 삭제 없이 InvalidEventException(격리)
+ * 1) payload 검증: requestId·userId·lifecycleKey 누락/형식 오류 시 InvalidEventException(격리)
  * 2) Tx-1 (차단 영속화): requestId·userId·lifecycleKey 결합 검증 → 불일치면 격리,
- *    이미 DONE이면 무시(되돌리지 않음), 신규면 BLOCKED 영속화, BLOCKED/FAILED면 같은 작업 이어서 진행
- * 3) Tx-2 (삭제 + 검증 + DONE + EVT-007): order-service 사용자 데이터 전체 삭제 → 잔여 0건 검증 →
- *    상태 DONE + inbox 기록 + EVT-007(DONE) outbox를 한 트랜잭션으로 커밋
+ *    이미 DONE이면 무시(되돌리지 않음), 신규면 BLOCKED 영속화, BLOCKED/FAILED면 같은 작업 이어서 진행.
+ *    사용자 잠금(장바구니·결제·저장 조합 잠금 포함)을 잡으므로 진행 중인 결제가 끝난 뒤 기록된다
+ * 3) Tx-2 (상태 전환 + EVT-007): 상태 DONE + inbox 기록 + EVT-007(DONE) outbox를 한 트랜잭션으로 커밋.
+ *    DONE = "탈퇴 상태 전환 완료" (데이터 삭제 완료가 아님)
  * 4) Tx-2 실패 시 (비일시 오류): 차단은 유지한 채 Tx-3에서 FAILED + 분류 코드만 담은 EVT-007(FAILED) 기록
  *    (이미 DONE이면 되돌리지 않음. DB 일시 장애는 예외를 던져 컨슈머가 재시도)
  */
@@ -39,9 +44,8 @@ public class UserWithdrawnHandler {
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
     static final String CONSUMER = "order-service.EVT-001";
-    static final String ERR_DELETE_VERIFICATION_FAILED = "DELETE_VERIFICATION_FAILED";
     static final String ERR_DATA_INTEGRITY = "DATA_INTEGRITY_ERROR";
-    static final String ERR_WITHDRAWAL_DELETE_FAILED = "WITHDRAWAL_DELETE_FAILED";
+    static final String ERR_WITHDRAWAL_FAILED = "WITHDRAWAL_PROCESS_FAILED";
 
     private enum Stage { PROCEED, ALREADY_DONE }
 
@@ -63,7 +67,7 @@ public class UserWithdrawnHandler {
         String eventId = resolveEventId(envelopeEventId, event.requestId());
         OffsetDateTime withdrawnAt = event.withdrawnTime();
 
-        // Tx-1: 결합 검증 및 수명 차단 영속화 (수신 확인과 삭제 완료를 분리)
+        // Tx-1: 결합 검증 및 수명 차단 영속화 (수신 확인과 상태 전환 완료를 분리)
         Stage stage = tx.execute(status -> {
             withdrawal.lockUser(event.userId());
             Optional<WithdrawalRepository.StateRow> existing = withdrawal.findByRequestId(event.requestId());
@@ -88,18 +92,13 @@ public class UserWithdrawnHandler {
             return;
         }
 
-        // Tx-2: 로컬 삭제 + 검증 + DONE + EVT-007(DONE) 커밋
+        // Tx-2: 탈퇴 상태 전환(DONE) + EVT-007(DONE) 커밋. 데이터는 지우지 않는다
         try {
-            WithdrawalRepository.DeleteCounts counts = tx.execute(status -> {
+            Boolean done = tx.execute(status -> {
                 withdrawal.lockUser(event.userId());
                 Optional<WithdrawalRepository.StateRow> current = withdrawal.findByRequestId(event.requestId());
                 if (current.isPresent() && WithdrawalRepository.STATUS_DONE.equals(current.get().status())) {
-                    return null;
-                }
-                WithdrawalRepository.DeleteCounts deleted = withdrawal.deleteAllUserData(event.userId());
-                int remaining = withdrawal.countRemainingUserData(event.userId());
-                if (remaining > 0) {
-                    throw new DeleteVerificationException(remaining);
+                    return false;
                 }
                 OffsetDateTime processedAt = OffsetDateTime.now(KST).truncatedTo(ChronoUnit.SECONDS);
                 boolean marked = withdrawal.markDone(event.requestId(), processedAt);
@@ -107,11 +106,11 @@ public class UserWithdrawnHandler {
                 if (marked) {
                     outbox.withdrawalProcessed(event.requestId(), 2L, WithdrawalRepository.STATUS_DONE, null, processedAt);
                 }
-                return deleted;
+                return marked;
             });
-            if (counts != null) {
-                log.info("EVT-001 탈퇴 삭제 완료 및 EVT-007(DONE) 적재: requestId={}, user={}, deletedRows={}",
-                        event.requestId(), event.userId(), counts.total());
+            if (Boolean.TRUE.equals(done)) {
+                log.info("EVT-001 탈퇴 상태 전환 완료 및 EVT-007(DONE) 적재: requestId={}, user={}",
+                        event.requestId(), event.userId());
             }
         } catch (DataAccessResourceFailureException | TransientDataAccessException | RecoverableDataAccessException
                  | TransactionException e) {
@@ -119,7 +118,7 @@ public class UserWithdrawnHandler {
             throw e;
         } catch (RuntimeException e) {
             String errorCode = classifyError(e);
-            log.error("EVT-001 탈퇴 삭제 실패 (차단 유지, EVT-007 FAILED 적재): requestId={}, user={}, errorCode={}",
+            log.error("EVT-001 탈퇴 처리 실패 (차단 유지, EVT-007 FAILED 적재): requestId={}, user={}, errorCode={}",
                     event.requestId(), event.userId(), errorCode, e);
             recordFailure(event.requestId(), event.userId(), errorCode);
         }
@@ -137,13 +136,10 @@ public class UserWithdrawnHandler {
     }
 
     private static String classifyError(RuntimeException e) {
-        if (e instanceof DeleteVerificationException) {
-            return ERR_DELETE_VERIFICATION_FAILED;
-        }
         if (e instanceof DataIntegrityViolationException) {
             return ERR_DATA_INTEGRITY;
         }
-        return ERR_WITHDRAWAL_DELETE_FAILED;
+        return ERR_WITHDRAWAL_FAILED;
     }
 
     private static String resolveEventId(String envelopeEventId, String requestId) {
@@ -151,11 +147,5 @@ public class UserWithdrawnHandler {
             return envelopeEventId.trim();
         }
         return requestId;
-    }
-
-    private static final class DeleteVerificationException extends RuntimeException {
-        DeleteVerificationException(int remaining) {
-            super("삭제 검증 실패: 남은 사용자 데이터 " + remaining + "건");
-        }
     }
 }

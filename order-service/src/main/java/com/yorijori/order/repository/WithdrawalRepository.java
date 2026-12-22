@@ -7,10 +7,11 @@ import java.time.OffsetDateTime;
 import java.util.Optional;
 
 /**
- * EVT-001 회원 탈퇴 차단 영속화(withdrawal_state) 및 order-service 사용자 데이터 일괄 삭제.
- * - 수신 확인(BLOCKED 영속화)과 삭제 완료(DONE)를 구분한다
+ * EVT-001 회원 탈퇴 상태 관리(withdrawal_state).
+ * - 팀 결정: 회원 탈퇴는 데이터를 바로 지우지 않고 상태로 관리한다. order-service의 사용자 데이터는 그대로 보관하고,
+ *   이 사용자의 API 요청·이벤트를 막는다 (보관 기간 이후 파기는 팀 결정 후)
+ * - 수신 확인(BLOCKED 영속화)과 상태 전환 완료(DONE)를 구분한다
  * - DONE은 이전 FAILED로 되돌리지 않는다
- * - 삭제는 외래키·종속 관계를 지켜 자식 테이블부터 지운다
  */
 @Repository
 public class WithdrawalRepository {
@@ -21,29 +22,30 @@ public class WithdrawalRepository {
 
     public record StateRow(String requestId, String userId, String lifecycleKey, String status, String errorCode) {}
 
-    public record DeleteCounts(int cartItems, int cartEntries, int carts,
-                               int savedItems, int savedCombinations,
-                               int purchasedCombinations, int orderLines, int orderGroups,
-                               int exclusions, int stockResults, int orders, int receipts) {
-        public int total() {
-            return cartItems + cartEntries + carts + savedItems + savedCombinations
-                    + purchasedCombinations + orderLines + orderGroups
-                    + exclusions + stockResults + orders + receipts;
-        }
-    }
-
     private final JdbcClient jdbc;
 
     public WithdrawalRepository(JdbcClient jdbc) {
         this.jdbc = jdbc;
     }
 
-    /** 같은 사용자의 탈퇴·장바구니·저장 조합 작업이 겹치지 않도록 트랜잭션 단위 잠금. */
+    /**
+     * 같은 사용자의 탈퇴·장바구니·결제·저장 조합 작업이 겹치지 않도록 트랜잭션 단위 잠금.
+     * 장바구니·결제(cart 행 FOR UPDATE)와 저장 조합·EVT-005(saved_combination 잠금)가 쓰는 잠금도 함께 잡아,
+     * 진행 중인 작업이 끝난 뒤에 탈퇴 상태가 기록되고 그 뒤 작업은 막히게 한다.
+     */
     public void lockUser(String userId) {
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended('withdrawal:' || :userId, 0))")
                 .param("userId", userId)
                 .query((rs, i) -> 1)
                 .single();
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended('saved_combination:' || :userId, 0))")
+                .param("userId", userId)
+                .query((rs, i) -> 1)
+                .single();
+        jdbc.sql("SELECT 1 FROM cart WHERE user_id = :userId FOR UPDATE")
+                .param("userId", userId)
+                .query((rs, i) -> 1)
+                .list();
     }
 
     public Optional<StateRow> findByRequestId(String requestId) {
@@ -63,18 +65,12 @@ public class WithdrawalRepository {
                 .optional();
     }
 
-    /** 해당 사용자의 특정 수명(lifecycleKey)이 차단 영속화되어 있는지 확인. */
-    public boolean isLifecycleBlocked(String userId, String lifecycleKey) {
-        Integer count = jdbc.sql("""
-                        SELECT count(*)
-                          FROM withdrawal_state
-                         WHERE user_id = :userId AND lifecycle_key = :lifecycleKey
-                        """)
+    /** 탈퇴 요청을 받은(BLOCKED·FAILED·DONE) 사용자인지. 이 사용자의 API 요청과 이벤트는 처리하지 않는다. */
+    public boolean isWithdrawn(String userId) {
+        return Boolean.TRUE.equals(jdbc.sql("SELECT EXISTS (SELECT 1 FROM withdrawal_state WHERE user_id = :userId)")
                 .param("userId", userId)
-                .param("lifecycleKey", lifecycleKey)
-                .query(Integer.class)
-                .single();
-        return count != null && count > 0;
+                .query(Boolean.class)
+                .single());
     }
 
     /** 탈퇴 요청 수신 즉시 차단을 영속화한다 (BLOCKED). */
@@ -133,99 +129,5 @@ public class WithdrawalRepository {
                 .param("requestId", requestId)
                 .param("done", STATUS_DONE)
                 .update() == 1;
-    }
-
-    /**
-     * order-service가 소유한 해당 사용자의 데이터를 자식 → 부모 순서로 모두 삭제한다.
-     * (장바구니, 저장/임시 조합, 구매 조합, 주문/그룹/줄/제외/재고결과, 멱등 영수증)
-     */
-    public DeleteCounts deleteAllUserData(String userId) {
-        int cartItems = jdbc.sql("""
-                        DELETE FROM cart_item
-                         WHERE entry_id IN (
-                             SELECT e.entry_id
-                               FROM cart_entry e
-                               JOIN cart c ON c.cart_id = e.cart_id
-                              WHERE c.user_id = :userId
-                         )
-                        """).param("userId", userId).update();
-
-        int cartEntries = jdbc.sql("""
-                        DELETE FROM cart_entry
-                         WHERE cart_id IN (SELECT cart_id FROM cart WHERE user_id = :userId)
-                        """).param("userId", userId).update();
-
-        int carts = jdbc.sql("DELETE FROM cart WHERE user_id = :userId")
-                .param("userId", userId).update();
-
-        int savedItems = jdbc.sql("""
-                        DELETE FROM saved_combination_item
-                         WHERE saved_combination_id IN (
-                             SELECT saved_combination_id FROM saved_combination WHERE user_id = :userId
-                         )
-                        """).param("userId", userId).update();
-
-        int savedCombinations = jdbc.sql("DELETE FROM saved_combination WHERE user_id = :userId")
-                .param("userId", userId).update();
-
-        int purchasedCombinations = jdbc.sql("""
-                        DELETE FROM purchased_combination
-                         WHERE user_id = :userId
-                            OR order_group_id IN (
-                                SELECT g.order_group_id
-                                  FROM order_group g
-                                  JOIN purchase_order o ON o.order_id = g.order_id
-                                 WHERE o.user_id = :userId
-                            )
-                        """).param("userId", userId).update();
-
-        int orderLines = jdbc.sql("""
-                        DELETE FROM order_line
-                         WHERE order_group_id IN (
-                             SELECT g.order_group_id
-                               FROM order_group g
-                               JOIN purchase_order o ON o.order_id = g.order_id
-                              WHERE o.user_id = :userId
-                         )
-                        """).param("userId", userId).update();
-
-        int orderGroups = jdbc.sql("""
-                        DELETE FROM order_group
-                         WHERE order_id IN (SELECT order_id FROM purchase_order WHERE user_id = :userId)
-                        """).param("userId", userId).update();
-
-        int exclusions = jdbc.sql("""
-                        DELETE FROM checkout_exclusion
-                         WHERE order_id IN (SELECT order_id FROM purchase_order WHERE user_id = :userId)
-                        """).param("userId", userId).update();
-
-        int stockResults = jdbc.sql("""
-                        DELETE FROM checkout_stock_result
-                         WHERE order_id IN (SELECT order_id FROM purchase_order WHERE user_id = :userId)
-                        """).param("userId", userId).update();
-
-        int orders = jdbc.sql("DELETE FROM purchase_order WHERE user_id = :userId")
-                .param("userId", userId).update();
-
-        int receipts = jdbc.sql("DELETE FROM command_receipt WHERE user_id = :userId")
-                .param("userId", userId).update();
-
-        return new DeleteCounts(cartItems, cartEntries, carts, savedItems, savedCombinations,
-                purchasedCombinations, orderLines, orderGroups, exclusions, stockResults, orders, receipts);
-    }
-
-    /** 로컬 삭제 검증: 탈퇴 대상 사용자의 주요 소유 테이블에 남은 행 수를 합산한다 (0이어야 DONE). */
-    public int countRemainingUserData(String userId) {
-        Integer remaining = jdbc.sql("""
-                        SELECT (SELECT count(*) FROM cart WHERE user_id = :userId)
-                             + (SELECT count(*) FROM saved_combination WHERE user_id = :userId)
-                             + (SELECT count(*) FROM purchased_combination WHERE user_id = :userId)
-                             + (SELECT count(*) FROM purchase_order WHERE user_id = :userId)
-                             + (SELECT count(*) FROM command_receipt WHERE user_id = :userId)
-                        """)
-                .param("userId", userId)
-                .query(Integer.class)
-                .single();
-        return remaining == null ? 0 : remaining;
     }
 }

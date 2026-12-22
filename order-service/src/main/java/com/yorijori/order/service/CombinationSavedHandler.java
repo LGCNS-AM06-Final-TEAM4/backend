@@ -4,6 +4,7 @@ import com.yorijori.order.domain.Ids;
 import com.yorijori.order.dto.CombinationSavedEvent;
 import com.yorijori.order.repository.InboxRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
+import com.yorijori.order.repository.WithdrawalRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -30,16 +31,19 @@ public class CombinationSavedHandler {
 
     private final SavedCombinationRepository saved;
     private final InboxRepository inbox;
+    private final WithdrawalRepository withdrawal;
     private final TransactionTemplate tx;
 
-    public CombinationSavedHandler(SavedCombinationRepository saved, InboxRepository inbox, TransactionTemplate tx) {
+    public CombinationSavedHandler(SavedCombinationRepository saved, InboxRepository inbox,
+                                   WithdrawalRepository withdrawal, TransactionTemplate tx) {
         this.saved = saved;
         this.inbox = inbox;
+        this.withdrawal = withdrawal;
         this.tx = tx;
     }
 
     /**
-     * ① 사용자 잠금 → ② 이미 처리한 eventId면 끝
+     * ① 사용자 잠금 → ② 이미 처리한 eventId면 끝, 탈퇴한 사용자면 처리 완료로 기록만 하고 끝
      * ③ 구성: 행이 없으면 만들고, 받은 version이 더 크면 바꾼다. 작거나 같으면 구성은 무시
      *    저장한 조합도 구성은 바로 바뀐다 [가정: 저장본 동기화 미정]
      * ④ 저장 여부: SAVE → 저장 (같은 상황의 다른 저장 조합은 임시 저장으로 [가정]), UNSAVE → 임시 저장, DRAFT → 그대로
@@ -51,6 +55,9 @@ public class CombinationSavedHandler {
             saved.lockUser(e.userId());
             if (!inbox.markProcessed(CONSUMER, e.eventId(), "combination-service", e.combinationId(), e.version())) {
                 return "이미 처리한 이벤트 → 무시";
+            }
+            if (withdrawal.isWithdrawn(e.userId())) {
+                return "탈퇴한 사용자 → 반영하지 않음"; // 탈퇴 뒤 늦게 온 이벤트로 데이터가 생기지 않게 한다
             }
             String what = apply(e);
             int removed = removeOldDrafts(e.userId());
