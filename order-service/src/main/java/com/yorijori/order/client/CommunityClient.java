@@ -23,7 +23,7 @@ public class CommunityClient {
         }
         List<Composition.Item> items = f.items().stream()
                 .filter(i -> i.productId() != null && i.quantity() != null && i.quantity() > 0)
-                .map(i -> new Composition.Item(i.productId(), i.quantity(), null))
+                .map(i -> new Composition.Item(i.productId(), null, i.quantity(), null))
                 .toList();
         return new Composition(f.title(), f.imageUrl(), f.authorNickname(), 0, null, null, null, null, items);
     }

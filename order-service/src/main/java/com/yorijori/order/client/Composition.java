@@ -17,6 +17,6 @@ public record Composition(
         Integer headcount,          // AI 조합만
         List<Item> items
 ) {
-    /** role: MAIN | SIDE (조합 서비스 section). 피드는 null. */
-    public record Item(String productId, int quantity, String role) {}
+    /** skuId: 조합이 고른 SKU (없으면 null → 상품 기본 SKU). role: MAIN | SIDE. 피드는 둘 다 null. */
+    public record Item(String productId, String skuId, int quantity, String role) {}
 }

@@ -4,7 +4,8 @@ import java.util.List;
 
 /**
  * API-CAT-I01 응답의 상품 한 개 중 order-service가 쓰는 필드.
- * skuId·optionName·revision·catalogVersion은 상품 서비스에 요청한 필드라 아직 null일 수 있다.
+ * skuId·optionName은 명세(API-CAT-I01)에 없어 지금은 null이다 (R-2 요청).
+ * sourceRevision은 명세상 10진 정수 문자열("11")이며 Long으로 읽는다.
  */
 public record ProductInfo(
         String productId,
@@ -17,7 +18,7 @@ public record ProductInfo(
         Integer discountPrice,
         String saleStatus,
         Boolean soldOut,
-        Long revision,
+        Long sourceRevision,
         String catalogVersion
 ) {
     /** 카탈로그 버전이 없으면 이 값을 쓴다 (DDL catalog_version NOT NULL). */
@@ -36,8 +37,8 @@ public record ProductInfo(
         return catalogVersion == null || catalogVersion.isBlank() ? UNVERSIONED : catalogVersion;
     }
 
-    public long revisionOrZero() {
-        return revision == null ? 0 : revision;
+    public long sourceRevisionOrZero() {
+        return sourceRevision == null ? 0 : sourceRevision;
     }
 
     /** 품절로 확인된 경우만 true. 판매 상태를 모르면(null) false이므로 담기·결제 전에 isSaleStatusUnknown()으로 먼저 막는다. */

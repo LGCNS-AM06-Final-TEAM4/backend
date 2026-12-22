@@ -23,10 +23,11 @@ public class CombinationClient {
         }
         List<Composition.Item> items = s.items().stream()
                 .filter(i -> i.productId() != null && i.quantity() != null && i.quantity() > 0)
-                .map(i -> new Composition.Item(i.productId(), i.quantity(), i.section()))
+                .map(i -> new Composition.Item(i.productId(),
+                        i.skuId() == null || i.skuId().isBlank() ? null : i.skuId().trim(), i.quantity(), i.role()))
                 .toList();
         return new Composition(s.title(), s.imageUrl(), null,
                 s.allergyWarningCount() == null ? 0 : s.allergyWarningCount(),
-                s.version(), s.situationKey(), s.cookMode(), s.headcount(), items);
+                s.version(), s.situationKey(), s.mode(), s.servings(), items);
     }
 }

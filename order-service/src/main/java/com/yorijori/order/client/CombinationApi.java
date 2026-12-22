@@ -14,10 +14,11 @@ public interface CombinationApi {
 
     /** 응답 중 쓰는 필드만. */
     record Snapshot(String combinationId, String title, String imageUrl, Integer version,
-                    String situationKey, String cookMode, Integer headcount,
+                    String situationKey, String mode, Integer servings, // 명세 미포함(R-3 요청 중). 이름은 EVT-005와 맞춤
                     List<SnapshotItem> items, Integer allergyWarningCount) {}
 
-    record SnapshotItem(String productId, Integer quantity, String section) {}
+    /** 명세 API-CMB-I01 items [{productId, skuId, quantity, role (MAIN | SIDE)}] */
+    record SnapshotItem(String productId, String skuId, Integer quantity, String role) {}
 
     /** API-CMB-I01 조합 구성 스냅샷. 응답은 공통 형식, data가 Snapshot. */
     @GetMapping("/internal/v1/combinations/{combinationId}/snapshot")
