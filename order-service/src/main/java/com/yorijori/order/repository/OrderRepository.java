@@ -22,10 +22,10 @@ public class OrderRepository {
     /** purchaseCombinationId: 조합 그룹이면 그 그룹의 구매 조합 ID (PRODUCT 그룹이면 null). */
     public record GroupRow(String orderGroupId, String groupKind, String title, String purchaseCombinationId) {}
 
-    public record LineRow(String orderGroupId, String productId, int quantity, String role) {}
+    public record LineRow(String orderGroupId, String productId, String skuId, int quantity, String role) {}
 
     /** 품절 등으로 결제에서 빠진 상품. 어느 그룹 소속인지는 DDL에 없다. */
-    public record ExclusionRow(String productId, int quantity) {}
+    public record ExclusionRow(String productId, String skuId, int quantity) {}
 
     private final JdbcClient jdbc;
 
@@ -56,7 +56,7 @@ public class OrderRepository {
 
     public List<LineRow> findLines(String orderId) {
         return jdbc.sql("""
-                        SELECT l.order_group_id, l.product_id, l.quantity, l.role
+                        SELECT l.order_group_id, l.product_id, l.sku_id, l.quantity, l.role
                           FROM order_line l
                           JOIN order_group g ON g.order_group_id = l.order_group_id
                          WHERE g.order_id = :id
@@ -64,17 +64,18 @@ public class OrderRepository {
                         """)
                 .param("id", orderId)
                 .query((rs, i) -> new LineRow(rs.getString("order_group_id"), rs.getString("product_id"),
-                        rs.getInt("quantity"), rs.getString("role")))
+                        rs.getString("sku_id"), rs.getInt("quantity"), rs.getString("role")))
                 .list();
     }
 
     public List<ExclusionRow> findExclusions(String orderId) {
         return jdbc.sql("""
-                        SELECT product_id, quantity FROM checkout_exclusion
+                        SELECT product_id, sku_id, quantity FROM checkout_exclusion
                          WHERE order_id = :id ORDER BY exclusion_id
                         """)
                 .param("id", orderId)
-                .query((rs, i) -> new ExclusionRow(rs.getString("product_id"), rs.getInt("quantity")))
+                .query((rs, i) -> new ExclusionRow(rs.getString("product_id"), rs.getString("sku_id"),
+                        rs.getInt("quantity")))
                 .list();
     }
 

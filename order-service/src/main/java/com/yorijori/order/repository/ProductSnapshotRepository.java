@@ -89,7 +89,7 @@ public class ProductSnapshotRepository {
      */
     public boolean applyCatalogChange(ProductChangedEvent.Product p, String catalogVersion,
                                       String allergenLabelsJson, String sourcePayloadJson) {
-        BigDecimal sale = p.discountPrice() != null ? p.discountPrice() : p.price();
+        BigDecimal sale = p.discountPrice(); // 판매가. 미확인(null)을 정가로 채우지 않는다 (CAT-I01)
         return jdbc.sql("""
                         INSERT INTO product_snapshot
                                (product_id, name, brand, department, category_leaf, image_url, product_url, unit,
