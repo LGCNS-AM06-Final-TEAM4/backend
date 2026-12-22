@@ -1,5 +1,7 @@
 package com.yorijori.order.repository;
 
+import com.yorijori.common.exception.BusinessException;
+import com.yorijori.order.domain.OrderErrorCode;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -45,6 +47,8 @@ public class CartRepository {
     /**
      * 사용자 잠금. 장바구니가 없으면 만들고(cart_id = cart_{userId}라 PK로 1개만 생김),
      * 그 행을 FOR UPDATE로 잠근 뒤 지금 version을 돌려준다. 트랜잭션 안에서만 부른다.
+     * 탈퇴 상태(withdrawal_state)인 사용자면 401로 막는다. 탈퇴 처리도 이 행을 잠그므로, 잠금을 얻은 뒤 확인하면
+     * 진행 중이던 요청과 탈퇴가 겹쳐도 탈퇴 뒤에 장바구니·결제가 바뀌지 않는다.
      */
     public long lockCart(String cartId, String userId) {
         jdbc.sql("""
@@ -54,10 +58,19 @@ public class CartRepository {
                 .param("cartId", cartId)
                 .param("userId", userId)
                 .update();
-        return jdbc.sql("SELECT version FROM cart WHERE cart_id = :cartId FOR UPDATE")
+        long version = jdbc.sql("SELECT version FROM cart WHERE cart_id = :cartId FOR UPDATE")
                 .param("cartId", cartId)
                 .query(Long.class)
                 .single();
+        boolean withdrawn = Boolean.TRUE.equals(
+                jdbc.sql("SELECT EXISTS (SELECT 1 FROM withdrawal_state WHERE user_id = :userId)")
+                        .param("userId", userId)
+                        .query(Boolean.class)
+                        .single());
+        if (withdrawn) {
+            throw new BusinessException(OrderErrorCode.UNAUTHORIZED);
+        }
+        return version;
     }
 
     /** 장바구니가 바뀌었음을 표시하고 새 version을 돌려준다. */

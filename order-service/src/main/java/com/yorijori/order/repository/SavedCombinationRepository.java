@@ -187,7 +187,7 @@ public class SavedCombinationRepository {
     }
 
     /**
-     * EVT-005용: 삭제 상태(만료·5개 초과)인 임시 저장도 찾는다. 사라진 임시 저장이 새 DRAFT로 다시 생기지 않게
+     * EVT-005용: 삭제 상태(7일 만료)인 임시 저장도 찾는다. 사라진 임시 저장이 새 DRAFT로 다시 생기지 않게
      * (7일은 처음 만든 때부터, 팀 명세 ORD-023) 같은 행을 갱신하기 위해서다. 살아 있는 행을 먼저 고른다.
      */
     public Optional<SavedRow> findBySourceIncludingDeleted(String userId, String sourceCombinationId) {
@@ -313,17 +313,15 @@ public class SavedCombinationRepository {
         jdbc.sql("DELETE FROM saved_combination_item WHERE saved_combination_id = :id").param("id", id).update();
     }
 
-    /** 이 사용자의 (삭제 상태가 아닌) 임시 저장 중 기간이 지났거나, 최근 keep개에 들지 못한 것의 ID. */
-    public List<String> findDraftsToRemove(String userId, OffsetDateTime draftSince, int keep) {
+    /** 이 사용자의 (삭제 상태가 아닌) 임시 저장 중 7일이 지난 것의 ID. 개수 제한은 없다 (팀 결정). */
+    public List<String> findExpiredDrafts(String userId, OffsetDateTime draftSince) {
         return jdbc.sql("""
                         SELECT saved_combination_id
-                          FROM (SELECT saved_combination_id, saved_at,
-                                       row_number() OVER (ORDER BY saved_at DESC, saved_combination_id DESC) AS rn
-                                  FROM saved_combination
-                                 WHERE user_id = :userId AND NOT is_saved AND deleted_at IS NULL) d
-                         WHERE saved_at < :draftSince OR rn > :keep
+                          FROM saved_combination
+                         WHERE user_id = :userId AND NOT is_saved AND deleted_at IS NULL
+                           AND saved_at < :draftSince
                         """)
-                .param("userId", userId).param("draftSince", draftSince).param("keep", keep)
+                .param("userId", userId).param("draftSince", draftSince)
                 .query(String.class).list();
     }
 
@@ -337,7 +335,7 @@ public class SavedCombinationRepository {
     }
 
     /**
-     * 임시 저장을 삭제 상태로 바꾼다. 팀 명세(ORD-023·EVT-005): 만료·5개 초과된 임시 조합의 행은 지우지 않는다.
+     * 임시 저장을 삭제 상태로 바꾼다. 팀 명세(ORD-023·EVT-005): 7일 지난 임시 조합의 행은 지우지 않는다 (개수 제한은 없음, 팀 결정).
      * 구성 줄도 그대로 둔다. lockUser를 잡은 트랜잭션 안에서만 부른다.
      */
     public int markDraftsDeleted(Collection<String> ids) {
