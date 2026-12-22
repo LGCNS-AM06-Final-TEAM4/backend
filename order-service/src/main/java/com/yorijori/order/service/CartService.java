@@ -102,6 +102,10 @@ public class CartService {
         }
         int add = request.quantityOrDefault();
         String cartId = Ids.cartId(userId);
+        // TODO(ORD-001 옵션 확인): 요청 skuId가 이 상품의 옵션인지, 그 옵션의 판매 상태·판매가가 확인됐는지 검사해야 한다.
+        //  지금 쓰는 CAT-I01 응답에는 옵션 목록(options)이 없어 확인할 수 없다 (옵션 목록은 CAT-001에만 있음).
+        //  catalog가 내부 API로 옵션 정보를 주면, 없는 옵션은 404 PRODUCT_NOT_FOUND, 품절 옵션은 409,
+        //  판매 상태·판매가 미확인 옵션은 503 PRODUCT_NOT_READY로 막는다. 그 전까지는 받은 값을 그대로 저장한다.
         String skuId = request.skuId() == null || request.skuId().isBlank()
                 ? product.skuOrProductId() : request.skuId().trim();
 
