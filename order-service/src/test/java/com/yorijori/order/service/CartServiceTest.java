@@ -72,7 +72,7 @@ class CartServiceTest {
 
     @Test
     void 같은_상품의_다른_옵션은_새_줄로_담는다() {
-        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, null, false)));
+        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, 3000, false)));
         when(repository.findGeneralLine(CART, "p1", "sku-B")).thenReturn(Optional.empty());
         when(repository.countEntries(CART)).thenReturn(2);
 
@@ -86,7 +86,7 @@ class CartServiceTest {
 
     @Test
     void 같은_옵션이면_수량을_늘린다() {
-        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, null, false)));
+        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, 3000, false)));
         when(repository.findGeneralLine(CART, "p1", "sku-A"))
                 .thenReturn(Optional.of(new CartRepository.GeneralLine("e1", "ci1", "sku-A", 2)));
 
@@ -100,7 +100,7 @@ class CartServiceTest {
 
     @Test
     void 옵션을_안_보내면_기본_SKU로_찾는다() {
-        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, null, false)));
+        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, 3000, false)));
         when(repository.findGeneralLine(CART, "p1", "p1")).thenReturn(Optional.empty());
 
         service.addItem(USER, new AddCartItemRequest("p1", null, null));
@@ -109,8 +109,8 @@ class CartServiceTest {
     }
 
     @Test
-    void 판매가를_모르면_503_PRODUCT_NOT_READY() {
-        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", null, null, false)));
+    void 정가만_있고_판매가를_모르면_503_PRODUCT_NOT_READY() {
+        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, null, false)));
 
         assertThatThrownBy(() -> service.addItem(USER, new AddCartItemRequest("p1", null, 1)))
                 .isInstanceOf(BusinessException.class)
@@ -121,7 +121,7 @@ class CartServiceTest {
 
     @Test
     void 판매_상태를_모르면_503_PRODUCT_NOT_READY() {
-        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, null, null)));
+        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, 3000, null)));
 
         assertThatThrownBy(() -> service.addItem(USER, new AddCartItemRequest("p1", null, 1)))
                 .extracting(e -> ((BusinessException) e).getErrorCode())
@@ -130,7 +130,7 @@ class CartServiceTest {
 
     @Test
     void 품절이면_409_PRODUCT_SOLD_OUT() {
-        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, null, true)));
+        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, 3000, true)));
 
         assertThatThrownBy(() -> service.addItem(USER, new AddCartItemRequest("p1", null, 1)))
                 .extracting(e -> ((BusinessException) e).getErrorCode())
@@ -155,7 +155,7 @@ class CartServiceTest {
         when(orders.findGroups("o1")).thenReturn(List.of(new OrderRepository.GroupRow("g1", "PRODUCT", null, null)));
         when(orders.findLines("o1")).thenReturn(List.of(new OrderRepository.LineRow("g1", "p1", "sku-B", 2, null)));
         when(orders.findExclusions("o1")).thenReturn(List.of());
-        when(catalog.findMany(anyCollection())).thenReturn(Map.of("p1", product("p1", 3000, null, false)));
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of("p1", product("p1", 3000, 3000, false)));
         when(repository.findGeneralLine(CART, "p1", "sku-B")).thenReturn(Optional.empty());
 
         service.reorder(USER, "o1");
@@ -170,7 +170,7 @@ class CartServiceTest {
         when(orders.findGroups("o1")).thenReturn(List.of(new OrderRepository.GroupRow("g1", "PRODUCT", null, null)));
         when(orders.findLines("o1")).thenReturn(List.of(new OrderRepository.LineRow("g1", "p1", null, 1, null)));
         when(orders.findExclusions("o1")).thenReturn(List.of());
-        when(catalog.findMany(anyCollection())).thenReturn(Map.of("p1", product("p1", 3000, null, false)));
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of("p1", product("p1", 3000, 3000, false)));
 
         service.reorder(USER, "o1");
 
