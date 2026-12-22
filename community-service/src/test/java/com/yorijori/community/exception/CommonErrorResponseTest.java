@@ -27,19 +27,20 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+/** common의 공통 예외 처리기가 community-service에 적용되는지 확인한다. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Import(GlobalExceptionHandlerTest.FailingController.class)
-class GlobalExceptionHandlerTest {
+@Import(CommonErrorResponseTest.FailingController.class)
+class CommonErrorResponseTest {
 
     @Autowired
     private MockMvc mockMvc;
 
     @ParameterizedTest
     @ValueSource(strings = {ApiPaths.FEEDS + "/no/such/path", ApiPaths.HASHTAGS + "/no/such/path"})
-    void unknownPathReturnsCommonNotFound(String path) throws Exception {
-        expectError(mockMvc.perform(get(path)), CommonErrorCode.NOT_FOUND);
+    void unknownPathReturnsEndpointNotFound(String path) throws Exception {
+        expectError(mockMvc.perform(get(path)), CommonErrorCode.ENDPOINT_NOT_FOUND);
     }
 
     @Test
@@ -47,37 +48,43 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(get("/test/business"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.error.code").value(CommonErrorCode.CONFLICT.code()))
-                .andExpect(jsonPath("$.error.message").value("이미 게시한 조합이에요"));
+                .andExpect(jsonPath("$.error.code").value(CommonErrorCode.VERSION_CONFLICT.code()))
+                .andExpect(jsonPath("$.error.message").value("다른 기기에서 먼저 수정했어요"));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"/test/param", "/test/param?size=abc"})
-    void missingOrMistypedParameterReturnsInvalidInput(String path) throws Exception {
-        expectError(mockMvc.perform(get(path)), CommonErrorCode.INVALID_INPUT);
+    void missingOrMistypedParameterReturnsValidationError(String path) throws Exception {
+        expectError(mockMvc.perform(get(path)), CommonErrorCode.VALIDATION_ERROR);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"{\"title\":\" \"}", "{broken"})
-    void invalidBodyReturnsInvalidInput(String body) throws Exception {
+    void invalidBodyReturnsValidationError(String body) throws Exception {
         expectError(mockMvc.perform(post("/test/body").contentType(MediaType.APPLICATION_JSON).content(body)),
-                CommonErrorCode.INVALID_INPUT);
+                CommonErrorCode.VALIDATION_ERROR);
     }
 
     @Test
     void unexpectedExceptionHidesInternalMessage() throws Exception {
-        expectError(mockMvc.perform(get("/test/unexpected")), CommonErrorCode.INTERNAL_SERVER_ERROR);
+        expectError(mockMvc.perform(get("/test/unexpected")), CommonErrorCode.INTERNAL_ERROR);
     }
 
     // 변환기가 없는 것은 서버 문제라 400이 아니라 500이어야 한다
     @Test
     void missingConverterReturnsServerError() throws Exception {
-        expectError(mockMvc.perform(get("/test/no-converter?target=abc")), CommonErrorCode.INTERNAL_SERVER_ERROR);
+        expectError(mockMvc.perform(get("/test/no-converter?target=abc")), CommonErrorCode.INTERNAL_ERROR);
     }
 
     @Test
-    void unsupportedMethodKeepsStatus() throws Exception {
-        mockMvc.perform(post("/test/business")).andExpect(status().isMethodNotAllowed());
+    void unsupportedMethodReturnsMethodNotAllowed() throws Exception {
+        expectError(mockMvc.perform(post("/test/business")), CommonErrorCode.METHOD_NOT_ALLOWED);
+    }
+
+    @Test
+    void wrongContentTypeReturnsUnsupportedMediaType() throws Exception {
+        expectError(mockMvc.perform(post("/test/body").contentType(MediaType.TEXT_PLAIN).content("x")),
+                CommonErrorCode.UNSUPPORTED_MEDIA_TYPE);
     }
 
     private static void expectError(ResultActions result, CommonErrorCode expected) throws Exception {
@@ -96,7 +103,7 @@ class GlobalExceptionHandlerTest {
 
         @GetMapping("/test/business")
         void business() {
-            throw new BusinessException(CommonErrorCode.CONFLICT, "이미 게시한 조합이에요");
+            throw new BusinessException(CommonErrorCode.VERSION_CONFLICT, "다른 기기에서 먼저 수정했어요");
         }
 
         @GetMapping("/test/param")
