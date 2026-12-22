@@ -1,3 +1,7 @@
+plugins {
+    id 'java-test-fixtures'
+}
+
 bootJar {
     enabled = false
 }
@@ -11,6 +15,9 @@ dependencies {
     compileOnly libs.spring.data.jpa
     // CommonExceptionHandler용. gateway(WebFlux)에 servlet · webmvc가 딸려 가지 않도록 compileOnly로 둔다
     compileOnly libs.spring.boot.starter.webmvc
+
+    testFixturesImplementation platform(rootProject.libs.spring.boot.dependencies)
+    testFixturesImplementation libs.spring.boot.starter.test
 
     testImplementation libs.spring.boot.starter.test
     testImplementation libs.jakarta.persistence.api

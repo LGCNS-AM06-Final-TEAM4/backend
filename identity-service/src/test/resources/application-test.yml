@@ -1,3 +1,6 @@
+GOOGLE_CLIENT_ID: test-client
+GOOGLE_CLIENT_SECRET: ${random.uuid}
+
 spring:
   cloud:
     config:
