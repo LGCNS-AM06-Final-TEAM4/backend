@@ -17,7 +17,7 @@ APP_VERSION = str(Settings.model_fields["app_version"].default)
 
 def create_app(app_settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         if app_settings is None:
             get_settings()
         try:
@@ -27,7 +27,13 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 f"Ingredient dictionary load failed at {dictionary_path()}: {error}. "
                 "Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT."
             ) from error
-        yield
+        try:
+            yield
+        finally:
+            engine = getattr(app_instance.state, "engine", None)
+            if engine is not None:
+                engine.dispose()
+                app_instance.state.engine = None
 
     version = app_settings.app_version if app_settings is not None else APP_VERSION
     app = FastAPI(

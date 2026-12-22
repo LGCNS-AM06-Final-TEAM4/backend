@@ -15,8 +15,9 @@ def ok(data):
 
 
 class Problem(Exception):
-    def __init__(self, status, code, **details):
+    def __init__(self, status, code, *, headers=None, **details):
         self.status = status
+        self.headers = headers
         self.error = {"code": code, "message": code.replace("_", " ").lower(), **details}
 
 
@@ -49,7 +50,9 @@ def install(app):
     @app.exception_handler(Problem)
     async def problem(request, exc):
         return JSONResponse(
-            {"success": False, "data": None, "error": exc.error}, status_code=exc.status
+            {"success": False, "data": None, "error": exc.error},
+            status_code=exc.status,
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)
@@ -64,7 +67,12 @@ def install(app):
             415: "UNSUPPORTED_MEDIA_TYPE",
         }
         return await problem(
-            request, Problem(exc.status_code, codes.get(exc.status_code, "VALIDATION_ERROR"))
+            request,
+            Problem(
+                exc.status_code,
+                codes.get(exc.status_code, "VALIDATION_ERROR"),
+                headers=exc.headers,
+            ),
         )
 
     @app.exception_handler(SQLAlchemyError)
@@ -76,17 +84,24 @@ def install(app):
         return await problem(request, Problem(500, "INTERNAL_ERROR"))
 
     @app.get("/actuator/health/readiness", include_in_schema=False)
-    def readiness():
+    def readiness(request: Request):
         from redis import Redis, RedisError
         from sqlalchemy import text
 
-        from app.core.database import get_engine
+        from app.core.database import READINESS_TIMEOUT_SECONDS, get_app_engine
 
+        cfg = settings(request)
         try:
-            with get_engine().connect() as conn:
+            with get_app_engine(request.app).connect() as conn:
+                if conn.dialect.name == "postgresql":
+                    conn.execute(
+                        text(f"SET LOCAL statement_timeout = {READINESS_TIMEOUT_SECONDS * 1000}")
+                    )
                 conn.execute(text("SELECT 1"))
             with Redis.from_url(
-                get_settings().resolved_redis_url, socket_timeout=2, socket_connect_timeout=2
+                cfg.resolved_redis_url,
+                socket_timeout=READINESS_TIMEOUT_SECONDS,
+                socket_connect_timeout=READINESS_TIMEOUT_SECONDS,
             ) as cache:
                 if not cache.ping():
                     raise Problem(503, "SERVICE_UNAVAILABLE")
