@@ -7,11 +7,13 @@ import com.yorijori.order.dto.InternalDto;
 import com.yorijori.order.repository.CartRepository;
 import com.yorijori.order.repository.InternalRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
+import com.yorijori.order.repository.WithdrawalRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -30,13 +32,56 @@ class InternalServiceTest {
 
     private InternalRepository repository;
     private CartRepository cart;
+    private WithdrawalRepository withdrawal;
     private InternalService service;
 
     @BeforeEach
     void setUp() {
         repository = mock(InternalRepository.class);
         cart = mock(CartRepository.class);
-        service = new InternalService(repository, cart, mock(SavedCombinationRepository.class));
+        withdrawal = mock(WithdrawalRepository.class);
+        service = new InternalService(repository, cart, mock(SavedCombinationRepository.class), withdrawal);
+    }
+
+    // ---------------------------------------------------------------- 탈퇴 사용자 (EVT-001, 공통 규격 삭제 처리)
+
+    @Test
+    void 탈퇴한_사용자의_I01은_0_0() {
+        when(withdrawal.isWithdrawn(USER)).thenReturn(true);
+        when(cart.countEntries(CART)).thenReturn(3);
+
+        InternalDto.CartAdditionCount res = service.cartAdditions(USER, "2026-12-17T15:00:00Z");
+
+        assertThat(res.addedCount()).isZero();
+        assertThat(res.currentCount()).isZero();
+    }
+
+    @Test
+    void 탈퇴한_사용자의_I02는_빈_목록() {
+        when(withdrawal.isWithdrawn(USER)).thenReturn(true);
+
+        assertThat(service.purchasedCombinations(USER, null, null).items()).isEmpty();
+        verify(repository, never()).findPurchased(any(), any(), any());
+    }
+
+    @Test
+    void 탈퇴한_사용자의_I03은_모두_산_적_없음() {
+        when(withdrawal.isWithdrawn(USER)).thenReturn(true);
+
+        InternalDto.PurchasedProducts res = service.purchasedProducts(USER,
+                new InternalDto.PurchasedProductsRequest(List.of("p1", "p2")));
+
+        assertThat(res.items()).allMatch(p -> !p.purchased() && p.lastPurchasedAt() == null);
+        verify(repository, never()).findLastPurchases(any(), any());
+    }
+
+    @Test
+    void 탈퇴한_사용자의_I05는_404() {
+        when(withdrawal.isWithdrawn(USER)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.myCombinationState(USER, "c1"))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.MY_COMBINATION_NOT_FOUND);
     }
 
     @Test

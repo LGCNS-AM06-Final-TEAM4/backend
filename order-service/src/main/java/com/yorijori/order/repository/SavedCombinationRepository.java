@@ -313,17 +313,15 @@ public class SavedCombinationRepository {
         jdbc.sql("DELETE FROM saved_combination_item WHERE saved_combination_id = :id").param("id", id).update();
     }
 
-    /** 이 사용자의 (삭제 상태가 아닌) 임시 저장 중 기간이 지났거나, 최근 keep개에 들지 못한 것의 ID. */
-    public List<String> findDraftsToRemove(String userId, OffsetDateTime draftSince, int keep) {
+    /** 이 사용자의 (삭제 상태가 아닌) 임시 저장 중 7일이 지난 것의 ID. 개수 제한은 없다 (팀 결정). */
+    public List<String> findExpiredDrafts(String userId, OffsetDateTime draftSince) {
         return jdbc.sql("""
                         SELECT saved_combination_id
-                          FROM (SELECT saved_combination_id, saved_at,
-                                       row_number() OVER (ORDER BY saved_at DESC, saved_combination_id DESC) AS rn
-                                  FROM saved_combination
-                                 WHERE user_id = :userId AND NOT is_saved AND deleted_at IS NULL) d
-                         WHERE saved_at < :draftSince OR rn > :keep
+                          FROM saved_combination
+                         WHERE user_id = :userId AND NOT is_saved AND deleted_at IS NULL
+                           AND saved_at < :draftSince
                         """)
-                .param("userId", userId).param("draftSince", draftSince).param("keep", keep)
+                .param("userId", userId).param("draftSince", draftSince)
                 .query(String.class).list();
     }
 

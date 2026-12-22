@@ -144,6 +144,48 @@ public class OutboxRepository {
                 .update();
     }
 
+    /**
+     * 이미 발행한 이벤트를 발행 대기로 되돌린다. OutboxPublisher가 같은 eventId로 다시 보낸다.
+     * stream이 MAXLEN으로 잘려 받는 쪽이 놓친 이벤트를 복구할 때 쓴다. 받는 쪽은 eventId로 중복을 거른다.
+     * 아직 발행 대기 중인 행은 건드리지 않는다. 되돌린 건수를 돌려준다.
+     */
+    public int requeue(Collection<String> eventIds) {
+        if (eventIds == null || eventIds.isEmpty()) {
+            return 0;
+        }
+        return jdbc.sql("""
+                        UPDATE outbox_event
+                           SET published_at = NULL,
+                               attempt_count = 0
+                         WHERE event_id IN (:ids)
+                           AND published_at IS NOT NULL
+                        """)
+                .param("ids", eventIds)
+                .update();
+    }
+
+    /**
+     * 한 대상(aggregateId)의 가장 최근 이벤트를 같은 eventId로 다시 발행하게 한다.
+     * EVT-001이 이미 끝난 requestId로 다시 오면 EVT-007 결과를 다시 보내는 데 쓴다.
+     * 최근 이벤트가 아직 발행 대기 중이면 곧 나가므로 0을 돌려준다.
+     */
+    public int requeueLatest(String eventType, String aggregateId) {
+        return jdbc.sql("""
+                        UPDATE outbox_event
+                           SET published_at = NULL,
+                               attempt_count = 0
+                         WHERE event_id = (SELECT event_id
+                                             FROM outbox_event
+                                            WHERE event_type = :type AND aggregate_id = :aggId
+                                            ORDER BY aggregate_revision DESC, occurred_at DESC, event_id DESC
+                                            LIMIT 1)
+                           AND published_at IS NOT NULL
+                        """)
+                .param("type", eventType)
+                .param("aggId", aggregateId)
+                .update();
+    }
+
     public void recordAttempt(String eventId) {
         jdbc.sql("""
                         UPDATE outbox_event
