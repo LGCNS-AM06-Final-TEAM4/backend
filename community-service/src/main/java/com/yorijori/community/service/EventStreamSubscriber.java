@@ -25,12 +25,14 @@ import org.springframework.transaction.TransactionException;
 import tools.jackson.core.JacksonException;
 
 /**
- * Redis Streams에서 한 종류의 이벤트를 받은 순서대로 처리한다.
+ * Redis Streams의 스트림 하나를 받은 순서대로 처리한다.
  *
  * <ul>
  *   <li>처리가 끝난 뒤에만 확인(XACK)한다. 확인하지 못한 이벤트는 다음 읽기나 재시작 뒤에 다시 받는다.
  *   <li>DB·Redis 장애는 풀릴 때까지 다시 시도한다. 고칠 수 없는 이벤트는 "{stream}:{group}:dead"로 옮기고 넘어간다.
  *   <li>같은 이벤트를 두 번 받을 수 있으므로 handler가 inbox_event로 중복을 막아야 한다.
+ *   <li>handlers에 없는 eventType은 확인만 하고 넘어간다. 같은 그룹으로 구독자를 둘 만들면 서로의 이벤트를 넘겨 버리므로,
+ *       한 스트림에서 여러 종류를 받을 때는 handlers에 함께 넣는다.
  * </ul>
  */
 @Slf4j
@@ -44,27 +46,25 @@ public class EventStreamSubscriber implements SmartLifecycle {
     private final StreamOperations<String, String, String> streams;
     private final String stream;
     private final String group;
-    private final String eventType;
-    private final Consumer<EventEnvelope> handler;
+    private final Map<String, Consumer<EventEnvelope>> handlers;
     private final Duration retryDelay;
 
     private final Map<RecordId, Integer> attempts = new HashMap<>();
     private volatile Thread thread;
 
-    public EventStreamSubscriber(StringRedisTemplate redis, String stream, String group, String eventType,
-                                 Duration retryDelay, Consumer<EventEnvelope> handler) {
+    public EventStreamSubscriber(StringRedisTemplate redis, String stream, String group, Duration retryDelay,
+                                 Map<String, Consumer<EventEnvelope>> handlers) {
         this.streams = redis.opsForStream();
         this.stream = stream;
         this.group = group;
-        this.eventType = eventType;
         this.retryDelay = retryDelay;
-        this.handler = handler;
+        this.handlers = Map.copyOf(handlers);
     }
 
     @Override
     public synchronized void start() {
         if (thread == null) {
-            thread = new Thread(this::run, "event-" + eventType);
+            thread = new Thread(this::run, "event-" + stream);
             thread.start();
         }
     }
@@ -133,7 +133,9 @@ public class EventStreamSubscriber implements SmartLifecycle {
 
     private void process(MapRecord<String, String, String> message) {
         Map<String, String> fields = message.getValue();
-        if (fields != null && eventType.equals(fields.get("eventType"))) {
+        String eventType = fields == null ? null : fields.get("eventType");
+        Consumer<EventEnvelope> handler = eventType == null ? null : handlers.get(eventType);
+        if (handler != null) {
             try {
                 handler.accept(EventEnvelope.from(fields));
             } catch (InvalidEventException | JacksonException | DataIntegrityViolationException e) {

@@ -29,4 +29,21 @@ public class InboxEventRepository {
                 .param("aggregateRevision", event.aggregateRevision())
                 .update() == 1;
     }
+
+    /** 방금 기록한 이벤트가 같은 aggregate에서 가장 새것이면 true. 이미 처리한 revision 이하면 false. */
+    public boolean isLatest(String consumerName, EventEnvelope event) {
+        return jdbc.sql("""
+                        SELECT NOT EXISTS (SELECT 1 FROM inbox_event
+                                            WHERE consumer_name = :consumerName
+                                              AND aggregate_id = :aggregateId
+                                              AND aggregate_revision >= :aggregateRevision
+                                              AND event_id <> :eventId)
+                        """)
+                .param("consumerName", consumerName)
+                .param("aggregateId", event.aggregateId())
+                .param("aggregateRevision", event.aggregateRevision())
+                .param("eventId", event.eventId())
+                .query(Boolean.class)
+                .single();
+    }
 }
