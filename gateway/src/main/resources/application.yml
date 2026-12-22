@@ -4,6 +4,10 @@ server:
 spring:
   application:
     name: gateway
+  # Swagger를 꺼도 /webjars/** 로 화면 파일이 열리지 않게 기본 정적 파일 경로를 끈다
+  web:
+    resources:
+      add-mappings: false
   config:
     import: optional:configserver:${CONFIG_SERVER_URI:http://localhost:8888}
   cloud:
@@ -52,6 +56,18 @@ spring:
               uri: ${COMMUNITY_SERVICE_URI:lb://community-service}
               predicates:
                 - Path=/api/v1/feeds/**, /api/v1/hashtags/**
+
+# 통합 Swagger 화면(/swagger-ui.html). SWAGGER_ENABLED=true일 때만 화면과 문서 주소가 생긴다.
+# 서비스 목록은 위 routes에서 만든다 (ApiDocsController).
+springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}
+    # 화면 아래 스키마 목록을 숨긴다 (내부 API에만 쓰는 스키마도 섞여 있다)
+    default-models-expand-depth: -1
+  # gateway 자신의 API 설명은 만들지 않는다
+  enable-default-api-docs: false
 
 eureka:
   instance:

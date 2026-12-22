@@ -1,0 +1,130 @@
+package com.yorijori.gateway.docs;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.reactive.server.WebTestClient;
+
+class ApiDocsTests {
+
+    private static final HttpServer SERVICES = startServices();
+
+    @AfterAll
+    static void stop() {
+        SERVICES.stop(0);
+    }
+
+    @Nested
+    @SpringBootTest(properties = {"SWAGGER_ENABLED=true", "JWT_SECRET=${random.uuid}"})
+    @AutoConfigureWebTestClient
+    @ActiveProfiles("test")
+    class Enabled {
+
+        @Autowired
+        private WebTestClient client;
+
+        @DynamicPropertySource
+        static void services(DynamicPropertyRegistry registry) {
+            String url = "http://localhost:" + SERVICES.getAddress().getPort();
+            registry.add("ORDER_SERVICE_URI", () -> url);
+            registry.add("COMBINATION_SERVICE_URI", () -> url);
+            registry.add("CATALOG_SERVICE_URI", () -> "http://localhost:1");
+        }
+
+        @Test
+        void uiListsAllServicesWithoutLogin() {
+            client.get().uri("/swagger-ui.html").exchange().expectStatus().is3xxRedirection();
+            client.get().uri("/swagger-ui/index.html").exchange().expectStatus().isOk();
+            client.get().uri("/v3/api-docs/swagger-config").exchange().expectStatus().isOk()
+                    .expectBody()
+                    .jsonPath("$.urls.length()").isEqualTo(6)
+                    .jsonPath("$.urls[?(@.name == 'order-service')].url").isEqualTo("/v3/api-docs/order-service");
+        }
+
+        @Test
+        void showsOnlyPublicPathsAndCallsGateway() {
+            for (Map.Entry<String, String> service : Map.of(
+                    "order-service", "java", "combination-service", "python").entrySet()) {
+                client.get().uri("/v3/api-docs/" + service.getKey()).exchange().expectStatus().isOk()
+                        .expectBody()
+                        .jsonPath("$.info.title").isEqualTo(service.getValue())
+                        .jsonPath("$.paths.length()").isEqualTo(1)
+                        .jsonPath("$.paths['/api/v1/x']").exists()
+                        .jsonPath("$.servers.length()").isEqualTo(1)
+                        .jsonPath("$.servers[0].url").isEqualTo("/");
+            }
+        }
+
+        @Test
+        void stoppedServiceFailsAlone() {
+            client.get().uri("/v3/api-docs/catalog-service").exchange().expectStatus().isEqualTo(502);
+            client.get().uri("/v3/api-docs/identity-service").exchange().expectStatus().isEqualTo(502);
+            client.get().uri("/v3/api-docs/order-service").exchange().expectStatus().isOk();
+            client.get().uri("/v3/api-docs/unknown").exchange().expectStatus().isNotFound();
+        }
+
+        @Test
+        void otherPathsStayProtected() {
+            client.get().uri("/internal/v1/x").exchange().expectStatus().isBadRequest();
+        }
+    }
+
+    @Nested
+    @SpringBootTest(properties = "JWT_SECRET=${random.uuid}")
+    @AutoConfigureWebTestClient
+    @ActiveProfiles("test")
+    class DisabledByDefault {
+
+        @Autowired
+        private WebTestClient client;
+
+        @Test
+        void servesNoDocs() {
+            for (String path : new String[] {"/swagger-ui.html", "/swagger-ui/index.html",
+                    "/webjars/swagger-ui/index.html", "/v3/api-docs",
+                    "/v3/api-docs/swagger-config", "/v3/api-docs/order-service", "/openapi.json"}) {
+                client.get().uri(path).exchange().expectStatus().isNotFound();
+            }
+        }
+    }
+
+    private static HttpServer startServices() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+            serve(server, "/v3/api-docs", "java");
+            serve(server, "/openapi.json", "python");
+            server.start();
+            assertThat(server.getAddress().getPort()).isPositive();
+            return server;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void serve(HttpServer server, String path, String title) {
+        byte[] body = """
+                {"openapi":"3.1.0","info":{"title":"%s"},"servers":[{"url":"http://10.0.0.1:8086"}],
+                 "paths":{"/api/v1/x":{},"/internal/v1/x":{},"/actuator/health":{}}}""".formatted(title)
+                .getBytes(StandardCharsets.UTF_8);
+        server.createContext(path, exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+    }
+}
