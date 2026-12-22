@@ -10,7 +10,7 @@ public enum OrderErrorCode implements ErrorCode {
     EMPTY_SELECTION(HttpStatus.BAD_REQUEST, "선택한 항목이 없어요."),
     TOO_MANY_IDS(HttpStatus.BAD_REQUEST, "한 번에 100개까지 확인할 수 있어요."),
     QUANTITY_ABOVE_MAX(HttpStatus.BAD_REQUEST, "한 상품은 99개까지 담을 수 있어요."), // [제안]
-    NOT_FOUND(HttpStatus.NOT_FOUND, "없는 주소예요."), // [제안] 주소 오타
+    ENDPOINT_NOT_FOUND(HttpStatus.NOT_FOUND, "없는 주소예요."), // API 공통 코드 ENDPOINT_NOT_FOUND (주소 오타)
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "이 주소에서 쓸 수 없는 HTTP 메서드예요."), // [제안]
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "요청 본문은 JSON(Content-Type: application/json)으로 보내 주세요."), // [제안]
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요해요."),
@@ -31,7 +31,7 @@ public enum OrderErrorCode implements ErrorCode {
     INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "재고가 부족한 상품이 있어요."),
     PRODUCT_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."), // ORD-001
     CHECKOUT_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "결제할 상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."), // ORD-011·012
-    DEPENDENCY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "잠시 후 다시 시도해 주세요."), // [제안]
+    SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "잠시 후 다시 시도해 주세요."), // API 공통 코드 SERVICE_UNAVAILABLE (다른 서비스 응답 없음)
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "일시적인 오류가 발생했어요.");
 
     private final HttpStatus status;

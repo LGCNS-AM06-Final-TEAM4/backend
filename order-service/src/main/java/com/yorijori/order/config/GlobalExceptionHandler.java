@@ -96,7 +96,7 @@ public class GlobalExceptionHandler {
     /** 없는 주소. 예: /api/v1/cart/item (s 빠짐) */
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleNoResource(NoResourceFoundException e) {
-        return build(OrderErrorCode.NOT_FOUND, OrderErrorCode.NOT_FOUND.message() + " (/" + e.getResourcePath() + ")");
+        return build(OrderErrorCode.ENDPOINT_NOT_FOUND, OrderErrorCode.ENDPOINT_NOT_FOUND.message() + " (/" + e.getResourcePath() + ")");
     }
 
     /** ResponseStatusException 등 표준 Spring MVC 오류의 HTTP 상태 코드를 500으로 덮지 않고 보존한다. */
@@ -107,7 +107,7 @@ public class GlobalExceptionHandler {
             case 400 -> OrderErrorCode.VALIDATION_ERROR.code();
             case 401 -> OrderErrorCode.UNAUTHORIZED.code();
             case 403 -> OrderErrorCode.FORBIDDEN.code();
-            case 404 -> OrderErrorCode.NOT_FOUND.code();
+            case 404 -> OrderErrorCode.ENDPOINT_NOT_FOUND.code();
             case 405 -> OrderErrorCode.METHOD_NOT_ALLOWED.code();
             case 415 -> OrderErrorCode.UNSUPPORTED_MEDIA_TYPE.code();
             default -> status >= 500 ? OrderErrorCode.INTERNAL_ERROR.code() : OrderErrorCode.VALIDATION_ERROR.code();

@@ -39,7 +39,7 @@ public class CatalogClient {
             CatalogApi.BatchResponse body = RemoteCall.get(() -> api.findProducts(new CatalogApi.BatchRequest(part)));
             if (body == null || body.items() == null) {
                 // 성공 응답인데 data·items가 없으면 "상품 없음"으로 보지 않는다 (규격 위반 → 503)
-                throw new BusinessException(OrderErrorCode.DEPENDENCY_UNAVAILABLE);
+                throw new BusinessException(OrderErrorCode.SERVICE_UNAVAILABLE);
             }
             body.items().forEach(p -> result.put(p.productId(), p));
         }
