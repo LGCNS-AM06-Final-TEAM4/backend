@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.yorijori.common.security.TestJwtProperties;
 import com.yorijori.identity.domain.UserAccount;
 import com.yorijori.identity.domain.UserStatus;
 import com.yorijori.identity.repository.AuthSessionRepository;
@@ -31,7 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-class InternalUserControllerTest {
+class InternalUserControllerTest extends TestJwtProperties {
 
     private static final String PATH = "/internal/v1/users/batch";
     private static final String KEY_HEADER = "X-Internal-Key";
