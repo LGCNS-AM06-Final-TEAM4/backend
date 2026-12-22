@@ -20,6 +20,21 @@ class CatalogServiceApplicationTests {
     private MockMvc mockMvc;
 
     @Test
+    void requiresLoginBeforeLookingUpProduct() throws Exception {
+        mockMvc.perform(get("/api/v1/products/00042"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    void userIdHeaderDoesNotProveLogin() throws Exception {
+        mockMvc.perform(get("/api/v1/products/00042").header("X-User-Id", "member-1"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
     void actuatorHealthReturnsUp() throws Exception {
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
