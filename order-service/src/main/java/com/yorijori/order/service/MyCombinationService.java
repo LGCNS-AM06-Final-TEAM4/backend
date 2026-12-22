@@ -6,6 +6,7 @@ import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.dto.MyCombinationDto;
 import com.yorijori.order.repository.PurchasedCombinationRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
+import com.yorijori.order.domain.Times;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
@@ -13,9 +14,6 @@ import tools.jackson.databind.ObjectMapper;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -34,8 +32,6 @@ import java.util.Set;
  */
 @Service
 public class MyCombinationService {
-
-    private static final ZoneOffset KST = ZoneOffset.ofHours(9);
     private static final int DEFAULT_SIZE = 20;
     private static final int MAX_SIZE = 50;
     /** 임시 저장 보관 기간 (FN-CMB-049, 팀 명세 ORD-023 비고). 기산점은 임시 저장이 시작된 시각(saved_at), 수정해도 안 바뀜. */
@@ -88,7 +84,7 @@ public class MyCombinationService {
                         "cursor: 올바르지 않은 값이에요. 이전 응답의 nextCursor를 그대로 보내 주세요.");
             }
         }
-        OffsetDateTime draftSince = OffsetDateTime.now(KST).minusDays(DRAFT_KEEP_DAYS);
+        OffsetDateTime draftSince = Times.now().minusDays(DRAFT_KEEP_DAYS);
 
         int total = saved.countTab(userId, isSaved, draftSince);
         List<SavedCombinationRepository.ListRow> rows =
@@ -152,7 +148,8 @@ public class MyCombinationService {
      * API-ORD-025 저장·구매 조합 상세 조회
      * ① type 확인 → 행 찾기 (없거나 type과 ID 종류가 안 맞으면 404, 남의 것이면 403)
      * ② 구성: SAVED는 saved_combination_item, PURCHASED는 그 주문 그룹의 order_line (품절로 빠진 상품은 처음부터 없음)
-     * ③ 가격은 지금 값 (상품 서비스 → 장애면 product_snapshot → 저장·결제 당시 값). 합계는 품절 제외
+     * ③ 가격은 지금 값: 팀 명세대로 product_snapshot을 먼저 쓰고, 복사본에 없는 상품만 상품 서비스(API-CAT-I01)
+     *    → 장애면 저장·결제 당시 값. 합계는 품절 제외
      * ④ saved: SAVED는 is_saved, PURCHASED는 이어진 저장 조합이 저장 상태인지 [가정]
      * ⑤ shared·feedId: 구매 조합의 shared_post_id (ORD-I04가 기록). 저장 조합은 공유 대상이 아니라 false·null
      */
@@ -192,7 +189,7 @@ public class MyCombinationService {
             productIds.add(l.productId());
             if (l.payload() != null) payloads.putIfAbsent(l.productId(), l.payload());
         });
-        ProductLookup.Result shown = products.lookup(productIds, payloads);
+        ProductLookup.Result shown = products.lookupSnapshotFirst(productIds, payloads);
         List<MyCombinationDto.DetailItem> items = new ArrayList<>();
         long total = 0;
         int soldOut = 0;
@@ -236,7 +233,7 @@ public class MyCombinationService {
                 throw new BusinessException(OrderErrorCode.FORBIDDEN);
             }
             int changed = saved.setSaved(ids, false);
-            int remaining = saved.countTab(userId, true, OffsetDateTime.now(KST));
+            int remaining = saved.countTab(userId, true, Times.now());
             return new MyCombinationDto.BatchUnsaveResponse(changed, remaining);
         });
     }
@@ -358,7 +355,6 @@ public class MyCombinationService {
     }
 
     private static String format(OffsetDateTime t) {
-        return t == null ? null : t.atZoneSameInstant(KST).toOffsetDateTime().truncatedTo(ChronoUnit.SECONDS)
-                .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        return Times.iso(t);
     }
 }

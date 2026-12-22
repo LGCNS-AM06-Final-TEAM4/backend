@@ -40,7 +40,7 @@ public class InternalController {
     @GetMapping("/users/{userId}/cart-additions/count")
     public ApiResponse<InternalDto.CartAdditionCount> cartAdditions(
             @Parameter(description = "사용자 ID", example = "42") @PathVariable String userId,
-            @Parameter(description = "ISO-8601 시각 (필수). 탐색 시작 시각", required = true, example = "2026-12-18T00:00:00+09:00")
+            @Parameter(description = "ISO-8601 시각 (필수). 탐색 시작 시각", required = true, example = "2026-12-17T15:00:00Z")
             @RequestParam(required = false) String since) {
         return ApiResponse.ok(service.cartAdditions(userId, since));
     }

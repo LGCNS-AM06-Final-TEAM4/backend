@@ -7,16 +7,14 @@ import com.yorijori.order.dto.InternalDto;
 import com.yorijori.order.repository.CartRepository;
 import com.yorijori.order.repository.InternalRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
+import com.yorijori.order.domain.Times;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -30,8 +28,6 @@ import java.util.Objects;
  */
 @Service
 public class InternalService {
-
-    private static final ZoneOffset KST = ZoneOffset.ofHours(9);
     static final int MAX_CHECK_IDS = 100;
 
     private final InternalRepository repository;
@@ -46,11 +42,11 @@ public class InternalService {
 
     /**
      * API-ORD-I01 장바구니 담은 수·현재 수. 장바구니가 없는 사용자도 0, 0 (오류 아님).
-     * since는 ISO-8601 (예: 2026-12-18T00:00:00+09:00). 쿼리에서 '+'가 공백으로 바뀌어 오면 되돌린다.
+     * since는 ISO-8601 (예: 2026-12-17T15:00:00Z). 쿼리에서 '+'가 공백으로 바뀌어 오면 되돌린다.
      */
     public InternalDto.CartAdditionCount cartAdditions(String userId, String since) {
         if (since == null || since.isBlank()) {
-            throw new BusinessException(OrderErrorCode.VALIDATION_ERROR, "since: 필수 값이에요. (ISO-8601, 예: 2026-12-18T00:00:00+09:00)");
+            throw new BusinessException(OrderErrorCode.VALIDATION_ERROR, "since: 필수 값이에요. (ISO-8601, 예: 2026-12-17T15:00:00Z)");
         }
         OffsetDateTime from = parseTime("since", since.replace(' ', '+'));
         String cartId = Ids.cartId(userId);
@@ -129,7 +125,7 @@ public class InternalService {
 
     /** API-ORD-I05 AI 조합의 내 조합 상태. 없으면(또는 7일 지난 임시 저장) 404 MY_COMBINATION_NOT_FOUND. */
     public InternalDto.MyCombinationState myCombinationState(String userId, String combinationId) {
-        OffsetDateTime draftSince = OffsetDateTime.now(KST).minusDays(MyCombinationService.DRAFT_KEEP_DAYS);
+        OffsetDateTime draftSince = Times.now().minusDays(MyCombinationService.DRAFT_KEEP_DAYS);
         InternalRepository.SavedState s = repository.findByCombination(userId, combinationId, draftSince)
                 .orElseThrow(() -> new BusinessException(OrderErrorCode.MY_COMBINATION_NOT_FOUND));
         return new InternalDto.MyCombinationState(s.savedCombinationId(), s.saved(), s.saved() ? "SAVED" : "DRAFT",
@@ -140,7 +136,7 @@ public class InternalService {
         try {
             return OffsetDateTime.parse(value.trim());
         } catch (DateTimeParseException e) {
-            throw new BusinessException(OrderErrorCode.VALIDATION_ERROR, field + ": ISO-8601 시각이어야 해요. (예: 2026-12-18T00:00:00+09:00)");
+            throw new BusinessException(OrderErrorCode.VALIDATION_ERROR, field + ": ISO-8601 시각이어야 해요. (예: 2026-12-17T15:00:00Z)");
         }
     }
 
@@ -149,7 +145,6 @@ public class InternalService {
     }
 
     private static String format(OffsetDateTime t) {
-        return t == null ? null : t.atZoneSameInstant(KST).toOffsetDateTime().truncatedTo(ChronoUnit.SECONDS)
-                .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        return Times.iso(t);
     }
 }

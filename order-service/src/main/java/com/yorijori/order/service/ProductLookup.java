@@ -9,9 +9,11 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -109,6 +111,41 @@ public class ProductLookup {
             tx.executeWithoutResult(status -> toCache.values().forEach(snapshots::upsert));
         }
         return new Result(shown, stale);
+    }
+
+    /**
+     * 복사본 먼저 (팀 명세 ORD-025: "order-service 상품 복사본(product_snapshot)의 현재 판매가격 … 복사본에 없으면 API-CAT-I01").
+     * ① product_snapshot에 판매 상태·판매가가 모두 있는 상품은 그 값을 쓴다 (EVT-006·조회 때 갱신된 현재 값)
+     * ② 복사본에 없거나 값이 비어 있는 상품만 상품 서비스(lookup)에 묻는다. 장애면 lookup의 대신 값 규칙을 따른다
+     */
+    public Result lookupSnapshotFirst(Collection<String> productIds, Map<String, String> payloads) {
+        if (productIds.isEmpty()) {
+            return new Result(Map.of(), false);
+        }
+        Map<String, ProductSnapshotRepository.SnapshotRow> cached = snapshots.find(productIds);
+        Map<String, Shown> shown = new LinkedHashMap<>();
+        List<String> missing = new ArrayList<>();
+        for (String id : productIds) {
+            ProductSnapshotRepository.SnapshotRow c = cached.get(id);
+            if (c != null && c.soldOut() != null && c.salePrice() != null) {
+                shown.put(id, new Shown(c.name(), c.imageUrl(), c.listPrice(), c.discountPrice(), c.soldOut()));
+            } else {
+                missing.add(id);
+            }
+        }
+        if (missing.isEmpty()) {
+            return new Result(shown, false);
+        }
+        Map<String, String> missingPayloads = new HashMap<>();
+        missing.forEach(id -> {
+            if (payloads.containsKey(id)) missingPayloads.put(id, payloads.get(id));
+        });
+        Result live = lookup(missing, missingPayloads);
+        Map<String, Shown> merged = new LinkedHashMap<>();
+        for (String id : productIds) {
+            merged.put(id, shown.containsKey(id) ? shown.get(id) : live.get(id));
+        }
+        return new Result(merged, live.stale());
     }
 
     private Payload parse(String payload) {

@@ -26,7 +26,7 @@ public final class InternalDto {
     public record PurchasedCombination(
             @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String purchaseCombinationId,
             @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String orderId,
-            @Schema(example = "2026-12-18T15:27:42+09:00") String purchasedAt,
+            @Schema(example = "2026-12-18T06:27:42Z") String purchasedAt,
             String title,
             String imageUrl,
             @Schema(description = "인원 (없으면 null)", example = "4") Integer servings,
@@ -55,7 +55,7 @@ public final class InternalDto {
     public record PurchasedProduct(
             @Schema(example = "5006021") String productId,
             boolean purchased,
-            @Schema(description = "마지막으로 결제한 시각 (산 적 없으면 null)", example = "2026-12-18T15:27:42+09:00") String lastPurchasedAt
+            @Schema(description = "마지막으로 결제한 시각 (산 적 없으면 null)", example = "2026-12-18T06:27:42Z") String lastPurchasedAt
     ) {}
 
     // ---------------------------------------------------------------- API-ORD-I04
@@ -63,7 +63,7 @@ public final class InternalDto {
             @Schema(description = "게시한 사용자 ID", example = "42") @NotBlank(message = "필수 값이에요.") String userId,
             @Schema(description = "게시한 피드 ID", example = "553") @NotBlank(message = "필수 값이에요.")
             @Size(max = 64, message = "64자까지 쓸 수 있어요.") String feedId,
-            @Schema(description = "게시 시각 (ISO-8601)", example = "2026-12-18T17:00:00+09:00")
+            @Schema(description = "게시 시각 (ISO-8601)", example = "2026-12-18T08:00:00Z")
             @NotBlank(message = "필수 값이에요.") String sharedAt
     ) {}
 

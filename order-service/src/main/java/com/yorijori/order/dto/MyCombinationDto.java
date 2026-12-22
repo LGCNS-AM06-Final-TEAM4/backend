@@ -28,7 +28,7 @@ public final class MyCombinationDto {
             String imageUrl,
             @Schema(description = "구성 상품 줄 수 (품절 포함)", example = "3") int itemCount,
             @Schema(description = "지금 판매가(할인가 우선) × 수량, 품절 제외", example = "42790") long totalAmount,
-            @Schema(example = "2026-12-17T09:36:25+09:00") String savedAt,
+            @Schema(example = "2026-12-17T00:36:25Z") String savedAt,
             @Schema(description = "이 조합을 결제한 적이 있는지 [가정: 이 저장 조합 또는 같은 AI 조합을 결제한 PAID 주문이 있으면 true]")
             boolean purchased
     ) {}
@@ -42,8 +42,8 @@ public final class MyCombinationDto {
             String imageUrl,
             int itemCount,
             long totalAmount,
-            @Schema(description = "마지막 수정 시각", example = "2026-12-14T09:36:25+09:00") String updatedAt,
-            @Schema(description = "임시 저장이 시작된 시각 + 7일. 수정해도 안 바뀜 (FN-CMB-049)", example = "2026-12-21T09:36:25+09:00")
+            @Schema(description = "마지막 수정 시각", example = "2026-12-14T00:36:25Z") String updatedAt,
+            @Schema(description = "임시 저장이 시작된 시각 + 7일. 수정해도 안 바뀜 (FN-CMB-049)", example = "2026-12-21T00:36:25Z")
             String expiresAt
     ) {}
 

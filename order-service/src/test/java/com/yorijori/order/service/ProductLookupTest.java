@@ -1,0 +1,65 @@
+package com.yorijori.order.service;
+
+import com.yorijori.order.client.CatalogClient;
+import com.yorijori.order.client.ProductInfo;
+import com.yorijori.order.repository.ProductSnapshotRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** ORD-025 가격 조회 순서 (팀 명세): product_snapshot 먼저, 복사본에 없을 때만 API-CAT-I01. */
+class ProductLookupTest {
+
+    private CatalogClient catalog;
+    private ProductSnapshotRepository snapshots;
+    private ProductLookup lookup;
+
+    @BeforeEach
+    void setUp() {
+        catalog = mock(CatalogClient.class);
+        snapshots = mock(ProductSnapshotRepository.class);
+        lookup = new ProductLookup(catalog, snapshots, mock(TransactionTemplate.class), JsonMapper.builder().build());
+    }
+
+    @Test
+    void 복사본에_있으면_상품_서비스를_부르지_않는다() {
+        when(snapshots.find(anyCollection())).thenReturn(Map.of(
+                "p1", new ProductSnapshotRepository.SnapshotRow("p1", "두부", null, 3000, 2500, false)));
+
+        ProductLookup.Result r = lookup.lookupSnapshotFirst(List.of("p1"), Map.of());
+
+        verify(catalog, never()).findMany(anyCollection());
+        assertThat(r.get("p1").amount(2)).isEqualTo(5000);
+        assertThat(r.get("p1").discountPrice()).isEqualTo(2500);
+        assertThat(r.stale()).isFalse();
+    }
+
+    @Test
+    void 복사본에_없거나_판매_상태를_모르는_상품만_상품_서비스에_묻는다() {
+        when(snapshots.find(anyCollection())).thenReturn(Map.of(
+                "p1", new ProductSnapshotRepository.SnapshotRow("p1", "두부", null, 3000, 3000, false),
+                "p2", new ProductSnapshotRepository.SnapshotRow("p2", "콩나물", null, 1000, 1000, null)));
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "p2", new ProductInfo("p2", null, null, "콩나물", null, List.of(), 1200, null, null, true, 2L, "v2"),
+                "p3", new ProductInfo("p3", null, null, "대파", null, List.of(), 2000, null, null, false, 2L, "v2")));
+
+        ProductLookup.Result r = lookup.lookupSnapshotFirst(List.of("p1", "p2", "p3"), Map.of());
+
+        verify(catalog).findMany(List.of("p2", "p3")); // p1은 복사본 값으로 충분해 묻지 않는다
+        assertThat(r.get("p1").soldOut()).isFalse();
+        assertThat(r.get("p2").soldOut()).isTrue();
+        assertThat(r.get("p2").price()).isEqualTo(1200);
+        assertThat(r.get("p3").amount(1)).isEqualTo(2000);
+    }
+}
