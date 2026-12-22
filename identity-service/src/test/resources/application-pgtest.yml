@@ -1,0 +1,26 @@
+# PostgreSQL 컨테이너 테스트 전용 프로필 (IdentityPostgresTest)
+# DB 접속 정보는 @ServiceConnection이 컨테이너 값으로 채운다. H2용 application-test.yml과 섞지 않는다.
+spring:
+  cloud:
+    config:
+      enabled: false
+  datasource:
+    username: unused-overridden-by-container
+    password: unused-overridden-by-container
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  data:
+    redis:
+      password: test-only-not-used
+
+eureka:
+  client:
+    enabled: false
+
+management:
+  health:
+    redis:
+      enabled: false
