@@ -20,13 +20,12 @@ import java.util.Map;
 public class ProductSnapshotRepository {
 
     /** soldOut: true 품절, false 판매 중, null 미확인 (상품 서비스가 판매 상태를 보내지 않음). */
+    /**
+     * listPrice=정가(list_price_krw), salePrice=판매가(price_krw). 화면의 discountPrice 자리에는 salePrice를 쓴다
+     * (CAT-I01: discountPrice=판매가). 정가가 없어도 판매가로 계산한다.
+     */
     public record SnapshotRow(String productId, String name, String imageUrl, Integer listPrice, Integer salePrice,
-                              Boolean soldOut) {
-        /** 정가와 판매가가 다를 때만 할인가가 있다. */
-        public Integer discountPrice() {
-            return salePrice != null && listPrice != null && salePrice < listPrice ? salePrice : null;
-        }
-    }
+                              Boolean soldOut) {}
 
     private final JdbcClient jdbc;
 
