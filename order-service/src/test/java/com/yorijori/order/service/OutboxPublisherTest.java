@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.connection.RedisStreamCommands.XAddOptions;
 import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.core.StreamOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -74,13 +75,18 @@ class OutboxPublisherTest {
 
         when(outbox.findPendingIds(props.getStreams().keySet(), 10, 50)).thenReturn(List.of("evt_1"));
         when(outbox.lockPending("evt_1")).thenReturn(Optional.of(row));
-        when(streamOps.add(eq("order-events"), any(Map.class))).thenReturn(RecordId.of("1700000000000-0"));
+        when(streamOps.add(eq("order-events"), any(Map.class), any(XAddOptions.class)))
+                .thenReturn(RecordId.of("1700000000000-0"));
 
         int count = publisher.publishPending();
 
         assertThat(count).isEqualTo(1);
         ArgumentCaptor<Map<String, String>> captor = ArgumentCaptor.forClass(Map.class);
-        verify(streamOps).add(eq("order-events"), captor.capture());
+        ArgumentCaptor<XAddOptions> options = ArgumentCaptor.forClass(XAddOptions.class);
+        verify(streamOps).add(eq("order-events"), captor.capture(), options.capture());
+        // 길이 제한: MAXLEN ~ 100000 (설정 기본값)
+        assertThat(options.getValue().getMaxlen()).isEqualTo(100_000L);
+        assertThat(options.getValue().isApproximateTrimming()).isTrue();
         assertThat(captor.getValue())
                 .containsEntry("eventId", "evt_1")
                 .containsEntry("eventType", "OrderPaid")
@@ -103,7 +109,7 @@ class OutboxPublisherTest {
 
         when(outbox.findPendingIds(any(), anyInt(), anyInt())).thenReturn(List.of("evt_1", "evt_2"));
         when(outbox.lockPending("evt_1")).thenReturn(Optional.of(row1));
-        when(streamOps.add(eq("order-events"), any(Map.class)))
+        when(streamOps.add(eq("order-events"), any(Map.class), any(XAddOptions.class)))
                 .thenThrow(new RedisConnectionFailureException("connection refused"));
 
         int count = publisher.publishPending();
@@ -126,7 +132,7 @@ class OutboxPublisherTest {
         when(outbox.findPendingIds(any(), anyInt(), anyInt())).thenReturn(List.of("evt_1", "evt_2"));
         when(outbox.lockPending("evt_1")).thenReturn(Optional.of(row1));
         when(outbox.lockPending("evt_2")).thenReturn(Optional.of(row2));
-        when(streamOps.add(eq("order-events"), any(Map.class)))
+        when(streamOps.add(eq("order-events"), any(Map.class), any(XAddOptions.class)))
                 .thenThrow(new IllegalStateException("bad payload"))
                 .thenReturn(RecordId.of("1700000000001-0"));
 
@@ -135,5 +141,11 @@ class OutboxPublisherTest {
         assertThat(count).isEqualTo(1);
         verify(outbox).recordAttempt("evt_1");
         verify(outbox).markPublished("evt_2");
+    }
+
+    @Test
+    void maxLenZeroDisablesTrimming() {
+        assertThat(OutboxPublisher.addOptions(0).hasMaxlen()).isFalse();
+        assertThat(OutboxPublisher.addOptions(5_000).getMaxlen()).isEqualTo(5_000L);
     }
 }

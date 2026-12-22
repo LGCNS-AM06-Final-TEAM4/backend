@@ -12,6 +12,7 @@ import org.springframework.dao.RecoverableDataAccessException;
 import org.springframework.dao.TransientDataAccessException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.RedisSystemException;
+import org.springframework.data.redis.connection.RedisStreamCommands.XAddOptions;
 import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.core.StreamOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -33,6 +34,10 @@ import java.util.Optional;
  *   eventId, eventType, aggregateType, aggregateId, aggregateRevision, schemaVersion, occurredAt, payload
  * - 건당 짧은 트랜잭션(FOR UPDATE SKIP LOCKED)으로 다중 인스턴스 중복 선점을 막고,
  *   Redis·DB 일시 장애 시 다음 주기에 자동 재시도한다.
+ * - stream 길이는 events.outbox.max-len으로 제한한다 (XADD MAXLEN ~).
+ *   소비자가 오래 밀려 ACK 전 이벤트가 잘렸으면, outbox_event의 같은 행을 OutboxRepository.requeue로
+ *   발행 대기로 되돌린다. 이 발행기가 같은 eventId로 다시 보내고, 받는 쪽은 eventId로 중복을 거른다.
+ *   운영 예: UPDATE outbox_event SET published_at = NULL, attempt_count = 0 WHERE event_id IN (...)
  */
 @Component
 @ConditionalOnProperty(name = "events.outbox.enabled", havingValue = "true")
@@ -112,13 +117,18 @@ public class OutboxPublisher {
                 return false;
             }
             Map<String, String> envelope = toEnvelope(row);
-            RecordId recordId = streams.add(stream, envelope);
+            RecordId recordId = streams.add(stream, envelope, addOptions(props.getMaxLen()));
             outbox.markPublished(row.eventId());
             log.info("Outbox 발행 완료: eventType={}, eventId={}, stream={}, streamId={}",
                     row.eventType(), row.eventId(), stream, recordId);
             return true;
         });
         return Boolean.TRUE.equals(done);
+    }
+
+    /** XADD MAXLEN ~ n: Valkey 메모리가 끝없이 늘지 않게 오래된 항목을 대략 n개 기준으로 자른다. 0 이하면 자르지 않는다. */
+    static XAddOptions addOptions(long maxLen) {
+        return maxLen > 0 ? XAddOptions.maxlen(maxLen).approximateTrimming(true) : XAddOptions.none();
     }
 
     static Map<String, String> toEnvelope(OutboxRepository.OutboxRow row) {

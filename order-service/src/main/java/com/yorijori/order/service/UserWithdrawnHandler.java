@@ -29,7 +29,8 @@ import java.util.Optional;
  * 처리 단계 (팀 API 명세서 '서비스 간 연동'):
  * 1) payload 검증: requestId·userId·lifecycleKey 누락/형식 오류 시 InvalidEventException(격리)
  * 2) Tx-1 (차단 영속화): requestId·userId·lifecycleKey 결합 검증 → 불일치면 격리,
- *    이미 DONE이면 무시(되돌리지 않음), 신규면 BLOCKED 영속화, BLOCKED/FAILED면 같은 작업 이어서 진행.
+ *    이미 DONE이면 상태는 되돌리지 않고 마지막 EVT-007(DONE)을 같은 eventId로 다시 보낸다
+ *    (identity가 첫 결과를 못 받았을 수 있음), 신규면 BLOCKED 영속화, BLOCKED/FAILED면 같은 작업 이어서 진행.
  *    사용자 잠금(장바구니·결제·저장 조합 잠금 포함)을 잡으므로 진행 중인 결제가 끝난 뒤 기록된다
  * 3) Tx-2 (상태 전환 + EVT-007): 상태 DONE + inbox 기록 + EVT-007(DONE) outbox를 한 트랜잭션으로 커밋.
  *    DONE = "탈퇴 상태 전환 완료" (데이터 삭제 완료가 아님)
@@ -76,6 +77,8 @@ public class UserWithdrawnHandler {
                 }
                 if (WithdrawalRepository.STATUS_DONE.equals(row.status())) {
                     inbox.markProcessed(CONSUMER, eventId, "identity-service", event.requestId(), 2L);
+                    // identity가 첫 결과를 못 받았을 수 있다: 상태는 되돌리지 않고 EVT-007(DONE)만 같은 eventId로 다시 보낸다
+                    outbox.requeueLatest(OutboxRepository.WITHDRAWAL_PROCESSED, event.requestId());
                     return Stage.ALREADY_DONE;
                 }
                 withdrawal.touch(event.requestId());
@@ -86,7 +89,8 @@ public class UserWithdrawnHandler {
         });
 
         if (stage == Stage.ALREADY_DONE) {
-            log.info("EVT-001 이미 DONE 처리된 요청 → 무시: requestId={}, user={}", event.requestId(), event.userId());
+            log.info("EVT-001 이미 DONE 처리된 요청 → 상태 유지, EVT-007(DONE) 재전송: requestId={}, user={}",
+                    event.requestId(), event.userId());
             return;
         }
 

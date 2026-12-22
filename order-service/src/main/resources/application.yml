@@ -72,9 +72,13 @@ events:
     poll-delay-ms: 1000
     batch-size: 50
     max-attempts: 10
+    # 발행 stream 길이 상한 (XADD MAXLEN ~). 피크 발행률 × 소비자 장애를 버틸 시간 + 여유분
+    # [가정] 피크 50건/초 × 30분 = 90,000 + 여유 → 100,000. 부하 측정 후 조정한다
+    max-len: 100000
     streams:
       OrderPaid: order-events                 # EVT-002 모의 결제 완료
       WithdrawalProcessed: withdrawal-results # EVT-007 탈퇴 데이터 삭제 결과
+  dead-max-len: 10000           # 처리할 수 없어 격리한 '{stream}:dead' 길이 상한. 격리 내용은 ERROR 로그에도 남는다
   combination-saved:            # EVT-005 조합 임시 저장·저장 요청
     enabled: true
     stream: combination-events

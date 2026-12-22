@@ -18,7 +18,21 @@ public class OutboxProperties {
     private long pollDelayMs = 1000;
     private int batchSize = 50;
     private int maxAttempts = 10;
+    /**
+     * 발행 stream 길이 상한 (XADD MAXLEN ~). 0 이하면 자르지 않는다.
+     * 정하는 법: 피크 발행률 × 소비자 장애를 버틸 시간 + 여유분. 넘으면 오래된 것부터 잘리고,
+     * 잘린 이벤트는 outbox_event에서 같은 eventId로 다시 발행한다 (OutboxRepository.requeue).
+     */
+    private long maxLen = 100_000;
     private Map<String, String> streams = new LinkedHashMap<>();
+
+    public long getMaxLen() {
+        return maxLen;
+    }
+
+    public void setMaxLen(long maxLen) {
+        this.maxLen = maxLen;
+    }
 
     public boolean isEnabled() {
         return enabled;

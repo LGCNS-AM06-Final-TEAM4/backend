@@ -3,6 +3,7 @@ package com.yorijori.order.service;
 import com.yorijori.order.domain.InvalidEventException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.QueryTimeoutException;
@@ -35,6 +36,8 @@ import java.util.Map;
  * - 스레드 1개로 받은 순서대로 처리하고, 끝난 뒤에만 XACK한다
  * - 미처리(0)를 먼저 회수하고, 1분 이상 멈춘 다른 인스턴스의 pending도 claim해 이어서 처리한다
  * - DB 일시 장애는 3초마다 재시도, 잘못된 형식·값이거나 5회 연속 실패한 이벤트는 '{stream}:dead'로 격리한다
+ *   (':dead'는 events.dead-max-len으로 길이 제한)
+ * - 처리 전에 발행 쪽 MAXLEN으로 잘린 이벤트는 ERROR 로그로 남긴다 (재발행은 발행 서비스 outbox에서)
  * - Redis가 꺼져 있어도 API는 정상 동작하며, 복구되면 자동으로 다시 연결한다
  */
 public abstract class RedisStreamConsumerSupport implements SmartLifecycle {
@@ -55,6 +58,13 @@ public abstract class RedisStreamConsumerSupport implements SmartLifecycle {
 
     private volatile boolean running;
     private Thread thread;
+    /** '{stream}:dead' 길이 상한 (events.dead-max-len). 격리 이벤트는 로그에도 남는다. 0 이하면 자르지 않는다. */
+    private long deadMaxLen = 10_000;
+
+    @Value("${events.dead-max-len:10000}")
+    void setDeadMaxLen(long deadMaxLen) {
+        this.deadMaxLen = deadMaxLen;
+    }
 
     protected RedisStreamConsumerSupport(StringRedisTemplate redis, String label, String threadName,
                                          String stream, String eventType, String group) {
@@ -152,7 +162,12 @@ public abstract class RedisStreamConsumerSupport implements SmartLifecycle {
     /** 한 건을 끝까지 처리한다. 순서가 바뀌지 않게 성공하거나 격리할 때까지 다음으로 넘어가지 않는다. */
     private void process(MapRecord<String, String, String> r) throws InterruptedException {
         Map<String, String> body = r.getValue();
-        if (body == null || body.isEmpty()) { // 확인 전에 stream에서 지워진 이벤트
+        if (body == null || body.isEmpty()) {
+            // 확인(ACK) 전에 발행 쪽 MAXLEN으로 잘려 본문이 사라진 이벤트. 처리하지 못했으니 조용히 넘기지 않고 남긴다.
+            // eventId는 본문과 함께 사라져 stream ID로 남긴다. 발행 서비스가 outbox에서 같은 eventId로 다시 보내면
+            // inbox가 중복을 거르고 처리한다.
+            log.error("{} 처리 전에 잘린 이벤트 (발행 서비스에 재발행 요청 필요): stream={}, streamId={}",
+                    label, stream, r.getId());
             ack(r.getId());
             return;
         }
@@ -198,7 +213,7 @@ public abstract class RedisStreamConsumerSupport implements SmartLifecycle {
         Map<String, String> dead = new LinkedHashMap<>(r.getValue());
         dead.put("originalId", r.getId().getValue());
         dead.put("error", String.valueOf(e.getMessage()));
-        streams.add(stream + ":dead", dead);
+        streams.add(stream + ":dead", dead, OutboxPublisher.addOptions(deadMaxLen));
         ack(r.getId());
         log.error("{} 처리할 수 없어 {}:dead 로 옮김: id={}, {}", label, stream, r.getId(), e.getMessage());
     }

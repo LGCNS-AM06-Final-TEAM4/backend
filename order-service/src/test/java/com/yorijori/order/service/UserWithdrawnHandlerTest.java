@@ -102,7 +102,7 @@ class UserWithdrawnHandlerTest {
     }
 
     @Test
-    void ignoresDuplicateRequestAlreadyDoneAndNeverReverts() {
+    void alreadyDoneRequestResendsSameDoneResultAndNeverReverts() {
         UserWithdrawnEvent event = new UserWithdrawnEvent(
                 "wd_1", "user_99", "2026-12-19T14:40:00+09:00", "life_abc");
         when(withdrawal.findByRequestId("wd_1"))
@@ -112,7 +112,9 @@ class UserWithdrawnHandlerTest {
 
         verify(withdrawal, never()).markDone(any(), any());
         verify(withdrawal, never()).markFailed(any(), any());
+        // 새 결과를 만들지 않고, 이미 보낸 EVT-007(DONE)을 같은 eventId로 다시 발행 대기로 돌린다
         verify(outbox, never()).withdrawalProcessed(any(), anyLong(), any(), any(), any());
+        verify(outbox).requeueLatest(OutboxRepository.WITHDRAWAL_PROCESSED, "wd_1");
     }
 
     @Test
