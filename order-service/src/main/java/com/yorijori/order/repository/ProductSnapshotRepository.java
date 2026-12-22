@@ -57,7 +57,7 @@ public class ProductSnapshotRepository {
                 .param("list", p.price())
                 .param("soldOut", p.isSoldOut())
                 .param("catalogVersion", p.catalogVersionOrDefault())
-                .param("revision", p.revisionOrZero())
+                .param("revision", p.sourceRevisionOrZero())
                 .update();
     }
 
