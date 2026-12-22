@@ -17,17 +17,17 @@ class BusinessExceptionTest {
 
     @Test
     void usesCustomMessageWhenProvided() {
-        BusinessException exception = new BusinessException(CommonErrorCode.CONFLICT, "이미 등록된 이메일입니다.");
+        BusinessException exception = new BusinessException(CommonErrorCode.VERSION_CONFLICT, "다른 기기에서 먼저 수정했습니다.");
 
-        assertThat(exception.getErrorCode()).isEqualTo(CommonErrorCode.CONFLICT);
-        assertThat(exception.getMessage()).isEqualTo("이미 등록된 이메일입니다.");
+        assertThat(exception.getErrorCode()).isEqualTo(CommonErrorCode.VERSION_CONFLICT);
+        assertThat(exception.getMessage()).isEqualTo("다른 기기에서 먼저 수정했습니다.");
     }
 
     @Test
     void fallsBackToDefaultMessageWhenCustomMessageIsBlank() {
-        BusinessException exception = new BusinessException(CommonErrorCode.INVALID_INPUT, "   ");
+        BusinessException exception = new BusinessException(CommonErrorCode.VALIDATION_ERROR, "   ");
 
-        assertThat(exception.getMessage()).isEqualTo(CommonErrorCode.INVALID_INPUT.message());
+        assertThat(exception.getMessage()).isEqualTo(CommonErrorCode.VALIDATION_ERROR.message());
     }
 
     @Test

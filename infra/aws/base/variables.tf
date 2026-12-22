@@ -76,6 +76,18 @@ variable "github_repo" {
   default = "backend"
 }
 
+variable "github_org_id" {
+  description = "GitHub 조직 ID (OIDC 토큰의 sub에 들어감. 공개된 값)"
+  type        = string
+  default     = "356280062"
+}
+
+variable "github_repo_id" {
+  description = "GitHub 레포 ID (OIDC 토큰의 sub에 들어감. 공개된 값)"
+  type        = string
+  default     = "1456606004"
+}
+
 variable "deploy_branches" {
   description = "GitHub Actions가 AWS 역할을 받을 수 있는 브랜치 (협업규칙: main = 배포 기준)"
   type        = list(string)
@@ -83,6 +95,15 @@ variable "deploy_branches" {
 }
 
 # ---------- ②단계: 데이터 (사양은 클라우드 사용신청서 v2.11) ----------
+variable "data_stage_enabled" {
+  description = <<-EOT
+    ②단계(RDS · Valkey · 비밀번호 값 · RDS 예약)를 만들지 여부. 켜면 요금이 시작된다.
+    켠 뒤에 false로 되돌리면 RDS · Valkey가 삭제 대상이 되니 되돌리지 않는다.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "db_instance_class" {
   description = "사용신청서: db.t4g.small (vCPU 2 · 2GiB)"
   type        = string
@@ -126,13 +147,12 @@ variable "operation_periods" {
   description = <<-EOT
     RDS(③단계부터 NAT 인스턴스도)를 평일 아침에 켜고 저녁에 끄는 기간 (한국시간, 양 끝 포함).
     사용신청서 v2.11: 2026.12.18~2027.01.27, 휴강 · 공휴일 12/21 · 12/25 · 12/31 · 1/1 · 1/18 제외.
-    첫 apply는 12/22(화)라서 12/22부터 둔다. 주말은 cron(MON-FRI)이 거른다.
+    ②단계는 12/28(월) 주부터 켜서 12/26 기간부터 둔다. 주말은 cron(MON-FRI)이 거른다.
     이미 시작한 기간은 시작일 없이 만들어진다 (scheduler.tf). 이미 끝난 기간은 목록에서 뺀다.
     기간마다 평일이 하루 이상 있어야 한다 (평일이 없는 기간은 일정이 한 번도 실행되지 않음).
   EOT
   type        = list(object({ start = string, end = string }))
   default = [
-    { start = "2026-12-22", end = "2026-12-24" },
     { start = "2026-12-26", end = "2026-12-30" },
     { start = "2027-01-02", end = "2027-01-17" },
     { start = "2027-01-19", end = "2027-01-27" },

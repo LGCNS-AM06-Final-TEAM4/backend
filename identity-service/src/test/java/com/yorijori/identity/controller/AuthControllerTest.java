@@ -18,12 +18,15 @@ import com.jayway.jsonpath.JsonPath;
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.identity.client.GoogleOAuthClient;
 import com.yorijori.identity.client.OAuthUserInfo;
+import com.yorijori.identity.domain.AuthSession;
 import com.yorijori.identity.domain.OAuthProvider;
 import com.yorijori.identity.domain.UserStatus;
 import com.yorijori.identity.exception.AuthErrorCode;
 import com.yorijori.identity.repository.AuthSessionRepository;
 import com.yorijori.identity.repository.SocialAccountRepository;
 import com.yorijori.identity.repository.UserAccountRepository;
+import jakarta.servlet.http.Cookie;
+import java.time.Instant;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -156,6 +159,67 @@ class AuthControllerTest {
     }
 
     @Test
+    void refreshIssuesNewTokensAndInvalidatesOldRefreshToken() throws Exception {
+        String oldToken = loginAndGetRefreshToken();
+
+        var response = refresh(oldToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.error").value(nullValue()))
+                .andExpect(jsonPath("$.data.expiresIn").value(1800))
+                .andExpect(jsonPath("$.data.refreshToken").doesNotExist())
+                .andReturn().getResponse();
+
+        String accessToken = JsonPath.read(response.getContentAsString(), "$.data.accessToken");
+        assertThat(NimbusJwtDecoder.withSecretKey(jwtSecretKey).build().decode(accessToken).getSubject())
+                .isEqualTo(users.findAll().get(0).getUserId());
+        assertThat(response.getHeader(HttpHeaders.SET_COOKIE))
+                .contains("HttpOnly", "Secure", "SameSite=Strict", "Path=/api/v1/auth", "Max-Age=1209600");
+        String newToken = response.getCookie("refresh_token").getValue();
+        assertThat(newToken).isNotBlank().isNotEqualTo(oldToken);
+        assertThat(response.getContentAsString()).doesNotContain(newToken);
+
+        expectInvalidRefreshToken(refresh(oldToken));
+        refresh(newToken).andExpect(status().isOk());
+    }
+
+    @Test
+    void refreshRejectsMissingOrUnknownToken() throws Exception {
+        expectInvalidRefreshToken(mockMvc.perform(post("/api/v1/auth/token/refresh")));
+        expectInvalidRefreshToken(refresh(""));
+        expectInvalidRefreshToken(refresh("forged-token"));
+    }
+
+    @Test
+    void refreshRejectsExpiredSession() throws Exception {
+        String token = loginAndGetRefreshToken();
+        updateOnlySession("expiresAt", Instant.now().minusSeconds(1));
+
+        expectInvalidRefreshToken(refresh(token));
+        assertThat(sessions.count()).isEqualTo(1);
+    }
+
+    @Test
+    void refreshRejectsRevokedSession() throws Exception {
+        String token = loginAndGetRefreshToken();
+        updateOnlySession("revokedAt", Instant.now().minusSeconds(1));
+
+        expectInvalidRefreshToken(refresh(token));
+        assertThat(sessions.count()).isEqualTo(1);
+    }
+
+    @Test
+    void refreshRejectsWithdrawnUser() throws Exception {
+        String token = loginAndGetRefreshToken();
+        var user = users.findAll().get(0);
+        ReflectionTestUtils.setField(user, "status", UserStatus.WITHDRAWN);
+        users.save(user);
+
+        expectInvalidRefreshToken(refresh(token));
+        assertThat(sessions.count()).isEqualTo(1);
+    }
+
+    @Test
     void errorsFollowSpec() throws Exception {
         login("NAVER", BODY).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
@@ -178,7 +242,7 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer token"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.error.code").value("COMMON_401"));
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
         mockMvc.perform(get("/api/v1/users/me").header("X-User-Id", " "))
                 .andExpect(status().isUnauthorized());
 
@@ -201,6 +265,29 @@ class AuthControllerTest {
     void wrongMethodStaysMethodNotAllowed() throws Exception {
         mockMvc.perform(get("/api/v1/auth/oauth/GOOGLE/login").header("X-User-Id", "user-1"))
                 .andExpect(status().isMethodNotAllowed());
+    }
+
+    private String loginAndGetRefreshToken() throws Exception {
+        return login("GOOGLE", BODY).andExpect(status().isOk())
+                .andReturn().getResponse().getCookie("refresh_token").getValue();
+    }
+
+    private ResultActions refresh(String refreshToken) throws Exception {
+        return mockMvc.perform(post("/api/v1/auth/token/refresh").cookie(new Cookie("refresh_token", refreshToken)));
+    }
+
+    private void expectInvalidRefreshToken(ResultActions result) throws Exception {
+        result.andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data").value(nullValue()))
+                .andExpect(jsonPath("$.error.code").value("INVALID_REFRESH_TOKEN"))
+                .andExpect(jsonPath("$.error.message").isNotEmpty());
+    }
+
+    private void updateOnlySession(String field, Instant value) {
+        AuthSession session = sessions.findAll().get(0);
+        ReflectionTestUtils.setField(session, field, value);
+        sessions.save(session);
     }
 
     private void givenGoogleUser(String subject, String name) {

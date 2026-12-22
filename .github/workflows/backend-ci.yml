@@ -2,13 +2,15 @@ name: backend-ci
 
 on:
   pull_request:
-    branches: [develop, main]
+    # 이전 기능 브랜치를 대상으로 올리는 연속 PR도 빌드한다.
+    branches: [develop, main, "feat/**"]
   push:
     branches: [develop]
 
+# 같은 PR의 이전 CI 실행은 취소하고, push 실행은 각각 유지한다.
 concurrency:
-  group: backend-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

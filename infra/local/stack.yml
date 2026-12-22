@@ -81,7 +81,7 @@ services:
       start_period: 20s
 
   # ---------- Gateway: 모든 외부 요청이 들어오는 하나뿐인 입구 ----------
-  # 라우트는 /api/v1/** 경로만 있어서 /internal/** · 서비스들의 /actuator/** 는 밖에서 닿지 않는다 (404).
+  # PR #50 경로 차단 적용 시 /internal/**와 허용된 Gateway health 이외의 /actuator/** 요청은 400을 반환한다.
   gateway:
     build:
       context: ../..
@@ -105,7 +105,10 @@ services:
       # gateway/application.yml과 config 레포 application-dev.yml의 ${EUREKA_URI} 를 채운다
       EUREKA_URI: http://eureka-server:8761/eureka/
       # combination(Python)은 Eureka에 등록하지 않아서 주소를 직접 넘긴다 (gateway/application.yml의 COMBINATION_SERVICE_URI)
-      COMBINATION_SERVICE_URI: http://combination-service:8085
+      # JWT 인증 적용 후 Gateway는 기동 시 키가 UTF-8 기준 32바이트 이상인지 검증한다.
+      # DB · 캐시만 띄울 때는 JWT 키가 필요 없다.
+      JWT_SECRET: ${JWT_SECRET:-}
+      COMBINATION_SERVICE_URI: ${COMBINATION_SERVICE_URI:-http://combination-service:8085}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
     ports:
       - "127.0.0.1:8080:8080"
@@ -135,6 +138,10 @@ services:
       <<: *service-env
       # 자기 스키마 계정(identity_svc)의 비밀번호를 표준 이름 DB_PASSWORD로 넘긴다
       DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?.env에 IDENTITY_DB_PASSWORD 필요}
+      # 인증 변경 적용 후 Identity 기동에는 JWT 키(UTF-8 기준 32바이트 이상)와 Google 값 두 개가 모두 필요하다.
+      JWT_SECRET: ${JWT_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     healthcheck:
       <<: *service-health
       test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
@@ -183,6 +190,8 @@ services:
     environment:
       <<: *service-env
       DB_PASSWORD: ${ORDERS_DB_PASSWORD:?.env에 ORDERS_DB_PASSWORD 필요}
+      # Order의 주소 소비는 향후 combination 연동 범위다.
+      COMBINATION_SERVICE_URI: ${COMBINATION_SERVICE_URI:-http://combination-service:8085}
     healthcheck:
       <<: *service-health
       test: ["CMD", "curl", "-fsS", "http://localhost:8086/actuator/health"]

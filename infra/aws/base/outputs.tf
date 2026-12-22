@@ -36,18 +36,23 @@ output "github_deploy_role_arn" {
   value       = aws_iam_role.github_deploy.arn
 }
 
-# ---------- ②단계 ----------
+output "app_bucket" {
+  description = "앱 화면 · 이미지 · 사진 · 적재 CSV 버킷"
+  value       = aws_s3_bucket.app.bucket
+}
+
+# ---------- ②단계 (켜기 전에는 null) ----------
 output "rds_endpoint" {
   description = "서비스 환경변수 DB_HOST 값 (포트 5432, DB 이름 yorijori)"
-  value       = aws_db_instance.main.address
+  value       = one(aws_db_instance.main[*].address)
 }
 
 output "rds_master_secret_arn" {
   description = "RDS가 직접 관리하는 관리자 비밀번호 금고 (8번째 비밀). 서비스는 열지 않는다"
-  value       = aws_db_instance.main.master_user_secret[0].secret_arn
+  value       = var.data_stage_enabled ? aws_db_instance.main[0].master_user_secret[0].secret_arn : null
 }
 
 output "valkey_endpoint" {
   description = "서비스 환경변수 REDIS_HOST 값 (포트 6379, TLS 필수)"
-  value       = aws_elasticache_replication_group.main.primary_endpoint_address
+  value       = one(aws_elasticache_replication_group.main[*].primary_endpoint_address)
 }
