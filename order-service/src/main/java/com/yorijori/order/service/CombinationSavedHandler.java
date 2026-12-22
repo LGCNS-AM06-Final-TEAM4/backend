@@ -76,7 +76,7 @@ public class CombinationSavedHandler {
             OffsetDateTime now = OffsetDateTime.now(ZoneOffset.ofHours(9));
             // 임시 저장 7일은 조합이 만들어진 시각부터. 늦게 받아도 기간이 늘지 않는다
             OffsetDateTime startedAt = save || e.occurredTime().isAfter(now) ? now : e.occurredTime();
-            id = Ids.next("sc");
+            id = Ids.newId();
             saved.insertFromEvent(id, e.userId(), e.combinationId(), e.situationKey(), e.title(), e.mode(),
                     e.servings(), e.imageUrl(), e.version(), save, startedAt);
             insertItems(id, e.items());
@@ -108,7 +108,7 @@ public class CombinationSavedHandler {
 
     private void insertItems(String id, List<CombinationSavedEvent.Item> items) {
         for (CombinationSavedEvent.Item i : items) {
-            saved.insertItem(Ids.next("sci"), id, i.productId(), i.skuId(), i.role(), i.quantity(), null);
+            saved.insertItem(Ids.newId(), id, i.productId(), i.skuId(), i.role(), i.quantity(), null);
         }
     }
 
