@@ -25,7 +25,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** EVT-005 (팀 명세): 순서가 바뀐 SAVE·UNSAVE, 5개 초과 정리, 탈퇴 뒤 도착한 이벤트. */
+/** EVT-005 (팀 명세): 순서가 바뀐 SAVE·UNSAVE, 7일 만료 정리(개수 제한 없음), 탈퇴 뒤 도착한 이벤트. */
 class CombinationSavedHandlerTest {
 
     private static final String USER = "user_1";
@@ -49,7 +49,6 @@ class CombinationSavedHandlerTest {
         });
         handler = new CombinationSavedHandler(saved, inbox, withdrawal, tx);
         when(inbox.markProcessed(anyString(), anyString(), anyString(), anyString(), anyLong())).thenReturn(true);
-        when(saved.findDraftsToRemove(anyString(), any(), anyInt())).thenReturn(List.of());
     }
 
     private static CombinationSavedEvent event(String id, String action, long version, boolean withItems) {
@@ -96,13 +95,23 @@ class CombinationSavedHandlerTest {
     }
 
     @Test
-    void 임시_저장이_5개를_넘으면_오래된_것을_삭제_상태로() {
+    void 임시_저장은_개수가_많아도_이벤트_때_지우지_않는다() {
         existingRow(1);
-        when(saved.findDraftsToRemove(eq(USER), any(OffsetDateTime.class), eq(CombinationSavedHandler.MAX_DRAFTS)))
-                .thenReturn(List.of("old1"));
 
         handler.handle(event("e-draft2", "DRAFT", 2, true));
 
+        verify(saved, never()).markDraftsDeleted(any());
+    }
+
+    @Test
+    void 한_시간마다_7일_지난_임시_저장만_삭제_상태로() {
+        when(saved.findUsersWithExpiredDrafts(any(OffsetDateTime.class))).thenReturn(List.of(USER));
+        when(saved.findExpiredDrafts(eq(USER), any(OffsetDateTime.class))).thenReturn(List.of("old1"));
+        when(saved.markDraftsDeleted(List.of("old1"))).thenReturn(1);
+
+        handler.removeExpiredDrafts();
+
+        verify(saved).lockUser(USER);
         verify(saved).markDraftsDeleted(List.of("old1"));
     }
 

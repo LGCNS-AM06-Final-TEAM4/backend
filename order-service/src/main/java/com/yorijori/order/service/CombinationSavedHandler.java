@@ -26,8 +26,6 @@ public class CombinationSavedHandler {
     private static final Logger log = LoggerFactory.getLogger(CombinationSavedHandler.class);
 
     static final String CONSUMER = "order-service.EVT-005";
-    /** 임시 저장 최대 개수 (FN-CMB-049). */
-    static final int MAX_DRAFTS = 5;
 
     private final SavedCombinationRepository saved;
     private final InboxRepository inbox;
@@ -49,7 +47,8 @@ public class CombinationSavedHandler {
      * ④ 저장 여부: version과 관계없이 반영한다 (명세 "SAVE·UNSAVE의 저장 여부는 반영").
      *    편집(DRAFT)이 저장(SAVE)보다 늦게 와도 저장이 빠지지 않는다.
      *    SAVE → 저장 (같은 상황의 다른 저장 조합은 임시 저장으로 [가정]), UNSAVE → 임시 저장, DRAFT → 그대로
-     * ⑤ 임시 저장 정리: 7일 지난 것, 5개를 넘은 오래된 것을 삭제 상태로 (행은 지우지 않음, 팀 명세 ORD-023)
+     * ⑤ 임시 저장 개수 제한은 없다 (팀 결정, 명세 EVT-005의 5개 문장은 combination 담당이 고칠 예정).
+     *    7일 지난 것은 1시간마다 removeExpiredDrafts가 삭제 상태로 바꾼다 (행은 지우지 않음, 팀 명세 ORD-023)
      *    삭제 상태인 임시 저장에 DRAFT가 와도 숨은 채로 구성만 갱신, SAVE가 오면 되살려 저장
      */
     public void handle(CombinationSavedEvent e) {
@@ -62,9 +61,7 @@ public class CombinationSavedHandler {
             if (withdrawal.isWithdrawn(e.userId())) {
                 return "탈퇴한 사용자 → 반영하지 않음"; // 탈퇴 뒤 늦게 온 이벤트로 데이터가 생기지 않게 한다
             }
-            String what = apply(e);
-            int removed = removeOldDrafts(e.userId());
-            return what + (removed > 0 ? ", 오래된 임시 저장 " + removed + "개 삭제 상태로" : "");
+            return apply(e);
         });
         log.info("EVT-005 {} user={} combination={} v{}: {}", e.action(), e.userId(), e.combinationId(), e.version(),
                 result);
@@ -79,7 +76,7 @@ public class CombinationSavedHandler {
             if (e.action().equals("UNSAVE")) {
                 return "나만의 조합에 없음 → 바꿀 것 없음";
             }
-            // 지워진(만료·5개 초과) 임시 저장이 늦게 온 옛 이벤트로 되살아나지 않게 한다
+            // 지워진(7일 만료) 임시 저장이 늦게 온 옛 이벤트로 되살아나지 않게 한다
             if (!save && e.version() <= inbox.maxRevision(CONSUMER, e.combinationId(), e.eventId())) {
                 return "이미 지나간 version → 무시";
             }
@@ -106,6 +103,9 @@ public class CombinationSavedHandler {
                 what = "구성 그대로 " + id;
             }
             if (!e.action().equals("DRAFT")) {
+                // TODO(EVT-005 순서 기준, combination 담당과 합의 후): 늦게 온 예전 SAVE가 그 뒤의 UNSAVE를 되돌린다.
+                //  마지막으로 반영한 저장 여부의 occurredAt을 남기고 그보다 오래된 SAVE·UNSAVE는 무시해야 한다.
+                //  ORD-021·024로 바꿀 때도 같은 값을 갱신해야 한다. 명세에 순서 기준이 없어 다음 PR에서 다룬다.
                 saved.setSaved(List.of(id), save); // 구버전이어도 저장 여부는 반영
                 what += save ? ", 저장" : ", 저장 해제";
             }
@@ -122,21 +122,17 @@ public class CombinationSavedHandler {
         }
     }
 
-    private int removeOldDrafts(String userId) {
-        return saved.markDraftsDeleted(saved.findDraftsToRemove(userId, draftSince(), MAX_DRAFTS));
-    }
-
     private static OffsetDateTime draftSince() {
         return Times.now().minusDays(MyCombinationService.DRAFT_KEEP_DAYS);
     }
 
-    /** 1시간마다 7일 지난 임시 저장을 삭제 상태로 바꾼다 (목록에서는 만료 즉시 안 보인다). 개수는 이벤트 때만 정리. */
+    /** 1시간마다 7일 지난 임시 저장을 삭제 상태로 바꾼다 (목록에서는 만료 즉시 안 보인다). 개수 제한은 없다. */
     @Scheduled(initialDelayString = "PT1M", fixedDelayString = "PT1H")
     public void removeExpiredDrafts() {
         for (String userId : saved.findUsersWithExpiredDrafts(draftSince())) {
             Integer removed = tx.execute(status -> {
                 saved.lockUser(userId);
-                return saved.markDraftsDeleted(saved.findDraftsToRemove(userId, draftSince(), Integer.MAX_VALUE));
+                return saved.markDraftsDeleted(saved.findExpiredDrafts(userId, draftSince()));
             });
             log.info("만료된 임시 저장 {}개 삭제 상태로 user={}", removed, userId);
         }
