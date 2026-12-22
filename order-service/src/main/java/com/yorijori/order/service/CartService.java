@@ -94,11 +94,16 @@ public class CartService {
         String productId = request.productId().trim();
         ProductInfo product = findForAdd(productId)
                 .orElseThrow(() -> new BusinessException(OrderErrorCode.PRODUCT_NOT_FOUND));
-        if (product.isSaleStatusUnknown() || product.isSalePriceUnknown()) {
-            throw new BusinessException(OrderErrorCode.PRODUCT_NOT_READY); // 판매 상태나 판매가를 모르면 담지 않는다
+        // 확인 순서: 판매 상태 모름(503) → 품절(409) → 판매가 모름(503).
+        // 품절로 확인된 상품은 판매가가 없어도 409 PRODUCT_SOLD_OUT으로 답한다 (ORD-001)
+        if (product.isSaleStatusUnknown()) {
+            throw new BusinessException(OrderErrorCode.PRODUCT_NOT_READY);
         }
         if (product.isSoldOut()) {
             throw new BusinessException(OrderErrorCode.PRODUCT_SOLD_OUT);
+        }
+        if (product.isSalePriceUnknown()) {
+            throw new BusinessException(OrderErrorCode.PRODUCT_NOT_READY);
         }
         int add = request.quantityOrDefault();
         String cartId = Ids.cartId(userId);
