@@ -5,6 +5,8 @@
 # cron은 한국시간으로 해석한다 (schedule_expression_timezone). 요금: 월 1,400만 회까지 무료
 
 resource "aws_scheduler_schedule_group" "main" {
+  count = var.data_stage_enabled ? 1 : 0
+
   name = var.name
   tags = { Service = "scheduler" }
 }
@@ -28,6 +30,8 @@ data "aws_iam_policy_document" "scheduler_trust" {
 data "aws_caller_identity" "current" {}
 
 resource "aws_iam_role" "scheduler" {
+  count = var.data_stage_enabled ? 1 : 0
+
   name               = "${var.name}-scheduler"
   description        = "EventBridge Scheduler: start/stop RDS (and NAT in stage 3)"
   assume_role_policy = data.aws_iam_policy_document.scheduler_trust.json
@@ -35,20 +39,24 @@ resource "aws_iam_role" "scheduler" {
 }
 
 data "aws_iam_policy_document" "scheduler_rds" {
+  count = var.data_stage_enabled ? 1 : 0
+
   statement {
     actions   = ["rds:StartDBInstance", "rds:StopDBInstance"]
-    resources = [aws_db_instance.main.arn]
+    resources = [aws_db_instance.main[0].arn]
   }
 }
 
 resource "aws_iam_role_policy" "scheduler_rds" {
+  count = var.data_stage_enabled ? 1 : 0
+
   name   = "rds-start-stop"
-  role   = aws_iam_role.scheduler.id
-  policy = data.aws_iam_policy_document.scheduler_rds.json
+  role   = aws_iam_role.scheduler[0].id
+  policy = data.aws_iam_policy_document.scheduler_rds[0].json
 }
 
 locals {
-  # { "20261222" = {start, end}, ... } : 시작일을 키로 써서 기간을 빼거나 넣어도 다른 일정이 다시 만들어지지 않게 한다
+  # { "20261226" = {start, end}, ... } : 시작일을 키로 써서 기간을 빼거나 넣어도 다른 일정이 다시 만들어지지 않게 한다
   periods = { for p in var.operation_periods : replace(p.start, "-", "") => p }
 
   rds_actions = {
@@ -75,9 +83,9 @@ locals {
 }
 
 resource "aws_scheduler_schedule" "rds" {
-  for_each   = local.rds_schedules
+  for_each   = var.data_stage_enabled ? local.rds_schedules : {}
   name       = "${var.name}-${each.key}"
-  group_name = aws_scheduler_schedule_group.main.name
+  group_name = aws_scheduler_schedule_group.main[0].name
 
   schedule_expression          = each.value.cron
   schedule_expression_timezone = "Asia/Seoul"
@@ -91,8 +99,8 @@ resource "aws_scheduler_schedule" "rds" {
   target {
     # 범용 대상: Scheduler가 RDS API를 바로 부른다 (Lambda 필요 없음)
     arn      = "arn:aws:scheduler:::aws-sdk:rds:${each.value.api}"
-    role_arn = aws_iam_role.scheduler.arn
-    input    = jsonencode({ DbInstanceIdentifier = aws_db_instance.main.identifier })
+    role_arn = aws_iam_role.scheduler[0].arn
+    input    = jsonencode({ DbInstanceIdentifier = aws_db_instance.main[0].identifier })
 
     retry_policy {
       maximum_retry_attempts = 3
