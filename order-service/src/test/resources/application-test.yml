@@ -24,3 +24,8 @@ management:
   health:
     redis:
       enabled: false
+
+# 테스트는 combination을 실제로 부르지 않는다. 운영 설정에 기본값이 없어 자리만 채운다
+clients:
+  combination:
+    url: http://localhost:8085

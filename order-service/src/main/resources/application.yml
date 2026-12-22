@@ -36,12 +36,17 @@ spring:
       ssl:
         enabled: ${REDIS_SSL_ENABLED:false}
   cloud:
+    circuitbreaker:
+      resilience4j:
+        disable-time-limiter: true   # 시간 제한은 아래 Feign 설정으로 한다
     openfeign:
+      circuitbreaker:
+        enabled: true
       client:
         config:
           default:
             connect-timeout: 2000
-            read-timeout: 3000
+            read-timeout: 2000
 
 eureka:
   instance:
@@ -51,13 +56,25 @@ eureka:
     service-url:
       defaultZone: ${EUREKA_URI:http://localhost:8761/eureka}
 
+# 다른 서비스 내부 API 주소. 비어 있으면 Eureka에서 서비스 이름으로 찾는다
+clients:
+  catalog:
+    url: ${CATALOG_SERVICE_URI:}
+  combination:                  # Python 서비스라 Eureka에 없어 주소가 꼭 필요하다 (Gateway와 같은 환경 변수)
+    url: ${COMBINATION_SERVICE_URI}  # 기본값 없음: 운영에서 빠뜨리면 기동 실패. 로컬은 프로파일 설정에 둔다
+  community:
+    url: ${COMMUNITY_SERVICE_URI:}
+
 resilience4j:
   circuitbreaker:
     configs:
       default:
         sliding-window-size: 10
+        minimum-number-of-calls: 10
         failure-rate-threshold: 50
         wait-duration-in-open-state: 10s
+        ignore-exceptions:           # 404·403 같은 정상 거절은 장애로 세지 않는다
+          - feign.FeignException$FeignClientException
   timelimiter:
     configs:
       default:
