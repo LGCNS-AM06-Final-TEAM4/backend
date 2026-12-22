@@ -1,6 +1,7 @@
 """Optional preference adapter. URLs remain unset until the internal contract is available."""
 
 import httpx
+from app.api.common import Problem
 
 
 def defaults(settings, user):
@@ -20,3 +21,26 @@ def defaults(settings, user):
         return count, data.get("version")
     except (httpx.HTTPError, AttributeError, ValueError, KeyError, TypeError):
         return None, None
+
+
+def update_default(settings, user, key, count, version):
+    if not settings.household_write_url or version is None:
+        raise Problem(503, "SAVE_RESULT_UNKNOWN")
+    try:
+        res = httpx.patch(
+            settings.household_write_url.format(userId=user),
+            headers={"Idempotency-Key": key},
+            json={"householdSize": count, "expectedVersion": version},
+            timeout=2,
+        )
+        if res.status_code == 409:
+            raise Problem(409, "VERSION_CONFLICT")
+        if res.status_code == 422:
+            raise Problem(422, "COMMAND_PAYLOAD_MISMATCH")
+        res.raise_for_status()
+        ack = res.json()
+        if ack["success"] is True and ack["data"]["version"] is not None:
+            return ack["data"]["version"]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        pass
+    raise Problem(503, "SAVE_RESULT_UNKNOWN")
