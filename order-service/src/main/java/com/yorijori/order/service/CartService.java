@@ -225,7 +225,7 @@ public class CartService {
             if (PRODUCT.equals(kindOf.get(l.orderGroupId()))) {
                 general.merge(l.productId(), l.quantity(), CartService::addCapped);
             } else if (combos.containsKey(l.orderGroupId())) {
-                combos.get(l.orderGroupId()).lines().merge(l.productId(), new Line(l.quantity(), l.role()), Line::plus);
+                combos.get(l.orderGroupId()).lines().merge(l.productId(), new Line(l.quantity(), l.role(), null), Line::plus);
             }
         }
         orders.findExclusions(orderId).forEach(x -> general.merge(x.productId(), x.quantity(), CartService::addCapped));
@@ -437,9 +437,11 @@ public class CartService {
     // ------------------------------------------------------------------ 도우미
 
     /** 조합 안 상품 한 줄: 수량과 역할(MAIN/SIDE). 같은 상품이 두 번 나오면 수량을 합치고 처음 역할을 쓴다. */
-    private record Line(int quantity, String role) {
+    /** skuId: 조합이 고른 SKU. 없으면 담을 때 상품 기본 SKU를 쓴다. */
+    private record Line(int quantity, String role, String skuId) {
         Line plus(Line other) {
-            return new Line(addCapped(quantity, other.quantity), role != null ? role : other.role);
+            return new Line(addCapped(quantity, other.quantity), role != null ? role : other.role,
+                    skuId != null ? skuId : other.skuId);
         }
     }
 
@@ -452,7 +454,7 @@ public class CartService {
             if (i == null || i.productId() == null || i.productId().isBlank() || i.quantity() <= 0) {
                 continue;
             }
-            lines.merge(i.productId().trim(), new Line(Math.min(i.quantity(), MAX_QUANTITY), i.role()), Line::plus);
+            lines.merge(i.productId().trim(), new Line(Math.min(i.quantity(), MAX_QUANTITY), i.role(), i.skuId()), Line::plus);
         }
         return lines;
     }
@@ -460,7 +462,8 @@ public class CartService {
     private void insertLines(String entryId, Map<String, Line> lines, Map<String, ProductInfo> found) {
         lines.forEach((productId, line) -> {
             ProductInfo p = found.get(productId);
-            repository.insertItem(Ids.cartItem(), entryId, productId, p.skuOrProductId(), line.quantity(), line.role(),
+            repository.insertItem(Ids.cartItem(), entryId, productId,
+                    line.skuId() != null ? line.skuId() : p.skuOrProductId(), line.quantity(), line.role(),
                     products.payloadOf(p));
         });
     }
@@ -489,7 +492,7 @@ public class CartService {
             throw new BusinessException(OrderErrorCode.SOURCE_NOT_FOUND, "저장이 해제된 조합이에요.");
         }
         List<Composition.Item> items = saved.findItems(savedCombinationId).stream()
-                .map(i -> new Composition.Item(i.productId(), i.quantity(), i.role()))
+                .map(i -> new Composition.Item(i.productId(), i.skuId(), i.quantity(), i.role()))
                 .toList();
         return new Composition(head.title(), head.imageUrl(), null, 0, null, null, null, null, items);
     }
