@@ -1,5 +1,4 @@
 """Reviewed-name lookup shared by ingredient matching and direct product search."""
-import hashlib
 import json
 import re
 from functools import lru_cache
@@ -10,16 +9,13 @@ DICTIONARY=Path(__file__).resolve().parents[2] / 'data/curated/ingredient_synony
 def compact(value):
     return re.sub(r'\s+','',value or '').casefold()
 
-def semantic_id(name):
-    normalized=compact(name)
-    return 'SEM-'+hashlib.sha1(normalized.encode('utf-8')).hexdigest()[:12] if normalized else None
-
 @lru_cache(maxsize=1)
 def entries():
     data=json.loads(DICTIONARY.read_text(encoding='utf-8'))
     lookup={}
     for entry in data['entries']:
-        entry={**entry,'semantic_id':entry.get('semantic_id') or semantic_id(entry['canonical_name'])}
+        if not isinstance(entry.get('semantic_id'), str) or not entry['semantic_id'].strip():
+            raise ValueError('Reviewed ingredient must declare a semantic_id')
         for alias in [entry['canonical_name'],*entry['aliases']]:
             key=compact(alias)
             if key in lookup and lookup[key]['canonical_name']!=entry['canonical_name']:
@@ -36,4 +32,4 @@ def entry_for(value):
 
 def semantic_id_for(value):
     entry=entry_for(value)
-    return entry['semantic_id'] if entry else semantic_id(compact(value))
+    return entry['semantic_id'] if entry else None
