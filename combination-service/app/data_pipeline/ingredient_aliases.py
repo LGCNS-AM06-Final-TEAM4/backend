@@ -1,10 +1,22 @@
 """Reviewed-name lookup shared by ingredient matching and direct product search."""
 import json
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
 
 DICTIONARY=Path(__file__).resolve().parents[2] / 'data/curated/ingredient_synonyms.json'
+
+
+def dictionary_path():
+    """Resolve deployment overrides without depending on the current directory."""
+    explicit = os.getenv('INGREDIENT_SYNONYMS_PATH')
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    data_root = os.getenv('COMBINATION_DATA_ROOT')
+    if data_root:
+        return (Path(data_root).expanduser() / 'ingredient_synonyms.json').resolve()
+    return DICTIONARY
 
 def compact(value):
     # Match JavaScript's whitespace set and toLowerCase(), including BOM.
@@ -12,7 +24,7 @@ def compact(value):
 
 @lru_cache(maxsize=1)
 def entries():
-    data=json.loads(DICTIONARY.read_text(encoding='utf-8'))
+    data=json.loads(dictionary_path().read_text(encoding='utf-8'))
     return load_entries(data)
 
 

@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request, Response
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
-from app.data_pipeline.ingredient_aliases import entries
+from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
@@ -18,7 +18,13 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if app_settings is None:
             get_settings()
-        entries()
+        try:
+            entries()
+        except (OSError, ValueError) as error:
+            raise RuntimeError(
+                f'Ingredient dictionary load failed at {dictionary_path()}: {error}. '
+                'Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT.'
+            ) from error
         yield
 
     version = app_settings.app_version if app_settings is not None else APP_VERSION
