@@ -29,8 +29,8 @@ public class InternalRepository {
     public int countAddedSince(String cartId, OffsetDateTime since) {
         return jdbc.sql("""
                         SELECT count(*) FROM cart_entry e
-                         WHERE e.cart_id = :cartId AND e.created_at >= :since
-                           AND EXISTS (SELECT 1 FROM cart_item i WHERE i.entry_id = e.entry_id)
+                         WHERE e.cart_id = :cartId AND e.created_at >= :since AND e.deleted_at IS NULL
+                           AND EXISTS (SELECT 1 FROM cart_item i WHERE i.entry_id = e.entry_id AND i.deleted_at IS NULL)
                         """)
                 .param("cartId", cartId).param("since", since).query(Integer.class).single();
     }
