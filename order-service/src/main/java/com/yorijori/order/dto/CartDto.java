@@ -37,7 +37,7 @@ public final class CartDto {
             @Schema(description = "장바구니 조합 ID (= entry_id)", example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String cartCombinationId,
             @Schema(example = "캠핑 바비큐 4인") String title,
             @Schema(description = "담은 상품 줄 수 (품절 포함)", example = "6") int itemCount,
-            @Schema(description = "장바구니 전체 상품 줄 수", example = "11") int cartCount
+            @Schema(description = "장바구니 배지 수: 일반 상품 행·조합 묶음을 각 1개로 셈 (품절 포함, 수량·구성품은 안 더함, ORD-005와 같음)", example = "4") int cartCount
     ) {}
 
     // ---------------------------------------------------------------- API-ORD-003
@@ -46,11 +46,11 @@ public final class CartDto {
             @Schema(description = "일반 상품으로 담은 줄 수 (품절로 빠졌던 상품 포함)", example = "2") int addedItemCount,
             @Schema(description = "다시 담은 조합 묶음 수 (REORDER)", example = "1") int addedCombinationCount,
             @Schema(description = "담은 줄 중 지금 품절인 줄 수", example = "1") int soldOutCount,
-            @Schema(example = "7") int cartCount
+            @Schema(description = "장바구니 배지 수: 일반 상품 행·조합 묶음을 각 1개로 셈 (품절 포함, 수량·구성품은 안 더함, ORD-005와 같음)", example = "3") int cartCount
     ) {}
 
     // ---------------------------------------------------------------- API-ORD-005
-    public record CountResponse(@Schema(example = "7") int count) {}
+    public record CountResponse(@Schema(description = "장바구니 배지 수: 일반 상품 행·조합 묶음을 각 1개로 셈 (품절 포함, 수량·구성품은 안 더함)", example = "3") int count) {}
 
     // ---------------------------------------------------------------- API-ORD-006
     public record ChangeQuantityRequest(
@@ -111,6 +111,6 @@ public final class CartDto {
     public record BatchDeleteResponse(
             @Schema(description = "지운 일반 상품 수", example = "1") int deletedItemCount,
             @Schema(description = "지운 조합 수", example = "1") int deletedCombinationCount,
-            @Schema(description = "남은 상품 줄 수", example = "1") int cartCount
+            @Schema(description = "장바구니 배지 수: 일반 상품 행·조합 묶음을 각 1개로 셈 (품절 포함, 수량·구성품은 안 더함, ORD-005와 같음)", example = "1") int cartCount
     ) {}
 }

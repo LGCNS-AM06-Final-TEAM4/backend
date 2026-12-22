@@ -122,7 +122,7 @@ public class CartController {
 
     // ---------------------------------------------------------------- API-ORD-005
     @Operation(summary = "API-ORD-005 장바구니 개수 조회",
-            description = "하단 탭 배지 숫자. 상품 줄 수(일반 + 조합 안)이고 ORD-004의 totalCount와 같다. 상품 서비스를 부르지 않는다.")
+            description = "하단 탭·홈 배지 숫자. 일반 상품 행과 조합 묶음을 각각 1개로 센다(품절 포함, 수량·구성품은 안 더함). ORD-I01 currentCount와 같은 기준. 상품 서비스를 부르지 않는다.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공")
     @GetMapping("/cart/count")
     public ApiResponse<CartDto.CountResponse> count(

@@ -129,7 +129,7 @@ public class CartService {
             long version = repository.bumpVersion(cartId);
             outbox.cartItemsAdded(cartId, version, userId, entryId, PRODUCT, 1);
             snapshots.upsert(product);
-            return new AddCartItemResponse(cartItemId, productId, skuId, quantity, repository.countLines(cartId));
+            return new AddCartItemResponse(cartItemId, productId, skuId, quantity, repository.countEntries(cartId));
         });
     }
 
@@ -189,7 +189,7 @@ public class CartService {
             outbox.cartItemsAdded(cartId, version, userId, entryId, sourceType, lines.size());
             lines.keySet().forEach(id -> snapshots.upsert(found.get(id)));
             return new CartDto.AddCombinationResponse(entryId, composition.title(), lines.size(),
-                    repository.countLines(cartId));
+                    repository.countEntries(cartId));
         });
     }
 
@@ -258,7 +258,7 @@ public class CartService {
             outbox.cartItemsAdded(cartId, version, userId, null, "REORDER", lineCount);
             found.values().forEach(snapshots::upsert);
             return new CartDto.ReorderResponse(general.size(), combos.size(), soldOutCount,
-                    repository.countLines(cartId));
+                    repository.countEntries(cartId));
         });
     }
 
@@ -304,9 +304,9 @@ public class CartService {
         return new CartView.Cart(combos, general, read.items().size());
     }
 
-    /** API-ORD-005 장바구니 개수 조회. 상품 줄 수 (ORD-004 totalCount와 같은 기준). 상품 서비스는 부르지 않는다. */
+    /** API-ORD-005 장바구니 개수 조회. 일반 상품 행·조합 묶음을 각 1개로 센다(팀 명세). 상품 서비스는 부르지 않는다. */
     public CartDto.CountResponse count(String userId) {
-        return new CartDto.CountResponse(repository.countLines(Ids.cartId(userId)));
+        return new CartDto.CountResponse(repository.countEntries(Ids.cartId(userId)));
     }
 
     /**
@@ -430,7 +430,7 @@ public class CartService {
             repository.deleteItemsOfEntries(selected.entryIds());
             repository.deleteEntries(selected.entryIds());
             repository.bumpVersion(cartId);
-            return new CartDto.BatchDeleteResponse(deletedItems, deletedCombinations, repository.countLines(cartId));
+            return new CartDto.BatchDeleteResponse(deletedItems, deletedCombinations, repository.countEntries(cartId));
         });
     }
 
