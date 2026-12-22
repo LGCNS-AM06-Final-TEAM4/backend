@@ -98,7 +98,8 @@ CREATE TABLE cart_entry (
     source_post_id    VARCHAR(64)    NULL,
     title    VARCHAR(255)    NULL,
     selected    BOOLEAN    NOT NULL    DEFAULT TRUE,
-    created_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP
+    created_at    TIMESTAMPTZ    NOT NULL    DEFAULT CURRENT_TIMESTAMP,
+    deleted_at    TIMESTAMPTZ    NULL    -- 삭제 시각 (행은 지우지 않음, NULL = 장바구니에 있음)
 );
 
 CREATE TABLE cart_item (
@@ -108,7 +109,8 @@ CREATE TABLE cart_item (
     sku_id    VARCHAR(64)    NULL,
     quantity    INT    NOT NULL,
     role    VARCHAR(20)    NULL,
-    product_payload    JSONB    NULL
+    product_payload    JSONB    NULL,
+    deleted_at    TIMESTAMPTZ    NULL    -- 삭제 시각 (행은 지우지 않음, NULL = 장바구니에 있음)
 );
 
 CREATE TABLE purchase_order (
