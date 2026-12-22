@@ -191,12 +191,27 @@ public class CartRepository {
                 .list();
     }
 
-    /** 상품 줄 수 = 상품 수 (ORD-005, cartCount, totalCount). */
+    /** 상품 줄 수 (일반 + 조합 안). ORD-007 totalCount용. 배지 수는 countEntries. */
     public int countLines(String cartId) {
         return jdbc.sql("""
                         SELECT count(*) FROM cart_item i
                           JOIN cart_entry e ON e.entry_id = i.entry_id
                          WHERE e.cart_id = :cartId
+                        """)
+                .param("cartId", cartId)
+                .query(Integer.class)
+                .single();
+    }
+
+    /**
+     * 장바구니 배지 수 (팀 명세 ORD-005, ORD-I01 currentCount): 일반 상품 행과 조합 묶음을 각각 1개로 센다.
+     * 품절 행 포함, 수량과 구성품은 더하지 않는다. 상품 줄이 없는 묶음은 화면에 안 보이므로 세지 않는다.
+     */
+    public int countEntries(String cartId) {
+        return jdbc.sql("""
+                        SELECT count(*) FROM cart_entry e
+                         WHERE e.cart_id = :cartId
+                           AND EXISTS (SELECT 1 FROM cart_item i WHERE i.entry_id = e.entry_id)
                         """)
                 .param("cartId", cartId)
                 .query(Integer.class)
