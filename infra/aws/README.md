@@ -14,9 +14,9 @@
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 7개(빈 금고: 공통 1 + 서비스별 6) · GitHub OIDC 역할 | ✅ 코드 · plan |
-| ② 데이터 | RDS PostgreSQL (db.t4g.small, 관리자 비밀번호는 RDS가 Secrets Manager에 직접 보관 → 8번째 비밀) · ElastiCache Valkey 8 (cache.t4g.micro, TLS + AUTH) · 비밀값 생성 · EventBridge RDS 시작·정지 (휴강일 제외 기간 4개) | ✅ 코드 · plan |
-| ③ 실행 | ECS 클러스터 · 서비스 · 비공개 ALB · CloudFront VPC Origin · NAT 인스턴스 · S3 | 예정 |
+| ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 7개(빈 금고: 공통 1 + 서비스별 6) · GitHub OIDC 역할 · 앱 S3 버킷 | ✅ 코드 · plan |
+| ② 데이터 | RDS PostgreSQL (db.t4g.small, 관리자 비밀번호는 RDS가 Secrets Manager에 직접 보관 → 8번째 비밀) · ElastiCache Valkey 8 (cache.t4g.micro, TLS + AUTH) · 비밀값 생성 · EventBridge RDS 시작·정지 (휴강일 제외 기간 3개). `data_stage_enabled = true`일 때만 생김 | ✅ 코드 · plan |
+| ③ 실행 | ECS 클러스터 · 서비스 · 비공개 ALB · CloudFront VPC Origin(+ S3 OAC) · NAT 인스턴스 | 예정 |
 
 ## 준비
 
@@ -49,6 +49,11 @@ terraform apply base.tfplan
 
 - `plan` 결과를 끝까지 읽고 `apply` 해요. 특히 `to destroy`가 0인지 봐요.
 - 상태 파일은 S3에 있고 잠금(`use_lockfile`)이 걸려서 두 사람이 동시에 `apply`할 수 없어요.
+
+### ②단계 켜기
+
+기본값은 ①단계만 만들어요. RDS · Valkey를 켤 때 `variables.tf`의 `data_stage_enabled` 기본값을 `true`로 바꿔 커밋한 뒤 `plan` · `apply` 해요.
+`-var`로만 켜면 다음 사람이 그냥 `apply`할 때 RDS · Valkey가 삭제 대상으로 나와서, 꼭 코드에서 바꿔요.
 
 ## 규칙
 

@@ -22,11 +22,13 @@ data "aws_iam_policy_document" "github_trust" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # 우리 backend 레포의 배포 브랜치(main)에서 돈 워크플로만
+    # 우리 backend 레포의 배포 브랜치(main)에서 돈 워크플로만.
+    # 이 레포는 이름 뒤에 바뀌지 않는 ID가 붙는 형식을 쓴다 (use_immutable_subject = true). 확인:
+    #   gh api repos/<조직>/<레포>/actions/oidc/customization/sub
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = [for b in var.deploy_branches : "repo:${var.github_org}/${var.github_repo}:ref:refs/heads/${b}"]
+      values   = [for b in var.deploy_branches : "repo:${var.github_org}@${var.github_org_id}/${var.github_repo}@${var.github_repo_id}:ref:refs/heads/${b}"]
     }
   }
 }
