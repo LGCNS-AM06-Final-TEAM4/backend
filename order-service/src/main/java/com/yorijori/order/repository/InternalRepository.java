@@ -152,7 +152,7 @@ public class InternalRepository {
     public record SavedState(String savedCombinationId, boolean saved, long sourceVersion) {}
 
     /**
-     * 이 AI 조합으로 만든 사용자의 저장 조합. 7일 지난 임시 저장은 없는 것으로 본다(ORD-023과 같은 기준).
+     * 이 AI 조합으로 만든 사용자의 저장 조합. 7일 지난·삭제 상태인 임시 저장은 없는 것으로 본다(ORD-023과 같은 기준).
      * 유일 제약이 없어(DB-30) 여러 행이면 가장 최근 수정한 것 [가정].
      */
     public Optional<SavedState> findByCombination(String userId, String combinationId, OffsetDateTime draftSince) {
@@ -161,6 +161,7 @@ public class InternalRepository {
                           FROM saved_combination
                          WHERE user_id = :userId AND source_combination_id = :combinationId
                            AND (is_saved OR saved_at >= :draftSince)
+                           AND deleted_at IS NULL
                          ORDER BY updated_at DESC, saved_combination_id DESC
                          LIMIT 1
                         """)
