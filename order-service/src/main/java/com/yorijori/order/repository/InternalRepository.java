@@ -27,8 +27,8 @@ public class InternalRepository {
      */
     public int countAddedSince(String cartId, OffsetDateTime since) {
         return jdbc.sql("""
-                        SELECT count(*) FROM orders__cart_item i
-                          JOIN orders__cart_entry e ON e.entry_id = i.entry_id
+                        SELECT count(*) FROM cart_item i
+                          JOIN cart_entry e ON e.entry_id = i.entry_id
                          WHERE e.cart_id = :cartId AND e.created_at >= :since
                         """)
                 .param("cartId", cartId).param("since", since).query(Integer.class).single();
@@ -50,9 +50,9 @@ public class InternalRepository {
                         SELECT pc.purchase_combination_id, o.order_id, pc.purchased_at, pc.title, pc.image_url,
                                pc.servings, COALESCE(pc.situation_code, g.situation_key_snapshot) AS situation,
                                g.order_group_id
-                          FROM orders__purchased_combination pc
-                          JOIN orders__order_group g ON g.order_group_id = pc.order_group_id
-                          JOIN orders__purchase_order o ON o.order_id = g.order_id
+                          FROM purchased_combination pc
+                          JOIN order_group g ON g.order_group_id = pc.order_group_id
+                          JOIN purchase_order o ON o.order_id = g.order_id
                          WHERE pc.user_id = :userId AND o.status = 'PAID'
                         """ + filter + """
                          ORDER BY pc.purchased_at DESC, pc.purchase_combination_id DESC
@@ -76,7 +76,7 @@ public class InternalRepository {
         return jdbc.sql("""
                         SELECT order_group_id, product_id, sku_id, quantity, role, product_name_snapshot,
                                unit_price_krw, paid_line_total_krw
-                          FROM orders__order_line
+                          FROM order_line
                          WHERE order_group_id IN (:ids)
                          ORDER BY order_group_id, CASE role WHEN 'MAIN' THEN 0 ELSE 1 END, order_line_id
                         """)
@@ -99,9 +99,9 @@ public class InternalRepository {
         }
         return jdbc.sql("""
                         SELECT l.product_id, max(o.paid_at) AS last_paid_at
-                          FROM orders__order_line l
-                          JOIN orders__order_group g ON g.order_group_id = l.order_group_id
-                          JOIN orders__purchase_order o ON o.order_id = g.order_id
+                          FROM order_line l
+                          JOIN order_group g ON g.order_group_id = l.order_group_id
+                          JOIN purchase_order o ON o.order_id = g.order_id
                          WHERE o.user_id = :userId AND o.status = 'PAID' AND l.product_id IN (:ids)
                          GROUP BY l.product_id
                         """)
@@ -118,9 +118,9 @@ public class InternalRepository {
     public Optional<ShareTarget> findShareTarget(String purchaseCombinationId) {
         return jdbc.sql("""
                         SELECT pc.user_id, o.status
-                          FROM orders__purchased_combination pc
-                          JOIN orders__order_group g ON g.order_group_id = pc.order_group_id
-                          JOIN orders__purchase_order o ON o.order_id = g.order_id
+                          FROM purchased_combination pc
+                          JOIN order_group g ON g.order_group_id = pc.order_group_id
+                          JOIN purchase_order o ON o.order_id = g.order_id
                          WHERE pc.purchase_combination_id = :id
                         """)
                 .param("id", purchaseCombinationId)
@@ -134,7 +134,7 @@ public class InternalRepository {
      */
     public void markShared(String purchaseCombinationId, String feedId, OffsetDateTime sharedAt) {
         jdbc.sql("""
-                        UPDATE orders__purchased_combination
+                        UPDATE purchased_combination
                            SET shared_post_id = :feedId, shared_at = :sharedAt
                          WHERE purchase_combination_id = :id
                            AND (shared_post_id IS NULL OR (shared_post_id <> :feedId AND shared_at < :sharedAt))
@@ -143,7 +143,7 @@ public class InternalRepository {
     }
 
     public Optional<String> findSharedPostId(String purchaseCombinationId) {
-        return jdbc.sql("SELECT shared_post_id FROM orders__purchased_combination WHERE purchase_combination_id = :id")
+        return jdbc.sql("SELECT shared_post_id FROM purchased_combination WHERE purchase_combination_id = :id")
                 .param("id", purchaseCombinationId).query(String.class).optional();
     }
 
@@ -158,7 +158,7 @@ public class InternalRepository {
     public Optional<SavedState> findByCombination(String userId, String combinationId, OffsetDateTime draftSince) {
         return jdbc.sql("""
                         SELECT saved_combination_id, is_saved, source_version
-                          FROM orders__saved_combination
+                          FROM saved_combination
                          WHERE user_id = :userId AND source_combination_id = :combinationId
                            AND (is_saved OR saved_at >= :draftSince)
                          ORDER BY updated_at DESC, saved_combination_id DESC

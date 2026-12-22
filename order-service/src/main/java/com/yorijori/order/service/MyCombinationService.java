@@ -30,7 +30,7 @@ import java.util.Set;
 
 /**
  * 내 조합 (팀 API 명세서 v1.0부터 order-service 담당).
- * orders__saved_combination: is_saved = true → 저장한 조합(SAVED 탭), false → 임시 저장(DRAFT 탭).
+ * saved_combination: is_saved = true → 저장한 조합(SAVED 탭), false → 임시 저장(DRAFT 탭).
  */
 @Service
 public class MyCombinationService {

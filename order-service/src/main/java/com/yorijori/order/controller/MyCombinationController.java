@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.*;
 
 /**
  * 3. 내 조합 API (팀 API 명세서 v1.0): API-ORD-021·023~025. 메서드는 API 번호 순서.
- * 저장한 조합·임시 저장 조합은 orders__saved_combination(sc_…), 결제한 조합은 orders__purchased_combination(pc_…).
+ * 저장한 조합·임시 저장 조합은 saved_combination(sc_…), 결제한 조합은 purchased_combination(pc_…).
  */
 @RestController
 @RequestMapping("/api/v1/my-combinations")

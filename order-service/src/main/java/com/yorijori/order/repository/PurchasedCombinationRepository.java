@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 결제한 조합 읽기 (ORD-025·021). orders__purchased_combination + 그 주문 그룹(order_group) + 결제 줄(order_line).
+ * 결제한 조합 읽기 (ORD-025·021). purchased_combination + 그 주문 그룹(order_group) + 결제 줄(order_line).
  * 구매 조합은 결제(ORD-011·012) 때만 만들어지고 여기서는 바꾸지 않는다 (공유 표시는 ORD-I04).
  */
 @Repository
@@ -34,8 +34,8 @@ public class PurchasedCombinationRepository {
                         SELECT pc.purchase_combination_id, pc.user_id, pc.title, pc.image_url, pc.servings,
                                COALESCE(pc.situation_code, g.situation_key_snapshot) AS situation, pc.purchased_at,
                                g.order_group_id, g.group_kind, g.source_combination_id, pc.shared_post_id
-                          FROM orders__purchased_combination pc
-                          JOIN orders__order_group g ON g.order_group_id = pc.order_group_id
+                          FROM purchased_combination pc
+                          JOIN order_group g ON g.order_group_id = pc.order_group_id
                          WHERE pc.purchase_combination_id = :id
                         """)
                 .param("id", purchaseCombinationId)
@@ -51,7 +51,7 @@ public class PurchasedCombinationRepository {
     public List<LineRow> findLines(String orderGroupId) {
         return jdbc.sql("""
                         SELECT product_id, sku_id, product_name_snapshot, image_url_snapshot, role, quantity, unit_price_krw
-                          FROM orders__order_line
+                          FROM order_line
                          WHERE order_group_id = :id
                          ORDER BY CASE role WHEN 'MAIN' THEN 0 ELSE 1 END, order_line_id
                         """)
