@@ -23,4 +23,9 @@ dependencies {
     testImplementation libs.spring.boot.starter.test
     testImplementation libs.spring.boot.starter.webmvc.test
     testRuntimeOnly libs.h2
+
+    // PostgreSQL 18 컨테이너로 Flyway 마이그레이션 검증 (community-service와 같은 방식, 버전은 Spring Boot BOM이 관리)
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+    testImplementation 'org.testcontainers:testcontainers-postgresql'
 }

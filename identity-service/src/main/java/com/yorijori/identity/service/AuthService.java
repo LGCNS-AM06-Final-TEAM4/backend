@@ -11,6 +11,7 @@ import com.yorijori.identity.domain.UserAccount;
 import com.yorijori.identity.domain.UserStatus;
 import com.yorijori.identity.dto.SocialLoginRequest;
 import com.yorijori.identity.dto.SocialLoginResponse;
+import com.yorijori.identity.dto.TokenRefreshResponse;
 import com.yorijori.identity.exception.AuthErrorCode;
 import com.yorijori.identity.repository.AuthSessionRepository;
 import com.yorijori.identity.repository.SocialAccountRepository;
@@ -53,6 +54,34 @@ public class AuthService {
                 onboardingStatusClient.isCompleted(user.getUserId()),
                 SocialLoginResponse.User.from(user));
         return new SocialLoginResult(response, refreshToken);
+    }
+
+    /** 재발급할 때마다 refresh token을 새로 바꾸고 이전 토큰은 바로 무효화합니다. */
+    public TokenRefreshResult refresh(String refreshToken) {
+        if (refreshToken == null) {
+            throw new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN);
+        }
+        String newRefreshToken = tokenProvider.createRefreshToken();
+        String userId = transactionTemplate.execute(status ->
+                rotateSession(tokenProvider.hash(refreshToken), tokenProvider.hash(newRefreshToken)));
+
+        TokenRefreshResponse response = new TokenRefreshResponse(
+                tokenProvider.createAccessToken(userId), properties.jwt().accessTtl().toSeconds());
+        return new TokenRefreshResult(response, newRefreshToken);
+    }
+
+    private String rotateSession(String oldHash, String newHash) {
+        Instant now = Instant.now();
+        if (authSessionRepository.revokeIfActive(oldHash, now) == 0) {
+            throw new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN);
+        }
+        UserAccount user = authSessionRepository.findByRefreshTokenHash(oldHash).orElseThrow().getUser();
+        if (user.getStatus() == UserStatus.WITHDRAWN) {
+            // TODO [미정] 탈퇴 계정의 전용 에러 코드가 정해지지 않아 INVALID_REFRESH_TOKEN으로 응답합니다.
+            throw new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN);
+        }
+        authSessionRepository.save(new AuthSession(user, newHash, now.plus(properties.jwt().refreshTtl())));
+        return user.getUserId();
     }
 
     private OAuthClient findClient(String provider) {
