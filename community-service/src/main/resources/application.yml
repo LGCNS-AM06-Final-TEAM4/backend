@@ -43,6 +43,15 @@ spring:
             connect-timeout: 2000
             read-timeout: 3000
 
+# [제안 P-1222-03] 스트림·이벤트 이름은 명세에 아직 없어 order-service와 같은 임시 값을 쓴다. 정해지면 여기만 바꾼다
+events:
+  enabled: true
+  group: community-service
+  retry-delay: 3s
+  product-changed: # EVT-006
+    stream: catalog-events
+    event-type: ProductChanged
+
 eureka:
   instance:
     prefer-ip-address: true
