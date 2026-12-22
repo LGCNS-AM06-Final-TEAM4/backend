@@ -16,7 +16,12 @@ import com.yorijori.order.repository.CommandReceiptRepository;
 import com.yorijori.order.repository.OrderRepository;
 import com.yorijori.order.repository.OutboxRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -59,6 +64,8 @@ import java.util.function.Function;
  */
 @Service
 public class CheckoutService {
+
+    private static final Logger log = LoggerFactory.getLogger(CheckoutService.class);
 
     static final String COMMAND_CHECKOUT_CART = "CHECKOUT_CART";
     static final String COMMAND_CHECKOUT_DIRECT = "CHECKOUT_DIRECT";
@@ -140,7 +147,7 @@ public class CheckoutService {
         String cartId = Ids.cartId(userId);
 
         // 준비: 멱등 → 선택 확인
-        Object first = tx.execute(status -> {
+        Object first = inTx(status -> {
             carts.lockCart(cartId, userId);
             Optional<OrderDto.CheckoutResponse> replay = replayIfDone(userId, commandId, COMMAND_CHECKOUT_CART,
                     requestHash, OrderDto.CheckoutResponse.class);
@@ -191,7 +198,7 @@ public class CheckoutService {
         String cartId = Ids.cartId(userId);
 
         // 준비: 멱등만
-        Optional<OrderDto.DirectCheckoutResponse> replay = tx.execute(status -> {
+        Optional<OrderDto.DirectCheckoutResponse> replay = inTx(status -> {
             carts.lockCart(cartId, userId);
             return replayIfDone(userId, commandId, COMMAND_CHECKOUT_DIRECT, requestHash,
                     OrderDto.DirectCheckoutResponse.class);
@@ -242,7 +249,7 @@ public class CheckoutService {
         String orderId = Ids.newId();
         Map<String, Integer> stockBySku = stockBySku(plan.groups());
 
-        return tx.execute(status -> {
+        return inTx(status -> {
             carts.lockCart(cartId, userId);
             Optional<T> replay = replayIfDone(userId, plan.commandId(), plan.commandType(), plan.requestHash(),
                     responseType);
@@ -298,6 +305,19 @@ public class CheckoutService {
         });
     }
 
+    /**
+     * 결제 트랜잭션 실행. DB·트랜잭션 오류는 503 CHECKOUT_NOT_READY (팀 명세 ORD-011·012 "저장 불가").
+     * 트랜잭션이 되돌아가 주문·영수증이 남지 않으므로, 같은 Idempotency-Key로 다시 보내면 처음부터 처리된다.
+     */
+    private <T> T inTx(TransactionCallback<T> work) {
+        try {
+            return tx.execute(work);
+        } catch (DataAccessException | TransactionException e) {
+            log.error("결제 저장 실패 → 503 CHECKOUT_NOT_READY (주문·영수증은 남지 않음)", e);
+            throw new BusinessException(OrderErrorCode.CHECKOUT_NOT_READY, null, e);
+        }
+    }
+
     /** 고른 묶음의 줄 목록 "줄 ID:상품:수량" (정렬). 담기·삭제·수량 변경이 있으면 달라진다. */
     private static List<String> fingerprint(List<CartRepository.ItemRow> items) {
         return items.stream().map(i -> i.cartItemId() + ":" + i.productId() + ":" + i.quantity()).sorted().toList();
@@ -313,10 +333,11 @@ public class CheckoutService {
     /**
      * 결제는 대신 값으로 하지 않는다. 상품 서비스가 응답하지 않거나 판매 상태(soldOut)·판매가를 모르는 상품이 있으면
      * 503 CHECKOUT_NOT_READY (팀 명세 ORD-011·012). 판매가 미확인은 품절이 아니므로 SOLD_OUT으로 빼지 않는다.
+     * 단, 품절로 확인된 상품은 결제에서 빠지므로 판매가가 없어도 막지 않고 SOLD_OUT으로 뺀다.
      */
     private Map<String, ProductInfo> findLive(List<String> productIds) {
         Map<String, ProductInfo> live = notReady(() -> catalog.findMany(new LinkedHashSet<>(productIds)));
-        if (live.values().stream().anyMatch(p -> p.isSaleStatusUnknown() || p.isSalePriceUnknown())) {
+        if (live.values().stream().anyMatch(p -> p.isSaleStatusUnknown() || (!p.isSoldOut() && p.isSalePriceUnknown()))) {
             throw new BusinessException(OrderErrorCode.CHECKOUT_NOT_READY);
         }
         return live;
