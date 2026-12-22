@@ -7,7 +7,7 @@ import java.time.OffsetDateTime;
 import java.util.Optional;
 
 /**
- * EVT-001 회원 탈퇴 차단 영속화(orders__withdrawal_state) 및 order-service 사용자 데이터 일괄 삭제.
+ * EVT-001 회원 탈퇴 차단 영속화(withdrawal_state) 및 order-service 사용자 데이터 일괄 삭제.
  * - 수신 확인(BLOCKED 영속화)과 삭제 완료(DONE)를 구분한다
  * - DONE은 이전 FAILED로 되돌리지 않는다
  * - 삭제는 외래키·종속 관계를 지켜 자식 테이블부터 지운다
@@ -49,7 +49,7 @@ public class WithdrawalRepository {
     public Optional<StateRow> findByRequestId(String requestId) {
         return jdbc.sql("""
                         SELECT request_id, user_id, lifecycle_key, status, error_code
-                          FROM orders__withdrawal_state
+                          FROM withdrawal_state
                          WHERE request_id = :requestId
                          FOR UPDATE
                         """)
@@ -67,7 +67,7 @@ public class WithdrawalRepository {
     public boolean isLifecycleBlocked(String userId, String lifecycleKey) {
         Integer count = jdbc.sql("""
                         SELECT count(*)
-                          FROM orders__withdrawal_state
+                          FROM withdrawal_state
                          WHERE user_id = :userId AND lifecycle_key = :lifecycleKey
                         """)
                 .param("userId", userId)
@@ -80,7 +80,7 @@ public class WithdrawalRepository {
     /** 탈퇴 요청 수신 즉시 차단을 영속화한다 (BLOCKED). */
     public void insertBlocked(String requestId, String userId, String lifecycleKey, OffsetDateTime withdrawnAt) {
         jdbc.sql("""
-                        INSERT INTO orders__withdrawal_state
+                        INSERT INTO withdrawal_state
                                (request_id, user_id, lifecycle_key, status, withdrawn_at)
                         VALUES (:requestId, :userId, :lifecycleKey, :status, :withdrawnAt)
                         """)
@@ -93,7 +93,7 @@ public class WithdrawalRepository {
     }
 
     public void touch(String requestId) {
-        jdbc.sql("UPDATE orders__withdrawal_state SET updated_at = CURRENT_TIMESTAMP WHERE request_id = :requestId")
+        jdbc.sql("UPDATE withdrawal_state SET updated_at = CURRENT_TIMESTAMP WHERE request_id = :requestId")
                 .param("requestId", requestId)
                 .update();
     }
@@ -101,7 +101,7 @@ public class WithdrawalRepository {
     /** DONE으로 확정한다. 이미 DONE이면 0을 돌려준다. */
     public boolean markDone(String requestId, OffsetDateTime completedAt) {
         return jdbc.sql("""
-                        UPDATE orders__withdrawal_state
+                        UPDATE withdrawal_state
                            SET status = :done,
                                error_code = NULL,
                                completed_at = :completedAt,
@@ -121,7 +121,7 @@ public class WithdrawalRepository {
      */
     public boolean markFailed(String requestId, String errorCode) {
         return jdbc.sql("""
-                        UPDATE orders__withdrawal_state
+                        UPDATE withdrawal_state
                            SET status = :failed,
                                error_code = :errorCode,
                                updated_at = CURRENT_TIMESTAMP
@@ -141,73 +141,73 @@ public class WithdrawalRepository {
      */
     public DeleteCounts deleteAllUserData(String userId) {
         int cartItems = jdbc.sql("""
-                        DELETE FROM orders__cart_item
+                        DELETE FROM cart_item
                          WHERE entry_id IN (
                              SELECT e.entry_id
-                               FROM orders__cart_entry e
-                               JOIN orders__cart c ON c.cart_id = e.cart_id
+                               FROM cart_entry e
+                               JOIN cart c ON c.cart_id = e.cart_id
                               WHERE c.user_id = :userId
                          )
                         """).param("userId", userId).update();
 
         int cartEntries = jdbc.sql("""
-                        DELETE FROM orders__cart_entry
-                         WHERE cart_id IN (SELECT cart_id FROM orders__cart WHERE user_id = :userId)
+                        DELETE FROM cart_entry
+                         WHERE cart_id IN (SELECT cart_id FROM cart WHERE user_id = :userId)
                         """).param("userId", userId).update();
 
-        int carts = jdbc.sql("DELETE FROM orders__cart WHERE user_id = :userId")
+        int carts = jdbc.sql("DELETE FROM cart WHERE user_id = :userId")
                 .param("userId", userId).update();
 
         int savedItems = jdbc.sql("""
-                        DELETE FROM orders__saved_combination_item
+                        DELETE FROM saved_combination_item
                          WHERE saved_combination_id IN (
-                             SELECT saved_combination_id FROM orders__saved_combination WHERE user_id = :userId
+                             SELECT saved_combination_id FROM saved_combination WHERE user_id = :userId
                          )
                         """).param("userId", userId).update();
 
-        int savedCombinations = jdbc.sql("DELETE FROM orders__saved_combination WHERE user_id = :userId")
+        int savedCombinations = jdbc.sql("DELETE FROM saved_combination WHERE user_id = :userId")
                 .param("userId", userId).update();
 
         int purchasedCombinations = jdbc.sql("""
-                        DELETE FROM orders__purchased_combination
+                        DELETE FROM purchased_combination
                          WHERE user_id = :userId
                             OR order_group_id IN (
                                 SELECT g.order_group_id
-                                  FROM orders__order_group g
-                                  JOIN orders__purchase_order o ON o.order_id = g.order_id
+                                  FROM order_group g
+                                  JOIN purchase_order o ON o.order_id = g.order_id
                                  WHERE o.user_id = :userId
                             )
                         """).param("userId", userId).update();
 
         int orderLines = jdbc.sql("""
-                        DELETE FROM orders__order_line
+                        DELETE FROM order_line
                          WHERE order_group_id IN (
                              SELECT g.order_group_id
-                               FROM orders__order_group g
-                               JOIN orders__purchase_order o ON o.order_id = g.order_id
+                               FROM order_group g
+                               JOIN purchase_order o ON o.order_id = g.order_id
                               WHERE o.user_id = :userId
                          )
                         """).param("userId", userId).update();
 
         int orderGroups = jdbc.sql("""
-                        DELETE FROM orders__order_group
-                         WHERE order_id IN (SELECT order_id FROM orders__purchase_order WHERE user_id = :userId)
+                        DELETE FROM order_group
+                         WHERE order_id IN (SELECT order_id FROM purchase_order WHERE user_id = :userId)
                         """).param("userId", userId).update();
 
         int exclusions = jdbc.sql("""
-                        DELETE FROM orders__checkout_exclusion
-                         WHERE order_id IN (SELECT order_id FROM orders__purchase_order WHERE user_id = :userId)
+                        DELETE FROM checkout_exclusion
+                         WHERE order_id IN (SELECT order_id FROM purchase_order WHERE user_id = :userId)
                         """).param("userId", userId).update();
 
         int stockResults = jdbc.sql("""
-                        DELETE FROM orders__checkout_stock_result
-                         WHERE order_id IN (SELECT order_id FROM orders__purchase_order WHERE user_id = :userId)
+                        DELETE FROM checkout_stock_result
+                         WHERE order_id IN (SELECT order_id FROM purchase_order WHERE user_id = :userId)
                         """).param("userId", userId).update();
 
-        int orders = jdbc.sql("DELETE FROM orders__purchase_order WHERE user_id = :userId")
+        int orders = jdbc.sql("DELETE FROM purchase_order WHERE user_id = :userId")
                 .param("userId", userId).update();
 
-        int receipts = jdbc.sql("DELETE FROM orders__command_receipt WHERE user_id = :userId")
+        int receipts = jdbc.sql("DELETE FROM command_receipt WHERE user_id = :userId")
                 .param("userId", userId).update();
 
         return new DeleteCounts(cartItems, cartEntries, carts, savedItems, savedCombinations,
@@ -217,11 +217,11 @@ public class WithdrawalRepository {
     /** 로컬 삭제 검증: 탈퇴 대상 사용자의 주요 소유 테이블에 남은 행 수를 합산한다 (0이어야 DONE). */
     public int countRemainingUserData(String userId) {
         Integer remaining = jdbc.sql("""
-                        SELECT (SELECT count(*) FROM orders__cart WHERE user_id = :userId)
-                             + (SELECT count(*) FROM orders__saved_combination WHERE user_id = :userId)
-                             + (SELECT count(*) FROM orders__purchased_combination WHERE user_id = :userId)
-                             + (SELECT count(*) FROM orders__purchase_order WHERE user_id = :userId)
-                             + (SELECT count(*) FROM orders__command_receipt WHERE user_id = :userId)
+                        SELECT (SELECT count(*) FROM cart WHERE user_id = :userId)
+                             + (SELECT count(*) FROM saved_combination WHERE user_id = :userId)
+                             + (SELECT count(*) FROM purchased_combination WHERE user_id = :userId)
+                             + (SELECT count(*) FROM purchase_order WHERE user_id = :userId)
+                             + (SELECT count(*) FROM command_receipt WHERE user_id = :userId)
                         """)
                 .param("userId", userId)
                 .query(Integer.class)

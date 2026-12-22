@@ -67,7 +67,7 @@ clients:
 
 # stream·event-type 이름은 명세에 아직 없어 임시 값이다. 팀에서 정하면 여기만 바꾼다
 events:
-  outbox:                       # orders__outbox_event → Redis Streams 공통 발행기
+  outbox:                       # outbox_event → Redis Streams 공통 발행기
     enabled: true
     poll-delay-ms: 1000
     batch-size: 50

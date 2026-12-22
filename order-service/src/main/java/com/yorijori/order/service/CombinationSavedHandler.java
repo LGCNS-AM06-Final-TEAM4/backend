@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * EVT-005 처리: AI 조합을 나만의 조합(orders__saved_combination)에 반영한다.
+ * EVT-005 처리: AI 조합을 나만의 조합(saved_combination)에 반영한다.
  * 이벤트 1건 = 트랜잭션 1개. inbox 기록과 저장이 함께 성공하거나 함께 취소된다.
  */
 @Service

@@ -29,7 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * orders__outbox_event → Redis Streams 공통 발행기.
+ * outbox_event → Redis Streams 공통 발행기.
  * - events.outbox.streams에 등록된 eventType만 발행한다 (EVT-002 OrderPaid, 추후 EVT-007 등)
  * - 공통 봉투(팀 API 명세서 '서비스 간 연동'):
  *   eventId, eventType, aggregateType, aggregateId, aggregateRevision, schemaVersion, occurredAt, payload

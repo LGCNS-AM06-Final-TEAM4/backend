@@ -12,7 +12,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
 
 /**
- * EVT-006 처리: catalog-service 상품 변경 이벤트를 orders__product_snapshot에 반영한다.
+ * EVT-006 처리: catalog-service 상품 변경 이벤트를 product_snapshot에 반영한다.
  * - 이벤트 1건 = 트랜잭션 1개. inbox 기록과 스냅샷 갱신이 함께 커밋된다
  * - CREATED/UPDATED: 같은 상품에서 이미 받은 source_revision 이하는 무시한다
  * - DELETED: deleted_at을 기록해 조회에서 제외한다 (구버전 이벤트로 되살아나지 않게 source_revision도 함께 기록)
