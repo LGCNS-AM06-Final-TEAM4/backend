@@ -27,6 +27,9 @@ x-service-env: &service-env
   DB_HOST: postgres
   REDIS_HOST: valkey
   REDIS_PASSWORD: ${REDIS_PASSWORD:?.env에 REDIS_PASSWORD 필요}
+  # 서비스 간 내부 API(/internal/**)의 공유 키. 업무 서비스 6개가 같은 값을 쓴다 (combination은 아래에 따로 적음).
+  # 비어 있어도 뜨지만 내부 호출이 401이 된다. gateway에는 넘기지 않는다
+  INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
   # true면 API 설명(/v3/api-docs)을 만든다. 화면은 gateway에서 본다
   SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
 
@@ -146,8 +149,6 @@ services:
       JWT_SECRET: ${JWT_SECRET:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      # 서비스 간 내부 API(/internal/**)의 공유 키. 비어 있어도 뜨지만 내부 호출을 모두 401로 거절한다
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
     healthcheck:
       <<: *service-health
       test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
@@ -214,8 +215,6 @@ services:
     environment:
       <<: *service-env
       DB_PASSWORD: ${COMMUNITY_DB_PASSWORD:?.env에 COMMUNITY_DB_PASSWORD 필요}
-      # identity-service의 내부 API를 부를 때 보내는 공유 키. 비어 있으면 피드 작성자 사진만 null이 된다
-      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
     healthcheck:
       <<: *service-health
       test: ["CMD", "curl", "-fsS", "http://localhost:8087/actuator/health"]
@@ -241,6 +240,8 @@ services:
       DB_PASSWORD: ${COMBINATION_DB_PASSWORD:?.env에 COMBINATION_DB_PASSWORD 필요}
       REDIS_HOST: valkey
       REDIS_PASSWORD: ${REDIS_PASSWORD:?.env에 REDIS_PASSWORD 필요}
+      # 업무 서비스 공통 내부 API 공유 키 (x-service-env와 같은 값). 아직 읽는 코드는 없다
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
       # 기본은 mock(외부 호출 없음). live로 바꾸면 OPENAI_API_KEY가 없을 때 서비스가 바로 실패한다
       LLM_MODE: ${LLM_MODE:-mock}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
