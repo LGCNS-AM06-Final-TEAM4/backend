@@ -17,6 +17,7 @@ import com.yorijori.order.repository.SavedCombinationRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -34,6 +35,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -130,6 +132,52 @@ class CheckoutServiceTest {
                 .isEqualTo(OrderErrorCode.CHECKOUT_NOT_READY);
         verify(orders, never()).insertPendingOrder(anyString(), anyString(), anyString(), anyString(), anyString(), any());
         verify(receipts, never()).insert(anyString(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void 품절이면서_판매가도_없는_상품은_결제를_막지_않고_SOLD_OUT으로_뺀다() {
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pA", product("pA", 1000, false),
+                "pB", product("pB", null, true)));
+
+        OrderDto.CheckoutResponse res = service.checkoutCart(USER, KEY, request());
+
+        assertThat(res.paidAmount()).isEqualTo(2000);
+        assertThat(res.excludedItems()).extracting(OrderDto.ExcludedItem::productId, OrderDto.ExcludedItem::reasonCode)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("pB", "SOLD_OUT"));
+        verify(orders).markPaid(eq(res.orderId()), eq(2000L), any());
+    }
+
+    @Test
+    void 판매_상태를_모르면_판매가가_있어도_503() {
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pA", product("pA", 1000, false),
+                "pB", product("pB", 5000, null)));
+
+        assertThatThrownBy(() -> service.checkoutCart(USER, KEY, request()))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.CHECKOUT_NOT_READY);
+    }
+
+    @Test
+    void 저장_중_DB_오류는_503_CHECKOUT_NOT_READY이고_영수증을_남기지_않아_같은_키로_재시도할_수_있다() {
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pA", product("pA", 1000, false),
+                "pB", product("pB", 5000, false)));
+        // 첫 시도는 DB 끊김, 두 번째는 정상
+        doThrow(new DataAccessResourceFailureException("connection reset")).doNothing()
+                .when(orders).insertGroup(anyString(), anyString(), anyString(), any(), any(), any(), any(), any());
+
+        assertThatThrownBy(() -> service.checkoutCart(USER, KEY, request()))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.CHECKOUT_NOT_READY);
+        verify(receipts, never()).insert(anyString(), anyString(), anyString(), anyString(), anyString());
+        verify(orders, never()).markPaid(anyString(), anyLong(), any());
+
+        // DB가 돌아온 뒤 같은 키로 다시 보내면 결제된다 (실패가 영수증에 남지 않음)
+        OrderDto.CheckoutResponse res = service.checkoutCart(USER, KEY, request());
+        assertThat(res.paidAmount()).isEqualTo(7000);
     }
 
     @Test

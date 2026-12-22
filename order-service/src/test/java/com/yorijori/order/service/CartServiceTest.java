@@ -137,6 +137,15 @@ class CartServiceTest {
                 .isEqualTo(OrderErrorCode.PRODUCT_SOLD_OUT);
     }
 
+    @Test
+    void 품절이면서_판매가도_없으면_503이_아니라_409_PRODUCT_SOLD_OUT() {
+        when(catalog.findOne("p1")).thenReturn(Optional.of(product("p1", 3000, null, true)));
+
+        assertThatThrownBy(() -> service.addItem(USER, new AddCartItemRequest("p1", null, 1)))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.PRODUCT_SOLD_OUT);
+    }
+
     // ---------------------------------------------------------------- ORD-005 개수
 
     @Test
