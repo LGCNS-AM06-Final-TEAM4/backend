@@ -52,7 +52,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, ApiPaths.AUTH + "/oauth/*/login", ApiPaths.AUTH + "/token/refresh").permitAll()
                 .requestMatchers("/actuator/health", "/error").permitAll()
                 // SWAGGER_ENABLED=true일 때만 열리는 문서 경로. 꺼져 있으면 404입니다.
-                .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs.yaml", "/v3/api-docs/**").permitAll()
+                .requestMatchers("/v3/api-docs").permitAll()
                 .anyRequest().authenticated());
         return http.build();
     }

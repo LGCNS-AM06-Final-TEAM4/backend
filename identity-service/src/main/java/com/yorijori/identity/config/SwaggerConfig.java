@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Configuration;
         description = "서비스 간 호출에 쓰는 내부 공유 키")
 public class SwaggerConfig {
 
-    // TODO [미정] 헤더 이름은 제안값입니다. 호출하는 서비스와 같은 이름을 써야 합니다.
+    // 내부 API를 호출하는 서비스가 내부 공유 키를 담아 보내는 헤더입니다.
     static final String INTERNAL_KEY_HEADER = "X-Internal-Key";
     public static final String INTERNAL_KEY_SCHEME = "internalKey";
     public static final String REFRESH_TOKEN_SCHEME = "refreshToken";
