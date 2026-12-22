@@ -84,7 +84,7 @@ yorijori-backend/
 
 사전 준비: **JDK 17 (Temurin 권장)**, **Docker Desktop**, **Python 3.11** (AI 작업 시)
 
-1. Git 훅 활성화 및 로컬 compose 환경변수 파일 생성 (필수 비밀번호 8개를 랜덤으로 채움, 이미 있으면 멈춤)
+1. Git 훅 활성화 및 로컬 compose 환경변수 파일 생성 (비밀번호 8개와 JWT 서명 키, 내부 API 공유 키를 랜덤으로 채움, 이미 있으면 멈춤)
    ```bash
    git config core.hooksPath .githooks
    infra/local/scripts/init-env.sh
