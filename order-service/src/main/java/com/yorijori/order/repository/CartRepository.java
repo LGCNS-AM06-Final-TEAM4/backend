@@ -12,7 +12,7 @@ import java.util.Optional;
  *
  * DDL에 FK·UNIQUE·CHECK가 없으므로 이 클래스를 쓰는 쪽이 지킨다.
  * - 바꾸는 작업은 모두 lockCart()로 사용자 잠금을 먼저 잡는다
- * - 지울 때는 cart_item → cart_entry 순서 (CASCADE 없음)
+ * - 삭제는 행을 지우지 않고 deleted_at을 기록한다 (팀 명세 ORD-008·009·010). 조회·개수는 삭제 상태 행을 뺀다
  * - 장바구니 내용이 바뀌면 bumpVersion(). version은 API에 내보내지 않고 결제 중 변경 감지에만 쓴다
  * - cart_entry.selected는 쓰지 않는다 (팀 API 명세서 v1.0 DB-35: 선택은 요청마다 ID로 받음)
  */
@@ -90,6 +90,7 @@ public class CartRepository {
                           FROM cart_entry e
                           JOIN cart_item i ON i.entry_id = e.entry_id
                          WHERE e.cart_id = :cartId AND e.entry_kind = 'PRODUCT' AND i.product_id = :productId
+                           AND e.deleted_at IS NULL AND i.deleted_at IS NULL
                          ORDER BY e.entry_id
                          LIMIT 1
                         """)
@@ -148,7 +149,7 @@ public class CartRepository {
         return jdbc.sql("""
                         SELECT entry_id, entry_kind, source_combination_id, source_post_id, title, selected
                           FROM cart_entry
-                         WHERE cart_id = :cartId
+                         WHERE cart_id = :cartId AND deleted_at IS NULL
                          ORDER BY created_at DESC, entry_id DESC
                         """)
                 .param("cartId", cartId)
@@ -165,7 +166,7 @@ public class CartRepository {
                                i.product_payload::text AS product_payload
                           FROM cart_entry e
                           JOIN cart_item i ON i.entry_id = e.entry_id
-                         WHERE e.cart_id = :cartId
+                         WHERE e.cart_id = :cartId AND e.deleted_at IS NULL AND i.deleted_at IS NULL
                          ORDER BY e.created_at DESC, e.entry_id DESC, i.cart_item_id
                         """)
                 .param("cartId", cartId)
@@ -181,7 +182,7 @@ public class CartRepository {
                                i.product_payload::text AS product_payload
                           FROM cart_item i
                           JOIN cart_entry e ON e.entry_id = i.entry_id
-                         WHERE i.entry_id = :entryId
+                         WHERE i.entry_id = :entryId AND e.deleted_at IS NULL AND i.deleted_at IS NULL
                          ORDER BY i.cart_item_id
                         """)
                 .param("entryId", entryId)
@@ -196,7 +197,7 @@ public class CartRepository {
         return jdbc.sql("""
                         SELECT count(*) FROM cart_item i
                           JOIN cart_entry e ON e.entry_id = i.entry_id
-                         WHERE e.cart_id = :cartId
+                         WHERE e.cart_id = :cartId AND e.deleted_at IS NULL AND i.deleted_at IS NULL
                         """)
                 .param("cartId", cartId)
                 .query(Integer.class)
@@ -210,8 +211,8 @@ public class CartRepository {
     public int countEntries(String cartId) {
         return jdbc.sql("""
                         SELECT count(*) FROM cart_entry e
-                         WHERE e.cart_id = :cartId
-                           AND EXISTS (SELECT 1 FROM cart_item i WHERE i.entry_id = e.entry_id)
+                         WHERE e.cart_id = :cartId AND e.deleted_at IS NULL
+                           AND EXISTS (SELECT 1 FROM cart_item i WHERE i.entry_id = e.entry_id AND i.deleted_at IS NULL)
                         """)
                 .param("cartId", cartId)
                 .query(Integer.class)
@@ -225,7 +226,7 @@ public class CartRepository {
                         SELECT i.cart_item_id, i.entry_id, e.cart_id, i.product_id, i.quantity
                           FROM cart_item i
                           JOIN cart_entry e ON e.entry_id = i.entry_id
-                         WHERE i.cart_item_id = :id
+                         WHERE i.cart_item_id = :id AND e.deleted_at IS NULL AND i.deleted_at IS NULL
                         """)
                 .param("id", cartItemId)
                 .query((rs, i) -> new ItemOwner(rs.getString("cart_item_id"), rs.getString("entry_id"),
@@ -237,38 +238,39 @@ public class CartRepository {
         if (entryIds.isEmpty()) {
             return List.of();
         }
-        return jdbc.sql("SELECT entry_id, cart_id, entry_kind FROM cart_entry WHERE entry_id IN (:ids)")
+        return jdbc.sql("SELECT entry_id, cart_id, entry_kind FROM cart_entry WHERE entry_id IN (:ids) AND deleted_at IS NULL")
                 .param("ids", entryIds)
                 .query((rs, i) -> new EntryOwner(rs.getString("entry_id"), rs.getString("cart_id"),
                         rs.getString("entry_kind")))
                 .list();
     }
 
-    // ------------------------------------------------------------------ 삭제 (ORD-008·009·010)
+    // ------------------------------------------------------------------ 삭제 (ORD-008·009·010, 결제 후 정리)
+    // 팀 명세: DB 행은 지우지 않고 삭제 상태(deleted_at)로 바꾼다. 이미 삭제 상태인 행은 다시 세지 않는다.
 
     public int deleteItem(String cartItemId) {
-        return jdbc.sql("DELETE FROM cart_item WHERE cart_item_id = :id")
+        return jdbc.sql("UPDATE cart_item SET deleted_at = now() WHERE cart_item_id = :id AND deleted_at IS NULL")
                 .param("id", cartItemId)
                 .update();
     }
 
-    /** entry에 남은 줄이 없으면 entry도 지운다. 지웠으면 1. */
+    /** entry에 남은(삭제 상태가 아닌) 줄이 없으면 entry도 삭제 상태로. 바꿨으면 1. */
     public int deleteEntryIfEmpty(String entryId) {
         return jdbc.sql("""
-                        DELETE FROM cart_entry e
-                         WHERE e.entry_id = :entryId
-                           AND NOT EXISTS (SELECT 1 FROM cart_item i WHERE i.entry_id = e.entry_id)
+                        UPDATE cart_entry e SET deleted_at = now()
+                         WHERE e.entry_id = :entryId AND e.deleted_at IS NULL
+                           AND NOT EXISTS (SELECT 1 FROM cart_item i WHERE i.entry_id = e.entry_id AND i.deleted_at IS NULL)
                         """)
                 .param("entryId", entryId)
                 .update();
     }
 
-    /** CASCADE가 없으니 상품 줄부터 지운다. 지운 상품 줄 수를 돌려준다. */
+    /** 묶음의 상품 줄을 삭제 상태로. 바꾼 상품 줄 수를 돌려준다. */
     public int deleteItemsOfEntries(Collection<String> entryIds) {
         if (entryIds.isEmpty()) {
             return 0;
         }
-        return jdbc.sql("DELETE FROM cart_item WHERE entry_id IN (:ids)")
+        return jdbc.sql("UPDATE cart_item SET deleted_at = now() WHERE entry_id IN (:ids) AND deleted_at IS NULL")
                 .param("ids", entryIds)
                 .update();
     }
@@ -277,7 +279,7 @@ public class CartRepository {
         if (entryIds.isEmpty()) {
             return 0;
         }
-        return jdbc.sql("DELETE FROM cart_entry WHERE entry_id IN (:ids)")
+        return jdbc.sql("UPDATE cart_entry SET deleted_at = now() WHERE entry_id IN (:ids) AND deleted_at IS NULL")
                 .param("ids", entryIds)
                 .update();
     }
