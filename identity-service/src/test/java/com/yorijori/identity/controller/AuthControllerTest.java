@@ -17,6 +17,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.yorijori.common.exception.BusinessException;
+import com.yorijori.common.exception.CommonErrorCode;
+import com.yorijori.common.security.TestJwtProperties;
 import com.yorijori.identity.client.GoogleOAuthClient;
 import com.yorijori.identity.client.OAuthUserInfo;
 import com.yorijori.identity.domain.AuthSession;
@@ -35,8 +37,11 @@ import java.util.stream.IntStream;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -46,14 +51,16 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
-@SpringBootTest
+@SpringBootTest(properties = "spring.cloud.config.enabled=false")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-class AuthControllerTest {
+@ExtendWith(OutputCaptureExtension.class)
+class AuthControllerTest extends TestJwtProperties {
 
     private static final String BODY = "{\"authorizationCode\":\"code\",\"redirectUri\":\"http://localhost:5173/cb\"}";
 
@@ -247,8 +254,10 @@ class AuthControllerTest {
         // 서비스는 JWT를 검증하지 않으므로 Authorization 헤더만으로는 통과하지 못한다
         mockMvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer token"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(content().json("""
+                        {"success":false,"data":null,"error":{"code":"%s","message":"%s"}}
+                        """.formatted(CommonErrorCode.UNAUTHORIZED.code(), CommonErrorCode.UNAUTHORIZED.message()), JsonCompareMode.STRICT));
         mockMvc.perform(get("/api/v1/users/me").header("X-User-Id", " "))
                 .andExpect(status().isUnauthorized());
 
@@ -260,11 +269,15 @@ class AuthControllerTest {
     }
 
     @Test
-    void unexpectedErrorUsesCommonFormatWithoutDetails() throws Exception {
+    void unexpectedErrorUsesCommonFormatWithoutDetails(CapturedOutput output) throws Exception {
         given(google.fetchUser(anyString(), anyString())).willThrow(new IllegalStateException("db password"));
         login("GOOGLE", BODY).andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"))
                 .andExpect(content().string(not(containsString("db password"))));
+        // 일반 예외는 원인을 찾을 수 있게 스택 트레이스를 남긴다 (응답 본문에는 메시지를 내보내지 않는다)
+        assertThat(output.getAll()).contains("처리하지 못한 예외")
+                .contains("java.lang.IllegalStateException: db password")
+                .contains("at com.yorijori.identity.");
     }
 
     @Test

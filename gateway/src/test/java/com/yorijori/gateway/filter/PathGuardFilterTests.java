@@ -2,17 +2,28 @@ package com.yorijori.gateway.filter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.yorijori.common.exception.CommonErrorCode;
+import com.yorijori.common.security.AccessTokenKey;
+import com.yorijori.common.security.TestJwtProperties;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Arrays;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -22,7 +33,9 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
-class PathGuardFilterTests {
+class PathGuardFilterTests extends TestJwtProperties {
+
+    private static final String FORGED_USER_ID = "X-User-Id: forged";
 
     @LocalServerPort
     private int port;
@@ -75,10 +88,11 @@ class PathGuardFilterTests {
         Map<String, Object> body = JsonMapper.builder().build().readValue(response.body(), Map.class);
         assertThat(body).containsOnlyKeys("success", "data", "error");
         assertThat(body).containsEntry("success", false).containsEntry("data", null);
-        assertThat(body.get("error")).isEqualTo(Map.of("code", "COMMON_400", "message", "허용되지 않는 요청 경로예요"));
+        assertThat(body.get("error")).isEqualTo(Map.of("code", CommonErrorCode.VALIDATION_ERROR.code(), "message", "허용되지 않는 요청 경로예요"));
     }
 
-    // API 명세서 v1.0 정상 경로는 필터를 지나 라우팅된다 (테스트에는 서비스가 없어서 400이 아닌 5xx가 난다)
+    // API 명세서 v1.0 정상 경로는 경로 차단을 지나 라우팅된다.
+    // 유효한 토큰이면 인증도 지나 업스트림까지 간다 (테스트에는 서비스가 없어서 5xx).
     @ParameterizedTest
     @ValueSource(strings = {
             "/api/v1/auth/oauth/google/login",
@@ -98,8 +112,62 @@ class PathGuardFilterTests {
             "/api/v1/feeds/1",
             "/api/v1/hashtags/popular"
     })
-    void passesSpecPathsToRouting(String rawPath) throws IOException {
-        assertThat(statusOf(rawPath)).isNotEqualTo(400).isGreaterThanOrEqualTo(500);
+    void passesSpecPathsToRoutingWithAccessToken(String rawPath) throws IOException {
+        assertThat(send(rawPath, bearer()).status()).isGreaterThanOrEqualTo(500);
+    }
+
+    // 토큰이 없으면 모든 GET 경로를 인증 필터가 401로 막는다 (경로 차단 400 아님).
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/api/v1/auth/oauth/google/login",
+            "/api/v1/users/me",
+            "/api/v1/products/search",
+            "/api/v1/products/1",
+            "/api/v1/products/1/reviews",
+            "/api/v1/products/search/popular",
+            "/api/v1/onboarding/options",
+            "/api/v1/allergens",
+            "/api/v1/preferences/me/seasonings",
+            "/api/v1/home/cards",
+            "/api/v1/wishes/1",
+            "/api/v1/seasonings",
+            "/api/v1/ai-shopping/requests",
+            "/api/v1/combinations/1/items",
+            "/api/v1/cart/items",
+            "/api/v1/orders/1/reorder",
+            "/api/v1/my-combinations",
+            "/api/v1/feeds/1",
+            "/api/v1/hashtags/popular"
+    })
+    void specPathsWithoutTokenAreRoutedThenAuthenticated(String rawPath) throws IOException {
+        Response response = send(rawPath);
+
+        assertThat(response.status()).isEqualTo(401);
+        Map<String, Object> body = JsonMapper.builder().build().readValue(response.body(), Map.class);
+        assertThat(body.get("error")).isEqualTo(Map.of("code", CommonErrorCode.UNAUTHORIZED.code(), "message", CommonErrorCode.UNAUTHORIZED.message()));
+    }
+
+    // 경로 차단(400)은 인증(401)보다 먼저다: 토큰이 없거나, 유효한 토큰과 위조 X-User-Id가 함께 와도 400
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/api/v1/products/../../internal/v1/products/batch",
+            "/api/v1/users/%2e%2e/%2e%2e/internal/x",
+            "/api/v1/combinations/../../internal/x",
+            "/api/v1/cart/..;/..;/internal/x",
+            "/api/v1/feeds/..%2F..%2Finternal/x",
+            "/internal/v1/x",
+            "/actuator/env"
+    })
+    void pathBlockComesBeforeAuthentication(String rawPath) throws IOException {
+        for (Response response : new Response[] {
+                send(rawPath),
+                send(rawPath, FORGED_USER_ID),
+                send(rawPath, bearer(), FORGED_USER_ID)}) {
+            assertThat(response.status()).isEqualTo(400);
+            assertThat(response.headers().toLowerCase()).doesNotContain("www-authenticate");
+            Map<String, Object> body = JsonMapper.builder().build().readValue(response.body(), Map.class);
+            assertThat(body.get("error")).isEqualTo(Map.of("code", CommonErrorCode.VALIDATION_ERROR.code(), "message", "허용되지 않는 요청 경로예요"));
+        }
     }
 
     @ParameterizedTest
@@ -139,13 +207,28 @@ class PathGuardFilterTests {
     private record Response(int status, String headers, String body) {
     }
 
+    /** 테스트 실행마다 무작위로 만든 JWT_SECRET으로 서명한 access token 헤더 */
+    private static String bearer() {
+        Instant now = Instant.now();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .subject(UUID.randomUUID().toString())
+                .issuedAt(now.minusSeconds(10))
+                .expiresAt(now.plusSeconds(60))
+                .build();
+        String token = NimbusJwtEncoder.withSecretKey(AccessTokenKey.fromSecret(TEST_JWT_SECRET)).build()
+                .encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .getTokenValue();
+        return "Authorization: Bearer " + token;
+    }
+
     /** 요청 줄을 그대로 보내고 응답을 읽는다 (Connection: close라 끝까지 읽으면 응답 전체). */
-    private Response send(String rawPath) throws IOException {
+    private Response send(String rawPath, String... headerLines) throws IOException {
         try (Socket socket = new Socket("127.0.0.1", port)) {
             socket.setSoTimeout(10_000);
             OutputStream out = socket.getOutputStream();
             String request = "GET " + rawPath + " HTTP/1.1\r\n"
                     + "Host: localhost:" + port + "\r\n"
+                    + String.join("", Arrays.stream(headerLines).map(h -> h + "\r\n").toList())
                     + "Connection: close\r\n\r\n";
             out.write(request.getBytes(StandardCharsets.ISO_8859_1));
             out.flush();

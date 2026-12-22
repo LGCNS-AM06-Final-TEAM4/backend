@@ -3,6 +3,7 @@ package com.yorijori.identity;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import com.yorijori.common.security.TestJwtProperties;
 import com.yorijori.identity.domain.AuthSession;
 import com.yorijori.identity.domain.UserAccount;
 import com.yorijori.identity.repository.AuthSessionRepository;
@@ -43,7 +44,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @ActiveProfiles("pgtest")
 @Testcontainers(disabledWithoutDocker = true)
 @Tag("postgres")
-class IdentityPostgresTest {
+class IdentityPostgresTest extends TestJwtProperties {
 
     @Container
     @ServiceConnection

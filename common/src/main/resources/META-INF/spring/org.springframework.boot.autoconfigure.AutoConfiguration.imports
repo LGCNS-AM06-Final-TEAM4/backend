@@ -1,1 +1,2 @@
 com.yorijori.common.config.CommonExceptionHandlerAutoConfiguration
+com.yorijori.common.config.ApiDocsAutoConfiguration
