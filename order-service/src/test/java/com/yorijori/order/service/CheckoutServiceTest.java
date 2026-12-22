@@ -87,8 +87,11 @@ class CheckoutServiceTest {
         when(carts.findItems(CART)).thenReturn(List.of(itemA, itemB)); // 결제 중 변경 없음
     }
 
-    private static ProductInfo product(String id, Integer price, Boolean soldOut) {
-        return new ProductInfo(id, null, null, "상품 " + id, null, List.of(), price, null, null, soldOut, 1L, "v1");
+    /** salePrice=판매가(discountPrice). 정가(price)는 늘 있게 두어, 판매가가 없을 때 정가로 결제하지 않는지 본다. */
+    private static ProductInfo product(String id, Integer salePrice, Boolean soldOut) {
+        int listPrice = salePrice == null ? 9_000 : salePrice + 500;
+        return new ProductInfo(id, null, null, "상품 " + id, null, List.of(), listPrice, salePrice, null, soldOut, 1L,
+                "v1");
     }
 
     private static CartDto.SelectionRequest request() {
