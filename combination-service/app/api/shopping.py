@@ -1,22 +1,23 @@
 import asyncio
-from time import time
 from typing import Annotated
-from uuid import uuid4
+from time import time
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
-from openai import OpenAIError
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from openai import OpenAIError
 
-from app.api.common import Problem, ok, owner, settings
+from app.api.common import Problem, ok, owner, command, settings
 from app.core.database import get_db
-from app.models.shopping import Shopping
-from app.schemas.shopping import Conditions, ShoppingInput
+from app.models.shopping import Shopping, Command
+from app.schemas.shopping import ShoppingInput, Change, Conditions
 from app.services import household, shopping_extract
 
 User = Annotated[str, Depends(owner)]
-Config = Annotated[object, Depends(settings)]
 DB = Annotated[object, Depends(get_db)]
+Config = Annotated[object, Depends(settings)]
 router = APIRouter(prefix="/api/v1/ai-shopping", tags=["AI shopping"])
 
 
@@ -29,8 +30,26 @@ def check_count(count):
         raise Problem(400, "HEADCOUNT_OUT_OF_RANGE")
 
 
+def owned(db, rid, user, lock=False):
+    row = db.get(Shopping, str(rid), with_for_update=lock)
+    if not row or row.expires <= time():
+        raise Problem(404, "REQUEST_NOT_FOUND")
+    if row.owner != user:
+        raise Problem(403, "FORBIDDEN")
+    return row
+
+
 def view(row):
     return {k: v for k, v in row.payload.items() if not k.startswith("_")}
+
+
+def replay(db, user, key, rid, body):
+    if not key:
+        return None
+    prev = db.get(Command, (user, key))
+    if prev and (prev.request_id != str(rid) or prev.body != body):
+        raise Problem(422, "COMMAND_PAYLOAD_MISMATCH")
+    return prev.response if prev else None
 
 
 def commit(db):
@@ -74,4 +93,60 @@ async def create(body: ShoppingInput, user: User, cfg: Config, db: DB):
     await run_in_threadpool(commit, db)
     if failure:
         raise failure
+    return ok(result)
+
+
+@router.get("/requests/{requestId}")
+def get_request(requestId: UUID, user: User, db: DB):
+    return ok(view(owned(db, requestId, user)))
+
+
+@router.patch("/requests/{requestId}/conditions")
+def patch(requestId: UUID, body: Change, request: Request, user: User, db: DB, cfg: Config):
+    row = owned(db, requestId, user, True)
+    data = body.model_dump(mode="json", exclude_unset=True)
+    key = command(request) if request.headers.getlist("Idempotency-Key") else None
+    if prior := replay(db, user, key, requestId, data):
+        return ok(prior)
+    p = row.payload.copy()
+    if p["status"] == "FAILED":
+        raise Problem(409, "CONDITIONS_NOT_CONFIRMED")
+    if not data or ("headcount" in data and body.headcount is None):
+        raise Problem(400, "VALIDATION_ERROR")
+    check_count(body.headcount)
+    fields = body.model_fields_set - {"confirm", "saveHeadcountAsDefault"}
+    changes = body.model_dump(mode="json", include=fields)
+    c = {**p["conditions"], **changes}
+    if "headcount" in changes and c["headcount"] != p["conditions"]["headcount"]:
+        row.dirty_count = True
+    if body.confirm:
+        if not c["situation"]:
+            raise Problem(409, "SITUATION_MISSING")
+        if c["headcount"] is None:
+            raise Problem(400, "VALIDATION_ERROR")
+        if row.dirty_count or "saveHeadcountAsDefault" in data or "headcount" in data:
+            key = command(request)
+            if "saveHeadcountAsDefault" in data or (
+                row.dirty_count and (cfg.household_read_url or p["defaultHeadcount"] is not None)
+            ):
+                count = c["headcount"] if body.saveHeadcountAsDefault else None
+                try:
+                    p["_version"] = household.update_default(cfg, user, key, count, p["_version"])
+                except Problem as exc:
+                    if exc.status == 409:
+                        p["defaultHeadcount"], p["_version"] = household.defaults(cfg, user)
+                        row.payload = p
+                        commit(db)
+                    raise
+                p["defaultHeadcount"] = count
+            row.dirty_count = False
+    p.update(
+        conditions=c, missingFields=missing(c), status="CONFIRMED" if body.confirm else "EXTRACTED"
+    )
+    row.payload = p
+    row.revision += 1
+    result = view(row)
+    if key:
+        db.add(Command(owner=user, key=key, request_id=row.id, body=data, response=result))
+    commit(db)
     return ok(result)

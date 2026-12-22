@@ -49,3 +49,8 @@ class Editable(Strict):
 class Conditions(Editable):
     situation: Term | None = None
     situationCode: str | None = None
+
+
+class Change(Editable):
+    confirm: bool = False
+    saveHeadcountAsDefault: bool = False

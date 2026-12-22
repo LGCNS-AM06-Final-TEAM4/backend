@@ -15,6 +15,7 @@ class Settings(BaseSettings):
 
     stt_timeout_seconds: float = Field(default=30, gt=0, le=120)
     stt_enabled: bool = False
+    household_write_url: str | None = None
     household_read_url: str | None = None
     trust_gateway: bool = False
     app_name: str = "combination-service"
