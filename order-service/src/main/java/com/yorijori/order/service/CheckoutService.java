@@ -342,12 +342,12 @@ public class CheckoutService {
         return live;
     }
 
-    /** 다른 서비스 장애(503 DEPENDENCY_UNAVAILABLE)를 결제 API의 503 CHECKOUT_NOT_READY로 바꾼다. */
+    /** 다른 서비스 장애(503 SERVICE_UNAVAILABLE)를 결제 API의 503 CHECKOUT_NOT_READY로 바꾼다. */
     private static <T> T notReady(java.util.function.Supplier<T> call) {
         try {
             return call.get();
         } catch (BusinessException e) {
-            if (e.getErrorCode() == OrderErrorCode.DEPENDENCY_UNAVAILABLE) {
+            if (e.getErrorCode() == OrderErrorCode.SERVICE_UNAVAILABLE) {
                 throw new BusinessException(OrderErrorCode.CHECKOUT_NOT_READY, null, e);
             }
             throw e;

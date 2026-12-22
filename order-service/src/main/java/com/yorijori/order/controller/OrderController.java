@@ -50,7 +50,7 @@ public class OrderController {
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "422", description = "COMMAND_PAYLOAD_MISMATCH (같은 키에 다른 본문)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "DEPENDENCY_UNAVAILABLE (상품 서비스 응답 없음. 결제는 대신 값으로 하지 않는다)",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "SERVICE_UNAVAILABLE (상품 서비스 응답 없음. 결제는 대신 값으로 하지 않는다)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -81,7 +81,7 @@ public class OrderController {
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "422", description = "COMMAND_PAYLOAD_MISMATCH (같은 키에 다른 본문)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "DEPENDENCY_UNAVAILABLE (상품·조합 서비스 응답 없음)",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "SERVICE_UNAVAILABLE (상품·조합 서비스 응답 없음)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @PostMapping("/direct")
     @ResponseStatus(HttpStatus.CREATED)
