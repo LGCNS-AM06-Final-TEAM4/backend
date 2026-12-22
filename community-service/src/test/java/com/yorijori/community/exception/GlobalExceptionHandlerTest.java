@@ -69,6 +69,12 @@ class GlobalExceptionHandlerTest {
         expectError(mockMvc.perform(get("/test/unexpected")), CommonErrorCode.INTERNAL_SERVER_ERROR);
     }
 
+    // 변환기가 없는 것은 서버 문제라 400이 아니라 500이어야 한다
+    @Test
+    void missingConverterReturnsServerError() throws Exception {
+        expectError(mockMvc.perform(get("/test/no-converter?target=abc")), CommonErrorCode.INTERNAL_SERVER_ERROR);
+    }
+
     @Test
     void unsupportedMethodKeepsStatus() throws Exception {
         mockMvc.perform(post("/test/business")).andExpect(status().isMethodNotAllowed());
@@ -95,6 +101,10 @@ class GlobalExceptionHandlerTest {
 
         @GetMapping("/test/param")
         void param(@RequestParam int size) {
+        }
+
+        @GetMapping("/test/no-converter")
+        void noConverter(@RequestParam Runnable target) {
         }
 
         @PostMapping("/test/body")

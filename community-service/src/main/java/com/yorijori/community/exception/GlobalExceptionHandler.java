@@ -5,13 +5,13 @@ import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.common.exception.ErrorCode;
 import com.yorijori.common.response.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.TypeMismatchException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 // 모든 실패를 공통 응답 형식으로 내려준다. 공통 예외 핸들러가 common에 생기면 이 클래스는 지운다.
@@ -25,8 +25,8 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error(e.getErrorCode(), e.getMessage()));
     }
 
-    // 본문 JSON 오류, 경로·쿼리 값의 타입 오류
-    @ExceptionHandler({HttpMessageNotReadableException.class, TypeMismatchException.class})
+    // 본문 JSON 오류, 경로·쿼리 값의 타입 오류. 서버 쪽 변환 오류(변환기 없음)는 500으로 남긴다
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
     ResponseEntity<ApiResponse<Void>> handleInvalidInput() {
         return error(CommonErrorCode.INVALID_INPUT);
     }
