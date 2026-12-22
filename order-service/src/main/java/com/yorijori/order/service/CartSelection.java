@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
 
 /**
  * 체크박스 선택(cartItemIds·cartCombinationIds)을 장바구니 entry로 바꾼다. ORD-007·010·011이 같이 쓴다.
- * 팀 API 명세서 v1.0: 선택 상태는 저장하지 않고 요청마다 ID를 받는다. orders__cart_entry.selected는 쓰지 않는다 (DB-35).
+ * 팀 API 명세서 v1.0: 선택 상태는 저장하지 않고 요청마다 ID를 받는다. cart_entry.selected는 쓰지 않는다 (DB-35).
  *
  * 규칙
  * - cartItemIds: 일반 상품(PRODUCT entry)의 줄. 조합 안 줄을 보내면 400 (조합은 통째로만 선택, FN-CART-002)

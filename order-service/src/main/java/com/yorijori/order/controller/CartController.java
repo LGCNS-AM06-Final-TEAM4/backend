@@ -63,7 +63,7 @@ public class CartController {
 
     // ---------------------------------------------------------------- API-ORD-002
     @Operation(summary = "API-ORD-002 조합 단위 담기",
-            description = "AI 조합(조합 서비스 API-CMB-I01), 피드(커뮤니티 API-COM-I01), 저장 조합(우리 orders__saved_combination)의 구성을 "
+            description = "AI 조합(조합 서비스 API-CMB-I01), 피드(커뮤니티 API-COM-I01), 저장 조합(우리 saved_combination)의 구성을 "
                     + "entry 하나로 담는다. 품절 상품도 함께 담는다. 같은 조합을 또 담으면 entry가 하나 더 생긴다. "
                     + "테스트: cmb_9c10(AI, 품절 1), cmb_a3001(알레르기 경고), cmb_o7001(남의 조합), 피드 551, 저장 조합 sc_s2001(내 것)·sc_o7001(남의 것)")
     @ApiResponse(responseCode = "201", description = "담기 성공")

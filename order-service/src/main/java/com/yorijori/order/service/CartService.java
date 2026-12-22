@@ -133,7 +133,7 @@ public class CartService {
     /**
      * API-ORD-002 조합 단위 담기
      * ① 출처별 구성: AI_COMBINATION → 조합 서비스(API-CMB-I01), FEED → 커뮤니티(API-COM-I01),
-     *    SAVED_COMBINATION → 우리 orders__saved_combination(_item)
+     *    SAVED_COMBINATION → 우리 saved_combination(_item)
      * ② AI_COMBINATION이고 알레르기 경고가 있는데 확인하지 않았으면 409
      * ③ 같은 상품은 한 줄로 합침. 상품 서비스에 없는 상품(판매 종료)은 담지 않음. 품절 상품은 담음
      * ④ 사용자 잠금 → entry 1개 + 줄 N개 → version + 1 → outbox CartItemsAdded(N)
