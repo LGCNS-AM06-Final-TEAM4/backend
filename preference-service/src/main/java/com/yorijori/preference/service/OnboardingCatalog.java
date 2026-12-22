@@ -1,46 +1,30 @@
-package com.yorijori.preference.onboarding;
+package com.yorijori.preference.service;
 
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.common.exception.CommonErrorCode;
+import com.yorijori.preference.config.OnboardingProperties;
+import com.yorijori.preference.dto.AllergenSearchResponse;
+import com.yorijori.preference.dto.AllergenSearchResponse.Allergen;
+import com.yorijori.preference.dto.OnboardingOptionsResponse;
+import com.yorijori.preference.dto.OnboardingOptionsResponse.Choice;
+import com.yorijori.preference.dto.OnboardingOptionsResponse.Food;
+import com.yorijori.preference.dto.OnboardingOptionsResponse.Ingredient;
+import com.yorijori.preference.dto.OnboardingOptionsResponse.ShoppingType;
 import java.util.List;
-import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 @Component
-@EnableConfigurationProperties(OnboardingCatalog.Dictionary.class)
-class OnboardingCatalog {
+@EnableConfigurationProperties(OnboardingProperties.class)
+public class OnboardingCatalog {
 
     static final String VERSION = "v1";
     static final String ALLERGEN_VERSION = "ADR-0001-2026-12-18-FINAL";
 
-    record ShoppingType(String code, String label, String description) {}
-    record Choice(String code, String label) {}
-    record Food(String foodId, String name) {}
-    record Ingredient(String semanticId, String name) {}
-    record Allergen(String allergenCode, String name, boolean isMajor) {}
-    record SearchResult(int totalCount, List<Allergen> items) {}
-    record Options(List<ShoppingType> shoppingTypes, List<Choice> shoppingSituations,
-                   List<Ingredient> cannotEatIngredients, List<String> householdSizes,
-                   List<Choice> cookingFrequencies, List<Food> foodCards) {}
+    private final OnboardingOptionsResponse options;
 
-    // 검수된 상품-재료 연결을 받은 항목만 노출한다. 상품 속성 번호는 재료 ID로 쓰지 않는다.
-    @ConfigurationProperties("preference.onboarding")
-    record Dictionary(List<Ingredient> ingredients) {
-        Dictionary {
-            ingredients = ingredients == null ? List.of() : List.copyOf(ingredients);
-            if (ingredients.stream().map(Ingredient::semanticId).distinct().count() != ingredients.size()
-                    || ingredients.stream().anyMatch(i -> i.semanticId() == null || i.semanticId().isBlank()
-                    || i.semanticId().length() > 30 || i.name() == null || i.name().isBlank() || i.name().length() > 255)) {
-                throw new IllegalArgumentException("온보딩 재료 ID와 이름을 확인하세요.");
-            }
-        }
-    }
-
-    private final Options options;
-
-    OnboardingCatalog(Dictionary dictionary) {
-        options = new Options(
+    public OnboardingCatalog(OnboardingProperties properties) {
+        options = new OnboardingOptionsResponse(
                 List.of(new ShoppingType("STUDENT", "간식 찾는 학생", "간식 / 소용량"),
                         new ShoppingType("FAMILY", "가족 식사 담당", "반찬 / 아이 도시락"),
                         new ShoppingType("PARTY", "모임 / 파티 준비", "플래터, 안주, 음료"),
@@ -50,7 +34,7 @@ class OnboardingCatalog {
                         new Choice("HOME_PARTY", "홈파티"), new Choice("GATHERING", "회식 / 모임"),
                         new Choice("LATE_NIGHT", "야식"), new Choice("DIET", "다이어트"),
                         new Choice("PICNIC", "캠핑 / 소풍")),
-                dictionary.ingredients(),
+                properties.ingredients(),
                 List.of("ONE", "TWO", "THREE_FOUR", "FIVE_PLUS"),
                 List.of(new Choice("RARELY", "거의 안 해요"), new Choice("WEEKLY_1_2", "주 1~2번"),
                         new Choice("WEEKLY_3_5", "주 3~5번"), new Choice("DAILY", "거의 매일")),
@@ -73,14 +57,14 @@ class OnboardingCatalog {
             new Allergen("BEEF", "쇠고기", false), new Allergen("SQUID", "오징어", false),
             new Allergen("SHELLFISH", "조개류 전체", false), new Allergen("SULFITE", "아황산류", false));
 
-    Options options() {
+    public OnboardingOptionsResponse options() {
         return options;
     }
 
-    SearchResult search(String keyword) {
+    public AllergenSearchResponse search(String keyword) {
         String term = keyword.strip();
         var items = ALLERGENS.stream().filter(a -> a.name().contains(term)).toList();
-        return new SearchResult(items.size(), items);
+        return new AllergenSearchResponse(items.size(), items);
     }
 
     Allergen allergen(String code) {

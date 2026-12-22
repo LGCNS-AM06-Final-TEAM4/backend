@@ -1,6 +1,9 @@
-package com.yorijori.preference.onboarding;
+package com.yorijori.preference.repository;
 
 import com.yorijori.common.exception.BusinessException;
+import com.yorijori.preference.domain.OnboardingConstraint;
+import com.yorijori.preference.dto.OnboardingRequest;
+import com.yorijori.preference.exception.OnboardingErrorCode;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -11,17 +14,17 @@ import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
 
 @Repository
-class OnboardingRepository {
+public class OnboardingRepository {
 
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
 
-    OnboardingRepository(JdbcTemplate jdbc, JsonMapper json) {
+    public OnboardingRepository(JdbcTemplate jdbc, JsonMapper json) {
         this.jdbc = jdbc;
         this.json = json;
     }
 
-    long lockUser(String user) {
+    public long lockUser(String user) {
         jdbc.execute("SET LOCAL lock_timeout = '2s'");
         jdbc.update("""
                 INSERT INTO preference.user_preference (user_id) VALUES (?)
@@ -32,26 +35,26 @@ class OnboardingRepository {
                 """, Long.class, user);
     }
 
-    boolean withdrawn(String user) {
+    public boolean withdrawn(String user) {
         return jdbc.queryForObject("""
                 SELECT EXISTS (SELECT 1 FROM preference.privacy_operation WHERE user_id = ?)
                 """, Boolean.class, user);
     }
 
-    Optional<String> receipt(String user, UUID key) {
+    public Optional<String> receipt(String user, UUID key) {
         return jdbc.queryForList("""
                 SELECT request_hash FROM preference.command_receipt WHERE user_id = ? AND command_id = ?
                 """, String.class, user, key.toString()).stream().findFirst();
     }
 
-    Optional<Instant> completedAt(String user) {
+    public Optional<Instant> completedAt(String user) {
         return jdbc.queryForList("""
                 SELECT completed_at FROM preference.onboarding WHERE user_id = ? AND completed_at IS NOT NULL
                 """, Timestamp.class, user).stream().findFirst().map(Timestamp::toInstant);
     }
 
-    void save(String user, UUID key, String hash, long epoch, OnboardingRequest request,
-              List<OnboardingRequest.Constraint> constraints) {
+    public void save(String user, UUID key, String hash, long epoch, String questionnaireVersion,
+                     OnboardingRequest request, List<OnboardingConstraint> constraints) {
         // household_size는 별도로 지정한 조합 기본 인원이다. 온보딩에서는 범주만 저장한다.
         int inserted = jdbc.update("""
                 INSERT INTO preference.onboarding AS o
@@ -65,11 +68,12 @@ class OnboardingRepository {
                     allergy_selection_status = EXCLUDED.allergy_selection_status, current_step = 5,
                     completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP, revision = o.revision + 1
                 WHERE o.completed_at IS NULL
-                """, user, OnboardingCatalog.VERSION, request.shoppingType(), json.writeValueAsString(request.shoppingSituations()),
-                request.householdSize(), request.cookingFrequency(), json.writeValueAsString(request.favoriteFoodIds()),
+                """, user, questionnaireVersion, request.shoppingType(),
+                json.writeValueAsString(request.shoppingSituations()), request.householdSize(),
+                request.cookingFrequency(), json.writeValueAsString(request.favoriteFoodIds()),
                 request.allergy().none() ? "NONE" : "SELECTED");
         if (inserted == 0) {
-            throw new BusinessException(OnboardingError.ALREADY_ONBOARDED);
+            throw new BusinessException(OnboardingErrorCode.ALREADY_ONBOARDED);
         }
         for (var c : constraints) {
             jdbc.update("""

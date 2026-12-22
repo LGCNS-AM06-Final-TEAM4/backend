@@ -1,8 +1,8 @@
-package com.yorijori.preference.onboarding;
+package com.yorijori.preference.exception;
 
 import com.yorijori.common.exception.ErrorCode;
 
-enum OnboardingError implements ErrorCode {
+public enum OnboardingErrorCode implements ErrorCode {
     ALREADY_ONBOARDED(409, "이미 온보딩을 완료했습니다."),
     USER_NOT_FOUND(404, "사용자를 찾을 수 없습니다."),
     PROFILE_READ_UNAVAILABLE(503, "온보딩 완료 여부를 확인할 수 없습니다."),
@@ -12,7 +12,7 @@ enum OnboardingError implements ErrorCode {
     private final int status;
     private final String message;
 
-    OnboardingError(int status, String message) {
+    OnboardingErrorCode(int status, String message) {
         this.status = status;
         this.message = message;
     }

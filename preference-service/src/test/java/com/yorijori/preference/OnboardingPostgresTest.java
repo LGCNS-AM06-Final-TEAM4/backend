@@ -1,4 +1,4 @@
-package com.yorijori.preference.onboarding;
+package com.yorijori.preference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.yorijori.preference.client.AccountDirectory;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;

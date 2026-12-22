@@ -1,9 +1,16 @@
-package com.yorijori.preference.onboarding;
+package com.yorijori.preference.controller;
 
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.common.response.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
+import com.yorijori.preference.dto.AllergenSearchResponse;
+import com.yorijori.preference.dto.OnboardingOptionsResponse;
+import com.yorijori.preference.dto.OnboardingRequest;
+import com.yorijori.preference.dto.OnboardingResponse;
+import com.yorijori.preference.dto.OnboardingStatusResponse;
+import com.yorijori.preference.service.OnboardingCatalog;
+import com.yorijori.preference.service.OnboardingService;
 import java.security.Principal;
 import java.util.UUID;
 import org.springframework.http.MediaType;
@@ -24,7 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.type.LogicalType;
 
 @RestController
-class OnboardingController {
+public class OnboardingController {
 
     // 요청 타입 강제 변환과 중복 키 때문에 서로 다른 제출이 같은 명령으로 처리되지 않게 한다.
     private static final JsonMapper INPUT = JsonMapper.builder()
@@ -40,29 +47,27 @@ class OnboardingController {
     private final OnboardingCatalog catalog;
     private final OnboardingService service;
 
-    OnboardingController(OnboardingCatalog catalog, OnboardingService service) {
+    public OnboardingController(OnboardingCatalog catalog, OnboardingService service) {
         this.catalog = catalog;
         this.service = service;
     }
 
     @GetMapping("/api/v1/onboarding/options")
-    ApiResponse<OnboardingCatalog.Options> options(Principal principal) {
+    public ApiResponse<OnboardingOptionsResponse> options(Principal principal) {
         userId(principal);
         return ApiResponse.ok(catalog.options());
     }
 
     @GetMapping("/api/v1/allergens")
-    ApiResponse<OnboardingCatalog.SearchResult> allergens(Principal principal,
+    public ApiResponse<AllergenSearchResponse> allergens(Principal principal,
             @RequestParam(defaultValue = "") String keyword) {
         userId(principal);
         return ApiResponse.ok(catalog.search(keyword));
     }
 
-    record Completion(boolean onboardingCompleted) {}
-
     @PutMapping(value = "/api/v1/onboarding", consumes = MediaType.APPLICATION_JSON_VALUE)
-    ApiResponse<Completion> complete(Principal principal, @RequestHeader("Idempotency-Key") String key,
-                                      @RequestBody byte[] body) {
+    public ApiResponse<OnboardingResponse> complete(
+            Principal principal, @RequestHeader("Idempotency-Key") String key, @RequestBody byte[] body) {
         String user = userId(principal);
         UUID command;
         OnboardingRequest request;
@@ -76,11 +81,12 @@ class OnboardingController {
             throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
         }
         service.complete(user, command, request);
-        return ApiResponse.ok(new Completion(true));
+        return ApiResponse.ok(new OnboardingResponse(true));
     }
 
     @GetMapping("/internal/v1/users/{userId}/onboarding-status")
-    ApiResponse<OnboardingService.Status> status(@PathVariable String userId, HttpServletRequest request) {
+    public ApiResponse<OnboardingStatusResponse> status(
+            @PathVariable String userId, HttpServletRequest request) {
         if (!request.isUserInRole("IDENTITY_SERVICE")) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }
