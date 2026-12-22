@@ -8,6 +8,10 @@ version = "0.1.0"
 description = "Yorijori AI combination recommendation MSA service"
 requires-python = ">=3.11"
 dependencies = [
+    "python-multipart==0.0.37",
+    "faster-whisper==1.2.1",
+    "av==18.1.1",
+    "numpy>=1.26,<3",
     "fastapi==0.168.3",
     "uvicorn[standard]==0.58.0",
     "pydantic-settings==2.16.4",
@@ -22,7 +26,7 @@ dependencies = [
 [project.optional-dependencies]
 ai = [
     "langextract>=1.0.0",
-    "faster-whisper>=1.1.0",
+
 ]
 dev = [
     "pytest>=8.3.0",
