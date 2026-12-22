@@ -73,3 +73,82 @@ check_container.py도 이미지 빌드에 앞서 이 검사를 실행한다.
 
 기록 중 오류는 staging과 디렉터리 교체로 복구한다. 복구 자체가 실패하면 백업 위치를 오류로 알린다.
 전원 차단·프로세스 강제 종료까지 보장하는 DB 트랜잭션은 아니다.
+
+## 2.1.8 상품·알레르기 적재 전 검증
+
+이 작업은 원본을 수정하거나 새 상품 원본을 만드는 ETL이 아니라, 입력 행별 판정과 집계를 출력한다.
+S3 업로드와 DB 적재는 2.1.9에서 수행한다. 실행에는 Python 3.11과 표준 라이브러리만 필요하다.
+
+### 입력과 판정
+
+상품 입력은 products.jsonl 형식이다. 현재 검사하는 필수 필드는 product_id, name, department,
+price_krw, is_sold_out, recommendable, allergen_codes_contained, allergen_codes_may_contain,
+allergen_verification_status다. 이미지·브랜드 등 원본의 나머지 필드는 재작성하거나 출력하지 않는다.
+loadable은 이 검증 범위의 오류가 없다는 뜻이며 전체 원천 스키마 또는 DB의 모든 제약을 검증했다는
+의미는 아니다. 실제 적재 전 2.1.9에서 대상 스키마·외래 키와 이 결과의 입력 해시를 대조해야 한다.
+
+- ID는 문자열·비공백·앞뒤 공백 없음이 필수다. 선행 0은 보존하고 trim으로 오류를 숨기지 않는다.
+- 동일 상품 ID의 모든 행을 적재 오류로 처리한다. 첫 행을 임의로 채택하지 않는다.
+- 가격은 유한한 비음수 숫자다. boolean·문자열 숫자·누락·음수는 오류이며 소수 가격은 Decimal로 보존한다.
+- 0원은 적재 검증에서 허용하되 추천에서 NON_POSITIVE_PRICE로 제외한다.
+- is_sold_out 필드 누락은 필수값 오류이고 null은 판매 상태 UNKNOWN이다. UNKNOWN과 품절은
+  적재 가능하더라도 추천에서 제외한다. 두 판매 상태 별칭이 충돌하면 오류로 기록한다.
+- 판매 가능이 명시되고 오류가 없을 때만 기존 is_candidate 정책을 추천 판단에 사용한다.
+- 알레르기 코드 사전은 code 문자열을 가진 객체 배열이다. 미등록 코드·중복 코드는 구조 오류다.
+- 근거 JSONL은 product_id, role(CONTAINED/MAY_CONTAIN), codes 배열, text를 사용한다.
+  상품·코드·역할이 맞고 원문이 비어 있지 않아야 추적 근거로 연결한다. 원문은 리포트에 복사하지 않는다.
+- 근거 누락·잘못된 근거·고아 근거는 검토 목록으로 남긴다. 함유와 혼입 가능 근거를 바꿔 사용하지 않는다.
+- 근거가 연결돼도 독립적인 안전 검증은 아니므로 ALLERGEN_SAFETY_NOT_VERIFIED를 남긴다.
+  추천 후보=true는 알레르기 적합성 승인이 아니다. 빈 코드 배열도 안전함의 증거가 아니다.
+
+추가 입력 recipes.jsonl은 recipe_id를 검사한다. ingredient-links.jsonl은 한 행에 recipe_id와
+semantic_id(string 또는 null), 선택 product_id를 가진 별도 연결 파일이다. 사전의 승인된 ID에
+없거나 null이면 각각 INGREDIENT_MAPPING_UNKNOWN / INGREDIENT_UNMAPPED로 검토한다.
+배열 형태인 기존 데모 연결 파일은 이 행 단위 계약으로 변환해 입력해야 하며 자동 변환하지 않는다.
+추가 입력을 생략하면 summary.coverage에 NOT_PROVIDED를 명시해 전체 검증 완료와 구분한다.
+명시한 추가 파일이 비어 있거나 참조 사전이 깨졌으면 실행 자체를 실패시킨다.
+
+### 실행 예시 (PowerShell, 저장소 루트)
+
+아래 경로는 로컬 입력 위치에 맞게 바꾼다. 원천 파일은 Git 저장소 밖에 둔다.
+
+```powershell
+py -3.11 combination-service/scripts/validate_catalog.py `
+  --products "C:\private-catalog\products.jsonl" `
+  --allergen-dictionary "C:\private-catalog\allergen-code-dictionary.json" `
+  --allergen-evidence "C:\private-catalog\allergen-evidence.jsonl" `
+  --recipes "C:\private-recipes\recipes.jsonl" `
+  --ingredient-links "C:\private-recipes\ingredient-links.jsonl" `
+  --output "combination-service/data/validation/local-run"
+```
+
+ingredient-links의 승인 사전은 기본 ingredient_synonyms.json을 사용하며 --ingredient-dictionary로
+다른 검수 사전을 지정할 수 있다. --products, --allergen-dictionary, --output은 필수다.
+앱 서버를 기동하지 않으며 DB 비밀번호·S3 권한·외부 AI 호출이 필요 없다.
+
+출력은 validation-results.jsonl(상품 전체 판정), validation-errors.jsonl(적재·참조 오류),
+recommendation-exclusions.jsonl(적재 가능하지만 추천 제외), review-required.jsonl(별도 검토),
+summary.json이다. 행 번호·ID·코드만 기록하고 원본 상품명·가격·이미지·알레르기 원문은 포함하지 않는다.
+파일은 전용 출력 폴더에 모아 교체하며 기록 실패 시 이전 세대를 복구한다. 입력 파일이 들어 있는
+폴더나 관계없는 파일이 있는 폴더를 출력으로 지정하면 실패한다. 생성 결과는 로컬 산출물이며 Git에 올리지 않는다.
+
+건수는 입력 상품 행=적재 가능+적재 불가, 적재 가능=추천 가능+추천 제외로 대조한다.
+빈 줄은 입력 행 수에서 제외하고 잘못된 JSON·중복 JSON 키·객체가 아닌 행은 오류 행으로 센다.
+여러 사유가 한 행에 붙을 수 있으므로 사유별 집계의 합은 상품 수와 다를 수 있다.
+레시피·근거·연결 행의 진단은 scope로 구분하며 상품 행 건수에 더하지 않는다.
+summary.sources는 입력 역할별 SHA-256과 행 수를 남겨 원천 버전을 추적한다.
+
+종료 코드는 0=검증 오류 없음(검토 필요 항목은 있을 수 있음), 1=오류 리포트 생성,
+2=입력·참조 파일·출력 문제로 실행 실패다. 2에서는 기존 결과를 성공 결과로 덮어쓰지 않는다.
+
+### 가상 데이터 테스트
+
+```powershell
+Push-Location combination-service
+py -3.11 -m pytest tests/test_product_validation.py tests/test_allergen_validation.py tests/test_catalog_validation.py -v
+Pop-Location
+```
+
+테스트는 실제 상품 원본을 읽지 않는다. 정상·중복·공백 ID·가격 누락·판매 상태 미확인·근거 누락·
+재료 미매핑·행 수 대조·원본 보존·리포트 원문 미포함·출력 실패 복구를 가상 입력으로 확인한다.
+Docker의 Python 3.11에서도 전체 pytest가 실행된다.
