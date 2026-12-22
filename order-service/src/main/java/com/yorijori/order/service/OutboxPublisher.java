@@ -2,6 +2,7 @@ package com.yorijori.order.service;
 
 import com.yorijori.order.config.OutboxProperties;
 import com.yorijori.order.repository.OutboxRepository;
+import com.yorijori.order.domain.Times;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -20,9 +21,6 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +39,6 @@ import java.util.Optional;
 public class OutboxPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxPublisher.class);
-    private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
     private final OutboxRepository outbox;
     private final StreamOperations<String, String, String> streams;
@@ -138,8 +135,7 @@ public class OutboxPublisher {
     }
 
     private static String format(OffsetDateTime t) {
-        return t == null ? "" : t.atZoneSameInstant(KST).toOffsetDateTime().truncatedTo(ChronoUnit.SECONDS)
-                .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        return t == null ? "" : Times.iso(t);
     }
 
     private void warnOnce(String message, String detail) {

@@ -5,6 +5,7 @@ import com.yorijori.order.dto.CombinationSavedEvent;
 import com.yorijori.order.repository.InboxRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
 import com.yorijori.order.repository.WithdrawalRepository;
+import com.yorijori.order.domain.Times;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -12,7 +13,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -44,9 +44,11 @@ public class CombinationSavedHandler {
 
     /**
      * ① 사용자 잠금 → ② 이미 처리한 eventId면 끝, 탈퇴한 사용자면 처리 완료로 기록만 하고 끝
-     * ③ 구성: 행이 없으면 만들고, 받은 version이 더 크면 바꾼다. 작거나 같으면 구성은 무시
+     * ③ 구성: 행이 없으면 만들고, 받은 version이 더 크면 바꾼다. 작거나 같으면 구성만 무시 (팀 명세 EVT-005)
      *    저장한 조합도 구성은 바로 바뀐다 [가정: 저장본 동기화 미정]
-     * ④ 저장 여부: SAVE → 저장 (같은 상황의 다른 저장 조합은 임시 저장으로 [가정]), UNSAVE → 임시 저장, DRAFT → 그대로
+     * ④ 저장 여부: version과 관계없이 반영한다 (명세 "SAVE·UNSAVE의 저장 여부는 반영").
+     *    편집(DRAFT)이 저장(SAVE)보다 늦게 와도 저장이 빠지지 않는다.
+     *    SAVE → 저장 (같은 상황의 다른 저장 조합은 임시 저장으로 [가정]), UNSAVE → 임시 저장, DRAFT → 그대로
      * ⑤ 임시 저장 정리: 7일 지난 것, 5개를 넘은 오래된 것을 삭제 상태로 (행은 지우지 않음, 팀 명세 ORD-023)
      *    삭제 상태인 임시 저장에 DRAFT가 와도 숨은 채로 구성만 갱신, SAVE가 오면 되살려 저장
      */
@@ -81,7 +83,7 @@ public class CombinationSavedHandler {
             if (!save && e.version() <= inbox.maxRevision(CONSUMER, e.combinationId(), e.eventId())) {
                 return "이미 지나간 version → 무시";
             }
-            OffsetDateTime now = OffsetDateTime.now(ZoneOffset.ofHours(9));
+            OffsetDateTime now = Times.now();
             // 임시 저장 7일은 조합이 만들어진 시각부터. 늦게 받아도 기간이 늘지 않는다
             OffsetDateTime startedAt = save || e.occurredTime().isAfter(now) ? now : e.occurredTime();
             id = Ids.newId();
@@ -93,19 +95,19 @@ public class CombinationSavedHandler {
             id = found.get().savedCombinationId();
             saved.lockMany(List.of(id));
             long currentVersion = saved.sourceVersion(id);
-            if (e.version() < currentVersion) {
-                return "구버전 이벤트 무시 " + id;
-            }
             if (e.hasComposition() && e.version() > currentVersion) {
                 saved.replaceComposition(id, e.situationKey(), e.title(), e.mode(), e.servings(), e.imageUrl(),
                         e.version());
                 insertItems(id, e.items());
                 what = "구성 갱신 " + id;
+            } else if (e.version() < currentVersion) {
+                what = "구버전 → 구성 무시 " + id;
             } else {
                 what = "구성 그대로 " + id;
             }
             if (!e.action().equals("DRAFT")) {
-                saved.setSaved(List.of(id), save);
+                saved.setSaved(List.of(id), save); // 구버전이어도 저장 여부는 반영
+                what += save ? ", 저장" : ", 저장 해제";
             }
         }
         if (save) {
@@ -125,7 +127,7 @@ public class CombinationSavedHandler {
     }
 
     private static OffsetDateTime draftSince() {
-        return OffsetDateTime.now(ZoneOffset.ofHours(9)).minusDays(MyCombinationService.DRAFT_KEEP_DAYS);
+        return Times.now().minusDays(MyCombinationService.DRAFT_KEEP_DAYS);
     }
 
     /** 1시간마다 7일 지난 임시 저장을 삭제 상태로 바꾼다 (목록에서는 만료 즉시 안 보인다). 개수는 이벤트 때만 정리. */

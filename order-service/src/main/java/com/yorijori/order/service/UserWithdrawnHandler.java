@@ -5,6 +5,7 @@ import com.yorijori.order.dto.UserWithdrawnEvent;
 import com.yorijori.order.repository.InboxRepository;
 import com.yorijori.order.repository.OutboxRepository;
 import com.yorijori.order.repository.WithdrawalRepository;
+import com.yorijori.order.domain.Times;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -16,8 +17,6 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 
 /**
@@ -41,7 +40,6 @@ import java.util.Optional;
 public class UserWithdrawnHandler {
 
     private static final Logger log = LoggerFactory.getLogger(UserWithdrawnHandler.class);
-    private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
     static final String CONSUMER = "order-service.EVT-001";
     static final String ERR_DATA_INTEGRITY = "DATA_INTEGRITY_ERROR";
@@ -100,7 +98,7 @@ public class UserWithdrawnHandler {
                 if (current.isPresent() && WithdrawalRepository.STATUS_DONE.equals(current.get().status())) {
                     return false;
                 }
-                OffsetDateTime processedAt = OffsetDateTime.now(KST).truncatedTo(ChronoUnit.SECONDS);
+                OffsetDateTime processedAt = Times.now();
                 boolean marked = withdrawal.markDone(event.requestId(), processedAt);
                 inbox.markProcessed(CONSUMER, eventId, "identity-service", event.requestId(), 2L);
                 if (marked) {
@@ -129,7 +127,7 @@ public class UserWithdrawnHandler {
         tx.executeWithoutResult(status -> {
             withdrawal.lockUser(userId);
             if (withdrawal.markFailed(requestId, errorCode)) {
-                OffsetDateTime processedAt = OffsetDateTime.now(KST).truncatedTo(ChronoUnit.SECONDS);
+                OffsetDateTime processedAt = Times.now();
                 outbox.withdrawalProcessed(requestId, 1L, WithdrawalRepository.STATUS_FAILED, errorCode, processedAt);
             }
         });

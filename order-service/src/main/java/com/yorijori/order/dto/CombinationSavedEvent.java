@@ -47,7 +47,7 @@ public record CombinationSavedEvent(String eventId, String userId, String combin
         try {
             return OffsetDateTime.parse(occurredAt);
         } catch (DateTimeParseException | NullPointerException e) {
-            throw new InvalidEventException("occurredAt: ISO-8601 시각 (예: 2026-12-19T10:00:00+09:00)");
+            throw new InvalidEventException("occurredAt: ISO-8601 시각 (예: 2026-12-19T01:00:00Z)");
         }
     }
 

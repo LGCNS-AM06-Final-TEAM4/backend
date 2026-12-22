@@ -19,7 +19,7 @@ public record UserWithdrawnEvent(String requestId, String userId, String withdra
         try {
             return OffsetDateTime.parse(withdrawnAt);
         } catch (DateTimeParseException | NullPointerException e) {
-            throw new InvalidEventException("withdrawnAt: ISO-8601 시각 (예: 2026-12-19T14:30:00+09:00)");
+            throw new InvalidEventException("withdrawnAt: ISO-8601 시각 (예: 2026-12-19T05:30:00Z)");
         }
     }
 

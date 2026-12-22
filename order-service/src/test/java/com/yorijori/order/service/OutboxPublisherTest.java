@@ -88,7 +88,7 @@ class OutboxPublisherTest {
                 .containsEntry("aggregateId", "ord_1")
                 .containsEntry("aggregateRevision", "2")
                 .containsEntry("schemaVersion", "evt-002.v1")
-                .containsEntry("occurredAt", "2026-12-19T13:50:00+09:00")
+                .containsEntry("occurredAt", "2026-12-19T04:50:00Z") // 공통 규격: UTC
                 .containsEntry("payload", payload);
         verify(outbox).markPublished("evt_1");
         verify(outbox, never()).recordAttempt(any());

@@ -7,6 +7,7 @@ import com.yorijori.order.dto.InternalDto;
 import com.yorijori.order.repository.CartRepository;
 import com.yorijori.order.repository.InternalRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
+import com.yorijori.order.repository.WithdrawalRepository;
 import com.yorijori.order.domain.Times;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +26,10 @@ import java.util.Objects;
 /**
  * 내부 API (팀 API 명세서 v1.0): 다른 서비스가 userId를 경로로 넘겨 부른다 (X-User-Id 헤더 안 씀, Gateway 비노출).
  * I01 preference / I02 community / I03·I05 combination. I04(공유 상태 반영)는 community가 게시한 뒤 부른다.
+ *
+ * 탈퇴한 사용자(EVT-001, withdrawal_state): 데이터는 지우지 않고 사용자 단위로 삭제 상태다. 공통 규격 "삭제 상태인
+ * 데이터는 조회 결과에 넣지 않는다"에 따라 내부 조회도 데이터가 없는 것처럼 답한다.
+ * I01 → 0, 0 / I02 → 빈 목록 / I03 → 모두 산 적 없음 / I04·I05 → 404 MY_COMBINATION_NOT_FOUND
  */
 @Service
 public class InternalService {
@@ -33,11 +38,14 @@ public class InternalService {
     private final InternalRepository repository;
     private final CartRepository cart;
     private final SavedCombinationRepository saved;
+    private final WithdrawalRepository withdrawal;
 
-    public InternalService(InternalRepository repository, CartRepository cart, SavedCombinationRepository saved) {
+    public InternalService(InternalRepository repository, CartRepository cart, SavedCombinationRepository saved,
+                           WithdrawalRepository withdrawal) {
         this.repository = repository;
         this.cart = cart;
         this.saved = saved;
+        this.withdrawal = withdrawal;
     }
 
     /**
@@ -49,6 +57,9 @@ public class InternalService {
             throw new BusinessException(OrderErrorCode.VALIDATION_ERROR, "since: 필수 값이에요. (ISO-8601, 예: 2026-12-17T15:00:00Z)");
         }
         OffsetDateTime from = parseTime("since", since.replace(' ', '+'));
+        if (withdrawal.isWithdrawn(userId)) {
+            return new InternalDto.CartAdditionCount(0, 0);
+        }
         String cartId = Ids.cartId(userId);
         return new InternalDto.CartAdditionCount(repository.countAddedSince(cartId, from), cart.countEntries(cartId));
     }
@@ -62,7 +73,7 @@ public class InternalService {
     public InternalDto.PurchasedCombinations purchasedCombinations(String userId, List<String> ids, Boolean shared) {
         List<String> wanted = ids == null ? List.of()
                 : ids.stream().filter(Objects::nonNull).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
-        if (ids != null && !ids.isEmpty() && wanted.isEmpty()) {
+        if ((ids != null && !ids.isEmpty() && wanted.isEmpty()) || withdrawal.isWithdrawn(userId)) {
             return new InternalDto.PurchasedCombinations(List.of());
         }
         List<InternalRepository.PcRow> rows = repository.findPurchased(userId, wanted, shared);
@@ -89,7 +100,9 @@ public class InternalService {
             throw new BusinessException(OrderErrorCode.TOO_MANY_IDS, "productIds: 한 번에 " + MAX_CHECK_IDS + "개까지 확인할 수 있어요. (보낸 개수 " + ids.size() + ")");
         }
         Map<String, OffsetDateTime> last = new LinkedHashMap<>();
-        repository.findLastPurchases(userId, ids).forEach(p -> last.put(p.productId(), p.lastPaidAt()));
+        if (!withdrawal.isWithdrawn(userId)) {
+            repository.findLastPurchases(userId, ids).forEach(p -> last.put(p.productId(), p.lastPaidAt()));
+        }
         return new InternalDto.PurchasedProducts(ids.stream()
                 .map(id -> new InternalDto.PurchasedProduct(id, last.containsKey(id), format(last.get(id))))
                 .toList());
@@ -115,6 +128,9 @@ public class InternalService {
         if (!target.userId().equals(userId)) {
             throw new BusinessException(OrderErrorCode.FORBIDDEN);
         }
+        if (withdrawal.isWithdrawn(userId)) {
+            throw new BusinessException(OrderErrorCode.MY_COMBINATION_NOT_FOUND); // 탈퇴로 삭제 상태인 조합
+        }
         if (!"PAID".equals(target.orderStatus())) {
             throw new BusinessException(OrderErrorCode.NOT_PURCHASED);
         }
@@ -125,6 +141,9 @@ public class InternalService {
 
     /** API-ORD-I05 AI 조합의 내 조합 상태. 없으면(또는 7일 지난 임시 저장) 404 MY_COMBINATION_NOT_FOUND. */
     public InternalDto.MyCombinationState myCombinationState(String userId, String combinationId) {
+        if (withdrawal.isWithdrawn(userId)) {
+            throw new BusinessException(OrderErrorCode.MY_COMBINATION_NOT_FOUND);
+        }
         OffsetDateTime draftSince = Times.now().minusDays(MyCombinationService.DRAFT_KEEP_DAYS);
         InternalRepository.SavedState s = repository.findByCombination(userId, combinationId, draftSince)
                 .orElseThrow(() -> new BusinessException(OrderErrorCode.MY_COMBINATION_NOT_FOUND));
