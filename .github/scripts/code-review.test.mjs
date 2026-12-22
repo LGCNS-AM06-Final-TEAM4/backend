@@ -183,9 +183,10 @@ test('마크다운 코드펜스 및 앞뒤 설명이 포함된 JSON 응답을 �
   const parsed = extractReviewJson(raw);
   assert.equal(parsed.risk, '높음');
   assert.equal(parsed.summary, '주문 트랜잭션 경계에 누락이 있습니다.');
-  assert.equal(parsed.findings.length, 1);
+  assert.equal(parsed.findings.length, 2);
   assert.equal(parsed.findings[0].line, 12);
   assert.equal(parsed.findings[0].severity, 'Critical');
+  assert.equal(parsed.findings[1].severity, 'Minor');
 });
 
 test('3단 순차 폴백: 1순위 성공 시 2, 3순위를 호출하지 않는다', async () => {
@@ -502,6 +503,12 @@ test('GitHub Reviews API 422 발생 시 인라인 항목을 일반 검토 사항
       ]);
     }
     if (url.includes('openrouter.ai')) {
+      const payload = JSON.parse(init.body);
+      if (payload.messages[0].content.includes('Pass 2')) {
+        return jsonResponse({
+          choices: [{ message: { content: JSON.stringify({ verdicts: [{ index: 0, decision: 'KEEP', confidence: 0.95, keep_suggested_code: true }] }) } }],
+        });
+      }
       return jsonResponse({
         choices: [
           {
@@ -514,6 +521,8 @@ test('GitHub Reviews API 422 발생 시 인라인 항목을 일반 검토 사항
                     path: 'OrderService.java',
                     line: 2,
                     severity: 'Critical',
+                    confidence: 0.95,
+                    verification_basis: 'code_only',
                     title: '결제 멱등성 누락',
                     body: '중복 요청 시 이중 결제가 발생할 수 있습니다.',
                   },
@@ -545,6 +554,7 @@ test('GitHub Reviews API 422 발생 시 인라인 항목을 일반 검토 사항
     env: {
       GITHUB_TOKEN: 'gh-token',
       OPENROUTER_API_KEY: 'or-key',
+      ALLOW_FALLBACK_PROVIDER: 'true',
       GITHUB_REPOSITORY: 'LGCNS-AM06-Final-TEAM4/backend',
       PR_NUMBER: '7',
     },
@@ -582,6 +592,12 @@ test('신규 PR에서는 인라인 리뷰를 1회 일괄 등록하고 요약 코
       ]);
     }
     if (url.includes('openrouter.ai')) {
+      const payload = JSON.parse(init.body);
+      if (payload.messages[0].content.includes('Pass 2')) {
+        return jsonResponse({
+          choices: [{ message: { content: JSON.stringify({ verdicts: [{ index: 0, decision: 'KEEP', confidence: 0.92, keep_suggested_code: true }] }) } }],
+        });
+      }
       return jsonResponse({
         choices: [
           {
@@ -594,6 +610,8 @@ test('신규 PR에서는 인라인 리뷰를 1회 일괄 등록하고 요약 코
                     path: 'CartService.java',
                     line: 2,
                     severity: 'Major',
+                    confidence: 0.92,
+                    verification_basis: 'code_only',
                     title: '동시성 제어 누락',
                     body: '동시 요청 시 수량 덮어쓰기가 발생할 수 있습니다.',
                     suggestion: '낙관적 락 또는 원자적 업데이트를 사용하세요.',
@@ -624,6 +642,7 @@ test('신규 PR에서는 인라인 리뷰를 1회 일괄 등록하고 요약 코
     env: {
       GITHUB_TOKEN: 'gh-token',
       OPENROUTER_API_KEY: 'or-key',
+      ALLOW_FALLBACK_PROVIDER: 'true',
       GITHUB_REPOSITORY: 'LGCNS-AM06-Final-TEAM4/backend',
       PR_NUMBER: '15',
     },
@@ -681,6 +700,7 @@ test('팀원 코멘트에 마커가 인용되거나 봇 코멘트 중간에만 �
     env: {
       GITHUB_TOKEN: 'gh-token',
       OPENROUTER_API_KEY: 'or-key',
+      ALLOW_FALLBACK_PROVIDER: 'true',
       GITHUB_REPOSITORY: 'LGCNS-AM06-Final-TEAM4/backend',
       PR_NUMBER: '21',
     },
@@ -1057,6 +1077,12 @@ test('runCodeReview 통합: suggested_code가 정제 변조된 경우 원클릭 
       ]);
     }
     if (url.includes('openrouter.ai')) {
+      const payload = JSON.parse(init.body);
+      if (payload.messages[0].content.includes('Pass 2')) {
+        return jsonResponse({
+          choices: [{ message: { content: JSON.stringify({ verdicts: [{ index: 0, decision: 'KEEP', confidence: 0.9, keep_suggested_code: true }] }) } }],
+        });
+      }
       return jsonResponse({
         choices: [
           {
@@ -1069,6 +1095,8 @@ test('runCodeReview 통합: suggested_code가 정제 변조된 경우 원클릭 
                     path: 'Config.java',
                     line: 2,
                     severity: 'Major',
+                    confidence: 0.9,
+                    verification_basis: 'code_only',
                     title: '라벨 수정',
                     body: '기본값을 정리하세요.',
                     suggested_code: `    String label = "gemma ${EM_DASH} v1";`,
@@ -1091,6 +1119,7 @@ test('runCodeReview 통합: suggested_code가 정제 변조된 경우 원클릭 
     env: {
       GITHUB_TOKEN: 'gh-token',
       OPENROUTER_API_KEY: 'or-key',
+      ALLOW_FALLBACK_PROVIDER: 'true',
       GITHUB_REPOSITORY: 'LGCNS-AM06-Final-TEAM4/backend',
       PR_NUMBER: '32',
     },
@@ -1159,6 +1188,12 @@ test('runCodeReview 통합: walkthrough 표와 멀티라인 start_line/suggestio
       ]);
     }
     if (url.includes('openrouter.ai')) {
+      const payload = JSON.parse(init.body);
+      if (payload.messages[0].content.includes('Pass 2')) {
+        return jsonResponse({
+          choices: [{ message: { content: JSON.stringify({ verdicts: [{ index: 0, decision: 'KEEP', confidence: 0.96, keep_suggested_code: true }] }) } }],
+        });
+      }
       return jsonResponse({
         choices: [
           {
@@ -1175,6 +1210,8 @@ test('runCodeReview 통합: walkthrough 표와 멀티라인 start_line/suggestio
                     start_line: 2,
                     line: 4,
                     severity: 'Critical',
+                    confidence: 0.96,
+                    verification_basis: 'code_only',
                     title: '결제 트랜잭션 누락',
                     body: '결제 중 예외 발생 시 부분 반영 위험이 있습니다.',
                     suggestion: '@Transactional을 추가하세요.',
@@ -1198,6 +1235,7 @@ test('runCodeReview 통합: walkthrough 표와 멀티라인 start_line/suggestio
     env: {
       GITHUB_TOKEN: 'gh-token',
       OPENROUTER_API_KEY: 'or-key',
+      ALLOW_FALLBACK_PROVIDER: 'true',
       GITHUB_REPOSITORY: 'LGCNS-AM06-Final-TEAM4/backend',
       PR_NUMBER: '31',
     },
@@ -1343,7 +1381,7 @@ test('callProvidersWithFallback: OrcaRouter 1순위 호출, 413 축약 재시도
         name: 'orcarouter',
         apiUrl: ORCAROUTER_API_URL,
         apiKey: orcaSecret,
-        models: ['openai/gpt-4o', ...DEFAULT_ORCAROUTER_MODELS],
+        models: ['openai/gpt-4o', ...DEFAULT_ORCAROUTER_MODELS, 'orcarouter/free'],
       },
       {
         name: 'openrouter',
@@ -1381,7 +1419,7 @@ test('callProvidersWithFallback: OrcaRouter 1순위 호출, 413 축약 재시도
   assert.ok(calls[1].promptLen < calls[0].promptLen, '413 이후 축약된 프롬프트로 1회 재시도해야 합니다');
   assert.equal(calls[1].model, DEFAULT_ORCAROUTER_MODELS[0]);
   assert.equal(calls[2].model, DEFAULT_ORCAROUTER_MODELS[0]);
-  assert.equal(calls[3].model, DEFAULT_ORCAROUTER_MODELS[1]);
+  assert.equal(calls[3].model, 'orcarouter/free');
   assert.equal(calls[4].model, DEFAULT_MODELS[0]);
 
   // Retry-After: 2만 1회 대기하고 12초는 대기 없이 즉시 폴백해야 한다
@@ -1658,15 +1696,21 @@ test('runCodeReview 통합: OrcaRouter 1순위 성공 시 OpenRouter 미호출 +
       ]);
     }
     if (url === ORCAROUTER_API_URL) {
+      const payload = JSON.parse(init.body);
+      if (payload.messages[0].content.includes('Pass 2')) {
+        return jsonResponse({
+          choices: [{ message: { content: JSON.stringify({ verdicts: [{ index: 0, decision: 'KEEP', confidence: 0.98, keep_suggested_code: true }] }) } }],
+        });
+      }
       return jsonResponse({
         choices: [
           {
             message: {
               content: JSON.stringify({
                 summary: 'Valkey 포트 바인딩 범위를 점검했습니다.',
-                score: 7,
+                score: 4,
                 risk: '높음',
-                verdict: '수정 후 머지 권장',
+                verdict: '필수 수정 필요',
                 highlights: ['서비스 구성이 간결합니다.'],
                 walkthrough: [{ path: 'docker-compose.yml', summary: 'Valkey 서비스 포트 추가' }],
                 findings: [
@@ -1675,6 +1719,8 @@ test('runCodeReview 통합: OrcaRouter 1순위 성공 시 OpenRouter 미호출 +
                     start_line: null,
                     line: 3,
                     severity: 'Critical',
+                    confidence: 0.98,
+                    verification_basis: 'code_only',
                     title: '0.0.0.0 포트 노출',
                     body: '로컬 개발용 Valkey가 모든 인터페이스에 노출됩니다.',
                     suggestion: '127.0.0.1로 바인딩하세요.',
@@ -1718,8 +1764,8 @@ test('runCodeReview 통합: OrcaRouter 1순위 성공 시 OpenRouter 미호출 +
 
   const summaryReq = requests.find((r) => r.method === 'POST' && r.url.includes('/issues/40/comments'));
   assert.ok(summaryReq);
-  assert.ok(summaryReq.body.body.includes('품질 점수: **7/10**'));
-  assert.ok(summaryReq.body.body.includes('판정: **수정 후 머지 권장**'));
+  assert.ok(summaryReq.body.body.includes('품질 점수: **4/10**'));
+  assert.ok(summaryReq.body.body.includes('판정: **필수 수정 필요**'));
   assert.ok(summaryReq.body.body.includes('**잘한 점**'));
 });
 
@@ -1741,6 +1787,11 @@ test('runCodeReview 통합: 대용량 diff 413 축약(35,000자) 재시도 -> 42
       return jsonResponse([{ filename: 'BigService.java', status: 'added', patch: hugePatch }]);
     }
     if (url === ORCAROUTER_API_URL) {
+      if (parsedBody.messages[0].content.includes('Pass 2')) {
+        return jsonResponse({
+          choices: [{ message: { content: JSON.stringify({ verdicts: [{ index: 0, decision: 'KEEP', confidence: 0.91, keep_suggested_code: true }] }) } }],
+        });
+      }
       const promptText = parsedBody.messages[1].content;
       aiCalls.push({ url, model: parsedBody.model, len: promptText.length, promptText });
       if (aiCalls.length === 1) {
@@ -1753,6 +1804,11 @@ test('runCodeReview 통합: 대용량 diff 413 축약(35,000자) 재시도 -> 42
     }
     if (url.includes('openrouter.ai')) {
       const promptText = parsedBody.messages[1].content;
+      if (parsedBody.messages[0].content.includes('Pass 2')) {
+        return jsonResponse({
+          choices: [{ message: { content: JSON.stringify({ verdicts: [{ index: 0, decision: 'KEEP', confidence: 0.91, keep_suggested_code: true }] }) } }],
+        });
+      }
       aiCalls.push({ url, model: parsedBody.model, len: promptText.length, promptText });
       return jsonResponse({
         choices: [
@@ -1771,6 +1827,8 @@ test('runCodeReview 통합: 대용량 diff 413 축약(35,000자) 재시도 -> 42
                     start_line: null,
                     line: 1,
                     severity: 'Major',
+                    confidence: 0.91,
+                    verification_basis: 'code_only',
                     title: '원본 동일 테스트',
                     body: '설명은 유지하고 동일 코드 제안은 생략되어야 합니다.',
                     suggestion: '상수로 분리하는 것을 검토하세요.',
@@ -1796,6 +1854,7 @@ test('runCodeReview 통합: 대용량 diff 413 축약(35,000자) 재시도 -> 42
       ORCAROUTER_API_KEY: 'orca-key',
       ORCAROUTER_MODELS: 'openai/gpt-4o, deepseek/deepseek-v4.1-flash-1214-free, orcarouter/free',
       OPENROUTER_API_KEY: 'open-key',
+      ALLOW_FALLBACK_PROVIDER: 'true',
       GITHUB_REPOSITORY: 'LGCNS-AM06-Final-TEAM4/backend',
       PR_NUMBER: '41',
     },

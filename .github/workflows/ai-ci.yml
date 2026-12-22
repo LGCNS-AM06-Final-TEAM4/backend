@@ -12,9 +12,10 @@ on:
       - "combination-service/**"
       - ".github/workflows/ai-ci.yml"
 
+# 같은 PR의 이전 CI 실행은 취소하고, push 실행은 각각 유지한다.
 concurrency:
-  group: ai-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

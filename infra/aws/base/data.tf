@@ -1,16 +1,21 @@
 # ②단계: 데이터 (클라우드 사용신청서 v2.11)
 #   RDS PostgreSQL 18 · db.t4g.small · Single-AZ · 20GB · 스키마 6개   → 평일 09~18시만 켬 (scheduler.tf)
 #   ElastiCache Valkey 8 · cache.t4g.micro · 1노드 · 캐시 + Streams   → 상시
+# var.data_stage_enabled = true 일 때만 만든다 (요금이 시작되는 단계라 ①단계와 나눠 켠다).
 # 둘 다 Private Data 서브넷에만 두고, 보안 그룹으로 ECS 태스크에서만 접속하게 한다.
 
 # ---------- RDS PostgreSQL ----------
 resource "aws_db_subnet_group" "main" {
+  count = var.data_stage_enabled ? 1 : 0
+
   name       = "${var.name}-db"
   subnet_ids = aws_subnet.data[*].id
   tags       = { Name = "${var.name}-db", Service = "rds" }
 }
 
 resource "aws_db_instance" "main" {
+  count = var.data_stage_enabled ? 1 : 0
+
   identifier     = "${var.name}-postgres"
   engine         = "postgres"
   engine_version = var.postgres_engine_version
@@ -27,7 +32,7 @@ resource "aws_db_instance" "main" {
   # Terraform · tfstate · 사람 누구도 값을 몰라도 된다
   manage_master_user_password = true
 
-  db_subnet_group_name   = aws_db_subnet_group.main.name
+  db_subnet_group_name   = aws_db_subnet_group.main[0].name
   vpc_security_group_ids = [aws_security_group.rds.id]
   publicly_accessible    = false
   multi_az               = false # 사용신청서: Single-AZ
@@ -58,12 +63,16 @@ resource "aws_db_instance" "main" {
 
 # ---------- ElastiCache Valkey ----------
 resource "aws_elasticache_subnet_group" "main" {
+  count = var.data_stage_enabled ? 1 : 0
+
   name       = "${var.name}-cache"
   subnet_ids = aws_subnet.data[*].id
   tags       = { Name = "${var.name}-cache", Service = "elasticache" }
 }
 
 resource "aws_elasticache_replication_group" "main" {
+  count = var.data_stage_enabled ? 1 : 0
+
   replication_group_id = "${var.name}-valkey"
   description          = "yorijori cache + Redis Streams"
 
@@ -77,7 +86,7 @@ resource "aws_elasticache_replication_group" "main" {
   automatic_failover_enabled = false
   multi_az_enabled           = false
 
-  subnet_group_name  = aws_elasticache_subnet_group.main.name
+  subnet_group_name  = aws_elasticache_subnet_group.main[0].name
   security_group_ids = [aws_security_group.cache.id]
 
   # 비밀번호(AUTH)는 전송 암호화(TLS)가 켜져 있어야 쓸 수 있다.
@@ -85,7 +94,7 @@ resource "aws_elasticache_replication_group" "main" {
   at_rest_encryption_enabled = true
   transit_encryption_enabled = true
   transit_encryption_mode    = "required"
-  auth_token_wo              = ephemeral.aws_secretsmanager_random_password.redis.random_password
+  auth_token_wo              = ephemeral.aws_secretsmanager_random_password.redis[0].random_password
   auth_token_wo_version      = var.secret_generation
 
   snapshot_retention_limit = 0                     # 스냅샷 안 함 (원본은 항상 PostgreSQL, CLAUDE.md 5-4)

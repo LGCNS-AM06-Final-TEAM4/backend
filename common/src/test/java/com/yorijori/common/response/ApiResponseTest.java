@@ -4,9 +4,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.common.exception.ErrorResponse;
+import java.lang.reflect.RecordComponent;
 import org.junit.jupiter.api.Test;
 
 class ApiResponseTest {
+
+    @Test
+    void exposesOnlySuccessDataAndError() {
+        assertThat(ApiResponse.class.getRecordComponents())
+                .extracting(RecordComponent::getName)
+                .containsExactly("success", "data", "error");
+    }
 
     @Test
     void okWithoutDataCreatesSuccessEnvelope() {
@@ -15,7 +23,6 @@ class ApiResponseTest {
         assertThat(response.success()).isTrue();
         assertThat(response.data()).isNull();
         assertThat(response.error()).isNull();
-        assertThat(response.timestamp()).isNotNull();
     }
 
     @Test
@@ -25,27 +32,25 @@ class ApiResponseTest {
         assertThat(response.success()).isTrue();
         assertThat(response.data()).isEqualTo("yorijori");
         assertThat(response.error()).isNull();
-        assertThat(response.timestamp()).isNotNull();
     }
 
     @Test
     void errorWithErrorCodePopulatesErrorDetails() {
-        ApiResponse<Void> response = ApiResponse.error(CommonErrorCode.NOT_FOUND);
+        ApiResponse<Void> response = ApiResponse.error(CommonErrorCode.ENDPOINT_NOT_FOUND);
 
         assertThat(response.success()).isFalse();
         assertThat(response.data()).isNull();
         assertThat(response.error()).isEqualTo(
-                new ErrorResponse(CommonErrorCode.NOT_FOUND.code(), CommonErrorCode.NOT_FOUND.message())
+                new ErrorResponse(CommonErrorCode.ENDPOINT_NOT_FOUND.code(), CommonErrorCode.ENDPOINT_NOT_FOUND.message())
         );
-        assertThat(response.timestamp()).isNotNull();
     }
 
     @Test
     void errorWithCustomMessageOverridesDefaultMessage() {
-        ApiResponse<Void> response = ApiResponse.error(CommonErrorCode.INVALID_INPUT, "수량은 1 이상이어야 합니다.");
+        ApiResponse<Void> response = ApiResponse.error(CommonErrorCode.VALIDATION_ERROR, "수량은 1 이상이어야 합니다.");
 
         assertThat(response.success()).isFalse();
-        assertThat(response.error().code()).isEqualTo("COMMON_400");
+        assertThat(response.error().code()).isEqualTo("VALIDATION_ERROR");
         assertThat(response.error().message()).isEqualTo("수량은 1 이상이어야 합니다.");
     }
 }
