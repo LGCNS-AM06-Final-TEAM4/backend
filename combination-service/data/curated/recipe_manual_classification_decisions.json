@@ -1,0 +1,6753 @@
+{
+  "version": "manual-review-v1",
+  "recipe_decisions": {
+    "MFDS-3078": {
+      "menu_type": "조림",
+      "cooking_method": "조리기",
+      "primary_component": "과일삼겹살조림",
+      "secondary_components": [
+        "파채무침"
+      ],
+      "component_roles": {
+        "과일삼겹살조림": "MAIN",
+        "파채무침": "SIDE"
+      },
+      "secondary_cooking_methods": [
+        "무치기"
+      ],
+      "decision_basis": "USER_CONFIRMED",
+      "ingredient_role_overrides": {
+        "대파": "OPTIONAL"
+      },
+      "ingredient_role_basis": "USER_REPRESENTATIVE_REVIEW_20261221",
+      "main_ingredient_candidates": [
+        "돼지고기삼겹살",
+        "새싹채소",
+        "파인애플",
+        "배",
+        "사과",
+        "양파",
+        "레몬"
+      ],
+      "main_ingredient_basis": "RULE_PLUS_USER_CONFIRMED_ROLE_OVERRIDES"
+    },
+    "MFDS-242": {
+      "menu_type": "말이",
+      "shape_tags": [
+        "말이"
+      ],
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED",
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기"
+    },
+    "MFDS-3077": {
+      "menu_type": "수육",
+      "shape_tags": [],
+      "serving_form": "NON_SOUP",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CONFIRMED_TYPE_AND_SOURCE_METHOD",
+      "main_ingredient_candidates": [
+        "앞다리살돈육보쌈용",
+        "양파",
+        "대파",
+        "된장",
+        "후추",
+        "월계수잎",
+        "생강가루",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-246": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED",
+      "main_ingredient_candidates": [
+        "닭가슴살",
+        "두부",
+        "수삼",
+        "파프리카",
+        "대추",
+        "블루베리소스블루베리잼",
+        "화이트와인",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-249": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-2963": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-3244": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-3262": {
+      "user_method_input": "구이",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "굽기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-3269": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-3272": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-3275": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-338": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-421": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-478": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED",
+      "main_ingredient_candidates": [
+        "밀가루",
+        "백년초가루",
+        "뽕잎가루",
+        "치자가루",
+        "미나리",
+        "두부",
+        "오징어",
+        "소고기",
+        "양파",
+        "부추",
+        "숙주",
+        "대파",
+        "마늘",
+        "참기름",
+        "후추",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-497": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-521": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-522": {
+      "user_method_input": "구이",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "굽기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-536": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-583": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED",
+      "main_ingredient_candidates": [
+        "닭고기",
+        "인삼",
+        "미나리",
+        "대추",
+        "찹쌀",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-616": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED",
+      "main_ingredient_candidates": [
+        "달걀",
+        "다시마",
+        "요리술",
+        "간장",
+        "날치알",
+        "말린매생이",
+        "무순"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-632": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-636": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-795": {
+      "user_method_input": "구이",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "굽기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-89": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6905533": {
+      "user_method_input": "튀기기 혹은 굽기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method_candidates": [
+        "튀기기",
+        "굽기"
+      ],
+      "heating_method_status": "USER_PROVIDED_ALTERNATIVES_PENDING",
+      "main_ingredient_candidates": [
+        "물엿",
+        "마늘",
+        "케첩",
+        "설탕",
+        "고추장",
+        "고춧가루",
+        "물",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6870924": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6848405": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6990828": {
+      "user_method_input": "끓이기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "끓이기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6904812": {
+      "user_method_input": "끓이기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "끓이기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6668256": {
+      "user_method_input": "끓이기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "끓이기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6843882": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6832317": {
+      "user_method_input": "끓이기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "끓이기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6843601": {
+      "user_method_input": "끓이기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "끓이기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6851903": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6976949": {
+      "user_method_input": "끓이기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "끓이기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6927634": {
+      "user_method_input": "볶음",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "볶기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6956351": {
+      "user_method_input": "끓이기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "끓이기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6880556": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6836372": {
+      "user_method_input": "끓이기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "끓이기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6930195": {
+      "user_method_input": "끓이기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "끓이기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED",
+      "main_ingredient_candidates": [
+        "달걀",
+        "간장",
+        "맛술",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6832073": {
+      "user_method_input": "끓이기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "끓이기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6852524": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "PUBLIC-6852982": {
+      "user_method_input": "찌기",
+      "review_source_sha256": "22127ced9bb19c167b0246ceb4810c79f3865e268e768e148546900a122baa82",
+      "cooking_method": "찌기",
+      "decision_basis": "USER_CSV_METHOD_CONFIRMED"
+    },
+    "MFDS-1021": {
+      "menu_type": "샐러드",
+      "primary_menu_type": "샐러드",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "샐러드",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9"
+    },
+    "MFDS-1028": {
+      "menu_type": "샌드위치",
+      "primary_menu_type": "샌드위치",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "샌드위치",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9"
+    },
+    "MFDS-310": {
+      "menu_type": "라면",
+      "primary_menu_type": "라면",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "라면",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9"
+    },
+    "MFDS-312": {
+      "menu_type": "라면",
+      "primary_menu_type": "라면",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "라면",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9"
+    },
+    "MFDS-3243": {
+      "menu_type": "수프",
+      "primary_menu_type": "수프",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "스프",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9"
+    },
+    "MFDS-3467": {
+      "menu_type": "김밥",
+      "primary_menu_type": "김밥",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "김밥",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9"
+    },
+    "MFDS-385": {
+      "menu_type": "파스타",
+      "primary_menu_type": "파스타",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "파스타",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9"
+    },
+    "MFDS-929": {
+      "menu_type": "샐러드",
+      "primary_menu_type": "샐러드",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "샐러드",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9"
+    },
+    "PUBLIC-6868118": {
+      "menu_type": "덮밥",
+      "primary_menu_type": "덮밥",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "덕ㅍ밥",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9"
+    },
+    "PUBLIC-6953600": {
+      "menu_type": "덮밥",
+      "primary_menu_type": "덮밥",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "ㄷ덮밥",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9"
+    },
+    "PUBLIC-6857224": {
+      "menu_type": "샌드위치",
+      "primary_menu_type": "샌드위치",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "샌드위치",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9",
+      "ingredient_role_overrides": {
+        "마요네즈": "MAIN"
+      },
+      "ingredient_role_basis": "USER_REPRESENTATIVE_REVIEW_20261221",
+      "main_ingredient_candidates": [
+        "감자",
+        "달걀",
+        "당근",
+        "양파",
+        "오이",
+        "식빵",
+        "마요네즈"
+      ],
+      "main_ingredient_basis": "RULE_PLUS_USER_CONFIRMED_ROLE_OVERRIDES"
+    },
+    "PUBLIC-2629390": {
+      "menu_type": "샌드위치",
+      "primary_menu_type": "샌드위치",
+      "primary_menu_decision_basis": "USER_CSV_PRIMARY_MENU_CONFIRMED",
+      "user_primary_menu_input": "샌드위치",
+      "primary_menu_review_sha256": "c10ad6297f0aae07b1533bb483c8c03eae0c9a8619f1fd415e355e2b5c3af3f9",
+      "ingredient_role_overrides": {
+        "마요네즈": "MAIN"
+      },
+      "ingredient_role_basis": "USER_REPRESENTATIVE_REVIEW_20261221",
+      "main_ingredient_candidates": [
+        "식빵",
+        "감자",
+        "달걀",
+        "오이",
+        "양파",
+        "당근",
+        "마요네즈"
+      ],
+      "main_ingredient_basis": "RULE_PLUS_USER_CONFIRMED_ROLE_OVERRIDES"
+    },
+    "MFDS-1010": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "식용유",
+        "홍고추",
+        "마늘",
+        "닭가슴살",
+        "새우",
+        "양파",
+        "청경채",
+        "스파게티면",
+        "방울토마토",
+        "버터",
+        "간장",
+        "발사믹식초",
+        "굴소스",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-1013": {
+      "main_ingredient_candidates": [
+        "사과",
+        "참마",
+        "레몬주스",
+        "건포도",
+        "슬라이스아몬드",
+        "설탕",
+        "두유",
+        "물엿",
+        "밀가루",
+        "올리브오일",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-1042": {
+      "main_ingredient_candidates": [
+        "상추/로메인",
+        "마늘",
+        "앤쵸비",
+        "소금",
+        "후추",
+        "달걀",
+        "레몬주스",
+        "올리브오일",
+        "파마산치즈",
+        "도미살",
+        "밀가루",
+        "빵가루",
+        "파슬리",
+        "오레가노",
+        "식빵"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-1106": {
+      "main_ingredient_candidates": [
+        "아몬드슬라이스",
+        "코코넛슬라이스",
+        "설탕",
+        "달걀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-138": {
+      "main_ingredient_candidates": [
+        "다시마",
+        "두부",
+        "떡국떡",
+        "스팸마일드",
+        "마늘",
+        "무",
+        "김치",
+        "소시지",
+        "우민찌",
+        "양파",
+        "된장",
+        "베이컨",
+        "대파",
+        "청양고추",
+        "홍고추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-193": {
+      "main_ingredient_candidates": [
+        "애호박",
+        "양송이버섯",
+        "가지",
+        "저염살라미",
+        "사과",
+        "양파",
+        "마늘",
+        "토마토",
+        "설탕",
+        "바질",
+        "고추장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-245": {
+      "main_ingredient_candidates": [
+        "배추",
+        "오이",
+        "표고버섯",
+        "피망",
+        "당근",
+        "전분",
+        "닭가슴살",
+        "마늘",
+        "대파",
+        "메추리알",
+        "참기름",
+        "간장",
+        "후추",
+        "빠금장소스빠금장",
+        "휘핑크림",
+        "우유",
+        "청양고추",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-267": {
+      "main_ingredient_candidates": [
+        "쇠고기육수",
+        "느타리버섯",
+        "애호박",
+        "청양고추",
+        "대파",
+        "방울토마토",
+        "콩나물",
+        "마늘",
+        "저염국간장",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-276": {
+      "main_ingredient_candidates": [
+        "느타리버섯",
+        "두부",
+        "콩나물",
+        "배추",
+        "미나리",
+        "돼지고기",
+        "소고기",
+        "불린당면",
+        "조랭이떡",
+        "다시마육수다시마",
+        "양파",
+        "대파",
+        "무",
+        "마른고추",
+        "고기완자양념생강즙",
+        "마늘",
+        "후추",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-277": {
+      "main_ingredient_candidates": [
+        "통조림햄",
+        "우유",
+        "실곤약",
+        "양파",
+        "느타리버섯",
+        "표고버섯",
+        "팽이버섯",
+        "청양고추",
+        "홍고추",
+        "감자",
+        "무",
+        "두부",
+        "애호박",
+        "깻잎",
+        "쑥갓",
+        "완자다진돼지고기",
+        "대파",
+        "마늘",
+        "후추",
+        "소금",
+        "밀가루",
+        "달걀",
+        "사골육수",
+        "다시마",
+        "들깻가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-278": {
+      "main_ingredient_candidates": [
+        "닭가슴살",
+        "당근",
+        "홍고추",
+        "풋고추",
+        "대파",
+        "쑥갓",
+        "표고버섯",
+        "애호박",
+        "김치",
+        "팽이버섯",
+        "당면",
+        "숙주",
+        "떡",
+        "당귀",
+        "대추",
+        "오가피",
+        "함초",
+        "겨자가루",
+        "고춧가루",
+        "콩가루",
+        "쌀겨",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-287": {
+      "main_ingredient_candidates": [
+        "가다랑어포",
+        "오이",
+        "깻잎",
+        "무",
+        "다시마",
+        "대파",
+        "물",
+        "된장양념콩가루",
+        "설탕",
+        "식초",
+        "마늘",
+        "양파",
+        "청양고추",
+        "된장",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-289": {
+      "main_ingredient_candidates": [
+        "도토리묵",
+        "메밀묵",
+        "청포묵",
+        "미니양배추",
+        "적양파",
+        "양파",
+        "오이",
+        "래디시",
+        "당근",
+        "아스파라거스",
+        "파프리카",
+        "홍고추",
+        "풋고추",
+        "달걀",
+        "목이버섯",
+        "쑥갓",
+        "무",
+        "다시마",
+        "멸치",
+        "대파",
+        "마늘",
+        "생강",
+        "소고기",
+        "물",
+        "미소된장",
+        "들깻가루",
+        "참깨",
+        "검정깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-290": {
+      "main_ingredient_candidates": [
+        "우삼겹",
+        "깻잎",
+        "느타리버섯",
+        "팽이버섯",
+        "쪽파",
+        "청양고추",
+        "홍고추",
+        "닭가슴살",
+        "대파",
+        "마늘",
+        "된장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-291": {
+      "main_ingredient_candidates": [
+        "감자",
+        "애호박",
+        "쪽파",
+        "양파",
+        "부추",
+        "두부",
+        "대파",
+        "고추",
+        "표고버섯",
+        "당면",
+        "숙주",
+        "브로콜리",
+        "돼지고기",
+        "마늘",
+        "전분",
+        "된장",
+        "날콩가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-2953": {
+      "main_ingredient_candidates": [
+        "메밀가루",
+        "무",
+        "후추",
+        "다시마",
+        "마늘",
+        "대파",
+        "간장",
+        "참깨",
+        "귤즙",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-2992": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "돼지고기",
+        "양파",
+        "배",
+        "마늘",
+        "생강",
+        "간장",
+        "찹쌀가루",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-2993": {
+      "main_ingredient_candidates": [
+        "알배추",
+        "적양파",
+        "대파",
+        "풋고추",
+        "마늘",
+        "무청",
+        "고춧가루",
+        "매실청",
+        "식초",
+        "사과"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-2995": {
+      "main_ingredient_candidates": [
+        "찹쌀가루",
+        "시금치",
+        "치자",
+        "식용꽃",
+        "타임",
+        "설탕",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3006": {
+      "main_ingredient_candidates": [
+        "배추",
+        "무",
+        "쪽파",
+        "양파",
+        "마늘",
+        "생강",
+        "참깨",
+        "저염소금",
+        "고춧가루",
+        "설탕",
+        "젓갈"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3011": {
+      "main_ingredient_candidates": [
+        "배",
+        "쪽파",
+        "고춧가루",
+        "액젓",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3013": {
+      "main_ingredient_candidates": [
+        "미역",
+        "가다랑어포",
+        "미소된장",
+        "미향",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3014": {
+      "main_ingredient_candidates": [
+        "닭다리살",
+        "양상추",
+        "그린치커리",
+        "라디치오",
+        "홍고추",
+        "청양고추",
+        "대파",
+        "무순",
+        "마늘",
+        "생강",
+        "식용유",
+        "식초",
+        "간장",
+        "레몬즙",
+        "설탕",
+        "물",
+        "전분"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3015": {
+      "main_ingredient_candidates": [
+        "양배추",
+        "양파",
+        "적파프리카",
+        "피망",
+        "마요네즈",
+        "설탕",
+        "식초"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3062": {
+      "main_ingredient_candidates": [
+        "미역",
+        "마",
+        "들깨가루",
+        "다시마",
+        "참기름",
+        "마늘",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3070": {
+      "main_ingredient_candidates": [
+        "쇠고기등심",
+        "양파",
+        "감자",
+        "파프리카",
+        "토마토",
+        "마늘",
+        "밀가루",
+        "토마토페이스트",
+        "케첩",
+        "버터",
+        "올리브오일",
+        "월계수잎",
+        "소금",
+        "후추",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3085": {
+      "main_ingredient_candidates": [
+        "연근",
+        "비트",
+        "시금치",
+        "카레가루",
+        "건새우",
+        "전분",
+        "튀김가루",
+        "소금",
+        "식물성기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3098": {
+      "main_ingredient_candidates": [
+        "쌈무",
+        "소고기",
+        "달걀",
+        "당근",
+        "표고버섯",
+        "오이",
+        "연겨자",
+        "간장",
+        "식초",
+        "참기름",
+        "마늘",
+        "설탕",
+        "참깨",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-316": {
+      "main_ingredient_candidates": [
+        "멜론",
+        "브로콜리",
+        "감자",
+        "플레인요거트",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-317": {
+      "main_ingredient_candidates": [
+        "통삼겹",
+        "고구마",
+        "대파",
+        "피망",
+        "양송이버섯",
+        "건고추",
+        "어간장",
+        "후추",
+        "로즈마리",
+        "오렌지주스",
+        "레몬즙",
+        "올리고당",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3170": {
+      "main_ingredient_candidates": [
+        "배",
+        "부추",
+        "고춧가루",
+        "매실청",
+        "설탕",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3187": {
+      "main_ingredient_candidates": [
+        "반죽재료강력분",
+        "소금",
+        "코코아",
+        "버터",
+        "생이스트",
+        "드라이이스트레드",
+        "파트페레멘테",
+        "우유",
+        "물",
+        "속재료카카오닙스",
+        "호두",
+        "건포도"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3204": {
+      "main_ingredient_candidates": [
+        "밀가루",
+        "소금",
+        "드라이이스트",
+        "버터",
+        "식용유",
+        "당근",
+        "참나물",
+        "연근",
+        "견과류",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3222": {
+      "main_ingredient_candidates": [
+        "손질된고등어",
+        "양파",
+        "마늘",
+        "양송이버섯",
+        "청양고추",
+        "깻잎",
+        "현미",
+        "검은콩두유",
+        "달걀",
+        "다시마",
+        "간장",
+        "레몬즙"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3240": {
+      "main_ingredient_candidates": [
+        "감자",
+        "양파",
+        "우유",
+        "시판크루통",
+        "파슬리가루",
+        "버터",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-325": {
+      "main_ingredient_candidates": [
+        "족발",
+        "고구마",
+        "가지",
+        "맥주",
+        "백김치",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3267": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "사각라이스페이퍼",
+        "새우젓",
+        "간장",
+        "버섯가루",
+        "스테비아",
+        "찹쌀가루",
+        "후추",
+        "훈제파프리카파우더",
+        "카옌페퍼",
+        "커민",
+        "양파",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-331": {
+      "main_ingredient_candidates": [
+        "찜갈비",
+        "마른미역줄기",
+        "감자",
+        "양파",
+        "청고추",
+        "홍고추",
+        "대추",
+        "당근",
+        "메추리알",
+        "간장",
+        "마늘",
+        "대파",
+        "생강청",
+        "후추",
+        "참기름",
+        "올리고당",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-341": {
+      "main_ingredient_candidates": [
+        "통삼겹",
+        "간장",
+        "후추",
+        "발사믹식초",
+        "밥",
+        "청국장가루",
+        "야채육수",
+        "감자",
+        "올리브오일",
+        "영양부추",
+        "적양배추",
+        "사과",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-348": {
+      "main_ingredient_candidates": [
+        "닭가슴살",
+        "달걀",
+        "오이",
+        "피망",
+        "파프리카",
+        "시금치",
+        "잣",
+        "식초",
+        "연겨자",
+        "설탕",
+        "참깨",
+        "후추",
+        "대추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-357": {
+      "main_ingredient_candidates": [
+        "주꾸미",
+        "바지락살",
+        "소고기",
+        "닭가슴살",
+        "양파",
+        "청고추",
+        "홍고추",
+        "당근",
+        "미나리",
+        "간장",
+        "마늘기름",
+        "마늘",
+        "참깨",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3573": {
+      "main_ingredient_candidates": [
+        "오리고기",
+        "양파",
+        "당근",
+        "오이",
+        "들깻가루",
+        "겨잣가루",
+        "식초",
+        "레몬즙",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3579": {
+      "main_ingredient_candidates": [
+        "알배추",
+        "쪽파",
+        "참깨",
+        "겉절이양념",
+        "찐감자",
+        "고춧가루",
+        "매실청",
+        "까나리액젓",
+        "새우젓",
+        "무",
+        "양파",
+        "생강",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-359": {
+      "main_ingredient_candidates": [
+        "볶은현미",
+        "볶은율무",
+        "볶은수수",
+        "혼합견과",
+        "검정깨",
+        "올리고당",
+        "설탕",
+        "기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-364": {
+      "main_ingredient_candidates": [
+        "두가지묵올방개묵검정깨묵각",
+        "당귀잎",
+        "양파",
+        "노란파프리카",
+        "알배추",
+        "간장",
+        "유자청",
+        "청고추",
+        "홍고추",
+        "대파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3680": {
+      "main_ingredient_candidates": [
+        ">바나나",
+        "양파",
+        "양송이버섯",
+        "감자",
+        "검은콩두유",
+        "달걀",
+        "후추",
+        "마늘",
+        "아몬드가루",
+        "베이킹파우더",
+        "강황가루",
+        "토핑>방울토마토",
+        "바질"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3688": {
+      "main_ingredient_candidates": [
+        ">귀리",
+        "아몬드슬라이스",
+        "피칸",
+        "땅콩버터",
+        "클로렐라가루",
+        "알룰로스",
+        "코코넛우유",
+        "아몬드우유",
+        "대추채",
+        "카카오닙스",
+        "건크랜베리",
+        "초콜릿>카카오매스",
+        "다크초콜릿"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3690": {
+      "main_ingredient_candidates": [
+        ">검은콩",
+        "단호박",
+        "비트",
+        "달걀",
+        "설탕",
+        "박력밀가루",
+        "허브가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-37": {
+      "main_ingredient_candidates": [
+        "두부",
+        "느타리버섯",
+        "감자",
+        "양파",
+        "대파",
+        "된장",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-374": {
+      "main_ingredient_candidates": [
+        "가지1/",
+        "피망",
+        "파프리카",
+        "양파",
+        "토마토페이스트",
+        "애호박",
+        "치즈가루",
+        "바질잎"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3768": {
+      "main_ingredient_candidates": [
+        "배추",
+        "콩가루",
+        "호두",
+        "레몬즙",
+        "청양고추",
+        "양송이버섯",
+        "마늘",
+        "양파",
+        "우유",
+        "생크림",
+        "대파",
+        "반죽재료",
+        "멥쌀가루",
+        "소금",
+        "치자가루",
+        "고추기름",
+        "식용유",
+        "후추",
+        "버터",
+        "참깨",
+        "올리고당"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-378": {
+      "main_ingredient_candidates": [
+        "명란젓",
+        "생크림",
+        "달걀",
+        "흰추후",
+        "시금치",
+        "방울토마토",
+        "올리브오일"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-3781": {
+      "main_ingredient_candidates": [
+        "현미",
+        "소고기정강이살",
+        "양파",
+        "당근",
+        "셀러리",
+        "마늘",
+        "닭뼈육수",
+        "청주",
+        "깻잎",
+        "참나물",
+        "사과식초",
+        "레몬즙",
+        "소금",
+        "후추",
+        "올리브오일",
+        "파르미지아노치즈"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-382": {
+      "main_ingredient_candidates": [
+        "닭가슴살",
+        "자숙새우",
+        "소라살",
+        "방울토마토",
+        "단호박",
+        "대파",
+        "양파",
+        "후추",
+        "레드와인",
+        "마늘",
+        "올리브오일",
+        "발사믹식초",
+        "설탕",
+        "버터"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-388": {
+      "main_ingredient_candidates": [
+        "배",
+        "후르츠칵테일",
+        "생강청",
+        "방울토마토",
+        "탄산수"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-396": {
+      "main_ingredient_candidates": [
+        "감자",
+        "깻잎",
+        "베이컨",
+        "백일송이",
+        "마늘",
+        "양파",
+        "대파",
+        "후추",
+        "버터",
+        "우유",
+        "생크림",
+        "설탕",
+        "치즈가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-398": {
+      "main_ingredient_candidates": [
+        "밥",
+        "간장",
+        "전분",
+        "팽이버섯",
+        "후추",
+        "달걀",
+        "소고기",
+        "돼지고기",
+        "양파",
+        "쪽파",
+        "토마토",
+        "미나리",
+        "청고추",
+        "홍고추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-404": {
+      "main_ingredient_candidates": [
+        "함초",
+        "사과",
+        "양파",
+        "무",
+        "쪽파",
+        "청고추",
+        "홍고추",
+        "마늘",
+        "소금",
+        "찹쌀가루",
+        "매실청"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-408": {
+      "main_ingredient_candidates": [
+        "고사리",
+        "무",
+        "대파",
+        "양파",
+        "팽이버섯",
+        "볶은소금",
+        "마늘",
+        "소고기양지",
+        "물",
+        "청양고추",
+        "간장",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-415": {
+      "main_ingredient_candidates": [
+        "무",
+        "연근",
+        "사과",
+        "배",
+        "소금",
+        "매실청",
+        "생강청",
+        "청양고추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-422": {
+      "main_ingredient_candidates": [
+        "풋사과",
+        "양파",
+        "청고추",
+        "홍고추",
+        "간장",
+        "식초",
+        "설탕",
+        "생강청",
+        "매실청",
+        "청주"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-449": {
+      "main_ingredient_candidates": [
+        "돼지등심",
+        "정종",
+        "소금",
+        "후추",
+        "우유",
+        "밀가루",
+        "달걀",
+        "빵가루",
+        "식용유",
+        "피클",
+        "마요네즈",
+        "방울토마토",
+        "양상추",
+        "어린잎채소",
+        "파슬리가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-452": {
+      "main_ingredient_candidates": [
+        "보리쌀",
+        "당근",
+        "양파",
+        "마늘",
+        "대파",
+        "버터",
+        "오징어",
+        "새우",
+        "시금치",
+        "소금",
+        "생크림",
+        "우유",
+        "치즈",
+        "파슬리가루",
+        "육수",
+        "다시마"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-455": {
+      "main_ingredient_candidates": [
+        "무",
+        "마",
+        "우유",
+        "생크림",
+        "시금치",
+        "대파",
+        "양파",
+        "육수",
+        "소금",
+        "버터"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-468": {
+      "main_ingredient_candidates": [
+        "L.A갈비",
+        "배",
+        "양파",
+        "간장",
+        "월계수잎",
+        "후추",
+        "올리고당",
+        "정종",
+        "설탕",
+        "매실청",
+        "대파",
+        "마늘",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-472": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "생강",
+        "소금",
+        "후추",
+        "간장",
+        "정종",
+        "설탕",
+        "대파",
+        "마늘",
+        "양파",
+        "참기름",
+        "참깨",
+        "새송이버섯",
+        "표고버섯",
+        "가지",
+        "피망",
+        "된장",
+        "마요네즈",
+        "생크림",
+        "땅콩"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-505": {
+      "main_ingredient_candidates": [
+        "닭고기살",
+        "소금",
+        "후추",
+        "달걀",
+        "전분",
+        "백년초국수",
+        "뽕잎국수",
+        "치자국수",
+        "식용유",
+        "레몬",
+        "설탕",
+        "연유",
+        "물",
+        "마늘",
+        "생강",
+        "식초"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-524": {
+      "main_ingredient_candidates": [
+        "홍합",
+        "조개",
+        "표고버섯",
+        "양파",
+        "홍파프리카",
+        "피망",
+        "오징어",
+        "칵텔새우",
+        "스파게티",
+        "소금",
+        "올리브오일",
+        "마늘",
+        "커리가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-529": {
+      "main_ingredient_candidates": [
+        "청포묵",
+        "맛소금",
+        "참기름",
+        "소고기",
+        "간장",
+        "설탕",
+        "미나리",
+        "숙주",
+        "홍파프리카",
+        "달걀",
+        "김",
+        "참깨",
+        "식초"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-530": {
+      "main_ingredient_candidates": [
+        "연두부",
+        "닭고기살",
+        "후추",
+        "단호박",
+        "바나나",
+        "파프리카",
+        "토마토",
+        "어린잎",
+        "마",
+        "생크림",
+        "플레인요거트",
+        "식초",
+        "올리브오일",
+        "설탕",
+        "검정깨",
+        "잣"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-559": {
+      "main_ingredient_candidates": [
+        "양상추",
+        "소고기",
+        "부추",
+        "닭고기",
+        "토마토",
+        "양파",
+        "전복",
+        "당근",
+        "양송이버섯",
+        "백미",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-569": {
+      "main_ingredient_candidates": [
+        "아스파라거스",
+        "당근",
+        "무",
+        "식초",
+        "설탕",
+        "월계수잎",
+        "후추",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-574": {
+      "main_ingredient_candidates": [
+        "찹쌀가루",
+        "치자",
+        "오미자",
+        "대추",
+        "귤병",
+        "유자청",
+        "꿀",
+        "전분",
+        "잣"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-603": {
+      "main_ingredient_candidates": [
+        "엿기름",
+        "밥",
+        "미숫가루",
+        "막걸리",
+        "대추",
+        "잣",
+        "백년초",
+        "밀가루",
+        "찹쌀가루",
+        "버터",
+        "설탕",
+        "한천"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-619": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "돼지고기",
+        "토마토",
+        "양파",
+        "찹쌀가루",
+        "달걀",
+        "순두부",
+        "유자청",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-684": {
+      "main_ingredient_candidates": [
+        "머위대",
+        "들기름",
+        "쪽파",
+        "물",
+        "간장",
+        "대파",
+        "마늘",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-688": {
+      "main_ingredient_candidates": [
+        "얼린포도알",
+        "오미자액",
+        "호상요구르트",
+        "호두"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-701": {
+      "main_ingredient_candidates": [
+        "무청시래기불린것",
+        "밥",
+        "된장",
+        "마늘",
+        "생강",
+        "식용유",
+        "생크림",
+        "버터"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-720": {
+      "main_ingredient_candidates": [
+        "무",
+        "새우대하",
+        "대파",
+        "마늘",
+        "고춧가루",
+        "간장",
+        "설탕",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-725": {
+      "main_ingredient_candidates": [
+        "새송이버섯",
+        "빨간파프리카",
+        "노란파프리카",
+        "찹쌀가루",
+        "물",
+        "소금",
+        "올리브오일",
+        "잣",
+        "꿀",
+        "우유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-756": {
+      "main_ingredient_candidates": [
+        "시금치포항초",
+        "적양파",
+        "비트10드레싱:발사믹식초",
+        "올리고당",
+        "올리브오일",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-757": {
+      "main_ingredient_candidates": [
+        "불린미역혹은물미역",
+        "파래생것",
+        "김",
+        "양파",
+        "유자청",
+        "물",
+        "대파",
+        "마늘",
+        "전분",
+        "달걀",
+        "콩기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-768": {
+      "main_ingredient_candidates": [
+        "참취",
+        "간장",
+        "소금",
+        "대파",
+        "마늘",
+        "들기름",
+        "거피들깨가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-777": {
+      "main_ingredient_candidates": [
+        "마",
+        "대추",
+        "은행",
+        "단호박",
+        "아스파라거스",
+        "영콘",
+        "마늘",
+        "백미",
+        "닭",
+        "대파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-779": {
+      "main_ingredient_candidates": [
+        "배추",
+        "무",
+        "느타리버섯",
+        "양파",
+        "마늘",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-802": {
+      "main_ingredient_candidates": [
+        "밥",
+        "달걀",
+        "밀가루",
+        "식용유",
+        "땅콩",
+        "건포도",
+        "호두",
+        "딸기잼"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-804": {
+      "main_ingredient_candidates": [
+        "표고버섯마른것",
+        "연근",
+        "주황파프리카",
+        "노랑파프리카",
+        "브로콜리",
+        "식용유",
+        "감자녹말가루",
+        "레드와인",
+        "간장",
+        "식초",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-809": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "피망",
+        "죽순통조림",
+        "홍고추",
+        "표고버섯",
+        "소금",
+        "참기름",
+        "식용유",
+        "후추",
+        "정종",
+        "달걀",
+        "전분"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-811": {
+      "main_ingredient_candidates": [
+        "당면",
+        "표고버섯",
+        "양배추",
+        "오이",
+        "당근",
+        "깻잎",
+        "상추",
+        "피망",
+        "팽이버섯",
+        "노랑파프리카",
+        "간장",
+        "들기름",
+        "배",
+        "소금",
+        "겨자",
+        "식초",
+        "설탕",
+        "올리브오일"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-822": {
+      "main_ingredient_candidates": [
+        "얼갈이배추",
+        "홍고추",
+        "된장",
+        "마늘",
+        "깨",
+        "참기름",
+        "사과",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-825": {
+      "main_ingredient_candidates": [
+        "당면",
+        "등심얇게",
+        "당근",
+        "표고버섯마른것",
+        "느타리버섯",
+        "양파",
+        "호부추",
+        "도라지",
+        "달걀",
+        "간장",
+        "설탕",
+        "마늘",
+        "대파",
+        "후추",
+        "참깨",
+        "참기름",
+        "식용유",
+        "물",
+        "식초"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-826": {
+      "main_ingredient_candidates": [
+        "상추",
+        "오이",
+        "당근",
+        "비타민",
+        "방울토마토",
+        "쑥갓",
+        "아몬드",
+        "호두",
+        "간장",
+        "마늘",
+        "레몬즙",
+        "식초",
+        "참기름",
+        "고운고춧가루",
+        "참깨",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-827": {
+      "main_ingredient_candidates": [
+        "청고추",
+        "깻잎",
+        "애호박",
+        "홍고추",
+        "밀가루",
+        "고추자",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-843": {
+      "main_ingredient_candidates": [
+        "녹차가루",
+        "판젤라틴",
+        "설탕",
+        "물",
+        "생크림",
+        "우유",
+        "바닐라에센스",
+        "통조림단팥장식용",
+        "민트장식용"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-863": {
+      "main_ingredient_candidates": [
+        "돼지등심",
+        "물",
+        "사워크림",
+        "쪽파",
+        "파프리카가루",
+        "머스터드씨드",
+        "코리앤더씨드",
+        "양파즙",
+        "마늘가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-872": {
+      "main_ingredient_candidates": [
+        "새우",
+        "모시조개",
+        "굴",
+        "패주",
+        "오징어",
+        "당귀잎",
+        "배추잎",
+        "샐러리잎",
+        "백만송이버섯",
+        "쑥갓",
+        "팽이버섯",
+        "곤약",
+        "단호박",
+        "다시물",
+        "볶은통깨",
+        "피넷버터",
+        "맛술",
+        "식초",
+        "타비스코소스",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-877": {
+      "main_ingredient_candidates": [
+        "김",
+        "마늘",
+        "생강",
+        "참깨",
+        "물",
+        "간장",
+        "설탕",
+        "물엿",
+        "식초",
+        "홍고추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-884": {
+      "main_ingredient_candidates": [
+        "멸치중간것",
+        "찹쌀가루",
+        "식용유",
+        "땅콩",
+        "고추장",
+        "간장",
+        "양파즙",
+        "마늘즙",
+        "생강",
+        "맛술",
+        "설탕",
+        "물엿",
+        "참기름",
+        "검정깨",
+        "쪽파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-925": {
+      "main_ingredient_candidates": [
+        "밥",
+        "달걀삶은것",
+        "슬라이스햄",
+        "슬라이스치즈",
+        "양파",
+        "샐러리",
+        "캔참치",
+        "새우",
+        "날치알",
+        "마요네즈",
+        "식초",
+        "설탕",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-930": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "새우",
+        "바지락",
+        "도미살",
+        "슬라이스햄",
+        "쪽파",
+        "토마토",
+        "애호박",
+        "캔옥수수",
+        "슬라이스치즈",
+        "홍고추",
+        "바질",
+        "올리브오일",
+        "마늘",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-939": {
+      "main_ingredient_candidates": [
+        "양파1cm정사각형",
+        "샐러리1cm정사각형",
+        "당근1cm정사각형",
+        "마늘",
+        "식용유",
+        "닭육수",
+        "후추",
+        "소금",
+        "월계수잎",
+        "알파벳파스타"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-951": {
+      "main_ingredient_candidates": [
+        "밥",
+        "잔멸치",
+        "참깨",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-952": {
+      "main_ingredient_candidates": [
+        "오미자",
+        "천도복숭아",
+        "배",
+        "설탕",
+        "물",
+        "잣"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-958": {
+      "main_ingredient_candidates": [
+        "잡곡밥흑미검은콩",
+        "피자치즈",
+        "양파",
+        "피망",
+        "양송이버섯",
+        "햄",
+        "캔옥수수",
+        "쪽파",
+        "마늘",
+        "소고기",
+        "케첩",
+        "설탕",
+        "간장",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-964": {
+      "main_ingredient_candidates": [
+        "밀가루중력분",
+        "이스트",
+        "따뜻한물",
+        "소금",
+        "올리브오일",
+        "피망",
+        "베이컨",
+        "양파",
+        "양송이버섯",
+        "토마토소스",
+        "모짜렐라치즈",
+        "바질",
+        "오레가노",
+        "파마산치즈"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-965": {
+      "main_ingredient_candidates": [
+        "쇠고기샄코기",
+        "새송이버섯",
+        "밀가루",
+        "잣가루",
+        "간장",
+        "배즙",
+        "양파즙",
+        "꿀",
+        "대파",
+        "마늘",
+        "참깨",
+        "참기름",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-972": {
+      "main_ingredient_candidates": [
+        "오트밀",
+        "꿀",
+        "플레인요거트",
+        "아몬드",
+        "사과",
+        "건포도",
+        "우유",
+        "계피가루",
+        "바나나",
+        "키위"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-973": {
+      "main_ingredient_candidates": [
+        "양파",
+        "할라피뇨",
+        "쇠고기갈은것",
+        "토마토콩카세",
+        "양상추",
+        "올리브오일",
+        "또띠아8인치",
+        "아보카도",
+        "사워크림",
+        "소금",
+        "후추",
+        "강낭콩",
+        "베이컨",
+        "마늘",
+        "바질마른것",
+        "배",
+        "오렌지",
+        "레몬주스",
+        "파프리카가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-977": {
+      "main_ingredient_candidates": [
+        "양파",
+        "마늘",
+        "생강",
+        "청고추",
+        "새우",
+        "버터",
+        "레몬주수",
+        "생선육수",
+        "카레가루",
+        "토마토페이스트",
+        "달걀",
+        "춘권피",
+        "올리브오일"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-979": {
+      "main_ingredient_candidates": [
+        "돼지갈비바비큐용",
+        "양파작게자른것",
+        "마늘",
+        "식용유",
+        "레드와인식초",
+        "황설탕",
+        "꿀",
+        "데미글라스",
+        "케첩",
+        "머스타드",
+        "우스터소스",
+        "케이엔페퍼",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-986": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "완두콩",
+        "오이",
+        "토마토",
+        "레드어니언",
+        "로메인",
+        "홍고추",
+        "블랙올리브",
+        "바질",
+        "캔참치",
+        "올리브오일",
+        "레드와인식초",
+        "디존머스타드",
+        "마늘",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-992": {
+      "main_ingredient_candidates": [
+        "더덕",
+        "젖은찹쌀가루",
+        "가루녹차",
+        "백년초가루",
+        "설탕",
+        "꿀",
+        "소금",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6907712": {
+      "main_ingredient_candidates": [
+        "마늘",
+        "올리브오일",
+        "숙주",
+        "밥",
+        "달걀",
+        "대파",
+        "새우",
+        "간장",
+        "굴소스",
+        "맛술",
+        "후추",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6883805": {
+      "main_ingredient_candidates": [
+        "된장",
+        "고춧가루",
+        "설탕",
+        "대파",
+        "청양고추",
+        "참깨",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6915735": {
+      "main_ingredient_candidates": [
+        "무",
+        "대파",
+        "물",
+        "들깨가루",
+        "소금",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6841008": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "양파",
+        "청양고추",
+        "대파",
+        "설탕",
+        "고추장",
+        "간장",
+        "고춧가루",
+        "마늘",
+        "굴소스",
+        "올리고당"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6871892": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "고사리",
+        "대파",
+        "숙주",
+        "표고버섯",
+        "식용유",
+        "참기름",
+        "고춧가루",
+        "마늘",
+        "간장",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6879201": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "달걀",
+        "우유",
+        "소금",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6859763": {
+      "main_ingredient_candidates": [
+        "양송이버섯",
+        "양파",
+        "버터",
+        "밀가루",
+        "우유",
+        "소금",
+        "후추",
+        "슬라이스치즈",
+        "파슬리가루",
+        "식빵"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6904643": {
+      "main_ingredient_candidates": [
+        "무",
+        "식초",
+        "설탕",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6837911": {
+      "main_ingredient_candidates": [
+        "멸치육수",
+        "감자",
+        "애호박",
+        "양파",
+        "두부",
+        "홍고추",
+        "대파",
+        "된장",
+        "고춧가루",
+        "마늘",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6949954": {
+      "main_ingredient_candidates": [
+        "식용유",
+        "밀가루",
+        "케첩",
+        "간장",
+        "물",
+        "올리고당",
+        "식초",
+        "후추",
+        "베이컨",
+        "양파",
+        "대파",
+        "청양고추",
+        "맛술",
+        "밥",
+        "파슬리",
+        "달걀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6836040": {
+      "main_ingredient_candidates": [
+        "된장",
+        "고추장",
+        "마늘",
+        "물",
+        "설탕",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6885058": {
+      "main_ingredient_candidates": [
+        "무",
+        "양파",
+        "청양고추",
+        "간장",
+        "설탕",
+        "물",
+        "식초"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6878407": {
+      "main_ingredient_candidates": [
+        "풋고추",
+        "된장",
+        "고추장",
+        "마늘",
+        "올리고당",
+        "매실청",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6861381": {
+      "main_ingredient_candidates": [
+        "고사리",
+        "대파",
+        "마늘",
+        "간장",
+        "들기름",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6896819": {
+      "main_ingredient_candidates": [
+        "오이",
+        "미역",
+        "양파",
+        "당근",
+        "식초",
+        "마늘",
+        "설탕",
+        "소금",
+        "간장",
+        "청양고추",
+        "홍고추",
+        "물",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6882854": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "달걀",
+        "설탕",
+        "마요네즈",
+        "파슬리"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6853456": {
+      "main_ingredient_candidates": [
+        "미역",
+        "들깨가루",
+        "들기름",
+        "간장",
+        "마늘",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6930753": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "설탕",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6873238": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "새우",
+        "오징어",
+        "피망",
+        "당근",
+        "양파",
+        "밥",
+        "굴소스",
+        "간장",
+        "올리고당",
+        "맛술"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6904593": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "마요네즈",
+        "설탕",
+        "달걀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4052910": {
+      "main_ingredient_candidates": [
+        "풋고추",
+        "당근",
+        "양파",
+        "오이",
+        "물",
+        "월계수잎",
+        "소금",
+        "식초",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6916150": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "대파",
+        "밀가루",
+        "달걀",
+        "튀김가루",
+        "고추장",
+        "고춧가루",
+        "간장",
+        "매실청",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6862214": {
+      "main_ingredient_candidates": [
+        "무",
+        "소금",
+        "마늘",
+        "참깨",
+        "들기름",
+        "쪽파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6904190": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "달걀",
+        "우유",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4036485": {
+      "main_ingredient_candidates": [
+        "양파",
+        "감자",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6838970": {
+      "main_ingredient_candidates": [
+        "무",
+        "참깨",
+        "마늘",
+        "소금",
+        "들깨가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6913869": {
+      "main_ingredient_candidates": [
+        "멸치",
+        "감자",
+        "두부",
+        "애호박",
+        "마늘",
+        "된장",
+        "양파",
+        "청양고추",
+        "고춧가루",
+        "대파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6903873": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "달걀",
+        "마요네즈",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5255699": {
+      "main_ingredient_candidates": [
+        "대파",
+        "간장",
+        "참기름",
+        "참깨",
+        "고춧가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6861735": {
+      "main_ingredient_candidates": [
+        "새우",
+        "버터",
+        "마늘",
+        "꿀",
+        "레몬즙",
+        "후추",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6880629": {
+      "main_ingredient_candidates": [
+        "물",
+        "케첩",
+        "고추장",
+        "간장",
+        "마늘",
+        "고춧가루",
+        "올리고당"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6883525": {
+      "main_ingredient_candidates": [
+        "물",
+        "간장",
+        "매실청",
+        "설탕",
+        "식초",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6866075": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "양파",
+        "대파",
+        "간장",
+        "설탕",
+        "마늘",
+        "맛술",
+        "후추",
+        "고추장",
+        "올리고당",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6867759": {
+      "main_ingredient_candidates": [
+        "간장",
+        "올리고당",
+        "고춧가루",
+        "들기름",
+        "양파",
+        "당근",
+        "쪽파",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6912906": {
+      "main_ingredient_candidates": [
+        "간장",
+        "올리고당",
+        "식초",
+        "마늘",
+        "후추",
+        "올리브오일",
+        "양파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-3820274": {
+      "main_ingredient_candidates": [
+        "양파",
+        "간장",
+        "식초",
+        "물",
+        "매실청",
+        "설탕",
+        "레몬즙",
+        "마늘",
+        "월계수잎",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4243158": {
+      "main_ingredient_candidates": [
+        "미역",
+        "양파",
+        "홍고추",
+        "고추장",
+        "매실청",
+        "식초",
+        "올리고당",
+        "맛술",
+        "마늘",
+        "참깨",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4712953": {
+      "main_ingredient_candidates": [
+        "무",
+        "식초",
+        "설탕",
+        "소금",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6872076": {
+      "main_ingredient_candidates": [
+        "무",
+        "양파",
+        "대파",
+        "청양고추",
+        "마늘",
+        "고춧가루",
+        "식초",
+        "설탕",
+        "소금",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6829342": {
+      "main_ingredient_candidates": [
+        "무",
+        "식초",
+        "물",
+        "설탕",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6934535": {
+      "main_ingredient_candidates": [
+        "마른김",
+        "청양고추",
+        "대파",
+        "마늘",
+        "참기름",
+        "간장",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6944647": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "달걀",
+        "마요네즈",
+        "소금",
+        "설탕",
+        "파슬리"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6918461": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "새우",
+        "달걀",
+        "전분",
+        "올리브오일",
+        "맛술",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6883269": {
+      "main_ingredient_candidates": [
+        "올리브오일",
+        "레몬즙",
+        "설탕",
+        "양파",
+        "마늘",
+        "소금",
+        "후추",
+        "플레인요거트",
+        "식초",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4368782": {
+      "main_ingredient_candidates": [
+        "무",
+        "물",
+        "식초",
+        "소금",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6933798": {
+      "main_ingredient_candidates": [
+        "무",
+        "양파",
+        "대파",
+        "고춧가루",
+        "간장",
+        "마늘",
+        "들기름",
+        "올리고당",
+        "후추",
+        "맛술"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6911647": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "설탕",
+        "식용유",
+        "우유",
+        "물엿",
+        "박력분"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4260822": {
+      "main_ingredient_candidates": [
+        "사과",
+        "오이",
+        "양파",
+        "대파",
+        "마늘",
+        "고추장",
+        "간장",
+        "매실청",
+        "식초",
+        "참깨",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6886941": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "양배추",
+        "당근",
+        "부추",
+        "달걀",
+        "버터",
+        "설탕",
+        "케첩"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6894332": {
+      "main_ingredient_candidates": [
+        "감자",
+        "베이컨",
+        "밀가루",
+        "소금",
+        "후추",
+        "피자치즈",
+        "파슬리가루",
+        "달걀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6887167": {
+      "main_ingredient_candidates": [
+        "마늘",
+        "식용유",
+        "검정깨",
+        "물엿",
+        "맛술",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6846428": {
+      "main_ingredient_candidates": [
+        "양배추",
+        "양파",
+        "쪽파",
+        "식용유",
+        "베이컨",
+        "달걀",
+        "물",
+        "간장",
+        "후추",
+        "부침가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4116440": {
+      "main_ingredient_candidates": [
+        "풋고추",
+        "청양고추",
+        "대파",
+        "된장",
+        "고추장",
+        "고춧가루",
+        "참기름",
+        "참깨",
+        "매실청"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5558601": {
+      "main_ingredient_candidates": [
+        "쪽파",
+        "부침가루",
+        "튀김가루",
+        "달걀",
+        "물",
+        "우유",
+        "오징어",
+        "청고추",
+        "홍고추",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6907988": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "달걀",
+        "마요네즈",
+        "파슬리가루",
+        "설탕",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6864847": {
+      "main_ingredient_candidates": [
+        "무",
+        "대파",
+        "배",
+        "마늘",
+        "소금",
+        "설탕",
+        "물",
+        "당근",
+        "쪽파",
+        "생강"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6908295": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "사과",
+        "설탕",
+        "꿀",
+        "계피가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6824644": {
+      "main_ingredient_candidates": [
+        "대파",
+        "부추",
+        "간장",
+        "고춧가루",
+        "마늘",
+        "식초",
+        "설탕",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4563047": {
+      "main_ingredient_candidates": [
+        "풋고추",
+        "돼지고기",
+        "마늘",
+        "대파",
+        "두부",
+        "달걀",
+        "부침가루",
+        "후추",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6906894": {
+      "main_ingredient_candidates": [
+        "도라지",
+        "대파",
+        "마늘",
+        "들기름",
+        "소금",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6864726": {
+      "main_ingredient_candidates": [
+        "양배추",
+        "브로콜리",
+        "당근",
+        "토마토",
+        "바나나",
+        "사과",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6843017": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "물",
+        "소금",
+        "식초"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6862808": {
+      "main_ingredient_candidates": [
+        "박력분",
+        "설탕",
+        "버터",
+        "달걀",
+        "물엿"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6900614": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "감자",
+        "양파",
+        "청고추",
+        "홍고추",
+        "두부",
+        "대파",
+        "멸치",
+        "다시마",
+        "물",
+        "고추장",
+        "후추",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6863436": {
+      "main_ingredient_candidates": [
+        "감자",
+        "전분",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6918285": {
+      "main_ingredient_candidates": [
+        "대파",
+        "고춧가루",
+        "설탕",
+        "식초",
+        "간장",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-2978285": {
+      "main_ingredient_candidates": [
+        "옥수수",
+        "식빵",
+        "버터",
+        "설탕",
+        "마늘",
+        "파슬리",
+        "달걀",
+        "우유",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6854308": {
+      "main_ingredient_candidates": [
+        "양파",
+        "마늘",
+        "청양고추",
+        "대파",
+        "간장",
+        "물",
+        "설탕",
+        "달걀",
+        "소금",
+        "식초"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6854063": {
+      "main_ingredient_candidates": [
+        "식용유",
+        "양파",
+        "대파",
+        "돼지고기",
+        "마늘",
+        "설탕",
+        "고추장",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6894694": {
+      "main_ingredient_candidates": [
+        "밀가루",
+        "물",
+        "쪽파",
+        "고추장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-3568153": {
+      "main_ingredient_candidates": [
+        "무",
+        "소금",
+        "쪽파",
+        "고춧가루",
+        "식초",
+        "설탕",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6875428": {
+      "main_ingredient_candidates": [
+        "대파",
+        "식초",
+        "간장",
+        "고춧가루",
+        "설탕",
+        "참깨",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6837937": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "양파",
+        "당근",
+        "대파",
+        "청양고추",
+        "간장",
+        "고추장",
+        "고춧가루",
+        "굴소스",
+        "마늘",
+        "생강",
+        "청주"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6856337": {
+      "main_ingredient_candidates": [
+        "무",
+        "청양고추",
+        "홍고추",
+        "소금",
+        "설탕",
+        "간장",
+        "식초",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-1927297": {
+      "main_ingredient_candidates": [
+        "양배추",
+        "양파",
+        "고추장",
+        "고춧가루",
+        "식초",
+        "설탕",
+        "마늘",
+        "대파",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6839694": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "마늘",
+        "버터",
+        "꿀",
+        "파슬리가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6878620": {
+      "main_ingredient_candidates": [
+        "배",
+        "꿀",
+        "대추",
+        "생강"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6904192": {
+      "main_ingredient_candidates": [
+        "식용유",
+        "들기름",
+        "고춧가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-3400382": {
+      "main_ingredient_candidates": [
+        "김",
+        "식용유",
+        "설탕",
+        "소금",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4376301": {
+      "main_ingredient_candidates": [
+        "무",
+        "고춧가루",
+        "식초",
+        "설탕",
+        "마늘",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6900516": {
+      "main_ingredient_candidates": [
+        "멸치",
+        "무",
+        "양파",
+        "간장",
+        "고춧가루",
+        "물엿",
+        "마늘",
+        "생강",
+        "맛술"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4745276": {
+      "main_ingredient_candidates": [
+        "밀가루",
+        "애호박",
+        "대파",
+        "멸치육수",
+        "소금",
+        "후추",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6856975": {
+      "main_ingredient_candidates": [
+        "된장",
+        "고추장",
+        "마늘",
+        "올리고당",
+        "매실청",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5802437": {
+      "main_ingredient_candidates": [
+        "김",
+        "간장",
+        "매실청",
+        "들기름",
+        "참깨",
+        "마늘",
+        "대파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6858798": {
+      "main_ingredient_candidates": [
+        "배",
+        "도라지",
+        "대추",
+        "꿀",
+        "잣"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-3471707": {
+      "main_ingredient_candidates": [
+        "마른김",
+        "카놀라유",
+        "참깨",
+        "설탕",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6832892": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "우유",
+        "소금",
+        "설탕",
+        "버터"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6852371": {
+      "main_ingredient_candidates": [
+        "버터",
+        "밀가루",
+        "케첩",
+        "굴소스",
+        "식초",
+        "올리고당",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6962442": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "양파",
+        "대파",
+        "당근",
+        "마늘",
+        "간장",
+        "설탕",
+        "고춧가루",
+        "고추장",
+        "참기름",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-2998927": {
+      "main_ingredient_candidates": [
+        "깻잎",
+        "청양고추",
+        "홍고추",
+        "마늘",
+        "물",
+        "고추장",
+        "부침가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6897117": {
+      "main_ingredient_candidates": [
+        "올리고당",
+        "설탕",
+        "식용유",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6397811": {
+      "main_ingredient_candidates": [
+        "토마토",
+        "달걀",
+        "식용유",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5994149": {
+      "main_ingredient_candidates": [
+        "양배추",
+        "당근",
+        "브로콜리",
+        "토마토",
+        "사과",
+        "바나나"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6842127": {
+      "main_ingredient_candidates": [
+        "토마토",
+        "양파",
+        "청양고추",
+        "설탕",
+        "소금",
+        "식초",
+        "레몬즙"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6848388": {
+      "main_ingredient_candidates": [
+        "초장/무침용초고추장계량스푼기준-시판고추장",
+        "식초",
+        "설탕",
+        "고추장",
+        "물엿",
+        "매실청",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6836211": {
+      "main_ingredient_candidates": [
+        "김",
+        "쪽파",
+        "마늘",
+        "간장",
+        "설탕",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6105106": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "물",
+        "대파",
+        "고사리",
+        "숙주",
+        "양파",
+        "마늘",
+        "후추",
+        "고춧가루",
+        "간장",
+        "참기름",
+        "고추장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6851346": {
+      "main_ingredient_candidates": [
+        "감자",
+        "우유",
+        "버터",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6612412": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "양배추",
+        "양파",
+        "당근",
+        "소금",
+        "버터",
+        "식용유",
+        "케첩",
+        "마요네즈",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6883506": {
+      "main_ingredient_candidates": [
+        "무",
+        "미역",
+        "대파",
+        "간장",
+        "식초",
+        "설탕",
+        "마늘",
+        "양파",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6424531": {
+      "main_ingredient_candidates": [
+        "무",
+        "들기름",
+        "마늘",
+        "소금",
+        "물",
+        "들깨가루",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6863991": {
+      "main_ingredient_candidates": [
+        "무",
+        "대파",
+        "생강",
+        "청양고추",
+        "마늘",
+        "소금",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6926668": {
+      "main_ingredient_candidates": [
+        "무",
+        "부침가루",
+        "소금",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6884445": {
+      "main_ingredient_candidates": [
+        "양상추",
+        "유자청",
+        "간장",
+        "레몬즙"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-3187680": {
+      "main_ingredient_candidates": [
+        "무",
+        "고춧가루",
+        "마늘",
+        "설탕",
+        "참기름",
+        "소금",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6860735": {
+      "main_ingredient_candidates": [
+        "새송이버섯",
+        "애호박",
+        "당근",
+        "양파",
+        "감자",
+        "들기름",
+        "물",
+        "청양고추",
+        "된장",
+        "고추장",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6847599": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "소금",
+        "후추",
+        "양파",
+        "당근",
+        "양배추",
+        "버터",
+        "식빵"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6843211": {
+      "main_ingredient_candidates": [
+        "발사믹식초",
+        "올리브오일",
+        "꿀",
+        "간장",
+        "매실청"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6864694": {
+      "main_ingredient_candidates": [
+        "감자",
+        "달걀",
+        "베이컨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6855231": {
+      "main_ingredient_candidates": [
+        "물",
+        "식초",
+        "소금",
+        "설탕",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6913939": {
+      "main_ingredient_candidates": [
+        "밀가루",
+        "물",
+        "달걀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6920069": {
+      "main_ingredient_candidates": [
+        "밀가루",
+        "버터",
+        "소금",
+        "달걀",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6831763": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "간장",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6944050": {
+      "main_ingredient_candidates": [
+        "멸치",
+        "고추장",
+        "고춧가루",
+        "맛술",
+        "설탕",
+        "간장",
+        "식용유",
+        "물엿",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6920380": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "토마토",
+        "부추",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4234814": {
+      "main_ingredient_candidates": [
+        "미역",
+        "두부",
+        "표고버섯",
+        "양파",
+        "홍고추",
+        "오징어",
+        "달걀",
+        "밀가루",
+        "소금",
+        "식용유",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-2965772": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "파프리카",
+        "감자",
+        "양배추",
+        "당근",
+        "대파",
+        "식빵",
+        "소금",
+        "마요네즈"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6870122": {
+      "main_ingredient_candidates": [
+        "아보카도",
+        "양파",
+        "소금",
+        "토마토",
+        "후추",
+        "레몬즙"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6411384": {
+      "main_ingredient_candidates": [
+        "올리브오일",
+        "마늘",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6941276": {
+      "main_ingredient_candidates": [
+        "새송이버섯",
+        "물",
+        "소금",
+        "간장",
+        "설탕",
+        "물엿"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6882783": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "우유",
+        "설탕",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6240004": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "마늘",
+        "참깨",
+        "참기름",
+        "청주",
+        "간장",
+        "고추장",
+        "물엿"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6873426": {
+      "main_ingredient_candidates": [
+        "마늘",
+        "물",
+        "식초",
+        "소금",
+        "간장",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6274292": {
+      "main_ingredient_candidates": [
+        "김",
+        "마늘",
+        "대파",
+        "참깨",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6912983": {
+      "main_ingredient_candidates": [
+        "대파",
+        "간장",
+        "설탕",
+        "고춧가루",
+        "식초",
+        "마늘",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6884400": {
+      "main_ingredient_candidates": [
+        "식용유",
+        "고춧가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6888319": {
+      "main_ingredient_candidates": [
+        "방울토마토",
+        "달걀",
+        "대파",
+        "올리브오일",
+        "소금",
+        "후추",
+        "파슬리"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6971933": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "사과",
+        "달걀",
+        "설탕",
+        "레몬즙",
+        "계피가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6843989": {
+      "main_ingredient_candidates": [
+        "미역",
+        "양파",
+        "소금",
+        "식초",
+        "간장",
+        "참기름",
+        "고추장",
+        "고춧가루",
+        "마늘",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6884887": {
+      "main_ingredient_candidates": [
+        "올리브오일",
+        "마늘",
+        "꿀",
+        "올리고당"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6052036": {
+      "main_ingredient_candidates": [
+        "감자",
+        "튀김가루",
+        "식용유",
+        "파슬리가루",
+        "소금",
+        "고춧가루",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5890848": {
+      "main_ingredient_candidates": [
+        "다시마",
+        "멸치"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6856772": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "우유",
+        "파마산치즈",
+        "버터",
+        "양파",
+        "파슬리가루",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6940664": {
+      "main_ingredient_candidates": [
+        "무",
+        "참기름",
+        "마늘",
+        "소금",
+        "참깨",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6909192": {
+      "main_ingredient_candidates": [
+        "올리브오일",
+        "간장",
+        "식초",
+        "올리고당",
+        "마늘",
+        "참깨",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6851526": {
+      "main_ingredient_candidates": [
+        "감자",
+        "소금",
+        "후추",
+        "부침가루",
+        "파슬리가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6893145": {
+      "main_ingredient_candidates": [
+        "가지",
+        "홍고추",
+        "들깨가루",
+        "참깨",
+        "참기름",
+        "간장",
+        "마늘",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6890721": {
+      "main_ingredient_candidates": [
+        "브로콜리",
+        "양배추",
+        "토마토",
+        "당근",
+        "플레인요거트",
+        "사과",
+        "바나나"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6858917": {
+      "main_ingredient_candidates": [
+        "무",
+        "소금",
+        "마늘",
+        "대파",
+        "들기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6868152": {
+      "main_ingredient_candidates": [
+        "무",
+        "물",
+        "설탕",
+        "식초",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6845997": {
+      "main_ingredient_candidates": [
+        "찹쌀가루",
+        "물",
+        "소금",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6875709": {
+      "main_ingredient_candidates": [
+        "들기름",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6861304": {
+      "main_ingredient_candidates": [
+        "간장",
+        "참기름",
+        "대파",
+        "마늘",
+        "설탕",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6851061": {
+      "main_ingredient_candidates": [
+        "찹쌀",
+        "설탕",
+        "밤",
+        "대추",
+        "건포도",
+        "검정깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6887943": {
+      "main_ingredient_candidates": [
+        "돼지고기불고기용",
+        "양파",
+        "대파",
+        "식용유",
+        "고추장",
+        "고춧가루",
+        "설탕",
+        "맛술",
+        "마늘",
+        "참기름",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5270043": {
+      "main_ingredient_candidates": [
+        "밤",
+        "꿀",
+        "계피가루",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5242959": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "단호박",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6907187": {
+      "main_ingredient_candidates": [
+        "무",
+        "대파",
+        "소금",
+        "마늘",
+        "고춧가루",
+        "참깨",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6862553": {
+      "main_ingredient_candidates": [
+        "감자",
+        "소금",
+        "후추",
+        "버터"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6920868": {
+      "main_ingredient_candidates": [
+        "무",
+        "참기름",
+        "간장",
+        "소금",
+        "물",
+        "다시마"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6849781": {
+      "main_ingredient_candidates": [
+        "양배추",
+        "파인애플",
+        "배"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6884817": {
+      "main_ingredient_candidates": [
+        "청양고추",
+        "물",
+        "간장",
+        "식초",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6879462": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "양파",
+        "청양고추",
+        "맛술",
+        "간장",
+        "마늘",
+        "참기름",
+        "후추",
+        "고추장",
+        "올리고당",
+        "설탕",
+        "매실청",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6900040": {
+      "main_ingredient_candidates": [
+        "밀가루",
+        "박력분"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6941992": {
+      "main_ingredient_candidates": [
+        "무",
+        "소금",
+        "찹쌀가루",
+        "전분",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6865415": {
+      "main_ingredient_candidates": [
+        "된장",
+        "청양고추",
+        "양파",
+        "애호박",
+        "마늘",
+        "두부"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6907298": {
+      "main_ingredient_candidates": [
+        "쪽파",
+        "간장",
+        "물",
+        "설탕",
+        "식초",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6833966": {
+      "main_ingredient_candidates": [
+        "된장",
+        "두부",
+        "애호박",
+        "대파",
+        "감자",
+        "청양고추",
+        "고춧가루",
+        "마늘",
+        "멸치육수"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6908671": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6882790": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "우유",
+        "소금",
+        "설탕",
+        "버터",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6867933": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "맛술",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6898431": {
+      "main_ingredient_candidates": [
+        "두부",
+        "돼지고기",
+        "양파",
+        "대파",
+        "묵은지",
+        "마늘",
+        "후추",
+        "달걀",
+        "부침가루",
+        "튀김가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6919174": {
+      "main_ingredient_candidates": [
+        "불고기용소고기",
+        "대파",
+        "달걀",
+        "부침가루",
+        "소금",
+        "후추",
+        "양파",
+        "간장",
+        "설탕",
+        "식초"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4643304": {
+      "main_ingredient_candidates": [
+        "애호박",
+        "부추",
+        "달래",
+        "소금",
+        "밀가루",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6893634": {
+      "main_ingredient_candidates": [
+        "무",
+        "대파",
+        "들기름",
+        "마늘",
+        "간장",
+        "들깨가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6897385": {
+      "main_ingredient_candidates": [
+        "배",
+        "도라지",
+        "설탕",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6835315": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "양배추",
+        "당근",
+        "양파",
+        "깻잎",
+        "고추장",
+        "고춧가루",
+        "간장",
+        "마늘",
+        "올리고당",
+        "굴소스",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6907720": {
+      "main_ingredient_candidates": [
+        "감자",
+        "전분",
+        "소금",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-7025424": {
+      "main_ingredient_candidates": [
+        "고추장",
+        "고춧가루",
+        "간장",
+        "마늘",
+        "설탕",
+        "된장",
+        "멸치육수",
+        "무"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6837750": {
+      "main_ingredient_candidates": [
+        "생크림",
+        "플레인요거트",
+        "레몬즙"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6964808": {
+      "main_ingredient_candidates": [
+        "미역",
+        "두부",
+        "대파",
+        "물",
+        "다시마",
+        "된장",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5652721": {
+      "main_ingredient_candidates": [
+        "김",
+        "육수",
+        "대파",
+        "청양고추",
+        "간장",
+        "소금",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6762527": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "우유",
+        "설탕",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-3173930": {
+      "main_ingredient_candidates": [
+        "박력분",
+        "달걀",
+        "설탕",
+        "우유",
+        "꿀",
+        "카놀라유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6908835": {
+      "main_ingredient_candidates": [
+        "무",
+        "대파",
+        "고춧가루",
+        "설탕",
+        "소금",
+        "마늘",
+        "참깨",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6871886": {
+      "main_ingredient_candidates": [
+        "마늘",
+        "간장",
+        "식초",
+        "물",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6838285": {
+      "main_ingredient_candidates": [
+        "마요네즈",
+        "레몬즙",
+        "꿀",
+        "견과류",
+        "양파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6854549": {
+      "main_ingredient_candidates": [
+        "고추장",
+        "고춧가루",
+        "설탕",
+        "식초",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6894734": {
+      "main_ingredient_candidates": [
+        "카놀라유",
+        "고춧가루",
+        "마늘",
+        "대파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5088333": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "우유",
+        "밀가루",
+        "달걀",
+        "빵가루",
+        "마늘",
+        "생강",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6960372": {
+      "main_ingredient_candidates": [
+        "마늘",
+        "고추장",
+        "고춧가루",
+        "간장",
+        "물엿",
+        "케첩"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6799638": {
+      "main_ingredient_candidates": [
+        "된장",
+        "두부",
+        "애호박",
+        "감자",
+        "양파",
+        "청양고추",
+        "마늘",
+        "고춧가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6964124": {
+      "main_ingredient_candidates": [
+        "연어",
+        "레몬",
+        "타임",
+        "아스파라거스",
+        "방울토마토",
+        "양송이버섯",
+        "화이트와인",
+        "올리브오일",
+        "소금",
+        "후추",
+        "버터"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6850860": {
+      "main_ingredient_candidates": [
+        "식용유",
+        "밀가루",
+        "케첩",
+        "간장",
+        "설탕",
+        "식초"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6843270": {
+      "main_ingredient_candidates": [
+        "우유",
+        "버터",
+        "달걀",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4688249": {
+      "main_ingredient_candidates": [
+        "감자",
+        "양파",
+        "표고버섯",
+        "샐러리",
+        "방울토마토",
+        "브로콜리",
+        "단호박",
+        "마늘",
+        "양배추",
+        "고구마",
+        "당근"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6832160": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "물",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6958588": {
+      "main_ingredient_candidates": [
+        "레몬즙",
+        "우유",
+        "달걀",
+        "설탕",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5065902": {
+      "main_ingredient_candidates": [
+        "닭가슴살",
+        "새우",
+        "피망",
+        "양파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6889800": {
+      "main_ingredient_candidates": [
+        "양송이버섯",
+        "우유",
+        "양파",
+        "마늘",
+        "밀가루",
+        "들깨가루",
+        "버터",
+        "올리브오일",
+        "물",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6829770": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "로즈마리",
+        "청경채",
+        "마늘",
+        "후추",
+        "간장",
+        "굴소스",
+        "올리고당",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6831665": {
+      "main_ingredient_candidates": [
+        "식용유",
+        "달걀",
+        "식초",
+        "레몬즙",
+        "설탕",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5569721": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "달걀",
+        "우유",
+        "버터",
+        "파슬리가루",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6854725": {
+      "main_ingredient_candidates": [
+        "새송이버섯",
+        "파슬리",
+        "버터",
+        "간장",
+        "설탕",
+        "마늘",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6885053": {
+      "main_ingredient_candidates": [
+        "양파",
+        "달걀",
+        "튀김가루",
+        "카레가루",
+        "파슬리가루",
+        "소금",
+        "후추",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-2794985": {
+      "main_ingredient_candidates": [
+        "묵은지",
+        "된장",
+        "고추장",
+        "참기름",
+        "고춧가루",
+        "마늘",
+        "생강"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6828930": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "밀가루",
+        "우유",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6194562": {
+      "main_ingredient_candidates": [
+        "무",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6934360": {
+      "main_ingredient_candidates": [
+        "새우",
+        "대파",
+        "양파",
+        "올리고당",
+        "후추",
+        "물",
+        "설탕",
+        "고춧가루",
+        "식초",
+        "간장",
+        "케첩",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6904916": {
+      "main_ingredient_candidates": [
+        "방울토마토",
+        "쪽파",
+        "달걀",
+        "맛술",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6856202": {
+      "main_ingredient_candidates": [
+        "애호박",
+        "새송이버섯",
+        "감자",
+        "양파",
+        "두부",
+        "된장",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6902947": {
+      "main_ingredient_candidates": [
+        "김",
+        "달걀",
+        "대파",
+        "소금",
+        "후추",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6919125": {
+      "main_ingredient_candidates": [
+        "양파",
+        "달걀",
+        "밀가루",
+        "빵가루",
+        "소금",
+        "후추",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6852221": {
+      "main_ingredient_candidates": [
+        "풋고추",
+        "된장",
+        "고추장",
+        "올리고당",
+        "매실청",
+        "마늘",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6852771": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "대파",
+        "양파",
+        "마늘",
+        "물",
+        "간장",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-2603094": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "고추장",
+        "마늘",
+        "설탕",
+        "간장",
+        "물엿",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5393673": {
+      "main_ingredient_candidates": [
+        "양파",
+        "물",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5408214": {
+      "main_ingredient_candidates": [
+        "밀가루",
+        "물",
+        "새우",
+        "양파",
+        "청양고추",
+        "된장",
+        "고추장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6942051": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "달걀",
+        "소금",
+        "마요네즈",
+        "고춧가루",
+        "설탕",
+        "식초"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6845070": {
+      "main_ingredient_candidates": [
+        "닭가슴살",
+        "양파",
+        "오이",
+        "식초",
+        "설탕",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6923923": {
+      "main_ingredient_candidates": [
+        "사과",
+        "당근",
+        "비트",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6841607": {
+      "main_ingredient_candidates": [
+        "무",
+        "콩나물",
+        "소고기",
+        "표고버섯",
+        "양파",
+        "대파",
+        "청양고추",
+        "마늘",
+        "간장",
+        "소금",
+        "후추",
+        "고춧가루",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6882101": {
+      "main_ingredient_candidates": [
+        "대파",
+        "청양고추",
+        "간장",
+        "청주",
+        "고춧가루",
+        "고추장",
+        "매실청",
+        "올리고당",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6900261": {
+      "main_ingredient_candidates": [
+        "사과",
+        "파인애플",
+        "당근",
+        "물",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6844533": {
+      "main_ingredient_candidates": [
+        "미역",
+        "들기름",
+        "간장",
+        "소금",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6837719": {
+      "main_ingredient_candidates": [
+        "대파",
+        "간장",
+        "고춧가루",
+        "식초",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6862423": {
+      "main_ingredient_candidates": [
+        "고사리",
+        "간장",
+        "마늘",
+        "들기름",
+        "들깨가루",
+        "대파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6570818": {
+      "main_ingredient_candidates": [
+        "고추장",
+        "식초",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6933536": {
+      "main_ingredient_candidates": [
+        "양파",
+        "마늘",
+        "소금",
+        "올리브오일",
+        "발사믹식초",
+        "레몬즙",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6927743": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "설탕",
+        "레몬즙"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6850312": {
+      "main_ingredient_candidates": [
+        "새우",
+        "소금",
+        "후추",
+        "식용유",
+        "전분",
+        "달걀",
+        "식빵"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5849280": {
+      "main_ingredient_candidates": [
+        "양파",
+        "느타리버섯",
+        "당근",
+        "애호박",
+        "식용유",
+        "밥",
+        "달걀",
+        "케첩",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6888274": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "버터",
+        "우유",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6856502": {
+      "main_ingredient_candidates": [
+        "부추",
+        "청양고추",
+        "부침가루",
+        "물",
+        "고추장",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6908979": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "올리브오일",
+        "마늘",
+        "버터",
+        "파슬리"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6866482": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "양배추",
+        "대파",
+        "치즈",
+        "식빵",
+        "버터",
+        "소금",
+        "케첩"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6840854": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "새우",
+        "달걀",
+        "전분",
+        "올리브오일",
+        "케첩",
+        "설탕",
+        "식초",
+        "굴소스",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6888747": {
+      "main_ingredient_candidates": [
+        "아욱",
+        "건새우",
+        "물",
+        "된장",
+        "마늘",
+        "홍고추",
+        "청양고추",
+        "대파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6900002": {
+      "main_ingredient_candidates": [
+        "두부",
+        "감자",
+        "양파",
+        "애호박",
+        "표고버섯",
+        "홍고추",
+        "대파",
+        "된장",
+        "고추장",
+        "고춧가루",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6801669": {
+      "main_ingredient_candidates": [
+        "우유",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6912606": {
+      "main_ingredient_candidates": [
+        "무",
+        "물",
+        "식초",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6904668": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "양배추",
+        "케첩",
+        "마요네즈",
+        "달걀",
+        "버터"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6845502": {
+      "main_ingredient_candidates": [
+        "시금치",
+        "사과",
+        "레몬"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6879810": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "달걀",
+        "우유",
+        "버터"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6895996": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "무",
+        "두부",
+        "다시마",
+        "간장",
+        "소금",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-3329833": {
+      "main_ingredient_candidates": [
+        "미역",
+        "양파",
+        "당근",
+        "밀가루",
+        "소금",
+        "식용유",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-1041610": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "달걀",
+        "치즈",
+        "베이컨",
+        "버터"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6838140": {
+      "main_ingredient_candidates": [
+        "양상추",
+        "사과",
+        "오이",
+        "달걀",
+        "마요네즈",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6866380": {
+      "main_ingredient_candidates": [
+        "간장",
+        "맛술",
+        "다시마",
+        "대파",
+        "표고버섯"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6858348": {
+      "main_ingredient_candidates": [
+        "무",
+        "감자",
+        "애호박",
+        "두부",
+        "양파",
+        "홍고추",
+        "청양고추",
+        "된장",
+        "팽이버섯",
+        "마늘",
+        "고춧가루",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6885304": {
+      "main_ingredient_candidates": [
+        "쪽파",
+        "양파",
+        "부침가루",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-3823000": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "달걀",
+        "양파",
+        "생강",
+        "마늘",
+        "튀김가루",
+        "빵가루",
+        "케첩",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6868590": {
+      "main_ingredient_candidates": [
+        "카놀라유",
+        "달걀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6950683": {
+      "main_ingredient_candidates": [
+        "감자",
+        "버터",
+        "우유",
+        "소금",
+        "후추",
+        "파슬리가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6851760": {
+      "main_ingredient_candidates": [
+        "고춧가루",
+        "양파",
+        "대파",
+        "마늘",
+        "식용유",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6942282": {
+      "main_ingredient_candidates": [
+        "간장",
+        "고춧가루",
+        "설탕",
+        "청양고추",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6907223": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "베이컨",
+        "달걀",
+        "치즈"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6868624": {
+      "main_ingredient_candidates": [
+        "미역",
+        "마늘",
+        "들기름",
+        "간장",
+        "소금",
+        "멸치육수"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-2376493": {
+      "main_ingredient_candidates": [
+        "슬라이스치즈",
+        "베이컨",
+        "감자",
+        "식빵"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6938366": {
+      "main_ingredient_candidates": [
+        "감자",
+        "버터",
+        "우유",
+        "소금",
+        "후추",
+        "달걀",
+        "쪽파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6869573": {
+      "main_ingredient_candidates": [
+        "풋고추",
+        "찹쌀가루",
+        "부침가루",
+        "간장",
+        "물엿"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6882615": {
+      "main_ingredient_candidates": [
+        "밥",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6834688": {
+      "main_ingredient_candidates": [
+        "간장",
+        "맛술",
+        "설탕",
+        "쑥갓",
+        "청경채",
+        "두부",
+        "양파",
+        "느타리버섯",
+        "달걀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6677516": {
+      "main_ingredient_candidates": [
+        "오이",
+        "양파",
+        "피망",
+        "파프리카",
+        "마늘",
+        "간장",
+        "식초",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6857342": {
+      "main_ingredient_candidates": [
+        "배",
+        "대추",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6889025": {
+      "main_ingredient_candidates": [
+        "시금치",
+        "사과",
+        "꿀",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6901796": {
+      "main_ingredient_candidates": [
+        "파프리카",
+        "배",
+        "우유",
+        "플레인요거트",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6839368": {
+      "main_ingredient_candidates": [
+        "배",
+        "생강",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6894116": {
+      "main_ingredient_candidates": [
+        "우유",
+        "생크림",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6837768": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "애호박",
+        "양파",
+        "양배추",
+        "감자",
+        "청양고추",
+        "참기름",
+        "고춧가루",
+        "청주",
+        "된장",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6948223": {
+      "main_ingredient_candidates": [
+        "무",
+        "배",
+        "사과",
+        "생강",
+        "소금",
+        "설탕",
+        "양파",
+        "물",
+        "쪽파"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6868170": {
+      "main_ingredient_candidates": [
+        "밤",
+        "꿀",
+        "소금",
+        "계피가루",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6869975": {
+      "main_ingredient_candidates": [
+        "새송이버섯",
+        "청양고추",
+        "양파",
+        "마늘",
+        "고춧가루",
+        "고추장",
+        "된장",
+        "물",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6901887": {
+      "main_ingredient_candidates": [
+        "고추장",
+        "매실청",
+        "식초",
+        "마늘",
+        "참기름",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6947126": {
+      "main_ingredient_candidates": [
+        "무",
+        "두부",
+        "새송이버섯",
+        "양파",
+        "대파",
+        "멸치육수",
+        "들기름",
+        "고춧가루",
+        "소금",
+        "마늘",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6855076": {
+      "main_ingredient_candidates": [
+        "밀가루",
+        "우유",
+        "버터",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6944172": {
+      "main_ingredient_candidates": [
+        "풋고추",
+        "청양고추",
+        "깻잎",
+        "마늘",
+        "간장",
+        "매실청",
+        "식초"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6883313": {
+      "main_ingredient_candidates": [
+        "설탕",
+        "물",
+        "생크림"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6834693": {
+      "main_ingredient_candidates": [
+        "오이",
+        "양배추",
+        "물",
+        "식초",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6917039": {
+      "main_ingredient_candidates": [
+        "무",
+        "대파",
+        "들기름",
+        "마늘",
+        "간장",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6905025": {
+      "main_ingredient_candidates": [
+        "간장",
+        "식초",
+        "올리고당",
+        "고춧가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6959876": {
+      "main_ingredient_candidates": [
+        "무",
+        "소금",
+        "마늘",
+        "대파",
+        "올리브오일",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6859039": {
+      "main_ingredient_candidates": [
+        "감자",
+        "양파",
+        "마요네즈",
+        "소금",
+        "후추",
+        "파슬리가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6847808": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "양배추",
+        "당근",
+        "대파",
+        "달걀",
+        "설탕",
+        "버터",
+        "케첩"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6849994": {
+      "main_ingredient_candidates": [
+        "감자",
+        "대파",
+        "들깻가루",
+        "마늘",
+        "소금",
+        "멸치",
+        "다시마"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6830677": {
+      "main_ingredient_candidates": [
+        "미역",
+        "홍고추",
+        "풋고추",
+        "오이",
+        "물",
+        "식초",
+        "설탕",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6838773": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "우유",
+        "소금",
+        "밀가루",
+        "설탕",
+        "버터"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6899111": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "양파",
+        "당근",
+        "대파",
+        "식용유",
+        "간장",
+        "마늘",
+        "설탕",
+        "생강",
+        "맛술",
+        "올리고당",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6913444": {
+      "main_ingredient_candidates": [
+        "양배추",
+        "바나나",
+        "아몬드",
+        "우유",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6230898": {
+      "main_ingredient_candidates": [
+        "배",
+        "대추",
+        "생강",
+        "도라지",
+        "물",
+        "후추",
+        "꿀",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-1036138": {
+      "main_ingredient_candidates": [
+        "토마토",
+        "양파",
+        "양배추",
+        "브로콜리",
+        "올리브오일",
+        "소금",
+        "후추",
+        "땅콩",
+        "레몬즙",
+        "꿀",
+        "우유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6668317": {
+      "main_ingredient_candidates": [
+        "밀가루",
+        "물",
+        "소금",
+        "식용유",
+        "감자",
+        "표고버섯",
+        "깻잎",
+        "당근",
+        "대파",
+        "마늘",
+        "멸치육수",
+        "들깨가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6910063": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "사과",
+        "설탕",
+        "레몬즙",
+        "버터",
+        "계피가루",
+        "달걀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6945438": {
+      "main_ingredient_candidates": [
+        "홍고추",
+        "설탕",
+        "케첩",
+        "식초",
+        "마늘",
+        "전분",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6630583": {
+      "main_ingredient_candidates": [
+        "대파",
+        "간장",
+        "고춧가루",
+        "식초",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-4938899": {
+      "main_ingredient_candidates": [
+        "감자",
+        "소금",
+        "올리브오일",
+        "케첩"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6920171": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "달걀",
+        "소금",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-2861226": {
+      "main_ingredient_candidates": [
+        "닭가슴살",
+        "두부",
+        "부추",
+        "애호박",
+        "표고버섯",
+        "당근",
+        "달걀",
+        "마늘",
+        "소금",
+        "후추",
+        "참기름",
+        "우유",
+        "밀가루",
+        "간장",
+        "식초",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6891613": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "우유",
+        "양파",
+        "달걀",
+        "밀가루",
+        "빵가루",
+        "소금",
+        "후추",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6860478": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "우유",
+        "버터",
+        "소금",
+        "설탕",
+        "식빵"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6939909": {
+      "main_ingredient_candidates": [
+        "미역",
+        "양파",
+        "풋고추",
+        "고춧가루",
+        "간장",
+        "설탕",
+        "매실청",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6909464": {
+      "main_ingredient_candidates": [
+        "설탕",
+        "딸기",
+        "물",
+        "물엿"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6829317": {
+      "main_ingredient_candidates": [
+        "팽이버섯",
+        "느타리버섯",
+        "표고버섯",
+        "양송이버섯",
+        "양파",
+        "대파",
+        "당근",
+        "달걀",
+        "홍고추",
+        "간장",
+        "올리고당",
+        "후추",
+        "굴소스",
+        "전분"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6890812": {
+      "main_ingredient_candidates": [
+        "김",
+        "대파",
+        "간장",
+        "올리고당",
+        "참깨",
+        "참기름",
+        "맛술"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6944005": {
+      "main_ingredient_candidates": [
+        "양배추",
+        "토마토",
+        "당근",
+        "사과"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6829224": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6943138": {
+      "main_ingredient_candidates": [
+        "도라지",
+        "소금",
+        "물",
+        "다시마",
+        "간장",
+        "참기름",
+        "참깨",
+        "식용유",
+        "대파",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6835753": {
+      "main_ingredient_candidates": [
+        "오이",
+        "무",
+        "양파",
+        "비트",
+        "청양고추",
+        "물",
+        "설탕",
+        "식초",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6903131": {
+      "main_ingredient_candidates": [
+        "무",
+        "간장",
+        "고춧가루",
+        "올리고당",
+        "매실청",
+        "마늘",
+        "들기름",
+        "멸치육수",
+        "대파",
+        "청양고추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-1815656": {
+      "main_ingredient_candidates": [
+        "물",
+        "박력분",
+        "계피가루",
+        "달걀",
+        "버터",
+        "설탕",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6881018": {
+      "main_ingredient_candidates": [
+        "배",
+        "생강",
+        "대추",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6868345": {
+      "main_ingredient_candidates": [
+        "아보카도",
+        "토마토",
+        "양파",
+        "소금",
+        "레몬"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6899490": {
+      "main_ingredient_candidates": [
+        "설탕",
+        "물",
+        "물엿",
+        "생크림",
+        "버터",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6849810": {
+      "main_ingredient_candidates": [
+        "간장",
+        "설탕",
+        "식초",
+        "고춧가루",
+        "대파",
+        "마늘",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6917585": {
+      "main_ingredient_candidates": [
+        "무",
+        "간장",
+        "설탕",
+        "대파",
+        "청양고추",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6838272": {
+      "main_ingredient_candidates": [
+        "다시마",
+        "건새우",
+        "멸치",
+        "표고버섯"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6925255": {
+      "main_ingredient_candidates": [
+        "대파",
+        "고춧가루",
+        "식초",
+        "간장",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-3227994": {
+      "main_ingredient_candidates": [
+        "완두콩",
+        "설탕",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6858402": {
+      "main_ingredient_candidates": [
+        "간장",
+        "식초",
+        "마늘",
+        "고춧가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6913769": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "마요네즈",
+        "달걀",
+        "소금",
+        "후추",
+        "파슬리가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6898501": {
+      "main_ingredient_candidates": [
+        "풋고추",
+        "식초",
+        "설탕",
+        "간장",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6918947": {
+      "main_ingredient_candidates": [
+        "무",
+        "물",
+        "식초",
+        "설탕",
+        "소금",
+        "다시마"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6861937": {
+      "main_ingredient_candidates": [
+        "무",
+        "참기름",
+        "간장",
+        "들깨가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6855266": {
+      "main_ingredient_candidates": [
+        "우유",
+        "버터",
+        "밀가루",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6914834": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "올리브오일",
+        "방울토마토",
+        "양파",
+        "견과류",
+        "바질",
+        "발사믹식초",
+        "레몬즙",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-7014607": {
+      "main_ingredient_candidates": [
+        "생크림",
+        "우유",
+        "레몬즙",
+        "새우",
+        "브로콜리",
+        "감자",
+        "당근",
+        "소금",
+        "파슬리",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6885929": {
+      "main_ingredient_candidates": [
+        "고추장",
+        "매실청",
+        "식초",
+        "고춧가루",
+        "마늘",
+        "들기름",
+        "유자청",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-3294169": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "돼지고기",
+        "달걀",
+        "식용유",
+        "마늘",
+        "생강",
+        "소금",
+        "설탕",
+        "후추",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6764696": {
+      "main_ingredient_candidates": [
+        "고추장",
+        "마늘",
+        "감자",
+        "애호박",
+        "양파",
+        "돼지고기"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6858606": {
+      "main_ingredient_candidates": [
+        "식용유",
+        "물엿",
+        "설탕",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6843953": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "양배추",
+        "깻잎",
+        "청경채",
+        "표고버섯",
+        "팽이버섯",
+        "간장",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6945818": {
+      "main_ingredient_candidates": [
+        "무",
+        "물",
+        "설탕",
+        "식초",
+        "소금",
+        "후추",
+        "월계수잎"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6269944": {
+      "main_ingredient_candidates": [
+        "밤",
+        "꿀",
+        "계피가루",
+        "참깨",
+        "검정깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6870991": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "양파",
+        "김치",
+        "고추장",
+        "고춧가루",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6837452": {
+      "main_ingredient_candidates": [
+        "베이컨",
+        "토마토",
+        "상추",
+        "김",
+        "마요네즈",
+        "밥",
+        "식초",
+        "설탕",
+        "소금",
+        "레몬즙"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6844126": {
+      "main_ingredient_candidates": [
+        "대파",
+        "오징어",
+        "양파",
+        "청양고추",
+        "달걀",
+        "부침가루",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6831304": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "부추",
+        "당근",
+        "옥수수",
+        "청양고추",
+        "마늘",
+        "두부",
+        "밀가루",
+        "달걀",
+        "후추",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6940201": {
+      "main_ingredient_candidates": [
+        "물",
+        "간장",
+        "설탕",
+        "케첩",
+        "마늘",
+        "고춧가루",
+        "물엿",
+        "고추장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6896001": {
+      "main_ingredient_candidates": [
+        "찹쌀",
+        "찹쌀가루",
+        "물",
+        "소금",
+        "참깨",
+        "김",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6951430": {
+      "main_ingredient_candidates": [
+        "식용유",
+        "달걀",
+        "레몬즙",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6839513": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "견과류",
+        "달걀",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6901367": {
+      "main_ingredient_candidates": [
+        "풋고추",
+        "식용유",
+        "간장",
+        "마늘",
+        "올리고당",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6433151": {
+      "main_ingredient_candidates": [
+        "도라지",
+        "들기름",
+        "식용유",
+        "마늘",
+        "대파",
+        "참깨",
+        "소금",
+        "설탕",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6912905": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "식용유",
+        "우유",
+        "박력분",
+        "설탕",
+        "생크림"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6882493": {
+      "main_ingredient_candidates": [
+        "딸기",
+        "꿀",
+        "우유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6866355": {
+      "main_ingredient_candidates": [
+        "시금치",
+        "콩나물",
+        "마늘",
+        "대파",
+        "참깨",
+        "참기름",
+        "소금",
+        "간장",
+        "고춧가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6937151": {
+      "main_ingredient_candidates": [
+        "풋고추",
+        "찹쌀가루",
+        "설탕",
+        "소금",
+        "식용유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6834415": {
+      "main_ingredient_candidates": [
+        "오징어",
+        "소고기",
+        "양파",
+        "청양고추",
+        "홍고추",
+        "물",
+        "된장",
+        "고추장",
+        "고춧가루",
+        "마늘",
+        "매실청"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6960244": {
+      "main_ingredient_candidates": [
+        "무",
+        "양파",
+        "소금",
+        "식용유",
+        "튀김가루"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6954350": {
+      "main_ingredient_candidates": [
+        "양송이버섯",
+        "양파",
+        "버터",
+        "밀가루",
+        "우유",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6898545": {
+      "main_ingredient_candidates": [
+        "밀가루",
+        "우유",
+        "달걀",
+        "버터",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6918485": {
+      "main_ingredient_candidates": [
+        "무",
+        "비트",
+        "식초",
+        "설탕",
+        "소금",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6868140": {
+      "main_ingredient_candidates": [
+        "쪽파",
+        "고추장",
+        "설탕",
+        "매실청",
+        "식초",
+        "마늘"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6153284": {
+      "main_ingredient_candidates": [
+        "미역",
+        "물",
+        "참기름",
+        "간장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-7017780": {
+      "main_ingredient_candidates": [
+        "무",
+        "전분",
+        "소금",
+        "식용유",
+        "홍고추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-5679086": {
+      "main_ingredient_candidates": [
+        "소고기",
+        "달걀",
+        "밀가루",
+        "소금",
+        "후추",
+        "참기름"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6908218": {
+      "main_ingredient_candidates": [
+        "간장",
+        "물",
+        "식초",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-2637076": {
+      "main_ingredient_candidates": [
+        "감자",
+        "베이컨",
+        "달걀",
+        "슬라이스치즈",
+        "버터",
+        "소금",
+        "후추",
+        "밀가루",
+        "우유"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6956131": {
+      "main_ingredient_candidates": [
+        "사과",
+        "당근",
+        "비트",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6849949": {
+      "main_ingredient_candidates": [
+        "김",
+        "들기름",
+        "식용유",
+        "소금",
+        "설탕",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6701685": {
+      "main_ingredient_candidates": [
+        "설탕",
+        "생크림",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6927856": {
+      "main_ingredient_candidates": [
+        "베이컨",
+        "양파",
+        "대파",
+        "양배추",
+        "고춧가루",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6876881": {
+      "main_ingredient_candidates": [
+        "표고버섯",
+        "양파",
+        "감자",
+        "애호박",
+        "된장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6835126": {
+      "main_ingredient_candidates": [
+        "청양고추",
+        "풋고추",
+        "간장",
+        "식초",
+        "설탕",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6677235": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "마늘",
+        "버터",
+        "올리브오일",
+        "파슬리가루",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6931941": {
+      "main_ingredient_candidates": [
+        "고추장",
+        "고춧가루",
+        "매실청",
+        "올리고당",
+        "식초",
+        "참기름",
+        "참깨",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6843172": {
+      "main_ingredient_candidates": [
+        "닭가슴살",
+        "양파",
+        "방울토마토",
+        "양상추",
+        "달걀",
+        "올리브오일",
+        "마늘",
+        "발사믹식초",
+        "설탕",
+        "소금",
+        "후추"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-2636602": {
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "김치",
+        "감자",
+        "고추장"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6905598": {
+      "main_ingredient_candidates": [
+        "무",
+        "소금",
+        "고춧가루",
+        "마늘",
+        "참기름",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6729985": {
+      "main_ingredient_candidates": [
+        "감자",
+        "버터",
+        "생크림"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-1604968": {
+      "main_ingredient_candidates": [
+        "감자",
+        "당근",
+        "오이",
+        "마요네즈",
+        "소금",
+        "설탕"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6692761": {
+      "main_ingredient_candidates": [
+        "배",
+        "후추",
+        "꿀",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6867215": {
+      "main_ingredient_candidates": [
+        "감자",
+        "토마토",
+        "베이컨",
+        "달걀",
+        "소금",
+        "후추",
+        "부침가루",
+        "버터",
+        "올리브오일",
+        "파마산치즈"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6870221": {
+      "main_ingredient_candidates": [
+        "바나나",
+        "우유",
+        "꿀"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6838795": {
+      "main_ingredient_candidates": [
+        "당근",
+        "브로콜리",
+        "애호박",
+        "새송이버섯",
+        "멸치",
+        "새우",
+        "호두",
+        "단호박"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6834662": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "우유",
+        "설탕",
+        "소금"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6918826": {
+      "main_ingredient_candidates": [
+        "식빵",
+        "소금",
+        "설탕",
+        "계피가루",
+        "버터"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6895442": {
+      "main_ingredient_candidates": [
+        "두부",
+        "양파",
+        "애호박",
+        "대파",
+        "감자",
+        "청양고추",
+        "된장",
+        "물"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6455784": {
+      "main_ingredient_candidates": [
+        "달걀",
+        "단호박",
+        "애호박",
+        "양파",
+        "감자",
+        "밥",
+        "케첩",
+        "굴소스"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "PUBLIC-6685026": {
+      "main_ingredient_candidates": [
+        "양파",
+        "고춧가루",
+        "식초",
+        "매실청",
+        "소금",
+        "참깨"
+      ],
+      "main_ingredient_basis": "USER_ALL_SOURCE_INGREDIENTS_FALLBACK"
+    },
+    "MFDS-587": {
+      "menu_type": "샐러드",
+      "cooking_method": "비가열 조립",
+      "primary_menu_type": "샐러드",
+      "main_ingredient_candidates": [
+        "생모짜렐라치즈",
+        "토마토",
+        "발사믹식초",
+        "바질"
+      ],
+      "source_url": "https://www.eataly.com/us_en/magazine/recipes/appetizer-recipes/insalata-caprese",
+      "source_steps_summary": [
+        "치즈와 토마토를 썰어 접시에 담는다.",
+        "드레싱과 바질을 곁들인다."
+      ],
+      "ingredient_role_overrides": {
+        "토마토": "MAIN",
+        "발사믹식초": "MAIN",
+        "바질": "MAIN",
+        "생모짜렐라치즈": "MAIN"
+      },
+      "ingredient_role_basis": "USER_REPRESENTATIVE_REVIEW_20261221",
+      "main_ingredient_basis": "RULE_PLUS_USER_CONFIRMED_ROLE_OVERRIDES",
+      "product_form_preferences": {
+        "생모짜렐라치즈": "생 모짜렐라 우선, 슬라이스 모짜렐라 후순위, 일반 슬라이스 치즈 최후 대체"
+      }
+    },
+    "MFDS-137": {
+      "ingredient_role_overrides": {
+        "된장": "MAIN"
+      },
+      "ingredient_role_basis": "USER_REPRESENTATIVE_REVIEW_20261221",
+      "main_ingredient_candidates": [
+        "두부",
+        "돼지고기",
+        "김치",
+        "된장"
+      ],
+      "main_ingredient_basis": "RULE_PLUS_USER_CONFIRMED_ROLE_OVERRIDES"
+    },
+    "PUBLIC-6837818": {
+      "ingredient_role_overrides": {
+        "마늘": "MAIN"
+      },
+      "ingredient_role_basis": "USER_REPRESENTATIVE_REVIEW_20261221",
+      "main_ingredient_candidates": [
+        "돼지고기",
+        "깻잎",
+        "마늘"
+      ],
+      "main_ingredient_basis": "RULE_PLUS_USER_CONFIRMED_ROLE_OVERRIDES"
+    },
+    "MFDS-3263": {
+      "ingredient_role_overrides": {
+        "양송이버섯": "MAIN",
+        "강황가루": "MAIN",
+        "바게트": "ADDITIONAL",
+        "다시마": "ADDITIONAL",
+        "무": "ADDITIONAL",
+        "파스타면": "MAIN"
+      },
+      "ingredient_role_basis": "USER_REPRESENTATIVE_REVIEW_20261221",
+      "main_ingredient_candidates": [
+        "양파",
+        "양송이버섯",
+        "토마토",
+        "파스타면",
+        "말린토마토",
+        "핑크페퍼",
+        "바질잎",
+        "강황가루",
+        "고운고춧가루",
+        "식물성생크림",
+        "두유"
+      ],
+      "main_ingredient_basis": "RULE_PLUS_USER_CONFIRMED_ROLE_OVERRIDES",
+      "product_form_preferences": {
+        "파스타면": "탈리아텔레 → 유사 넓적한 롱파스타 → 기타 롱파스타 → 일반 파스타면; 옵션 미확정은 별도 확인"
+      }
+    }
+  },
+  "rules": {
+    "rolled_shape_is_not_heating_method": true,
+    "boiling_or_steaming_does_not_imply_soup": true,
+    "suyuk_method_is_recipe_specific": true,
+    "egg_roll_pan_cooking_candidate": "부치기",
+    "egg_roll_rule_status": "DRAFT_DO_NOT_OVERRIDE_ALL_SOURCE_METHODS"
+  }
+}

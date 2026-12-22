@@ -2,7 +2,6 @@ package com.yorijori.identity.client;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.yorijori.common.exception.BusinessException;
-import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.identity.config.AuthProperties;
 import com.yorijori.identity.domain.OAuthProvider;
 import com.yorijori.identity.exception.AuthErrorCode;
@@ -10,6 +9,7 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -25,15 +25,27 @@ import org.springframework.web.client.RestClientResponseException;
 public class GoogleOAuthClient implements OAuthClient {
 
     private final AuthProperties.Google google;
+    private final String clientId;
+    private final String clientSecret;
     private final RestClient restClient;
 
     @Autowired
-    public GoogleOAuthClient(AuthProperties properties) {
-        this(properties, RestClient.builder().requestFactory(requestFactory()));
+    public GoogleOAuthClient(AuthProperties properties,
+            @Value("${identity.auth.google.client-id}") String clientId,
+            @Value("${identity.auth.google.client-secret}") String clientSecret) {
+        this(properties.google(), clientId, clientSecret, RestClient.builder().requestFactory(requestFactory()));
     }
 
-    GoogleOAuthClient(AuthProperties properties, RestClient.Builder builder) {
-        this.google = properties.google();
+    GoogleOAuthClient(AuthProperties.Google google, String clientId, String clientSecret, RestClient.Builder builder) {
+        if (!StringUtils.hasText(clientId)) {
+            throw new IllegalStateException("GOOGLE_CLIENT_ID가 필요합니다.");
+        }
+        if (!StringUtils.hasText(clientSecret)) {
+            throw new IllegalStateException("GOOGLE_CLIENT_SECRET이 필요합니다.");
+        }
+        this.google = google;
+        this.clientId = clientId;
+        this.clientSecret = clientSecret;
         this.restClient = builder.build();
     }
 
@@ -44,19 +56,14 @@ public class GoogleOAuthClient implements OAuthClient {
 
     @Override
     public OAuthUserInfo fetchUser(String authorizationCode, String redirectUri) {
-        if (!StringUtils.hasText(google.clientId()) || !StringUtils.hasText(google.clientSecret())) {
-            log.error("GOOGLE_CLIENT_ID 또는 GOOGLE_CLIENT_SECRET 환경변수가 없습니다.");
-            throw new BusinessException(CommonErrorCode.INTERNAL_SERVER_ERROR);
-        }
         try {
             UserInfoResponse user = requestUserInfo(exchangeToken(authorizationCode, redirectUri));
             return new OAuthUserInfo(OAuthProvider.GOOGLE, user.sub(), user.name());
         } catch (RestClientResponseException e) {
-            // 구글 에러 본문에는 error, error_description만 있습니다. code·secret·토큰은 로그에 남기지 않습니다.
-            log.warn("구글 로그인 실패: status={}, body={}", e.getStatusCode(), e.getResponseBodyAsString());
+            log.warn("구글 로그인 실패 (HTTP {})", e.getStatusCode().value());
             throw new BusinessException(AuthErrorCode.OAUTH_FAILED);
         } catch (RestClientException e) {
-            log.warn("구글 로그인 호출 실패: {}", e.getMessage());
+            log.warn("구글 로그인 호출 실패 ({})", e.getClass().getSimpleName());
             throw new BusinessException(AuthErrorCode.OAUTH_FAILED);
         }
     }
@@ -65,8 +72,8 @@ public class GoogleOAuthClient implements OAuthClient {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "authorization_code");
         form.add("code", authorizationCode);
-        form.add("client_id", google.clientId());
-        form.add("client_secret", google.clientSecret());
+        form.add("client_id", clientId);
+        form.add("client_secret", clientSecret);
         form.add("redirect_uri", redirectUri);
 
         TokenResponse token = restClient.post()

@@ -44,16 +44,19 @@ spring:
             read-timeout: 3000
 
 identity:
+  internal:
+    # 서비스 간 API(/internal/**)의 공유 키. 비어 있으면 내부 API 호출을 모두 401로 거절합니다.
+    # [미정] 환경변수 이름은 제안값입니다
+    api-key: ${INTERNAL_API_KEY:}
   auth:
     google:
       # 값은 환경변수로만 넣습니다. 코드에 적지 않습니다.
-      client-id: ${GOOGLE_CLIENT_ID:}
-      client-secret: ${GOOGLE_CLIENT_SECRET:}
+      client-id: ${GOOGLE_CLIENT_ID}
+      client-secret: ${GOOGLE_CLIENT_SECRET}
       token-uri: https://oauth2.googleapis.com/token
       user-info-uri: https://openidconnect.googleapis.com/v1/userinfo
     jwt:
-      # 32바이트 이상. 비어 있으면 실행할 때마다 임시 키를 만듭니다(로컬 전용).
-      secret: ${JWT_SECRET:}
+      secret: ${JWT_SECRET}
       # access 30분, refresh 14일(2026-12-19 회의 결정)
       access-ttl: ${JWT_ACCESS_TTL:30m}
       refresh-ttl: ${JWT_REFRESH_TTL:14d}
@@ -61,6 +64,17 @@ identity:
       # [미정] 숫자 자릿수와 재시도 횟수는 명세에 없는 임시값입니다
       suffix-digits: 4
       max-attempts: 5
+
+# Swagger 문서. 운영에 공개되지 않도록 기본은 끄고, 로컬에서 볼 때만 SWAGGER_ENABLED=true로 켭니다.
+# 주소: http://localhost:8081/swagger-ui.html
+springdoc:
+  default-produces-media-type: application/json
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}
+    # 주소 순서로 정렬합니다. 지정하지 않으면 재발급이 로그인보다 먼저 나옵니다.
+    operations-sorter: alpha
 
 eureka:
   instance:

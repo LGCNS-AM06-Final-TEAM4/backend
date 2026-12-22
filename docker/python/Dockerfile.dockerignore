@@ -1,10 +1,23 @@
-# docker/python/Dockerfile로 빌드할 때 복사하지 않을 것. combination-service 폴더만 보낸다
-*
-!combination-service
+# Only application sources, test tools, and reviewed reference files.
+**
+!combination-service/requirements.txt
+!combination-service/pyproject.toml
+!combination-service/app/
+!combination-service/app/**
+!combination-service/tests/
+!combination-service/tests/**
+!combination-service/scripts/
+!combination-service/scripts/**
+!combination-service/data/curated/ingredient_synonyms.json
+!combination-service/data/curated/recipe_review_policy.json
+!combination-service/data/curated/recipe_manual_classification_decisions.json
+# Never send known private source datasets, even under an allowed source tree.
+**/by-department-json-v1.1.0/**
+**/dy-department-json-v1.1.0/**
 **/.env
 **/.env.*
-**/__pycache__
+**/__pycache__/**
 **/*.pyc
-**/.venv
-**/.pytest_cache
-**/*.egg-info
+**/.venv/**
+**/.pytest_cache/**
+**/*.egg-info/**

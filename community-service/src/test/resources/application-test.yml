@@ -16,6 +16,9 @@ spring:
     redis:
       password: test-only-not-used
 
+events:
+  enabled: false
+
 eureka:
   client:
     enabled: false

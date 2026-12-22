@@ -1,0 +1,30 @@
+{
+  "version": "ingredient-synonyms-v1",
+  "entries": [
+    {
+      "canonical_name": "탄산수",
+      "semantic_id": "SEM-5c7b8abf4f28",
+      "aliases": ["스파클링 워터", "스파클링워터", "sparkling water", "소다 워터", "소다워터", "soda water", "셀처 워터", "셀처워터", "seltzer water"],
+      "status": "REFERENCE_SUPPORTED_CATEGORY_GUARDED",
+      "required_department": "18-생수_음료",
+      "required_category_leaf": "탄산수",
+      "references": [
+        "https://ahdictionary.com/word/search.html?q=carbonated+water",
+        "https://mawlr.gov.na/documents/268157/1297447/CoP%2B5-Bottled%2BWater%2BRev4%2B%281%29.pdf/d5cb3040-b788-05a0-a7a3-125ee1cfcf1e?download=true&t=1668086319814"
+      ]
+    },
+    {"canonical_name": "어묵", "semantic_id": "SEM-0a4fbd55dc99", "aliases": ["오뎅", "구멍난 오뎅", "구멍난어묵", "일반어묵", "꼬치어묵", "어묵꼬치"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "마늘", "semantic_id": "SEM-7a83acced490", "aliases": ["다진마늘", "간마늘", "통마늘"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "대파", "semantic_id": "SEM-54ab520f473f", "aliases": ["다진파", "송송썬대파"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "밥", "semantic_id": "SEM-1283cbaee724", "aliases": ["흰밥", "쌀밥", "찬밥"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "달걀", "semantic_id": "SEM-8e7ddc36135d", "aliases": ["계란"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "양상추", "semantic_id": "SEM-60e78e08495d", "aliases": ["양상치"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "김자반", "semantic_id": "SEM-86f7dcc87562", "aliases": ["김가루"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "소고기", "semantic_id": "SEM-087c0a7f2f81", "aliases": ["쇠고기"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "슬라이스치즈", "semantic_id": "SEM-c1491e434f8f", "aliases": ["치즈 슬라이스"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "카스테라", "semantic_id": "SEM-4862e34590a3", "aliases": ["카스텔라"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "국물용멸치", "semantic_id": "SEM-4da1e4e50d5c", "aliases": ["국멸치", "국물용 멸치"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "크랜베리", "semantic_id": "SEM-582df7b49070", "aliases": ["크렌베리"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"},
+    {"canonical_name": "발사믹글레이즈", "semantic_id": "SEM-3d3cc86a5141", "aliases": ["발사믹 그레이즈", "발사믹그레이즈"], "status": "PROJECT_CURATED_REVIEW_REQUIRED"}
+  ]
+}

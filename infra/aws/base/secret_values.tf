@@ -1,4 +1,4 @@
-# 비밀번호 만들기 · 넣기 (12/18 결정 B안의 금고 7개에 값을 채운다)
+# 비밀번호 만들기 · 넣기 (12/18 결정 B안의 금고 7개 + 12/22 JWT 금고에 값을 채운다)
 #
 # tfstate · 코드에 비밀번호가 남지 않게 두 가지를 쓴다.
 #   ephemeral : 실행하는 동안에만 메모리에 있는 값. state에 저장되지 않는다
@@ -7,33 +7,52 @@
 #
 # 같은 apply 안에서 같은 ephemeral 값을 Valkey와 금고에 함께 넣어서 둘이 항상 같다.
 #
+# 값은 ②단계(var.data_stage_enabled = true)에서 RDS · Valkey와 함께 넣는다. 금고에 먼저 넣으면
+# 나중에 만드는 Valkey와 비밀번호가 달라지기 때문이다. 그 전까지 금고는 비어 있다.
+#
 # 넣지 않는 것: OPENAI_API_KEY (사람이 직접 combination 금고에 추가), RDS 관리자 비밀번호 (RDS가 직접 관리)
 # TODO(③단계): 서비스별 DB 계정(<스키마>_svc)을 RDS 안에 만드는 일. 로컬 infra/local/db/init/01-schemas.sh처럼
 #              관리자 비밀번호 + 각 금고의 DB_PASSWORD로 계정 · 스키마를 만드는 1회성 ECS 작업으로 할 예정
 
 # 기호를 빼서 JDBC URL · psql · Redis AUTH 어디에 넣어도 따옴표 문제가 없게 한다
 ephemeral "aws_secretsmanager_random_password" "redis" {
+  count = var.data_stage_enabled ? 1 : 0
+
   password_length     = 32
   exclude_punctuation = true
 }
 
 ephemeral "aws_secretsmanager_random_password" "jwt" {
+  count = var.data_stage_enabled ? 1 : 0
+
   password_length     = 64
   exclude_punctuation = true
 }
 
 ephemeral "aws_secretsmanager_random_password" "db" {
-  for_each            = toset(local.business_services)
+  for_each            = toset(var.data_stage_enabled ? local.business_services : [])
   password_length     = 32
   exclude_punctuation = true
 }
 
-# 공통 금고: REDIS_PASSWORD · JWT_SECRET
+# 공통 금고: REDIS_PASSWORD
 resource "aws_secretsmanager_secret_version" "common" {
+  count = var.data_stage_enabled ? 1 : 0
+
   secret_id = aws_secretsmanager_secret.common.id
   secret_string_wo = jsonencode({
-    REDIS_PASSWORD = ephemeral.aws_secretsmanager_random_password.redis.random_password
-    JWT_SECRET     = ephemeral.aws_secretsmanager_random_password.jwt.random_password
+    REDIS_PASSWORD = ephemeral.aws_secretsmanager_random_password.redis[0].random_password
+  })
+  secret_string_wo_version = var.secret_generation
+}
+
+# JWT 금고: JWT_SECRET (identity-service · gateway만 연다)
+resource "aws_secretsmanager_secret_version" "jwt" {
+  count = var.data_stage_enabled ? 1 : 0
+
+  secret_id = aws_secretsmanager_secret.jwt.id
+  secret_string_wo = jsonencode({
+    JWT_SECRET = ephemeral.aws_secretsmanager_random_password.jwt[0].random_password
   })
   secret_string_wo_version = var.secret_generation
 }
@@ -42,7 +61,7 @@ resource "aws_secretsmanager_secret_version" "common" {
 # combination 금고에는 나중에 사람이 OPENAI_API_KEY를 추가한다. secret_generation을 올리면 이 JSON으로 덮어써지니
 # 그때는 OPENAI_API_KEY를 다시 넣어야 한다
 resource "aws_secretsmanager_secret_version" "service" {
-  for_each  = aws_secretsmanager_secret.service
+  for_each  = var.data_stage_enabled ? aws_secretsmanager_secret.service : {}
   secret_id = each.value.id
   secret_string_wo = jsonencode({
     DB_PASSWORD = ephemeral.aws_secretsmanager_random_password.db[each.key].random_password
