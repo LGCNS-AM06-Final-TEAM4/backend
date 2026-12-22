@@ -70,3 +70,15 @@ class ProductValidationTests(unittest.TestCase):
         result = self.assess(product(is_sold_out=False, soldOut=True))
         self.assertFalse(result.loadable)
         self.assertIn('SALE_STATUS_CONFLICT', [item.code for item in result.errors])
+
+    def test_alias_does_not_override_unknown_source_state(self):
+        for alias in [False, True, None]:
+            with self.subTest(alias=alias):
+                result = self.assess(product(is_sold_out=None, soldOut=alias))
+                self.assertTrue(result.loadable)
+                self.assertEqual(result.sale_status, 'UNKNOWN')
+                self.assertFalse(result.recommendable)
+                self.assertIn('SALE_STATUS_UNKNOWN', [item.code for item in result.recommendation_exclusions])
+        value = product(soldOut=False)
+        del value['is_sold_out']
+        self.assertFalse(self.assess(value).loadable)

@@ -72,9 +72,11 @@ def validate_product(row: SourceRow, duplicate_ids: set[str]) -> ProductResult:
              if isinstance(product.get(field), bool)]
     if True in flags and False in flags:
         error('SALE_STATUS_CONFLICT', 'is_sold_out/soldOut')
-    if True in flags:
+    # The source contract requires is_sold_out. API aliases may diagnose a
+    # conflict, but must not turn an unknown source state into a known state.
+    if product.get('is_sold_out') is True:
         result.sale_status = 'SOLD_OUT'
-    elif False in flags:
+    elif product.get('is_sold_out') is False:
         result.sale_status = 'AVAILABLE'
     return result
 

@@ -156,3 +156,34 @@ class CatalogValidationTests(unittest.TestCase):
         self.products.write_text('{"price_krw": 1234.56}\n', encoding='utf-8')
         rows, _ = read_rows(self.products)
         self.assertEqual(str(rows[0].value['price_krw']), '1234.56')
+
+    def test_empty_evidence_file_fails_without_replacing_report(self):
+        publish_reports(self.run_full(), self.output)
+        before = {path.name: path.read_bytes() for path in self.output.iterdir()}
+        for contents in ['', '\n \t\n', '\ufeff\n']:
+            with self.subTest(contents=contents):
+                self.evidence.write_text(contents, encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'allergen evidence input is empty'):
+                    self.run_full()
+                command = [sys.executable, '-B', str(ROOT / 'scripts/validate_catalog.py'),
+                    '--products', str(self.products), '--allergen-dictionary', str(self.dictionary),
+                    '--allergen-evidence', str(self.evidence), '--output', str(self.output)]
+                result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8')
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual({path.name: path.read_bytes() for path in self.output.iterdir()}, before)
+
+    def test_ingredient_references_distinguish_invalid_and_missing_products(self):
+        values = [product(product_id='DUP'), product(product_id='DUP'),
+            product(product_id='BAD-PRICE', price_krw=None),
+            product(product_id='BAD-ALLERGEN', allergen_codes_contained=['UNKNOWN']),
+            product(product_id='VALID-BUT-UNKNOWN', is_sold_out=None)]
+        self.write_rows('products.jsonl', values)
+        targets = ['DUP', 'BAD-PRICE', 'BAD-ALLERGEN', 'MISSING', 'VALID-BUT-UNKNOWN']
+        self.write_rows('links.jsonl', [{'recipe_id': 'R-1', 'semantic_id': 'SEM-TEST', 'product_id': identifier} for identifier in targets])
+        run = self.run_full()
+        errors = {item.source_line: item.code for item in run.additional_errors if item.field == 'product_id'}
+        self.assertEqual(errors, {1: 'PRODUCT_REFERENCE_NOT_LOADABLE', 2: 'PRODUCT_REFERENCE_NOT_LOADABLE',
+            3: 'PRODUCT_REFERENCE_NOT_LOADABLE', 4: 'PRODUCT_REFERENCE_NOT_FOUND'})
+        self.assertTrue(run.products[-1].loadable)
+        self.assertFalse(run.products[-1].recommendable)
+        self.assertTrue(all(run.summary['reconciliation'].values()))

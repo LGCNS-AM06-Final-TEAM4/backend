@@ -10,7 +10,7 @@ from app.data_pipeline.ingredient_aliases import dictionary_path, load_entries
 from app.data_pipeline.product_validation import assess_recommendation, duplicate_product_ids, id_error, valid_id, validate_product
 from app.data_pipeline.validation_models import Finding, SourceRow, ValidationRun
 
-VERSION = 'catalog-validation-v1'
+VERSION = 'catalog-validation-v1.1'
 
 
 def _object(pairs):
@@ -71,7 +71,7 @@ def validate_recipes(rows):
     return {identifier for identifier, count in ids.items() if count == 1}, errors
 
 
-def validate_ingredient_links(rows, semantic_ids, recipe_ids, product_ids):
+def validate_ingredient_links(rows, semantic_ids, recipe_ids, product_ids, loadable_product_ids):
     errors, reviews = [], []
     for row in rows:
         entry = row.value
@@ -93,6 +93,8 @@ def validate_ingredient_links(rows, semantic_ids, recipe_ids, product_ids):
             product_id = entry['product_id']
             if not valid_id(product_id) or product_id not in product_ids:
                 errors.append(finding('PRODUCT_REFERENCE_NOT_FOUND', 'product_id'))
+            elif product_id not in loadable_product_ids:
+                errors.append(finding('PRODUCT_REFERENCE_NOT_LOADABLE', 'product_id', product_id))
         semantic_id = entry.get('semantic_id')
         if semantic_id is None:
             reviews.append(finding('INGREDIENT_UNMAPPED', 'semantic_id'))
@@ -117,6 +119,8 @@ def run_validation(products_path, allergen_dictionary_path, evidence_path=None,
     evidence_rows = []
     if evidence_path is not None:
         evidence_rows, sources['allergen_evidence'] = read_rows(evidence_path)
+        if not evidence_rows:
+            raise ValueError('Provided allergen evidence input is empty')
     evidence, evidence_reviews = evidence_index(evidence_rows, codes, product_ids)
     extra_reviews.extend(evidence_reviews)
     results = []
@@ -126,6 +130,7 @@ def run_validation(products_path, allergen_dictionary_path, evidence_path=None,
             validate_allergens(row.value, result, codes, evidence, evidence_path is not None)
             assess_recommendation(result, row.value)
         results.append(result)
+    loadable_product_ids = {result.product_id for result in results if result.loadable}
     recipe_ids = None
     if recipes_path is not None:
         recipe_rows, sources['recipes'] = read_rows(recipes_path)
@@ -139,7 +144,7 @@ def run_validation(products_path, allergen_dictionary_path, evidence_path=None,
             raise ValueError('Provided ingredient link input is empty')
         ingredients, sources['ingredient_dictionary'] = read_reference(ingredient_dictionary_path or dictionary_path())
         semantic_ids = {entry['semantic_id'] for entry in load_entries(ingredients).values()}
-        errors, reviews = validate_ingredient_links(links, semantic_ids, recipe_ids, product_ids)
+        errors, reviews = validate_ingredient_links(links, semantic_ids, recipe_ids, product_ids, loadable_product_ids)
         extra_errors.extend(errors)
         extra_reviews.extend(reviews)
         if recipes_path is None:

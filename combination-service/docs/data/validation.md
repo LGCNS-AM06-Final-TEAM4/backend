@@ -93,6 +93,9 @@ loadable은 이 검증 범위의 오류가 없다는 뜻이며 전체 원천 스
 - 0원은 적재 검증에서 허용하되 추천에서 NON_POSITIVE_PRICE로 제외한다.
 - is_sold_out 필드 누락은 필수값 오류이고 null은 판매 상태 UNKNOWN이다. UNKNOWN과 품절은
   적재 가능하더라도 추천에서 제외한다. 두 판매 상태 별칭이 충돌하면 오류로 기록한다.
+- 적재 전 검증의 판매 상태는 필수 원천 필드 is_sold_out을 우선한다. null이면 soldOut=false/true가
+  있어도 UNKNOWN을 유지한다. 두 값이 모두 boolean이면서 서로 다르면 SALE_STATUS_CONFLICT다.
+  이 우선순위는 검증기 규칙이며 공용 is_candidate나 런타임 추천 정책은 변경하지 않는다.
 - 판매 가능이 명시되고 오류가 없을 때만 기존 is_candidate 정책을 추천 판단에 사용한다.
 - 알레르기 코드 사전은 code 문자열을 가진 객체 배열이다. 미등록 코드·중복 코드는 구조 오류다.
 - 근거 JSONL은 product_id, role(CONTAINED/MAY_CONTAIN), codes 배열, text를 사용한다.
@@ -107,6 +110,12 @@ semantic_id(string 또는 null), 선택 product_id를 가진 별도 연결 파�
 배열 형태인 기존 데모 연결 파일은 이 행 단위 계약으로 변환해 입력해야 하며 자동 변환하지 않는다.
 추가 입력을 생략하면 summary.coverage에 NOT_PROVIDED를 명시해 전체 검증 완료와 구분한다.
 명시한 추가 파일이 비어 있거나 참조 사전이 깨졌으면 실행 자체를 실패시킨다.
+알레르기 근거 파일도 명시했는데 비공백 행이 없으면 종료 코드 2로 실패하고 기존 결과를 보존한다.
+근거 파일 자체를 생략한 경우에는 NOT_PROVIDED 및 근거 미확인 검토 항목으로 구분한다.
+재료 연결의 product_id는 원본에 존재하는지와 적재 가능한지를 각각 검사한다. 존재하지 않으면
+PRODUCT_REFERENCE_NOT_FOUND, 중복·가격·알레르기 코드 등의 오류로 적재 불가하면
+PRODUCT_REFERENCE_NOT_LOADABLE이다. 적재 가능하지만 추천 제외인 상품 참조는 허용한다.
+이 검증 규칙 보완의 validator_version은 catalog-validation-v1.1이다.
 
 ### 실행 예시 (PowerShell, 저장소 루트)
 
