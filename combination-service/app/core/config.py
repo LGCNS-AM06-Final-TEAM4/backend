@@ -13,6 +13,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    stt_timeout_seconds: float = Field(default=30, gt=0, le=120)
     stt_enabled: bool = False
     household_read_url: str | None = None
     trust_gateway: bool = False

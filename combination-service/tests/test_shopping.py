@@ -70,7 +70,7 @@ def test_failure(shopping, monkeypatch, error, status):
 
 def test_voice(shopping, monkeypatch):
     c, _ = shopping
-    monkeypatch.setattr("app.api.voice.transcribe", lambda audio: "생일 3명")
+    monkeypatch.setattr("app.api.voice.transcribe", lambda audio, cfg: "생일 3명")
     url = "/api/v1/ai-shopping/transcriptions"
     assert c.post(url, content=b"data").status_code == 415
     r = c.post(url, headers={"Content-Type": "audio/wav"}, content=b"data")
