@@ -77,7 +77,7 @@ public class ProductLookup {
         try {
             live = catalog.findMany(productIds);
         } catch (BusinessException e) {
-            if (e.getErrorCode() != OrderErrorCode.DEPENDENCY_UNAVAILABLE) {
+            if (e.getErrorCode() != OrderErrorCode.SERVICE_UNAVAILABLE) {
                 throw e;
             }
             stale = true;
