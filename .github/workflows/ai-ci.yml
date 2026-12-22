@@ -42,6 +42,7 @@ jobs:
           node-version: "22"
 
       - name: Test output publication rollback
+        working-directory: combination-service
         run: node --test tests/test_publish_output.mjs
 
       - name: Install dependencies
