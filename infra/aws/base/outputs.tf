@@ -27,6 +27,7 @@ output "ecr_repository_urls" {
 output "secret_arns" {
   value = merge(
     { common = aws_secretsmanager_secret.common.arn },
+    { jwt = aws_secretsmanager_secret.jwt.arn },
     { for k, s in aws_secretsmanager_secret.service : k => s.arn },
   )
 }
@@ -48,7 +49,7 @@ output "rds_endpoint" {
 }
 
 output "rds_master_secret_arn" {
-  description = "RDS가 직접 관리하는 관리자 비밀번호 금고 (8번째 비밀). 서비스는 열지 않는다"
+  description = "RDS가 직접 관리하는 관리자 비밀번호 금고 (9번째 비밀). 서비스는 열지 않는다"
   value       = var.data_stage_enabled ? aws_db_instance.main[0].master_user_secret[0].secret_arn : null
 }
 

@@ -1,4 +1,4 @@
-# 비밀번호 만들기 · 넣기 (12/18 결정 B안의 금고 7개에 값을 채운다)
+# 비밀번호 만들기 · 넣기 (12/18 결정 B안의 금고 7개 + 12/22 JWT 금고에 값을 채운다)
 #
 # tfstate · 코드에 비밀번호가 남지 않게 두 가지를 쓴다.
 #   ephemeral : 실행하는 동안에만 메모리에 있는 값. state에 저장되지 않는다
@@ -35,14 +35,24 @@ ephemeral "aws_secretsmanager_random_password" "db" {
   exclude_punctuation = true
 }
 
-# 공통 금고: REDIS_PASSWORD · JWT_SECRET
+# 공통 금고: REDIS_PASSWORD
 resource "aws_secretsmanager_secret_version" "common" {
   count = var.data_stage_enabled ? 1 : 0
 
   secret_id = aws_secretsmanager_secret.common.id
   secret_string_wo = jsonencode({
     REDIS_PASSWORD = ephemeral.aws_secretsmanager_random_password.redis[0].random_password
-    JWT_SECRET     = ephemeral.aws_secretsmanager_random_password.jwt[0].random_password
+  })
+  secret_string_wo_version = var.secret_generation
+}
+
+# JWT 금고: JWT_SECRET (identity-service · gateway만 연다)
+resource "aws_secretsmanager_secret_version" "jwt" {
+  count = var.data_stage_enabled ? 1 : 0
+
+  secret_id = aws_secretsmanager_secret.jwt.id
+  secret_string_wo = jsonencode({
+    JWT_SECRET = ephemeral.aws_secretsmanager_random_password.jwt[0].random_password
   })
   secret_string_wo_version = var.secret_generation
 }
