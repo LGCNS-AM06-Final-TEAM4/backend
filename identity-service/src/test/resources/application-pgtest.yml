@@ -1,5 +1,9 @@
 # PostgreSQL 컨테이너 테스트 전용 프로필 (IdentityPostgresTest)
 # DB 접속 정보는 @ServiceConnection이 컨테이너 값으로 채운다. H2용 application-test.yml과 섞지 않는다.
+# JWT_SECRET은 TestJwtProperties가 실행마다 무작위로 넣는다. GOOGLE_*는 기본값이 없어서 테스트용 값을 둔다(실제 호출 안 함).
+GOOGLE_CLIENT_ID: test-client
+GOOGLE_CLIENT_SECRET: ${random.uuid}
+
 spring:
   cloud:
     config:

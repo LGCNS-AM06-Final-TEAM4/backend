@@ -9,23 +9,28 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.yorijori.common.exception.BusinessException;
-import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.identity.config.AuthProperties;
 import com.yorijori.identity.domain.OAuthProvider;
 import com.yorijori.identity.exception.AuthErrorCode;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+@ExtendWith(OutputCaptureExtension.class)
 class GoogleOAuthClientTest {
 
     private static final String TOKEN_URI = "https://google.test/token";
     private static final String USER_INFO_URI = "https://google.test/userinfo";
     private static final String REDIRECT_URI = "http://localhost:5173/callback";
 
+    private final String clientSecret = UUID.randomUUID().toString();
     private final RestClient.Builder builder = RestClient.builder();
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     private final GoogleOAuthClient client = client("test-id");
@@ -37,7 +42,7 @@ class GoogleOAuthClientTest {
                         "grant_type", "authorization_code",
                         "code", "4/abc",
                         "client_id", "test-id",
-                        "client_secret", "test-secret",
+                        "client_secret", clientSecret,
                         "redirect_uri", REDIRECT_URI)))
                 .andRespond(withSuccess("{\"access_token\":\"g-token\",\"expires_in\":3599}",
                         MediaType.APPLICATION_JSON));
@@ -52,25 +57,29 @@ class GoogleOAuthClientTest {
     }
 
     @Test
-    void googleErrorBecomesOAuthFailed() {
+    void googleErrorBecomesOAuthFailed(CapturedOutput output) {
+        String responseDetails = UUID.randomUUID().toString();
         server.expect(requestTo(TOKEN_URI))
                 .andRespond(withStatus(HttpStatus.BAD_REQUEST)
-                        .contentType(MediaType.APPLICATION_JSON).body("{\"error\":\"invalid_grant\"}"));
+                        .contentType(MediaType.APPLICATION_JSON).body("{\"error_description\":\"" + responseDetails + "\"}"));
 
         assertThatThrownBy(() -> client.fetchUser("used", REDIRECT_URI))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(AuthErrorCode.OAUTH_FAILED));
+        assertThat(output.getAll()).contains("HTTP 400").doesNotContain(responseDetails);
     }
 
     @Test
-    void missingClientIdIsServerError() {
-        assertThatThrownBy(() -> client("").fetchUser("code", REDIRECT_URI))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.INTERNAL_ERROR));
+    void missingGoogleCredentialsFailWhenClientIsCreated() {
+        assertThatThrownBy(() -> client(" "))
+                .hasMessage("GOOGLE_CLIENT_ID가 필요합니다.");
+        assertThatThrownBy(() -> new GoogleOAuthClient(
+                new AuthProperties.Google(TOKEN_URI, USER_INFO_URI), "test-id", "", builder))
+                .hasMessage("GOOGLE_CLIENT_SECRET이 필요합니다.");
     }
 
     private GoogleOAuthClient client(String clientId) {
-        return new GoogleOAuthClient(new AuthProperties(
-                new AuthProperties.Google(clientId, "test-secret", TOKEN_URI, USER_INFO_URI), null, null), builder);
+        return new GoogleOAuthClient(
+                new AuthProperties.Google(TOKEN_URI, USER_INFO_URI), clientId, clientSecret, builder);
     }
 }
