@@ -1,0 +1,13 @@
+# 실행: infra/local 폴더에서 `docker compose up -d`
+# (처음 한 번: scripts/init-env.sh 로 .env 만들기)
+#
+# compose는 기본으로 같은 폴더의 .env만 읽는다.
+# 버전 숫자는 versions.env에 있으므로, include의 env_file로 versions.env와 .env를 함께 읽어
+# stack.yml 안의 ${...} 자리를 채운다.
+name: yorijori-local
+
+include:
+  - path: stack.yml
+    env_file:
+      - versions.env
+      - .env

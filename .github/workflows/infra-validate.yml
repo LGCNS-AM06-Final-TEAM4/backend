@@ -1,0 +1,51 @@
+name: infra-validate
+
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - "infra/aws/**"
+      - ".github/workflows/infra-validate.yml"
+  push:
+    branches: [develop]
+    paths:
+      - "infra/aws/**"
+      - ".github/workflows/infra-validate.yml"
+
+# 같은 PR의 이전 CI 실행은 취소하고, push 실행은 각각 유지한다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  terraform-validate:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [bootstrap, base]
+    defaults:
+      run:
+        working-directory: infra/aws/${{ matrix.stack }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - name: Terraform format check
+        run: terraform fmt -check -recursive
+
+      # AWS 자격 증명 없이 문법 · 참조만 확인해요 (state 버킷 · 실제 리소스에 접근하지 않음)
+      - name: Terraform init (no backend)
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform validate
+        run: terraform validate

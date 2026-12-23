@@ -1,0 +1,303 @@
+# 서비스 정의. 직접 실행하지 말고 docker-compose.yml을 통해 실행한다 (버전 · 비밀값 주입).
+# ${이름:?메시지} = 값이 없으면 메시지를 보여 주고 바로 실패 (기본값 없음).
+# 포트는 127.0.0.1에만 열어서 같은 와이파이의 다른 기기는 접속하지 못하게 한다.
+
+# ---------- 업무 서비스(Java) 공통 틀 ----------
+# x- 로 시작하는 블록은 compose가 서비스로 띄우지 않는다. &이름 으로 찍어 두고 <<: *이름 으로 가져다 쓴다.
+
+# 공통 서버 · DB가 healthy가 된 뒤에 뜬다 (config → eureka → 서비스 순서)
+x-service-depends: &service-depends
+  config-server:
+    condition: service_healthy
+  eureka-server:
+    condition: service_healthy
+  postgres:
+    condition: service_healthy
+  valkey:
+    condition: service_healthy
+
+# 모든 업무 서비스가 같은 값. DB_PASSWORD만 서비스마다 다르게 각자 적는다.
+x-service-env: &service-env
+  SPRING_PROFILES_ACTIVE: dev
+  # 서비스 application.yml이 읽는 이름 CONFIG_SERVER_URI · EUREKA_URI
+  CONFIG_SERVER_URI: http://config-server:8888
+  SPRING_CLOUD_CONFIG_FAIL_FAST: "true"
+  # 아래는 서비스 application.yml(과 config 레포 application-dev.yml)의 ${...} 빈칸을 채우는 값
+  EUREKA_URI: http://eureka-server:8761/eureka/
+  DB_HOST: postgres
+  REDIS_HOST: valkey
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?.env에 REDIS_PASSWORD 필요}
+  # 서비스 간 내부 API(/internal/**)의 공유 키. 업무 서비스 6개가 같은 값을 쓴다 (combination은 아래에 따로 적음).
+  # 비어 있어도 뜨지만 내부 호출이 401이 된다. gateway에는 넘기지 않는다
+  INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+  # true면 API 설명(/v3/api-docs)을 만든다. 화면은 gateway에서 본다
+  SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+
+x-service-health: &service-health
+  interval: 5s
+  timeout: 3s
+  retries: 30
+  start_period: 30s
+
+services:
+  # ---------- Config Server: 설정 파일을 나눠 주는 서버 ----------
+  config-server:
+    build:
+      context: ../..
+      dockerfile: docker/java/Dockerfile
+      args:
+        JAVA_VERSION: ${JAVA_VERSION:?versions.env에 JAVA_VERSION 필요}
+        MODULE: config-server
+    environment:
+      # 로컬은 native 프로필로 폴더를 그대로 읽는다 (커밋 · push 전에도 바로 반영).
+      # AWS에서는 git 프로필로 GitHub의 config 레포를 읽는다 (config-server/application.yml).
+      CONFIG_SERVER_PROFILE: native
+      SPRING_CLOUD_CONFIG_SERVER_NATIVE_SEARCH_LOCATIONS: file:/config-repo/
+    volumes:
+      # 기본은 레포 안 config-server의 기본 설정 폴더. 팀 config 레포를 쓰려면 .env에 CONFIG_REPO_DIR=../../../config
+      - ${CONFIG_REPO_DIR:-../../config-server/src/main/resources/config-repo}:/config-repo:ro
+    ports:
+      - "127.0.0.1:8888:8888"
+    healthcheck:
+      # eclipse-temurin 이미지에 curl이 들어 있다. -f: 200이 아니면 실패
+      test: ["CMD", "curl", "-fsS", "http://localhost:8888/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  # ---------- Eureka: 서비스 주소록 ----------
+  # eureka-server는 Config Server를 쓰지 않아서 config-server를 기다리지 않는다.
+  # 자기 자신은 주소록에 올리지 않는다 (register-with-eureka: false, application.yml).
+  eureka-server:
+    build:
+      context: ../..
+      dockerfile: docker/java/Dockerfile
+      args:
+        JAVA_VERSION: ${JAVA_VERSION:?versions.env에 JAVA_VERSION 필요}
+        MODULE: eureka-server
+    ports:
+      - "127.0.0.1:8761:8761"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8761/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  # ---------- Gateway: 모든 외부 요청이 들어오는 하나뿐인 입구 ----------
+  # PR #50 경로 차단 적용 시 /internal/**와 허용된 Gateway health 이외의 /actuator/** 요청은 400을 반환한다.
+  gateway:
+    build:
+      context: ../..
+      dockerfile: docker/java/Dockerfile
+      args:
+        JAVA_VERSION: ${JAVA_VERSION:?versions.env에 JAVA_VERSION 필요}
+        MODULE: gateway
+    depends_on:
+      config-server:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    environment:
+      # dev 프로필 → Config Server에서 application-dev.yml(접속 정보)을 받는다
+      SPRING_PROFILES_ACTIVE: dev
+      # 팀 표준 이름 (gateway/application.yml이 읽는 이름)
+      CONFIG_SERVER_URI: http://config-server:8888
+      # gateway는 optional:configserver 라서 config가 없으면 로컬 기본값으로 조용히 뜬다.
+      # fail-fast를 켜면 optional이어도 config를 못 받을 때 시작을 멈춘다.
+      SPRING_CLOUD_CONFIG_FAIL_FAST: "true"
+      # gateway/application.yml과 config 레포 application-dev.yml의 ${EUREKA_URI} 를 채운다
+      EUREKA_URI: http://eureka-server:8761/eureka/
+      # combination(Python)은 Eureka에 등록하지 않아서 주소를 직접 넘긴다 (gateway/application.yml의 COMBINATION_SERVICE_URI)
+      # JWT 인증 적용 후 Gateway는 기동 시 키가 UTF-8 기준 32바이트 이상인지 검증한다.
+      # DB · 캐시만 띄울 때는 JWT 키가 필요 없다.
+      JWT_SECRET: ${JWT_SECRET:-}
+      COMBINATION_SERVICE_URI: ${COMBINATION_SERVICE_URI:-http://combination-service:8085}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      # true면 통합 Swagger 화면이 열린다: http://localhost:8080/swagger-ui.html
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  # ---------- 업무 서비스 ----------
+  # profiles: 공통(config · eureka · gateway · postgres · valkey)은 항상 뜨고, 업무 서비스는 고른 것만 뜬다.
+  #   docker compose --profile identity up -d        → 공통 + identity
+  #   docker compose --profile all up -d             → 전부
+  #   (메모리: Java 서비스 1개당 약 0.5GB, 전부 띄우면 약 4GB)
+  # 포트를 Mac에 열지 않는다. 밖에서는 gateway(8080)로만 들어온다 (AWS에서 서비스가 비공개인 것과 같게).
+  identity-service:
+    profiles: [all, identity]
+    build:
+      context: ../..
+      dockerfile: docker/java/Dockerfile
+      args:
+        JAVA_VERSION: ${JAVA_VERSION:?versions.env에 JAVA_VERSION 필요}
+        MODULE: identity-service
+    depends_on: *service-depends
+    environment:
+      <<: *service-env
+      # 자기 스키마 계정(identity_svc)의 비밀번호를 표준 이름 DB_PASSWORD로 넘긴다
+      DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?.env에 IDENTITY_DB_PASSWORD 필요}
+      # 인증 변경 적용 후 Identity 기동에는 JWT 키(UTF-8 기준 32바이트 이상)와 Google 값 두 개가 모두 필요하다.
+      JWT_SECRET: ${JWT_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+    healthcheck:
+      <<: *service-health
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
+
+  catalog-service:
+    profiles: [all, catalog]
+    build:
+      context: ../..
+      dockerfile: docker/java/Dockerfile
+      args:
+        JAVA_VERSION: ${JAVA_VERSION:?versions.env에 JAVA_VERSION 필요}
+        MODULE: catalog-service
+    depends_on: *service-depends
+    environment:
+      <<: *service-env
+      DB_PASSWORD: ${CATALOG_DB_PASSWORD:?.env에 CATALOG_DB_PASSWORD 필요}
+    healthcheck:
+      <<: *service-health
+      test: ["CMD", "curl", "-fsS", "http://localhost:8082/actuator/health"]
+
+  preference-service:
+    profiles: [all, preference]
+    build:
+      context: ../..
+      dockerfile: docker/java/Dockerfile
+      args:
+        JAVA_VERSION: ${JAVA_VERSION:?versions.env에 JAVA_VERSION 필요}
+        MODULE: preference-service
+    depends_on: *service-depends
+    environment:
+      <<: *service-env
+      DB_PASSWORD: ${PREFERENCE_DB_PASSWORD:?.env에 PREFERENCE_DB_PASSWORD 필요}
+    healthcheck:
+      <<: *service-health
+      test: ["CMD", "curl", "-fsS", "http://localhost:8084/actuator/health"]
+
+  order-service:
+    profiles: [all, order]
+    build:
+      context: ../..
+      dockerfile: docker/java/Dockerfile
+      args:
+        JAVA_VERSION: ${JAVA_VERSION:?versions.env에 JAVA_VERSION 필요}
+        MODULE: order-service
+    depends_on: *service-depends
+    environment:
+      <<: *service-env
+      DB_PASSWORD: ${ORDERS_DB_PASSWORD:?.env에 ORDERS_DB_PASSWORD 필요}
+      # Order의 주소 소비는 향후 combination 연동 범위다.
+      COMBINATION_SERVICE_URI: ${COMBINATION_SERVICE_URI:-http://combination-service:8085}
+    healthcheck:
+      <<: *service-health
+      test: ["CMD", "curl", "-fsS", "http://localhost:8086/actuator/health"]
+
+  community-service:
+    profiles: [all, community]
+    build:
+      context: ../..
+      dockerfile: docker/java/Dockerfile
+      args:
+        JAVA_VERSION: ${JAVA_VERSION:?versions.env에 JAVA_VERSION 필요}
+        MODULE: community-service
+    depends_on: *service-depends
+    environment:
+      <<: *service-env
+      DB_PASSWORD: ${COMMUNITY_DB_PASSWORD:?.env에 COMMUNITY_DB_PASSWORD 필요}
+    healthcheck:
+      <<: *service-health
+      test: ["CMD", "curl", "-fsS", "http://localhost:8087/actuator/health"]
+
+  # ---------- combination (Python · FastAPI) ----------
+  # Java 공통 틀(x-service-env)을 쓰지 않는다. 지금 코드(app/core/config.py)는 Config Server · Eureka를 쓰지 않고
+  # 환경변수만 읽는다. 그래서 gateway가 Eureka 대신 COMBINATION_SERVICE_URI로 찾아온다.
+  combination-service:
+    profiles: [all, combination]
+    build:
+      context: ../..
+      dockerfile: docker/python/Dockerfile
+      args:
+        PYTHON_VERSION: ${PYTHON_VERSION:?versions.env에 PYTHON_VERSION 필요}
+        MODULE: combination-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PASSWORD: ${COMBINATION_DB_PASSWORD:?.env에 COMBINATION_DB_PASSWORD 필요}
+      REDIS_HOST: valkey
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?.env에 REDIS_PASSWORD 필요}
+      # 업무 서비스 공통 내부 API 공유 키 (x-service-env와 같은 값). 아직 읽는 코드는 없다
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      # gateway가 넣은 X-User-Id를 믿는다. 밖에서 온 X-User-Id는 gateway가 지우고 이 서비스의 포트는 열지 않아서 안전하다
+      TRUST_GATEWAY: "true"
+      # 기본은 mock(외부 호출 없음). live로 바꾸면 OPENAI_API_KEY가 없을 때 서비스가 바로 실패한다
+      LLM_MODE: ${LLM_MODE:-mock}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+    healthcheck:
+      <<: *service-health
+      # slim 이미지에는 curl이 없어서 Python으로 health 주소를 확인한다
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8085/actuator/health', timeout=2)"]
+
+  postgres:
+    image: postgres:${POSTGRES_VERSION:?versions.env에 POSTGRES_VERSION 필요}
+    environment:
+      POSTGRES_DB: yorijori
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 POSTGRES_PASSWORD 필요}
+      # init 스크립트가 서비스 계정을 만들 때만 쓴다
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?.env에 IDENTITY_DB_PASSWORD 필요}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?.env에 CATALOG_DB_PASSWORD 필요}
+      PREFERENCE_DB_PASSWORD: ${PREFERENCE_DB_PASSWORD:?.env에 PREFERENCE_DB_PASSWORD 필요}
+      COMBINATION_DB_PASSWORD: ${COMBINATION_DB_PASSWORD:?.env에 COMBINATION_DB_PASSWORD 필요}
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:?.env에 ORDERS_DB_PASSWORD 필요}
+      COMMUNITY_DB_PASSWORD: ${COMMUNITY_DB_PASSWORD:?.env에 COMMUNITY_DB_PASSWORD 필요}
+    volumes:
+      # PostgreSQL 18 이미지는 데이터를 /var/lib/postgresql/<버전>/docker 아래에 두므로 상위 폴더를 붙인다
+      - pgdata:/var/lib/postgresql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d yorijori"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  valkey:
+    image: valkey/valkey:${VALKEY_VERSION:?versions.env에 VALKEY_VERSION 필요}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?.env에 REDIS_PASSWORD 필요}
+      # valkey-cli가 이 변수를 비밀번호로 쓴다 (명령줄에 -a 로 노출하지 않으려고)
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    # $$ = compose가 치환하지 않고 컨테이너 안 셸에 $ 그대로 넘김
+    # --appendonly yes = 스트림 데이터를 디스크에도 적어서 재시작해도 남게 함
+    command: ["sh", "-c", "exec valkey-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+    volumes:
+      - valkeydata:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
+  valkeydata:

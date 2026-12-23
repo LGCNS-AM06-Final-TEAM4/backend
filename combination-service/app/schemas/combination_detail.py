@@ -1,0 +1,102 @@
+"""Pure CMB-011 input/output models. No persistence, authentication or HTTP dependencies."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+
+
+def nonblank(value: str) -> str:
+    if not value.strip() or value != value.strip():
+        raise ValueError("must be nonblank without surrounding whitespace")
+    return value
+
+
+Identifier = Annotated[str, Field(strict=True, min_length=1), AfterValidator(nonblank)]
+Money = Annotated[int, Field(strict=True, ge=0)]
+Quantity = Annotated[int, Field(strict=True, ge=1)]
+WarningCode = Literal["ALLERGY", "CANNOT_EAT"]
+
+
+class DetailModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+class ItemAssignment(DetailModel):
+    itemId: Identifier
+    productId: Identifier
+    skuId: Identifier | None
+    role: Literal["MAIN", "SIDE"]
+    excluded: bool
+
+
+class SliderLevel(DetailModel):
+    level: Money
+    includedItemIds: list[Identifier]
+    totalAmount: Money
+    reasonMessage: str
+
+
+class DetailContext(DetailModel):
+    combinationId: Identifier
+    title: Identifier
+    imageUrl: str | None
+    saved: bool
+    version: Quantity
+    draftSavedAt: str
+    sliderLevel: Money
+    sliderLevels: list[SliderLevel]
+    items: list[ItemAssignment]
+    pantryLabels: dict[Identifier, Identifier]
+
+    @field_validator("draftSavedAt")
+    @classmethod
+    def timezone_required(cls, value):
+        if datetime.fromisoformat(value).utcoffset() is None:
+            raise ValueError("draftSavedAt requires an ISO-8601 timezone")
+        return value
+
+
+class CurrentProduct(DetailModel):
+    productId: Identifier
+    skuId: Identifier | None
+    name: Identifier
+    imageUrl: str | None
+    price: Money | None
+    discountPrice: Money | None
+    saleStatus: Literal["ON_SALE", "SOLD_OUT", "UNKNOWN"]
+    soldOut: bool | None
+    warnings: list[WarningCode]
+    allergyChecked: bool
+
+
+class CombinationItem(DetailModel):
+    itemId: Identifier
+    productId: Identifier
+    skuId: Identifier | None
+    name: Identifier
+    imageUrl: str | None
+    price: Money | None
+    discountPrice: Money
+    quantity: Quantity
+    amount: Money
+    soldOut: bool
+    warnings: list[WarningCode]
+
+
+class CombinationDetail(DetailModel):
+    combinationId: Identifier
+    title: Identifier
+    imageUrl: str | None
+    saved: bool
+    version: Quantity
+    draftSavedAt: str
+    itemCount: Money
+    totalAmount: Money
+    soldOutCount: Money
+    sliderLevel: Money
+    sliderLevels: list[SliderLevel]
+    mainItems: list[CombinationItem]
+    sideItems: list[CombinationItem]
+    excludedItems: list[CombinationItem]
+    pantryExcludedIngredients: list[str]

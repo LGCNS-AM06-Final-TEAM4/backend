@@ -1,0 +1,30 @@
+GOOGLE_CLIENT_ID: test-client
+GOOGLE_CLIENT_SECRET: ${random.uuid}
+
+spring:
+  cloud:
+    config:
+      enabled: false
+  datasource:
+    url: jdbc:h2:mem:identity_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;INIT=CREATE SCHEMA IF NOT EXISTS identity
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  flyway:
+    enabled: false
+  jpa:
+    hibernate:
+      # V2는 PostgreSQL 전용 문법이라 H2에서는 엔티티 기준으로 테이블을 만듭니다.
+      ddl-auto: create-drop
+  data:
+    redis:
+      password: test-only-not-used
+
+eureka:
+  client:
+    enabled: false
+
+management:
+  health:
+    redis:
+      enabled: false

@@ -1,0 +1,21 @@
+# 요리조리 백엔드 모듈별 코드 오너
+/common/ @JibeomRyu @DFRAKE
+/config-server/ @DFRAKE @JibeomRyu
+/eureka-server/ @DFRAKE @JibeomRyu
+/gateway/ @DFRAKE @JibeomRyu
+
+/identity-service/ @yejun05011
+/catalog-service/ @yejun05011 @JibeomRyu
+/preference-service/ @JibeomRyu
+/combination-service/ @kangtaee @ljw2869
+/order-service/ @koreannewB
+/community-service/ @Hamsukwon
+
+# 빌드, 인프라 및 협업 설정
+/build.gradle @DFRAKE @JibeomRyu
+/settings.gradle @DFRAKE @JibeomRyu
+/gradle/ @DFRAKE @JibeomRyu
+/infra/ @DFRAKE @Hamsukwon
+/infra/local/ @DFRAKE @JibeomRyu @jnnxeo
+/docker/ @DFRAKE @JibeomRyu
+/.github/ @jnnxeo @DFRAKE

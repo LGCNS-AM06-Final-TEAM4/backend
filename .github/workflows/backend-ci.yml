@@ -1,0 +1,43 @@
+name: backend-ci
+
+on:
+  pull_request:
+    # 이전 기능 브랜치를 대상으로 올리는 연속 PR도 빌드한다.
+    branches: [develop, main, "feat/**"]
+  push:
+    branches: [develop]
+
+# 같은 PR의 이전 CI 실행은 취소하고, push 실행은 각각 유지한다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and test all modules
+        run: ./gradlew build --no-daemon
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-test-reports
+          path: "**/build/reports/tests/**"
+          retention-days: 7

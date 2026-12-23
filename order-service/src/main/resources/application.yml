@@ -1,0 +1,122 @@
+server:
+  port: ${SERVER_PORT:8086}
+
+spring:
+  application:
+    name: order-service
+  config:
+    import: optional:configserver:${CONFIG_SERVER_URI:http://localhost:8888}
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:yorijori}?currentSchema=orders
+    username: ${DB_USERNAME:orders_svc}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: orders
+        jdbc.lob.non_contextual_creation: true
+  flyway:
+    enabled: true
+    schemas: orders
+    default-schema: orders
+    baseline-on-migrate: false
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+      timeout: 2s
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
+  cloud:
+    circuitbreaker:
+      resilience4j:
+        disable-time-limiter: true   # 시간 제한은 아래 Feign 설정으로 한다
+    openfeign:
+      circuitbreaker:
+        enabled: true
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 2000
+
+eureka:
+  instance:
+    prefer-ip-address: true
+  client:
+    enabled: ${EUREKA_CLIENT_ENABLED:true}
+    service-url:
+      defaultZone: ${EUREKA_URI:http://localhost:8761/eureka}
+
+# 다른 서비스 내부 API 주소. 비어 있으면 Eureka에서 서비스 이름으로 찾는다
+clients:
+  catalog:
+    url: ${CATALOG_SERVICE_URI:}
+  combination:                  # Python 서비스라 Eureka에 없어 주소가 꼭 필요하다 (Gateway와 같은 환경 변수)
+    url: ${COMBINATION_SERVICE_URI}  # 기본값 없음: 운영에서 빠뜨리면 기동 실패. 로컬은 프로파일 설정에 둔다
+  community:
+    url: ${COMMUNITY_SERVICE_URI:}
+  # 내부 API 공유 키. X-Internal-Key 헤더로 보낸다. 모든 업무 서비스가 같은 값을 쓴다 (값을 로그에 남기지 않는다)
+  internal-key: ${INTERNAL_API_KEY:}
+
+# stream·event-type 이름은 명세에 아직 없어 임시 값이다. 팀에서 정하면 여기만 바꾼다
+events:
+  outbox:                       # outbox_event → Redis Streams 공통 발행기
+    enabled: true
+    poll-delay-ms: 1000
+    batch-size: 50
+    max-attempts: 10
+    # 발행 stream 길이 상한 (XADD MAXLEN ~). 피크 발행률 × 소비자 장애를 버틸 시간 + 여유분
+    # [가정] 피크 50건/초 × 30분 = 90,000 + 여유 → 100,000. 부하 측정 후 조정한다
+    max-len: 100000
+    streams:
+      OrderPaid: order-events                 # EVT-002 모의 결제 완료
+      WithdrawalProcessed: withdrawal-results # EVT-007 탈퇴 데이터 삭제 결과
+  dead-max-len: 10000           # 처리할 수 없어 격리한 '{stream}:dead' 길이 상한. 격리 내용은 ERROR 로그에도 남는다
+  combination-saved:            # EVT-005 조합 임시 저장·저장 요청
+    enabled: true
+    stream: combination-events
+    event-type: CombinationSaveRequested
+    group: order-service
+  product-changed:              # EVT-006 상품 변경
+    enabled: true
+    stream: catalog-events
+    event-type: ProductChanged
+    group: order-service
+  user-withdrawn:               # EVT-001 회원 탈퇴
+    enabled: true
+    stream: identity-events
+    event-type: UserWithdrawn
+    group: order-service
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-size: 10
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        ignore-exceptions:           # 404·403 같은 정상 거절은 장애로 세지 않는다
+          - feign.FeignException$FeignClientException
+  timelimiter:
+    configs:
+      default:
+        timeout-duration: 3s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized

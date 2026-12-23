@@ -1,0 +1,55 @@
+name: ai-ci
+
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - "combination-service/**"
+      - ".github/workflows/ai-ci.yml"
+  push:
+    branches: [develop]
+    paths:
+      - "combination-service/**"
+      - ".github/workflows/ai-ci.yml"
+
+# 같은 PR의 이전 CI 실행은 취소하고, push 실행은 각각 유지한다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  ai-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: combination-service
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: combination-service/requirements.txt
+
+      - name: Set up Node 22 for data exporter tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test output publication rollback
+        working-directory: combination-service
+        run: node --test tests/test_publish_output.mjs
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-asyncio
+
+      - name: Run pytest
+        run: pytest -v

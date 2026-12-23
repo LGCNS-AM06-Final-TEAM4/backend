@@ -1,0 +1,32 @@
+plugins {
+    id 'java-test-fixtures'
+}
+
+bootJar {
+    enabled = false
+}
+
+jar {
+    enabled = true
+}
+
+dependencies {
+    compileOnly libs.jakarta.persistence.api
+    compileOnly libs.spring.data.jpa
+    // CommonExceptionHandler용. gateway(WebFlux)에 servlet · webmvc가 딸려 가지 않도록 compileOnly로 둔다
+    compileOnly libs.spring.boot.starter.webmvc
+    // ApiDocsAutoConfiguration용. springdoc을 넣은 서비스에서만 동작한다
+    compileOnly libs.springdoc.openapi.starter.webmvc.api
+
+    testFixturesImplementation platform(rootProject.libs.spring.boot.dependencies)
+    testFixturesImplementation libs.spring.boot.starter.test
+
+    testImplementation libs.spring.boot.starter.test
+    testImplementation libs.jakarta.persistence.api
+    testImplementation libs.spring.data.jpa
+    testImplementation libs.spring.boot.starter.webmvc
+    testImplementation libs.spring.boot.starter.webmvc.test
+    testImplementation libs.spring.boot.starter.validation
+    testImplementation libs.springdoc.openapi.starter.webmvc.api
+    testImplementation 'org.springframework.security:spring-security-core'
+}

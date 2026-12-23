@@ -1,0 +1,35 @@
+#!/bin/sh
+# 요리조리 팀 공통 커밋 메시지 규칙 검사 훅 (frontend scripts/check-commit-msg.mjs와 동일 규칙)
+# 활성화 방법: git config core.hooksPath .githooks
+
+set -eu
+
+msg_file="${1:-}"
+if [ -z "$msg_file" ] || [ ! -f "$msg_file" ]; then
+  exit 0
+fi
+
+first_line=$(head -n 1 "$msg_file" | tr -d '\r')
+
+case "$first_line" in
+  "Merge "*|"Revert "*)
+    exit 0
+    ;;
+esac
+
+if printf '%s\n' "$first_line" | grep -Eq '^(feat|fix|refactor|docs|chore)\([0-9]+(\.[0-9]+)*\): [^[:space:]].*$'; then
+  exit 0
+fi
+
+cat >&2 <<EOF
+[commit-msg] 커밋 메시지 형식이 팀 협업 규칙과 다릅니다.
+  입력값: $first_line
+
+  규칙: type(WBS번호): 요약
+  허용 타입: feat, fix, refactor, docs, chore
+  예시:
+    feat(2.3.1): 환불 API 구현
+    chore(2.1.1): 백엔드 멀티모듈 초기 세팅
+    fix(2.5.2): 장바구니 금액 합계 오류 수정
+EOF
+exit 1

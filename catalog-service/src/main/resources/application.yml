@@ -1,0 +1,83 @@
+server:
+  port: ${SERVER_PORT:8082}
+
+spring:
+  application:
+    name: catalog-service
+  config:
+    import: optional:configserver:${CONFIG_SERVER_URI:http://localhost:8888}
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:yorijori}?currentSchema=catalog
+    username: ${DB_USERNAME:catalog_svc}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: catalog
+        jdbc.lob.non_contextual_creation: true
+  flyway:
+    enabled: true
+    schemas: catalog
+    default-schema: catalog
+    baseline-on-migrate: false
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+      timeout: 2s
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 3000
+
+eureka:
+  instance:
+    prefer-ip-address: true
+  client:
+    enabled: ${EUREKA_CLIENT_ENABLED:true}
+    service-url:
+      defaultZone: ${EUREKA_URI:http://localhost:8761/eureka}
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-size: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+  timelimiter:
+    configs:
+      default:
+        timeout-duration: 3s
+
+catalog:
+  search:
+    # 검증되지 않은 내부 공급·계정 수명·안전 사전을 기본값으로 만들어 쓰지 않는다.
+    token-key: ${SEARCH_TOKEN_KEY:}
+    dictionary-version: ${SEARCH_DICTIONARY_VERSION:}
+    allergen-codes: ${SEARCH_ALLERGEN_CODES:}
+    preference-url: ${SEARCH_PREFERENCE_URL:}
+    ingredient-data-ready: ${SEARCH_INGREDIENT_DATA_READY:false}
+    ingredient-dictionary-version: ${SEARCH_INGREDIENT_DICTIONARY_VERSION:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized

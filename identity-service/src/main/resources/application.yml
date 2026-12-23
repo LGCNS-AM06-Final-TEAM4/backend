@@ -1,0 +1,103 @@
+server:
+  port: ${SERVER_PORT:8081}
+
+spring:
+  application:
+    name: identity-service
+  config:
+    import: optional:configserver:${CONFIG_SERVER_URI:http://localhost:8888}
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:yorijori}?currentSchema=identity
+    username: ${DB_USERNAME:identity_svc}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+      data-source-properties:
+        # 중복 저장 오류에 구글 회원 고유번호, 토큰 해시 같은 실제 값이 붙어 로그에 남지 않게 합니다
+        logServerErrorDetail: false
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: identity
+        jdbc.lob.non_contextual_creation: true
+  flyway:
+    enabled: true
+    schemas: identity
+    default-schema: identity
+    baseline-on-migrate: false
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+      timeout: 2s
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 3000
+
+clients:
+  preference:
+    # 비어 있으면 Eureka에서 찾습니다. Eureka 없이 실행할 때만 주소를 넣습니다(예: http://localhost:8084).
+    url: ${PREFERENCE_SERVICE_URI:}
+
+identity:
+  internal:
+    # 서비스 간 API(/internal/**)의 공유 키. 받을 때 확인하고, 다른 서비스를 부를 때도 보냅니다.
+    # 비어 있으면 받은 호출을 모두 401로 거절하고, 기존 회원의 로그인도 503으로 실패합니다.
+    api-key: ${INTERNAL_API_KEY:}
+  auth:
+    google:
+      # 값은 환경변수로만 넣습니다. 코드에 적지 않습니다.
+      client-id: ${GOOGLE_CLIENT_ID}
+      client-secret: ${GOOGLE_CLIENT_SECRET}
+      token-uri: https://oauth2.googleapis.com/token
+      user-info-uri: https://openidconnect.googleapis.com/v1/userinfo
+    jwt:
+      secret: ${JWT_SECRET}
+      # access 30분, refresh 14일(2026-12-19 회의 결정)
+      access-ttl: ${JWT_ACCESS_TTL:30m}
+      refresh-ttl: ${JWT_REFRESH_TTL:14d}
+    nickname:
+      # [미정] 숫자 자릿수와 재시도 횟수는 명세에 없는 임시값입니다
+      suffix-digits: 4
+      max-attempts: 5
+
+eureka:
+  instance:
+    prefer-ip-address: true
+  client:
+    enabled: ${EUREKA_CLIENT_ENABLED:true}
+    service-url:
+      defaultZone: ${EUREKA_URI:http://localhost:8761/eureka}
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-size: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+  timelimiter:
+    configs:
+      default:
+        timeout-duration: 3s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized

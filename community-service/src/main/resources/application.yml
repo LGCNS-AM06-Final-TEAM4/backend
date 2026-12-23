@@ -1,0 +1,93 @@
+server:
+  port: ${SERVER_PORT:8087}
+
+spring:
+  application:
+    name: community-service
+  config:
+    import: optional:configserver:${CONFIG_SERVER_URI:http://localhost:8888}
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:yorijori}?currentSchema=community
+    username: ${DB_USERNAME:community_svc}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: community
+        jdbc.lob.non_contextual_creation: true
+  flyway:
+    enabled: true
+    schemas: community
+    default-schema: community
+    baseline-on-migrate: false
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+      timeout: 2s
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
+  cloud:
+    openfeign:
+      circuitbreaker:
+        enabled: true
+      client:
+        config:
+          default:
+            connect-timeout: 1000
+            read-timeout: 2000
+
+clients:
+  # 내부 API 공유 키. X-Internal-Key 헤더로 보낸다. 모든 업무 서비스가 같은 값을 쓴다
+  internal-key: ${INTERNAL_API_KEY:}
+
+# [제안 P-1222-03] 스트림·이벤트 이름은 명세에 아직 없어 order-service와 같은 임시 값을 쓴다. 정해지면 여기만 바꾼다
+events:
+  enabled: true
+  group: community-service
+  retry-delay: 3s
+  product-changed: # EVT-006
+    stream: catalog-events
+    event-type: ProductChanged
+  profile-changed: # EVT-004
+    stream: identity-events
+    event-type: ProfileChanged
+
+eureka:
+  instance:
+    prefer-ip-address: true
+  client:
+    enabled: ${EUREKA_CLIENT_ENABLED:true}
+    service-url:
+      defaultZone: ${EUREKA_URI:http://localhost:8761/eureka}
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-size: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        ignore-exceptions: # 4xx는 상대 서비스의 장애가 아니다
+          - feign.FeignException$FeignClientException
+  timelimiter:
+    configs:
+      default:
+        timeout-duration: 4s # Feign 연결 1초 + 응답 2초보다 길어야 한다
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized

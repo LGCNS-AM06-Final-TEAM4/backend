@@ -1,0 +1,29 @@
+dependencies {
+    implementation project(':common')
+
+    implementation libs.spring.boot.starter.webmvc
+    implementation libs.spring.boot.starter.data.jpa
+    implementation libs.spring.boot.starter.data.redis
+    implementation libs.spring.boot.starter.validation
+    implementation libs.spring.boot.starter.actuator
+    implementation libs.spring.boot.starter.flyway
+    implementation libs.flyway.database.postgresql
+
+    implementation libs.spring.cloud.starter.netflix.eureka.client
+    implementation libs.spring.cloud.starter.config
+    implementation libs.spring.cloud.starter.openfeign
+    implementation libs.spring.cloud.starter.circuitbreaker.resilience4j
+
+    compileOnly libs.lombok
+    annotationProcessor libs.lombok
+    runtimeOnly libs.postgresql
+
+    testImplementation libs.spring.boot.starter.test
+    testImplementation libs.spring.boot.starter.webmvc.test
+    testRuntimeOnly libs.h2
+
+    // H2 프로필에서 생략되는 Flyway DDL을 PostgreSQL 18에서 검증한다.
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+    testImplementation 'org.testcontainers:testcontainers-postgresql'
+}

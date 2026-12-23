@@ -3,6 +3,26 @@ description: 동작이 기대와 다를 때 등록합니다
 title: "[WBS번호] 버그 요약"
 labels: ["bug"]
 body:
+  - type: dropdown
+    id: service
+    attributes:
+      label: 대상 서비스 모듈
+      options:
+        - identity
+        - catalog
+        - preference
+        - combination
+        - order
+        - community
+        - core/common
+        - infra
+    validations:
+      required: true
+  - type: input
+    id: wbs
+    attributes:
+      label: 관련 WBS 번호
+      placeholder: "2.3.1 (없으면 -)"
   - type: textarea
     id: symptom
     attributes:

@@ -1,0 +1,14 @@
+rootProject.name = 'yorijori-backend'
+
+include(
+    'common',
+    'common-event',
+    'config-server',
+    'eureka-server',
+    'gateway',
+    'identity-service',
+    'catalog-service',
+    'preference-service',
+    'order-service',
+    'community-service'
+)
