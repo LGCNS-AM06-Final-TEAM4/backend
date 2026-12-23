@@ -1,0 +1,158 @@
+"""Short transactions with DB uniqueness, row claims and fencing tokens (PostgreSQL)."""
+
+import time
+from uuid import uuid4
+
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
+
+from app.models.generation_job import CalculatedCombination, DraftOutbox, GenerationJob
+from app.services.job_contracts import JobClaim, JobError
+
+
+def public_job(job):
+    return {
+        "jobId": job.id,
+        "type": job.kind,
+        "status": job.status,
+        "stage": job.stage,
+        "requestId": job.request_id,
+        "eventCardId": job.event_card_id,
+        "resultId": job.result_id,
+        "errorCode": job.error_code,
+    }
+
+
+class JobRepository:
+    def __init__(self, sessions, *, clock=time.time, lease_seconds=60, max_attempts=3):
+        self.sessions, self.clock = sessions, clock
+        self.lease_seconds, self.max_attempts = lease_seconds, max_attempts
+
+    def existing(self, owner_id, key, body):
+        with self.sessions() as db:
+            job = db.scalar(
+                select(GenerationJob).where(
+                    GenerationJob.owner_id == owner_id,
+                    GenerationJob.kind == "COMBINATION",
+                    GenerationJob.command_key == key,
+                )
+            )
+            if job is None:
+                return None
+            if job.body != body:
+                raise JobError(422, "COMMAND_PAYLOAD_MISMATCH")
+            return public_job(job)
+
+    def accept(self, owner_id, key, body, snapshot):
+        try:
+            with self.sessions.begin() as db:
+                job = GenerationJob(
+                    id=str(uuid4()),
+                    owner_id=owner_id,
+                    kind="COMBINATION",
+                    command_key=key,
+                    body=body,
+                    request_id=body["requestId"],
+                    event_card_id=body["eventCardId"],
+                    condition_revision=snapshot["conditionRevision"],
+                    snapshot=snapshot,
+                    status="RUNNING",
+                    stage="UNDERSTANDING",
+                    attempts=0,
+                    created_at=self.clock(),
+                )
+                db.add(job)
+                db.flush()
+                result = public_job(job)
+            return result
+        except IntegrityError:
+            # The unique command key is arbitrated by the DB, including concurrent accepts.
+            existing = self.existing(owner_id, key, body)
+            if existing is None:
+                raise
+            return existing
+
+    def status(self, owner_id, job_id):
+        with self.sessions() as db:
+            job = db.get(GenerationJob, job_id)
+            if job is None or job.owner_id != owner_id:
+                raise JobError(404, "JOB_NOT_FOUND")
+            return public_job(job)
+
+    def claim(self):
+        now = self.clock()
+        with self.sessions.begin() as db:
+            job = db.scalar(
+                select(GenerationJob)
+                .where(
+                    GenerationJob.kind == "COMBINATION",
+                    GenerationJob.status == "RUNNING",
+                    or_(GenerationJob.token.is_(None), GenerationJob.lease_until <= now),
+                )
+                .order_by(GenerationJob.created_at, GenerationJob.id)
+                .with_for_update(skip_locked=True)
+                .limit(1)
+            )
+            if job is None:
+                return None
+            if job.attempts >= self.max_attempts:
+                job.status, job.error_code = "FAILED", "EXECUTION_RETRY_EXHAUSTED"
+                job.token, job.lease_until = None, None
+                return None
+            job.token, job.lease_until = str(uuid4()), now + self.lease_seconds
+            job.attempts += 1
+            job.stage = "PICKING_PRODUCTS"
+            return JobClaim(job.id, job.token, job.owner_id, job.snapshot)
+
+    def _locked(self, db, claim):
+        job = db.scalar(
+            select(GenerationJob).where(GenerationJob.id == claim.job_id).with_for_update()
+        )
+        if (
+            job is None
+            or job.status != "RUNNING"
+            or job.token != claim.token
+            or job.lease_until <= self.clock()
+        ):
+            return None
+        return job
+
+    def fail(self, claim, code, diagnostics=None):
+        with self.sessions.begin() as db:
+            job = self._locked(db, claim)
+            if job is None:
+                return False
+            job.status, job.error_code, job.diagnostics = "FAILED", code, diagnostics
+            job.token, job.lease_until = None, None
+            return True
+
+    def complete(self, claim, calculation, payload):
+        # Result, DRAFT intent and success are a single commit, never a broker call here.
+        with self.sessions.begin() as db:
+            job = self._locked(db, claim)
+            if job is None:
+                return False
+            result = CalculatedCombination(
+                id=payload["combinationId"],
+                job_id=job.id,
+                owner_id=job.owner_id,
+                version=1,
+                calculation=calculation,
+                created_at=self.clock(),
+            )
+            db.add(result)
+            db.flush()
+            db.add(
+                DraftOutbox(
+                    event_id=payload["eventId"],
+                    job_id=job.id,
+                    combination_id=result.id,
+                    payload=payload,
+                    created_at=self.clock(),
+                    attempts=0,
+                )
+            )
+            db.flush()
+            job.result_id, job.status, job.stage = result.id, "SUCCEEDED", "SETTING_CARDS"
+            job.token, job.lease_until = None, None
+            return True
