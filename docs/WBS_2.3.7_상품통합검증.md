@@ -57,5 +57,5 @@ Docker가 없으면 생략되므로 결과 XML의 skipped를 확인한다.
 
 1. `infra/local/stack.yml`은 상품 서비스에 `SEARCH_PREFERENCE_URL`, `SEARCH_DICTIONARY_VERSION`, `SEARCH_ALLERGEN_CODES`를 넘기지 않는다. 이 값 없이 실행하면 알레르기가 없는 회원도 검색이 503이다.
 2. dataset v2.0.0에는 알레르기 검수 완료(`VERIFIED`) 상품이 없다. 그대로 넣으면 알레르기가 있는 회원은 검색할 수 없다.
-3. dataset 상품 5,147개는 판매 상태를 모른다(`is_sold_out` null). 검색에는 나오지만 주문은 503이다.
-4. PR #180은 상품 ID를 SKU로 보낸다. SKU가 상품 ID와 다르면 재고가 있어도 404 `PRODUCT_NOT_FOUND`다. CAT-I01 응답에 SKU가 없기 때문이며, 위 대조는 두 값을 같게 맞춰 실행했다.
+3. dataset v2.0.0의 상품 5,147개는 판매 상태를 모른다(`is_sold_out` null). 검색에는 나오지만 주문은 503이다. [PR #171](https://github.com/LGCNS-AM06-Final-TEAM4/backend/pull/171)의 `catalog-v2.0.1-review.md`에는 v2.0.1이 초기 재고 0이면 `true`, 양수이면 `false`로 채운다고 되어 있다. v2.0.1 파일로는 아직 확인하지 않았다.
+4. 장바구니 요청에 SKU가 없으면 주문 서비스는 상품 ID를 SKU로 대신 쓴다(`ProductInfo.skuOrProductId()`). CAT-I01 응답과 명세에 `skuId`가 없기 때문이다. 이때 실제 SKU가 상품 ID와 다르면 PR #180의 재고 예약은 재고가 있어도 404 `PRODUCT_NOT_FOUND`다. 위 대조는 두 값을 같게 맞춰 실행했다. CAT-I04는 `inventory-test` 프로필 전용이므로 공개 주문에는 영향이 없다.
