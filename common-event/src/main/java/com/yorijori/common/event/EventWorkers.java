@@ -35,6 +35,10 @@ class EventWorkers implements SmartLifecycle {
                 throw new IllegalStateException("같은 이벤트를 두 번 구독했습니다: stream=" + subscription.stream()
                         + ", eventType=" + subscription.eventType());
             }
+            if (props.ignoredTypesOf(subscription.stream()).contains(subscription.eventType())) {
+                throw new IllegalStateException("구독한 이벤트가 events.ignored에도 있습니다: stream="
+                        + subscription.stream() + ", eventType=" + subscription.eventType());
+            }
         }
         Map<String, String> routes = props.outbox().streams();
         routes.forEach((eventType, stream) -> {
