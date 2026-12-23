@@ -203,11 +203,23 @@ public class ProductSearchService {
         List<SearchProduct> products = searchQueries.search(keyword, sort);
         // 검색된 상품에 검수 자료가 없으면 다른 상품에는 있는지 확인한다. 하나도 없으면 0건으로 확정할 수 없다.
         if (!context.allergenCodes().isEmpty() && products.stream().noneMatch(p -> reviewed(p, context, approvals))
-                && searchQueries.findByIds(approvals.stream().map(SearchProperties.SafetyApproval::productId).toList())
-                        .stream().noneMatch(p -> reviewed(p, context, approvals))) {
+                && !hasReviewedProduct(context, approvals)) {
             throw new BusinessException(SearchErrorCode.SAFETY_CONTEXT_NOT_READY);
         }
         return products.stream().filter(p -> safe(p, context, approvals)).toList();
+    }
+
+    private boolean hasReviewedProduct(Context context, Set<SearchProperties.SafetyApproval> approvals) {
+        List<String> ids = approvals.stream().filter(a -> context.dictionaryVersion().equals(a.dictionaryVersion()))
+                .map(SearchProperties.SafetyApproval::productId).distinct().toList();
+        // 검수 자료는 상품 수만큼 많을 수 있어 나눠서 찾고, 하나라도 나오면 멈춘다.
+        for (int from = 0; from < ids.size(); from += 1000) {
+            if (searchQueries.findByIds(ids.subList(from, Math.min(from + 1000, ids.size()))).stream()
+                    .anyMatch(p -> reviewed(p, context, approvals))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 자동완성용. 이름과 브랜드에서 추천어도 뽑아야 해서 Java에서 거른다. 규칙은 searchMatches와 같아야 한다. */

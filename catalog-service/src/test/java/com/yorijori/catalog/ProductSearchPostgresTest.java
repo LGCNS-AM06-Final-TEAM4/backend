@@ -611,6 +611,19 @@ class ProductSearchPostgresTest {
     }
 
     @Test
+    void manyApprovalsDoNotBreakSearchWithoutReviewedMatches() throws Exception {
+        // PostgreSQL은 한 쿼리에 값을 65,535개까지만 넣을 수 있다
+        var approvals = new java.util.ArrayList<>(java.util.stream.IntStream.range(0, 70_000)
+                .mapToObj(i -> new SearchProperties.SafetyApproval("old" + i, "c1", 1, "d1")).toList());
+        when(safety.current("u1")).thenReturn(new Context(List.of("MILK"), List.of(), "d1", "2"));
+        doReturn(approvals).when(properties).safetyApprovals();
+        mvc.perform(get(PATH).principal(() -> "u1").param("keyword", "일치없음")).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("SAFETY_CONTEXT_NOT_READY"));
+        approvals.add(new SearchProperties.SafetyApproval("001", "c1", 1, "d1"));
+        assertEquals(0, data(get(PATH).principal(() -> "u1").param("keyword", "일치없음")).get("totalCount").asInt());
+    }
+
+    @Test
     void searchReadsOnlyMatchingProducts() throws Exception {
         jdbc.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public");
         jdbc.execute("SELECT public.pg_stat_statements_reset()");
