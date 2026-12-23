@@ -1,5 +1,6 @@
 # EventBridge Scheduler: 평일 아침 RDS · NAT 인스턴스 켜기 · 저녁 끄기 (사용신청서 "RDS · NAT 시작 · 정지 예약")
 # NAT 인스턴스 일정은 ③단계(var.run_stage_enabled)에서 같은 기간 · 같은 방식으로 더한다.
+# ③단계에는 ECS 태스크를 매일 18:05에 0개로 줄이는 예비 예약도 있다 (맨 아래).
 #
 # 휴강 · 공휴일을 건너뛰려고 기간(var.operation_periods)마다 일정을 따로 만들고 시작일 · 종료일을 건다.
 # cron은 한국시간으로 해석한다 (schedule_expression_timezone). 요금: 월 1,400만 회까지 무료
@@ -159,6 +160,64 @@ resource "aws_scheduler_schedule" "nat" {
     arn      = "arn:aws:scheduler:::aws-sdk:ec2:${each.value.api}"
     role_arn = aws_iam_role.scheduler[0].arn
     input    = jsonencode({ InstanceIds = [aws_instance.nat[0].id] })
+
+    retry_policy {
+      maximum_retry_attempts = 3
+    }
+  }
+}
+
+# ---------- ③단계: 저녁 ECS 끄기 예비 예약 ----------
+# 먼저 끄는 것은 GitHub Actions(night-down, 18:00)다. 그 예약이 늦거나 빠져도 태스크가 밤새 남지 않게 18:05에 한 번 더 0개로 줄인다.
+# 휴일 · 주말에 손으로 켠 태스크도 꺼지도록 기간(operation_periods) 없이 매일 돈다. 이미 0개면 바뀌는 것이 없다.
+# 서비스 목록은 ecs.tf의 ecs_services를 그대로 쓴다. 태스크 수는 Terraform이 무시하므로(ignore_changes) 서로 다투지 않는다.
+# 역할은 따로 둔다: ECS 서비스 8개의 UpdateService만 할 수 있고 RDS · NAT는 건드리지 못한다.
+data "aws_iam_policy_document" "scheduler_ecs" {
+  count = var.run_stage_enabled ? 1 : 0
+
+  statement {
+    actions   = ["ecs:UpdateService"]
+    resources = [for s in aws_ecs_service.service : s.id]
+  }
+}
+
+resource "aws_iam_role" "scheduler_ecs" {
+  count = var.run_stage_enabled ? 1 : 0
+
+  name               = "${var.name}-scheduler-ecs"
+  description        = "EventBridge Scheduler: scale ECS services to 0 in the evening"
+  assume_role_policy = data.aws_iam_policy_document.scheduler_trust.json
+  tags               = { Service = "scheduler" }
+}
+
+resource "aws_iam_role_policy" "scheduler_ecs" {
+  count = var.run_stage_enabled ? 1 : 0
+
+  name   = "ecs-scale-down"
+  role   = aws_iam_role.scheduler_ecs[0].id
+  policy = data.aws_iam_policy_document.scheduler_ecs[0].json
+}
+
+resource "aws_scheduler_schedule" "ecs_stop" {
+  for_each   = var.run_stage_enabled ? local.ecs_services : {}
+  name       = "${var.name}-ecs-stop-${each.key}"
+  group_name = aws_scheduler_schedule_group.main[0].name
+
+  schedule_expression          = var.ecs_stop_cron
+  schedule_expression_timezone = "Asia/Seoul"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = "arn:aws:scheduler:::aws-sdk:ecs:updateService"
+    role_arn = aws_iam_role.scheduler_ecs[0].arn
+    input = jsonencode({
+      Cluster      = aws_ecs_cluster.main[0].name
+      Service      = aws_ecs_service.service[each.key].name
+      DesiredCount = 0
+    })
 
     retry_policy {
       maximum_retry_attempts = 3

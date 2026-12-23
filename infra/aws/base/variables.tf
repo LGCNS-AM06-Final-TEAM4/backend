@@ -212,6 +212,12 @@ variable "nat_stop_cron" {
   default     = "cron(10 18 ? * MON-FRI *)"
 }
 
+variable "ecs_stop_cron" {
+  description = "ECS 태스크 0개로 줄이기 예비 예약 (한국시간, 휴일 포함 매일). night-down(18:00) 뒤, RDS · NAT 끄기(18:10) 전"
+  type        = string
+  default     = "cron(5 18 * * ? *)"
+}
+
 variable "log_retention_days" {
   description = "ECS 로그(CloudWatch Logs) 보관 기간. 개발 · 시연용이라 짧게 둔다"
   type        = number
