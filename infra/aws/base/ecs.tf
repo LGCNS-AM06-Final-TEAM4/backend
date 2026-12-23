@@ -11,13 +11,22 @@
 # 처음에는 태스크 0개(desired_count = 0)로 만든다. ECR이 비어 있어도 apply가 멈추지 않는다.
 # 태스크 수와 실행 중인 태스크 정의는 GitHub Actions(deploy.yml · 켜고 끄기)가 바꾸므로 Terraform은 무시한다.
 #
-# 내부 주소(Cloud Map 이름 platform · combination)는 ①단계 cloudmap.tf가 만들고, 여기서는 ECS 서비스를 그 이름에 연결만 한다.
+# 내부 주소(Cloud Map 이름 platform · combination · preference · catalog)는 ①단계 cloudmap.tf가 만들고, 여기서는 ECS 서비스를 그 이름에 연결만 한다.
 
 locals {
   run = var.run_stage_enabled
 
   platform_host   = "${local.cloud_map_names["platform"]}.${local.cloud_map_namespace}"
   combination_uri = "http://${local.cloud_map_names["combination-service"]}.${local.cloud_map_namespace}:${var.services["combination-service"]}"
+  preference_uri  = "http://${local.cloud_map_names["preference-service"]}.${local.cloud_map_namespace}:${var.services["preference-service"]}"
+
+  # catalog-service의 상품 검색 설정. 사전 버전과 알레르기 코드 45개는 로컬(infra/local/stack.yml)과 같은 값으로 맞춘다.
+  # DB의 catalog.dictionary_release에 같은 버전이 PUBLISHED로 있어야 검색이 된다 (없으면 503)
+  catalog_search_env = {
+    SEARCH_PREFERENCE_URL     = local.preference_uri
+    SEARCH_DICTIONARY_VERSION = "ADR-0001-2026-12-18-FINAL"
+    SEARCH_ALLERGEN_CODES     = "ALMOND,BEEF,BUCKWHEAT,CASHEW,CELERY,CHICKEN,CINNAMON,COCONUT,CORN,CORN_FLOUR,CRAB,CRUSTACEAN,EGG,FISH,GOAT_MILK,GOAT_MILK_POWDER,HAZELNUT,LUPIN,MACADAMIA,MACKEREL,MILK,MOLLUSC,MUSTARD,NUTS,PEACH,PEANUT,PINE_NUT,PISTACHIO,PORK,RAW_MILK_UNSPECIFIED,SESAME,SHEEP_MILK,SHELLFISH,SHRIMP,SKIM_MILK_POWDER,SOY,SOY_MILK,SQUID,STEVIA,SULFITE,TARO_STEM,TOMATO,WALNUT,WHEAT,WHITE_RICE"
+  }
 
   # 컨테이너 공통값 (업무 Java 서비스 · gateway가 Config Server · Eureka를 쓴다)
   java_platform_env = {
@@ -105,7 +114,8 @@ locals {
           { REDIS_SSL_ENABLED = "true" }, # ElastiCache는 TLS 필수 (data.tf transit_encryption_mode = required)
           # order-service는 이 값이 없으면 기동하지 않는다
           svc == "order-service" ? { COMBINATION_SERVICE_URI = local.combination_uri } : {},
-          lookup(var.service_extra_env, svc, {}), # 값이 정해지면 variables.tf에 적는다 (SEARCH_* 등)
+          svc == "catalog-service" ? local.catalog_search_env : {},
+          lookup(var.service_extra_env, svc, {}), # 값이 정해지면 variables.tf에 적는다
         )
         secrets = concat(
           [
