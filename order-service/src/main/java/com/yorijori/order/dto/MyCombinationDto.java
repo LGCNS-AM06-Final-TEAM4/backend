@@ -29,8 +29,10 @@ public final class MyCombinationDto {
             @Schema(description = "구성 상품 줄 수 (품절 포함)", example = "3") int itemCount,
             @Schema(description = "지금 판매가(할인가 우선) × 수량, 품절 제외", example = "42790") long totalAmount,
             @Schema(example = "2026-12-17T00:36:25Z") String savedAt,
-            @Schema(description = "이 조합을 결제한 적이 있는지 [가정: 이 저장 조합 또는 같은 AI 조합을 결제한 PAID 주문이 있으면 true]")
-            boolean purchased
+            @Schema(description = "이 조합을 결제한 적이 있는지 [가정: 이 저장 조합·같은 AI 조합을 결제했거나, 결제한 조합을 저장한 것이면 true]")
+            boolean purchased,
+            @Schema(description = "이어진 구매 조합 중 커뮤니티에 공유한 것이 있는지. 선택 삭제 모달 문구에 쓴다 (M-04b-1)")
+            boolean shared
     ) {}
 
     @Schema(description = "임시 저장 탭(tab=DRAFT) 항목")
@@ -49,7 +51,8 @@ public final class MyCombinationDto {
 
     // ---------------------------------------------------------------- API-ORD-021
     public record SavedRequest(
-            @Schema(description = "true 저장, false 저장 취소", example = "false", requiredMode = Schema.RequiredMode.REQUIRED)
+            @Schema(description = "true 내 조합에 저장, false 조합 삭제 (C-01 더보기 > 조합 삭제). 삭제하면 임시 저장 탭에도 안 보인다",
+                    example = "false", requiredMode = Schema.RequiredMode.REQUIRED)
             @NotNull(message = "필수 값이에요.") Boolean saved
     ) {}
 
@@ -57,21 +60,23 @@ public final class MyCombinationDto {
     public record SavedResponse(
             @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String myCombinationId,
             @Schema(example = "SAVED") String type,
-            @Schema(description = "저장 표시가 붙은 저장 조합 ID. PURCHASED에서 이어진 저장 조합이 없고 saved=false면 null",
+            @Schema(description = "저장하거나 삭제한 저장 조합 ID. PURCHASED에서 이어진 저장 조합이 없고 saved=false면 null",
                     example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String savedCombinationId,
             boolean saved,
-            @Schema(description = "DRAFT | SAVED | PURCHASED (잠정)", example = "DRAFT") String status
+            @Schema(description = "SAVED | DELETED (type=SAVED) / PURCHASED (type=PURCHASED) (잠정)", example = "DELETED")
+            String status
     ) {}
 
     // ---------------------------------------------------------------- API-ORD-024
     public record BatchUnsaveRequest(
-            @Schema(description = "저장 해제할 저장 조합 ID (1개 이상)", example = "[\"0193f2a4-5b6c-7d8e-9f01-23456789abcd\"]")
+            @Schema(description = "삭제할 저장 조합 ID (1개 이상). 전부 본인 것이어야 하고, 하나라도 없거나 남의 것이면 아무것도 안 지운다",
+                    example = "[\"0193f2a4-5b6c-7d8e-9f01-23456789abcd\"]")
             @Size(max = 200) List<@NotBlank @Size(max = 64) String> savedCombinationIds
     ) {}
 
-    @Schema(description = "API-ORD-024 응답")
+    @Schema(description = "API-ORD-024 응답 (M-04 선택 삭제)")
     public record BatchUnsaveResponse(
-            @Schema(description = "실제로 해제한 개수 (이미 해제된 것은 안 셈)", example = "1") int unsavedCount,
+            @Schema(description = "이번에 삭제한 개수 (이미 삭제된 것은 안 셈). 이름은 화면 호환을 위해 그대로 둔다", example = "1") int unsavedCount,
             @Schema(description = "남은 저장한 조합 수 (탭 숫자 갱신)", example = "0") int totalCount
     ) {}
 
@@ -83,10 +88,14 @@ public final class MyCombinationDto {
             String title,
             String imageUrl,
             @Schema(description = "DRAFT | SAVED | PURCHASED (잠정)", example = "SAVED") String status,
-            @Schema(description = "헤더 버튼: true 저장됨 / false 내 조합에 저장") boolean saved,
-            @Schema(description = "결제한 조합(PURCHASED)만") String purchasedAt,
-            @Schema(description = "커뮤니티 공유 여부 (ORD-I04가 기록). SAVED는 항상 false") boolean shared,
-            @Schema(description = "공유한 피드 ID. 공유 안 했으면 null") String feedId,
+            @Schema(description = "헤더 버튼: true 더보기(조합 삭제) / false 내 조합에 저장. C-01에는 저장됨 버튼이 없다") boolean saved,
+            @Schema(description = "결제한 적이 있는지. PURCHASED는 항상 true, SAVED는 이어진 구매 조합이 있으면 true [가정]")
+            boolean purchased,
+            @Schema(description = "이어진 구매 조합 ID. 공유하기(/community/new)에 쓴다. 공유했으면 공유한 것, 아니면 최근 결제한 것. 결제 안 했으면 null")
+            String purchaseCombinationId,
+            @Schema(description = "결제 시각 (purchaseCombinationId의 것). 결제 안 했으면 null") String purchasedAt,
+            @Schema(description = "커뮤니티 공유 여부 (ORD-I04가 기록). SAVED도 이어진 구매 조합을 공유했으면 true") boolean shared,
+            @Schema(description = "공유한 피드 ID. 공유 안 했으면 null. 작성자·좋아요 수는 이 ID로 API-COM-002") String feedId,
             @Schema(example = "3") int itemCount,
             @Schema(description = "지금 판매가(할인가 우선) × 수량 합, 품절 제외", example = "42790") long totalAmount,
             @Schema(example = "0") int soldOutCount,
