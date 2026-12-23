@@ -23,13 +23,15 @@ def slider_context(context: DetailContext) -> DetailContext:
     if not main or any(item.excluded for item in context.items if item.role == "MAIN"):
         raise DetailAssemblyError("MAIN_ITEMS_INVALID")
     side = [item.itemId for item in context.items if item.role == "SIDE"]
+    reasons = {row.itemId: row.reasonMessage for row in context.sideRecommendations}
     levels = [
         SliderLevel(
             level=index,
             includedItemIds=main + side[:index],
             totalAmount=0,
             reasonMessage=("메인 상품을 유지한 기본 구성입니다." if index == 0 else
-                           f"메인 상품에 추천 사이드 {index}개를 더한 구성입니다."),
+                           reasons.get(side[index - 1],
+                                       f"메인 상품에 추천 사이드 {index}개를 더한 구성입니다.")),
         )
         for index in range(len(side) + 1)
     ]

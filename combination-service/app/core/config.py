@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-5.4-mini"
     openai_extract_model: str | None = None
     openai_concept_model: str | None = None
+    openai_recommendation_model: str | None = None
+    openai_timeout_seconds: float = Field(default=60.0, gt=0, le=180)
+    openai_max_output_tokens: int = Field(default=4000, ge=256, le=16000)
+    internal_api_key: str = ""
 
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
@@ -63,6 +67,10 @@ class Settings(BaseSettings):
     @property
     def resolved_concept_model(self) -> str:
         return (self.openai_concept_model or "").strip() or self.openai_model
+
+    @property
+    def resolved_recommendation_model(self) -> str:
+        return (self.openai_recommendation_model or "").strip() or self.openai_model
 
     @property
     def database_url(self) -> str:

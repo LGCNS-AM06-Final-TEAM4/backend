@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.combination_details import router as combination_details_router
+from app.api.combination_generation import router as combination_generation_router
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
@@ -93,6 +94,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
 
     app.include_router(combinations_router)
     app.include_router(combination_details_router)
+    app.include_router(combination_generation_router)
     return app
 
 

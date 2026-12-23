@@ -37,6 +37,20 @@ class SliderLevel(DetailModel):
     reasonMessage: str
 
 
+class SideReason(DetailModel):
+    itemId: Identifier
+    kind: Literal["SNACK", "DRINK"]
+    reasonMessage: Identifier
+    basis: Literal["PREFERENCE", "PAIRING"]
+    matchedPreferences: list[Identifier]
+
+
+class RecommendationGeneration(DetailModel):
+    provider: Literal["OPENAI", "MOCK"]
+    model: Identifier
+    promptVersion: Identifier
+
+
 class DetailContext(DetailModel):
     combinationId: Identifier
     title: Identifier
@@ -48,6 +62,8 @@ class DetailContext(DetailModel):
     sliderLevels: list[SliderLevel]
     items: list[ItemAssignment]
     pantryLabels: dict[Identifier, Identifier]
+    sideRecommendations: list[SideReason] = Field(default_factory=list)
+    recommendationGeneration: RecommendationGeneration | None = None
 
     @field_validator("draftSavedAt")
     @classmethod
@@ -84,6 +100,11 @@ class CombinationItem(DetailModel):
     warnings: list[WarningCode]
 
 
+class RecommendedSide(SideReason):
+    addedAtLevel: Quantity
+    item: CombinationItem
+
+
 class CombinationDetail(DetailModel):
     combinationId: Identifier
     title: Identifier
@@ -100,6 +121,8 @@ class CombinationDetail(DetailModel):
     sideItems: list[CombinationItem]
     excludedItems: list[CombinationItem]
     pantryExcludedIngredients: list[str]
+    sideRecommendations: list[RecommendedSide] = Field(default_factory=list)
+    recommendationGeneration: RecommendationGeneration | None = None
 
 
 class CombinationUpdate(DetailModel):
