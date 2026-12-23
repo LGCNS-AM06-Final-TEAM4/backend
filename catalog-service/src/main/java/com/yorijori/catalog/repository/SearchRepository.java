@@ -3,6 +3,7 @@ package com.yorijori.catalog.repository;
 import com.yorijori.catalog.domain.SearchProduct;
 import com.yorijori.catalog.domain.SearchProduct.Allergen;
 import com.yorijori.catalog.dto.CandidateResponse;
+import com.yorijori.catalog.dto.RecentKeywordsResponse.Item;
 import com.yorijori.catalog.exception.SearchErrorCode;
 import com.yorijori.common.exception.BusinessException;
 import java.sql.Timestamp;
@@ -27,31 +28,36 @@ public class SearchRepository {
 
     public record Account(String userId, String lifecycleKey, long revision, Instant withdrawnAt) {}
     public record Execution(UUID queryId, String fingerprint, Instant issuedAt, Instant expiresAt) {}
-    public record Receipt(String commandType, String requestHash) {}
+    public record Receipt(String commandType, String requestHash, String resultCode) {}
 
     public Account lockAccount(String userId) {
-        return account(userId, true).orElseThrow(() -> new BusinessException(SearchErrorCode.SEARCH_HISTORY_NOT_READY));
+        return account(userId, " FOR UPDATE").orElseThrow(() -> new BusinessException(SearchErrorCode.SEARCH_HISTORY_NOT_READY));
+    }
+
+    public Account lockForDelete(String userId) {
+        return account(userId, " FOR UPDATE SKIP LOCKED").orElseThrow(() -> new BusinessException(
+                hasActiveSearchState(userId) ? SearchErrorCode.COMMAND_IN_PROGRESS : SearchErrorCode.SEARCH_HISTORY_NOT_READY));
     }
 
     public boolean hasActiveSearchState(String userId) {
-        return account(userId, false).isPresent();
+        return account(userId, "").isPresent();
     }
 
     // 최초 요청과 탈퇴 표식 저장이 겹쳐도 기존 행을 덮어쓰지 않고 잠금 후 재검증한다.
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void ensureSearchState(String userId) {
+    public Account ensureSearchState(String userId) {
         jdbc.sql("""
                 INSERT INTO catalog.recent_search_state (user_id, lifecycle_key)
                 VALUES (:user, :user) ON CONFLICT (user_id) DO NOTHING
                 """).param("user", userId).update();
-        lockAccount(userId);
+        return lockAccount(userId);
     }
 
-    private Optional<Account> account(String userId, boolean lock) {
+    private Optional<Account> account(String userId, String lock) {
         Account account = jdbc.sql("""
                 SELECT user_id, lifecycle_key, revision, withdrawn_at FROM catalog.recent_search_state
                  WHERE user_id = :user
-                """ + (lock ? " FOR UPDATE" : "")).param("user", userId).query((rs, row) -> new Account(rs.getString(1), rs.getString(2), rs.getLong(3),
+                """ + lock).param("user", userId).query((rs, row) -> new Account(rs.getString(1), rs.getString(2), rs.getLong(3),
                         rs.getTimestamp(4) == null ? null : rs.getTimestamp(4).toInstant()))
                 .optional().orElse(null);
         if (account == null) { return Optional.empty(); }
@@ -93,10 +99,26 @@ public class SearchRepository {
 
     public Receipt receipt(Account account, UUID id) {
         return jdbc.sql("""
-                SELECT command_type, request_hash FROM catalog.command_receipt
+                SELECT command_type, request_hash, result_code FROM catalog.command_receipt
                  WHERE user_id = :user AND lifecycle_key = :life AND command_id = :id
                 """).param("user", account.userId()).param("life", account.lifecycleKey()).param("id", id)
-                .query((rs, row) -> new Receipt(rs.getString(1), rs.getString(2))).optional().orElse(null);
+                .query((rs, row) -> new Receipt(rs.getString(1), rs.getString(2), rs.getString(3))).optional().orElse(null);
+    }
+
+    public List<Item> recentKeywords(String user) {
+        return jdbc.sql("""
+                SELECT query_text, searched_at FROM catalog.recent_search
+                 WHERE user_id = :user AND deleted_at IS NULL
+                 ORDER BY searched_at DESC, normalized_query COLLATE "C" LIMIT 10
+                """).param("user", user)
+                .query((rs, row) -> new Item(rs.getString(1), rs.getTimestamp(2).toInstant())).list();
+    }
+
+    public boolean deleteKeyword(String user, String keyword) {
+        return jdbc.sql("""
+                UPDATE catalog.recent_search SET deleted_at = CURRENT_TIMESTAMP
+                 WHERE user_id = :user AND normalized_query = :keyword AND deleted_at IS NULL
+                """).param("user", user).param("keyword", keyword).update() == 1;
     }
 
     public void recordHistory(Account account, UUID request, String fingerprint, String normalized, String display, Instant now) {
@@ -112,13 +134,19 @@ public class SearchRepository {
                     (SELECT normalized_query FROM catalog.recent_search WHERE user_id = :user AND deleted_at IS NULL
                      ORDER BY searched_at DESC, normalized_query COLLATE "C" LIMIT ALL OFFSET 10)
                 """).param("user", account.userId()).update();
-        jdbc.sql("UPDATE catalog.recent_search_state SET revision = revision + 1 WHERE user_id = :user")
-                .param("user", account.userId()).update();
+        completeCommand(account, request, "RECENT_RECORD", fingerprint, "OK");
+    }
+
+    public void completeCommand(Account account, UUID request, String type, String fingerprint, String result) {
+        if ("OK".equals(result) || "DELETED".equals(result)) {
+            jdbc.sql("UPDATE catalog.recent_search_state SET revision = revision + 1 WHERE user_id = :user")
+                    .param("user", account.userId()).update();
+        }
         jdbc.sql("""
                 INSERT INTO catalog.command_receipt (user_id, lifecycle_key, command_id, command_type, request_hash, result_code)
-                VALUES (:user, :life, :id, 'RECENT_RECORD', :hash, 'OK')
+                VALUES (:user, :life, :id, :type, :hash, :result)
                 """).param("user", account.userId()).param("life", account.lifecycleKey()).param("id", request)
-                .param("hash", fingerprint).update();
+                .param("type", type).param("hash", fingerprint).param("result", result).update();
     }
 
     public boolean publishedDictionary(String version) {
