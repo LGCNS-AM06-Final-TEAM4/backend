@@ -14,6 +14,11 @@ dependencies {
     implementation libs.spring.cloud.starter.openfeign
     implementation libs.spring.cloud.starter.circuitbreaker.resilience4j
 
+    // com.querydsl은 Hibernate 7을 지원하지 않아 OpenFeign이 이어서 관리하는 버전을 쓴다. 패키지 이름은 com.querydsl 그대로다.
+    implementation 'io.github.openfeign.querydsl:querydsl-jpa:7.8'
+    annotationProcessor 'io.github.openfeign.querydsl:querydsl-apt:7.8:jpa'
+    annotationProcessor libs.jakarta.persistence.api
+
     compileOnly libs.lombok
     annotationProcessor libs.lombok
     runtimeOnly libs.postgresql
