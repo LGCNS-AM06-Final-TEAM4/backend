@@ -1,10 +1,12 @@
 package com.yorijori.order.service;
 
 import com.yorijori.common.exception.BusinessException;
+import com.yorijori.common.exception.ErrorResponse;
 import com.yorijori.order.client.CatalogClient;
 import com.yorijori.order.client.CombinationClient;
 import com.yorijori.order.client.CommunityClient;
 import com.yorijori.order.client.Composition;
+import com.yorijori.order.client.InventoryClient;
 import com.yorijori.order.client.ProductInfo;
 import com.yorijori.order.domain.Ids;
 import com.yorijori.order.domain.OrderErrorCode;
@@ -23,6 +25,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -58,6 +62,7 @@ import java.util.function.Function;
  *        처리 중(PENDING) 상태를 커밋하지 않으므로 서버가 중간에 죽어도 409에 갇히지 않는다.
  *        같은 키가 동시에 오면 사용자 잠금에서 기다렸다가 먼저 끝난 결과(command_receipt)를 돌려받는다.
  * - 재고: 공개 주문은 재고를 바꾸지 않는다 (명세 API-CAT-I04는 격리 통합 테스트 전용). checkout_stock_result는 NOT_APPLIED.
+ *        inventory-test 프로필(InventoryClient가 있을 때)에서만 payWithStock으로 예약 → 모의 결제 → 확정/해제한다.
  *
  * 결제 중 장바구니 변경 감지 (ORD-011): 선택은 저장하지 않으므로(DB-35) 고른 묶음의 줄 목록(줄 ID·상품·수량)을
  * "지문"으로 기억해 저장 트랜잭션에서 비교한다. 다르면 409 CART_CHANGED [제안].
@@ -84,11 +89,14 @@ public class CheckoutService {
     private final CommunityClient community;
     private final TransactionTemplate tx;
     private final ObjectMapper json;
+    /** inventory-test 프로필에서만 있다. 없으면 재고를 바꾸지 않는다 (공개 결제). */
+    private final Optional<InventoryClient> inventory;
 
     public CheckoutService(CartRepository carts, CartSelection selection, OrderRepository orders,
                            SavedCombinationRepository saved, CommandReceiptRepository receipts, OutboxRepository outbox,
                            CatalogClient catalog, CombinationClient combinations, CommunityClient community,
-                           TransactionTemplate tx, ObjectMapper json) {
+                           TransactionTemplate tx, ObjectMapper json, Optional<InventoryClient> inventory) {
+        this.inventory = inventory;
         this.carts = carts;
         this.selection = selection;
         this.orders = orders;
@@ -244,25 +252,42 @@ public class CheckoutService {
      * 끝난 경우 처음 응답을, 아니면 처음부터 다시 처리한 결과를 받는다 (명세 ORD-011·012 재시도 안내).
      */
     private <T> T pay(Plan plan, Class<T> responseType, Function<PaidResult, T> toResponse) {
+        if (inventory.isPresent()) {
+            return payWithStock(inventory.get(), plan, responseType, toResponse);
+        }
+        return save(plan, Ids.newId(), false, responseType, toResponse);
+    }
+
+    /**
+     * 주문 완료 기록 (한 트랜잭션).
+     * stockHeld=false(공개 결제): 멱등·묶음 변경을 여기서 확인하고 PENDING 주문·재고 NOT_APPLIED를 같이 넣는다.
+     * stockHeld=true(재고 검증 모드): PENDING 주문·재고 기록은 payWithStock이 이미 커밋했고 재고 확정(COMMITTED)까지 확인했다.
+     *   같은 키 요청은 그 PENDING 주문 때문에 409가 되므로 멱등 확인을 다시 하지 않는다.
+     */
+    private <T> T save(Plan plan, String orderId, boolean stockHeld, Class<T> responseType,
+                       Function<PaidResult, T> toResponse) {
         String userId = plan.userId();
         String cartId = Ids.cartId(userId);
-        String orderId = Ids.newId();
         Map<String, Integer> stockBySku = stockBySku(plan.groups());
 
         return inTx(status -> {
             carts.lockCart(cartId, userId);
-            Optional<T> replay = replayIfDone(userId, plan.commandId(), plan.commandType(), plan.requestHash(),
-                    responseType);
-            if (replay.isPresent()) {
-                return replay.get(); // 계산하는 사이 같은 키 요청이 먼저 끝났음
-            }
-            if (plan.fromCart() && !plan.fingerprint().equals(currentFingerprint(cartId, plan.paidEntryIds()))) {
-                throw new BusinessException(OrderErrorCode.CART_CHANGED); // 계산하는 사이 고른 묶음이 바뀜 → 주문을 만들지 않는다
+            if (!stockHeld) {
+                Optional<T> replay = replayIfDone(userId, plan.commandId(), plan.commandType(), plan.requestHash(),
+                        responseType);
+                if (replay.isPresent()) {
+                    return replay.get(); // 계산하는 사이 같은 키 요청이 먼저 끝났음
+                }
+                if (plan.fromCart() && !plan.fingerprint().equals(currentFingerprint(cartId, plan.paidEntryIds()))) {
+                    throw new BusinessException(OrderErrorCode.CART_CHANGED); // 계산하는 사이 고른 묶음이 바뀜 → 주문을 만들지 않는다
+                }
             }
             OffsetDateTime paidAt = Times.now(); // 응답·이벤트·DB 시각을 같게 (UTC 초 단위)
 
-            orders.insertPendingOrder(orderId, userId, plan.commandId(), plan.requestHash(), plan.checkoutSource(),
-                    paidAt); // 같은 트랜잭션 안에서 아래 markPaid로 PAID가 된다. PENDING은 밖에서 보이지 않는다
+            if (!stockHeld) {
+                orders.insertPendingOrder(orderId, userId, plan.commandId(), plan.requestHash(), plan.checkoutSource(),
+                        paidAt); // 같은 트랜잭션 안에서 아래 markPaid로 PAID가 된다. PENDING은 밖에서 보이지 않는다
+            }
             List<OrderDto.PurchasedCombinationRef> purchased = new ArrayList<>();
             for (Group g : plan.groups()) {
                 String groupId = Ids.newId();
@@ -282,9 +307,11 @@ public class CheckoutService {
             }
             plan.excluded().forEach(x -> orders.insertExclusion(Ids.newId(), orderId, x.productId(),
                     x.skuId(), x.quantity(), x.reasonCode()));
-            // 공개 주문은 재고를 바꾸지 않는다 (API-CAT-I04는 격리 테스트 전용) → 재고 결과는 NOT_APPLIED
-            stockBySku.forEach((sku, quantity) -> orders.insertStockRequest(sku, orderId, plan.commandId(), quantity));
-            orders.updateStockStatus(orderId, "NOT_APPLIED", null);
+            if (!stockHeld) {
+                // 공개 주문은 재고를 바꾸지 않는다 (API-CAT-I04는 격리 테스트 전용) → 재고 결과는 NOT_APPLIED
+                stockBySku.forEach((sku, quantity) -> orders.insertStockRequest(sku, orderId, plan.commandId(), quantity));
+                orders.updateStockStatus(orderId, "NOT_APPLIED", null);
+            }
             orders.markPaid(orderId, plan.payable(), paidAt);
 
             if (plan.fromCart()) {
@@ -305,9 +332,152 @@ public class CheckoutService {
         });
     }
 
+    // ------------------------------------------------------------------ 재고 검증 모드 (inventory-test, WBS 2.6.6.3)
+
+    /** 재고 검증 모드에서만 읽는 모의 결제 결과 헤더. FAIL이면 모의 결제가 실패한다. 공개 결제에서는 읽지 않는다. */
+    static final String MOCK_PAYMENT_HEADER = "X-Mock-Payment";
+
+    /**
+     * 재고 검증 모드 결제 (명세 API-CAT-I04, WBS 2.6.6.3).
+     * ① 주문 PENDING·예약 명령 ID를 먼저 커밋 → ② RESERVE → ③ 모의 결제
+     * → ④ 성공: 확정 명령 ID 저장 → COMMIT, COMMITTED 확인 후에만 주문 완료 기록(save)
+     *   실패: 해제 명령 ID 저장 → RELEASE, RELEASED 확인 후 주문 FAILED.
+     * 명령 ID는 단계마다 새로 만들고 호출 전에 저장한다. 응답이 없으면 InventoryClient가 같은 ID로 다시 확인한다.
+     * 그래도 모르면 주문을 PENDING으로 두고 503을 준다 (재고를 임의로 해제하지 않는다. 같은 키 재요청은 409 COMMAND_IN_PROGRESS).
+     * 재고 부족·결제 실패는 실패 영수증을 남겨 같은 키 재요청에 같은 오류를 준다.
+     */
+    private <T> T payWithStock(InventoryClient stock, Plan plan, Class<T> responseType,
+                               Function<PaidResult, T> toResponse) {
+        Map<String, Integer> bySku = stockBySku(plan.groups());
+        String userId = plan.userId();
+        String cartId = Ids.cartId(userId);
+        String orderId = Ids.newId();
+
+        // ① 호출 전에 주문 PENDING과 예약 명령 ID를 커밋한다
+        String reserveId = Ids.newId();
+        Optional<T> replay = inTx(status -> {
+            carts.lockCart(cartId, userId);
+            Optional<T> done = replayIfDone(userId, plan.commandId(), plan.commandType(), plan.requestHash(),
+                    responseType);
+            if (done.isPresent()) {
+                return done;
+            }
+            // 같은 키 확인 뒤에 검사한다: 이미 끝난 같은 키 요청은 그 사이 품절 변화로 SKU 수가 달라져도 처음 응답을 받는다
+            if (bySku.size() != 1) { // 명세 CAT-I04: 주문당 검증용 SKU 1종
+                throw new BusinessException(OrderErrorCode.VALIDATION_ERROR, "재고 검증 모드는 상품(SKU) 1종만 결제할 수 있어요.");
+            }
+            if (plan.fromCart() && !plan.fingerprint().equals(currentFingerprint(cartId, plan.paidEntryIds()))) {
+                throw new BusinessException(OrderErrorCode.CART_CHANGED);
+            }
+            Map.Entry<String, Integer> only = bySku.entrySet().iterator().next();
+            orders.insertPendingOrder(orderId, userId, plan.commandId(), plan.requestHash(), plan.checkoutSource(),
+                    Times.now());
+            orders.insertStockRequest(only.getKey(), orderId, reserveId, only.getValue());
+            orders.updateStockStep(orderId, reserveId, "RESERVE_REQUESTED", null);
+            return Optional.<T>empty();
+        });
+        if (replay.isPresent()) {
+            return replay.get();
+        }
+        String sku = bySku.keySet().iterator().next();
+        int quantity = bySku.get(sku);
+
+        // ② 예약. 거절되면 재고는 그대로이므로 주문만 실패로 끝낸다.
+        //    거절(503 INVENTORY_NOT_READY 포함)도 실패 영수증을 남기므로 같은 키로는 같은 오류가 돌아온다.
+        //    응답을 받은 뒤 다시 결제하려면 새 Idempotency-Key가 필요하다 (명세: 버튼을 누를 때마다 새 키)
+        InventoryClient.Result reserved;
+        try {
+            reserved = stock.send(reserveId, orderId, InventoryClient.Operation.RESERVE, sku, quantity);
+        } catch (InventoryClient.Rejected e) {
+            throw failOrder(plan, orderId, "FAILED", null,
+                    "SKU_NOT_FOUND".equals(e.code()) ? OrderErrorCode.PRODUCT_NOT_FOUND : OrderErrorCode.CHECKOUT_NOT_READY);
+        } catch (InventoryClient.Unknown e) {
+            throw stuck(orderId, reserveId, "RESERVE", e);
+        }
+        if (!"RESERVED".equals(reserved.status())) { // INSUFFICIENT·SOLD_OUT: 줄지 않았으므로 해제할 것도 없다
+            throw failOrder(plan, orderId, reserved.status(), reserved.inventoryVersion(), OrderErrorCode.INSUFFICIENT_STOCK);
+        }
+        step(orderId, reserveId, "RESERVED", reserved.inventoryVersion());
+
+        // ③ 모의 결제 → 실패면 예약한 수량 전부 해제
+        if (mockPaymentFails()) {
+            String releaseId = Ids.newId();
+            step(orderId, releaseId, "RELEASE_REQUESTED", null);
+            InventoryClient.Result released = settle(stock, releaseId, orderId, InventoryClient.Operation.RELEASE,
+                    sku, quantity, "RELEASED");
+            log.info("모의 결제 실패 → 재고 해제 order={} sku={} quantity={} available={}", orderId, sku, quantity,
+                    released.availableQuantity());
+            throw failOrder(plan, orderId, "RELEASED", released.inventoryVersion(), OrderErrorCode.PAYMENT_FAILED);
+        }
+
+        // ④ 확정을 확인한 뒤에만 주문 완료 기록.
+        //    알려진 한계 (검증 전용): 장바구니 변경은 ①에서만 확인한다. 예약~저장 사이에 같은 묶음에 수량을 더 담으면
+        //    save()가 묶음을 통째로 삭제 상태로 바꿔 더 담은 수량도 사라진다. 확정 뒤라 CART_CHANGED로 되돌리지 않는다.
+        //    확정 뒤 save()가 DB 오류로 실패하면 재고는 COMMITTED, 주문은 PENDING으로 남고 같은 키는 409다 (stuck과 같이 수동 확인)
+        String commitId = Ids.newId();
+        step(orderId, commitId, "COMMIT_REQUESTED", null);
+        InventoryClient.Result committed = settle(stock, commitId, orderId, InventoryClient.Operation.COMMIT,
+                sku, quantity, "COMMITTED");
+        step(orderId, commitId, "COMMITTED", committed.inventoryVersion());
+        return save(plan, orderId, true, responseType, toResponse);
+    }
+
+    /** 확정·해제. 예약이 이미 잡혀 있으므로 결과를 모르거나 기대와 다르면 해제하지 않고 PENDING으로 둔다. */
+    private InventoryClient.Result settle(InventoryClient stock, String commandId, String orderId,
+                                          InventoryClient.Operation operation, String sku, int quantity,
+                                          String expected) {
+        InventoryClient.Result result;
+        try {
+            result = stock.send(commandId, orderId, operation, sku, quantity);
+        } catch (InventoryClient.Rejected | InventoryClient.Unknown e) {
+            throw stuck(orderId, commandId, operation.name(), e);
+        }
+        if (!expected.equals(result.status())) {
+            throw stuck(orderId, commandId, operation.name(),
+                    new IllegalStateException("예상 " + expected + ", 받은 " + result.status()));
+        }
+        return result;
+    }
+
+    private void step(String orderId, String commandId, String stockStatus, Long inventoryVersion) {
+        inTx(status -> {
+            orders.updateStockStep(orderId, commandId, stockStatus, inventoryVersion);
+            return null;
+        });
+    }
+
+    /** 재고 부족·결제 실패로 끝남: 재고 결과·주문 FAILED·실패 영수증을 한 트랜잭션에 남긴다. */
+    private BusinessException failOrder(Plan plan, String orderId, String stockStatus, Long inventoryVersion,
+                                        OrderErrorCode code) {
+        inTx(status -> {
+            orders.updateStockStatus(orderId, stockStatus, inventoryVersion);
+            orders.markFailed(orderId);
+            receipts.insert(plan.userId(), plan.commandId(), plan.commandType(), plan.requestHash(),
+                    json.writeValueAsString(ErrorResponse.of(code)));
+            return null;
+        });
+        return new BusinessException(code);
+    }
+
+    /** 상품 서비스 결과를 모름: 주문은 PENDING, 재고 기록은 마지막 *_REQUESTED와 명령 ID로 남는다. */
+    private static BusinessException stuck(String orderId, String commandId, String operation, Exception cause) {
+        log.error("재고 {} 결과 확인 실패 → 주문을 PENDING으로 둔다 (해제하지 않음) order={} command={}",
+                operation, orderId, commandId, cause);
+        return new BusinessException(OrderErrorCode.CHECKOUT_NOT_READY, "재고 처리 결과를 확인하지 못했어요.", cause);
+    }
+
+    private static boolean mockPaymentFails() {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+            return "FAIL".equalsIgnoreCase(attrs.getRequest().getHeader(MOCK_PAYMENT_HEADER));
+        }
+        return false;
+    }
+
     /**
      * 결제 트랜잭션 실행. DB·트랜잭션 오류는 503 CHECKOUT_NOT_READY (팀 명세 ORD-011·012 "저장 불가").
-     * 트랜잭션이 되돌아가 주문·영수증이 남지 않으므로, 같은 Idempotency-Key로 다시 보내면 처음부터 처리된다.
+     * 공개 결제: 트랜잭션이 되돌아가 주문·영수증이 남지 않으므로, 같은 Idempotency-Key로 다시 보내면 처음부터 처리된다.
+     * 재고 검증 모드: PENDING 주문을 먼저 커밋하므로 그 뒤 단계가 실패하면 주문이 PENDING으로 남아 같은 키는 409
+     * COMMAND_IN_PROGRESS다 (처음부터 다시 처리되지 않는다).
      */
     private <T> T inTx(TransactionCallback<T> work) {
         try {
@@ -493,7 +663,8 @@ public class CheckoutService {
      *    같으면 처음 응답(성공이면 그대로, 예전 버전이 남긴 실패 기록이면 같은 오류)
      * ② 같은 키 주문이 PENDING이면 409 COMMAND_IN_PROGRESS.
      *    결제 저장이 한 트랜잭션이라 지금은 PENDING이 커밋되지 않는다. 같은 키 동시 요청은 사용자 잠금에서 기다렸다가
-     *    ①로 처음 응답을 받는다. 이 분기는 예전 방식(PENDING 먼저 커밋)으로 남은 주문에만 걸린다.
+     *    ①로 처음 응답을 받는다. 이 분기는 예전 방식(PENDING 먼저 커밋)으로 남은 주문과,
+     *    재고 검증 모드(payWithStock)에서 재고 처리 중이거나 결과를 확인하지 못한 주문에 걸린다.
      */
     private <T> Optional<T> replayIfDone(String userId, String commandId, String commandType, String requestHash,
                                          Class<T> responseType) {
