@@ -27,7 +27,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-@SpringBootTest(properties = {"spring.cloud.config.enabled=false", "eureka.client.enabled=false",
+@SpringBootTest(properties = {"INTERNAL_API_KEY=test-only-key", "spring.cloud.config.enabled=false", "eureka.client.enabled=false",
         "spring.data.redis.password=test-only-not-used", "management.health.redis.enabled=false"})
 @AutoConfigureMockMvc
 @ActiveProfiles("inventory-test")
@@ -63,15 +63,13 @@ class CatalogOperationsPostgresTest {
                 """);
     }
 
-    private ResultActions postAsOrder(String path, String body) throws Exception {
-        return mvc.perform(post(path).principal(() -> "order-service").with(request -> {
-            request.addUserRole("ORDER_SERVICE");
-            return request;
-        }).contentType("application/json").content(body));
+    private ResultActions postInternal(String path, String body) throws Exception {
+        return mvc.perform(post(path).header("X-Internal-Key", "test-only-key")
+                .contentType("application/json").content(body));
     }
 
     private ResultActions batch(String ids) throws Exception {
-        return postAsOrder(BATCH, "{\"productIds\":[" + ids + "]}");
+        return postInternal(BATCH, "{\"productIds\":[" + ids + "]}");
     }
 
     @Test
@@ -117,6 +115,30 @@ class CatalogOperationsPostgresTest {
     }
 
     @Test
+    void unpublishedDictionaryDoesNotLeakOrHidePublishedLinks() throws Exception {
+        jdbc.execute("""
+                INSERT INTO catalog.dictionary_release VALUES ('draft',repeat('b',64),'DRAFT'),
+                    ('live',repeat('a',64),'PUBLISHED');
+                INSERT INTO catalog.ingredient VALUES ('x','초안','초안','draft',true),('y','공개','공개','live',true);
+                UPDATE catalog.product SET semantic_id='x' WHERE product_id IN ('01','1');
+                INSERT INTO catalog.product_ingredient VALUES ('01','x','{}'),('01','y','{}'),('1','x','{}');
+                INSERT INTO catalog.attribute_definition VALUES
+                    ('a','draft','food','kind','hidden','hidden',true,'role'),
+                    ('b','live','food','kind','visible','visible',true,'role');
+                INSERT INTO catalog.product_attribute VALUES ('01','draft','a',null),('01','live','b',null),
+                    ('1','draft','a',null);
+                """);
+        batch("\"01\",\"1\"").andExpect(status().isOk())
+                .andExpect(jsonPath(ITEM + ".semanticId", nullValue()))
+                .andExpect(jsonPath(ITEM + ".dictionaryVersion").value("live"))
+                .andExpect(jsonPath(ITEM + ".ingredients[*].semanticId", contains("y")))
+                .andExpect(jsonPath(ITEM + ".attributes[*].attributeId", contains("b")))
+                .andExpect(jsonPath("$.data.items[1].dictionaryVersion", nullValue()))
+                .andExpect(jsonPath("$.data.items[1].ingredients", empty()))
+                .andExpect(jsonPath("$.data.items[1].attributes", empty()));
+    }
+
+    @Test
     void limitsBeforeDeduplication() throws Exception {
         String ids = String.join(",", Collections.nCopies(200, "\"01\""));
         batch(ids).andExpect(status().isOk());
@@ -133,21 +155,30 @@ class CatalogOperationsPostgresTest {
     }
 
     private ResultActions run(String command, String type, int quantity) throws Exception {
-        return postAsOrder(INVENTORY, body(command, "order", type, "a", Integer.toString(quantity)));
+        return postInternal(INVENTORY, body(command, "order", type, "a", Integer.toString(quantity)));
     }
 
     @Test
-    void noHeaderOrMemberAccess() throws Exception {
-        mvc.perform(post(BATCH).header("X-Service-Name","order-service").contentType("application/json")
-                .content("{}")).andExpect(status().isUnauthorized());
-        mvc.perform(post(INVENTORY).principal(() -> "order-service").contentType("application/json")
-                .content("{}")).andExpect(status().isForbidden());
+    void requiresOneValidInternalKeyEvenWithPrincipalAndRole() throws Exception {
+        for (String path : new String[]{BATCH, INVENTORY}) {
+            var request = post(path).principal(() -> "order-service").with(http -> {
+                http.addUserRole("ORDER_SERVICE");
+                return http;
+            }).contentType("application/json").content("{}");
+            mvc.perform(request).andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+            mvc.perform(post(path).header("X-Internal-Key", "wrong").contentType("application/json").content("{}"))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(post(path).header("X-Internal-Key", "test-only-key", "wrong")
+                    .contentType("application/json").content("{}")).andExpect(status().isUnauthorized());
+        }
+        assertStock(1,0,0,0);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"0","-1","1.2","\"1\"","2147483648","null"})
     void invalidQuantity(String quantity) throws Exception {
-        postAsOrder(INVENTORY, body("r","o","RESERVE","a",quantity)).andExpect(status().isBadRequest());
+        postInternal(INVENTORY, body("r","o","RESERVE","a",quantity)).andExpect(status().isBadRequest());
     }
 
     @Test
@@ -155,7 +186,7 @@ class CatalogOperationsPostgresTest {
         for (String invalid : new String[]{body(" ","o","RESERVE","a","1"),
                 body("r","o","OTHER","a","1"), body("r","o","RESERVE","a".repeat(65),"1"),
                 body("r","o","RESERVE","a","1").replace("[{", "[{}, {")}) {
-            postAsOrder(INVENTORY, invalid).andExpect(status().isBadRequest())
+            postInternal(INVENTORY, invalid).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
         }
         assertStock(1,0,0,0);
@@ -175,7 +206,7 @@ class CatalogOperationsPostgresTest {
     @Test
     void unknownAndUninitialized() throws Exception {
         for (String sku : new String[]{"b","c","x"}) {
-            postAsOrder(INVENTORY, body("r","o","RESERVE",sku,"1"))
+            postInternal(INVENTORY, body("r","o","RESERVE",sku,"1"))
                     .andExpect(status().is(sku.equals("x") ? 404 : 503))
                     .andExpect(jsonPath("$.error.code").value(sku.equals("x") ? "SKU_NOT_FOUND" : "INVENTORY_NOT_READY"));
         }
@@ -185,12 +216,12 @@ class CatalogOperationsPostgresTest {
     void releaseAndReplayOriginalResults() throws Exception {
         run("r","RESERVE",1).andExpect(jsonPath(RESULT + ".status").value("RESERVED"));
         var sold = body("s","other","RESERVE","a","1");
-        postAsOrder(INVENTORY,sold).andExpect(jsonPath(RESULT + ".status").value("SOLD_OUT"));
+        postInternal(INVENTORY,sold).andExpect(jsonPath(RESULT + ".status").value("SOLD_OUT"));
         run("l","RELEASE",1).andExpect(jsonPath(RESULT + ".availableQuantity").value(1))
                 .andExpect(jsonPath(RESULT + ".inventoryVersion").value("2"));
         run("r","RESERVE",1).andExpect(jsonPath(RESULT + ".inventoryVersion").value("1"))
                 .andExpect(jsonPath(RESULT + ".availableQuantity").value(0));
-        postAsOrder(INVENTORY,sold).andExpect(jsonPath(RESULT + ".status").value("SOLD_OUT"));
+        postInternal(INVENTORY,sold).andExpect(jsonPath(RESULT + ".status").value("SOLD_OUT"));
         run("l","RELEASE",1).andExpect(jsonPath(RESULT + ".status").value("RELEASED"));
         assertStock(1,0,2,3);
     }
@@ -229,7 +260,7 @@ class CatalogOperationsPostgresTest {
         try {
             var futures = java.util.stream.Stream.of("1","2").map(id -> pool.submit(() -> {
                 barrier.await(10, TimeUnit.SECONDS);
-                return postAsOrder(INVENTORY,body(id,id,"RESERVE","a","1")).andExpect(status().isOk())
+                return postInternal(INVENTORY,body(id,id,"RESERVE","a","1")).andExpect(status().isOk())
                         .andReturn().getResponse().getContentAsString();
             })).toList();
             String results = futures.get(0).get(15,TimeUnit.SECONDS) + futures.get(1).get(15,TimeUnit.SECONDS);

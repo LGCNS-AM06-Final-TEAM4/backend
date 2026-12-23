@@ -3,18 +3,27 @@ package com.yorijori.catalog.controller;
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.common.exception.CommonErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
-import java.util.Arrays;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 
+@Component
 final class InternalAccess {
-    private InternalAccess() {}
+    private final byte[] expected;
 
-    static void require(HttpServletRequest request, String... roles) {
-        var principal = request.getUserPrincipal();
-        if (principal == null || principal.getName() == null || principal.getName().isBlank()) {
+    InternalAccess(@Value("${INTERNAL_API_KEY:}") String apiKey) {
+        expected = apiKey.isBlank() ? null : apiKey.getBytes(StandardCharsets.UTF_8);
+    }
+
+    void require(HttpServletRequest request) {
+        var headers = request.getHeaders("X-Internal-Key");
+        if (expected == null || !headers.hasMoreElements()) {
             throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
         }
-        if (Arrays.stream(roles).noneMatch(request::isUserInRole)) {
-            throw new BusinessException(CommonErrorCode.FORBIDDEN);
+        String supplied = headers.nextElement();
+        if (headers.hasMoreElements() || !MessageDigest.isEqual(expected, supplied.getBytes(StandardCharsets.UTF_8))) {
+            throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
         }
     }
 }

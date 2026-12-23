@@ -12,13 +12,20 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest
+@SpringBootTest(properties = "INTERNAL_API_KEY=")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class CatalogServiceApplicationTests {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Test
+    void unconfiguredInternalKeyRejectsBatch() throws Exception {
+        mockMvc.perform(post("/internal/v1/products/batch").header("X-Internal-Key", "test-only-key")
+                        .contentType("application/json").content("{}"))
+                .andExpect(status().isUnauthorized());
+    }
 
     @Test
     void inventoryIsNotRegisteredOutsideInventoryTest() throws Exception {

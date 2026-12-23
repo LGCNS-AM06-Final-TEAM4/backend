@@ -37,21 +37,27 @@ public class ProductBatchRepository {
         var ingredients = grouped(ids, """
                 SELECT product_id, semantic_id, canonical_name, dictionary_version
                 FROM catalog.product_ingredient JOIN catalog.ingredient USING (semantic_id)
-                WHERE product_id IN (:ids) AND active ORDER BY semantic_id
+                JOIN catalog.dictionary_release USING (dictionary_version)
+                WHERE product_id IN (:ids) AND active AND status = 'PUBLISHED' ORDER BY semantic_id
                 """, (rs, n) -> new Versioned<>(rs.getString(4), new Ingredient(rs.getString(2), rs.getString(3))));
         var attributes = grouped(ids, """
                 SELECT product_id, attribute_id, kind, value, dictionary_version
                 FROM catalog.product_attribute JOIN catalog.attribute_definition USING (dictionary_version, attribute_id)
-                WHERE product_id IN (:ids) ORDER BY attribute_id
+                JOIN catalog.dictionary_release USING (dictionary_version)
+                WHERE product_id IN (:ids) AND status = 'PUBLISHED' ORDER BY attribute_id
                 """, (rs, n) -> new Versioned<>(rs.getString(5),
                         new Attribute(rs.getString(2), rs.getString(3), rs.getString(4))));
         Map<String, Item> found = new HashMap<>();
         jdbc.sql("""
-                SELECT p.*, i.dictionary_version,
+                SELECT p.*, d.dictionary_version, CASE WHEN d.dictionary_version IS NOT NULL
+                    THEN i.semantic_id END AS published_semantic_id,
                        ARRAY(SELECT elem #>> '{}' FROM jsonb_array_elements(
                            CASE WHEN jsonb_typeof(category_path) = 'array' THEN category_path ELSE '[]' END
                        ) elem WHERE jsonb_typeof(elem) = 'string') AS path
-                FROM catalog.product p LEFT JOIN catalog.ingredient i ON i.semantic_id = p.semantic_id
+                FROM catalog.product p
+                LEFT JOIN catalog.ingredient i ON i.semantic_id = p.semantic_id AND i.active
+                LEFT JOIN catalog.dictionary_release d ON d.dictionary_version = i.dictionary_version
+                    AND d.status = 'PUBLISHED'
                 WHERE p.product_id IN (:ids) AND p.deleted_at IS NULL
                 """).param("ids", ids).query((rs, n) -> {
             String id = rs.getString("product_id");
@@ -81,7 +87,7 @@ public class ProductBatchRepository {
                     rs.getObject("source_review_count", Long.class), rs.getObject("popularity_score", Double.class),
                     SaleStatus.from(soldOut), soldOut, rs.getString("category_id"),
                     List.of((String[]) rs.getArray("path").getArray()), rs.getString("mode_scope"),
-                    rs.getString("semantic_id"), allergens.getOrDefault(id, List.of()),
+                    rs.getString("published_semantic_id"), allergens.getOrDefault(id, List.of()),
                     matching(parts, version), matching(tags, version), version, rs.getString("catalog_version"),
                     Long.toString(revision));
         }).list().forEach(item -> found.put(item.productId(), item));

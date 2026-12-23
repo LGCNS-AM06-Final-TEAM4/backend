@@ -19,12 +19,13 @@ import tools.jackson.databind.JsonNode;
 @RequiredArgsConstructor
 public class ProductBatchController {
     private final ProductBatchRepository repository;
+    private final InternalAccess access;
 
     public record Request(List<JsonNode> productIds) {}
 
     @PostMapping("/internal/v1/products/batch")
     public ApiResponse<ProductBatchResponse> batch(HttpServletRequest http, @RequestBody Request request) {
-        InternalAccess.require(http, "ORDER_SERVICE", "COMBINATION_SERVICE", "COMMUNITY_SERVICE");
+        access.require(http);
         var ids = request.productIds();
         if (ids == null || ids.isEmpty()) {
             throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);

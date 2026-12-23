@@ -20,13 +20,14 @@ import tools.jackson.databind.JsonNode;
 @RequiredArgsConstructor
 public class InventoryController {
     private final InventoryService service;
+    private final InternalAccess access;
 
     public record Request(JsonNode commandId, JsonNode orderId, JsonNode operationType, List<Item> items) {}
     public record Item(JsonNode skuId, JsonNode quantity) {}
 
     @PostMapping("/internal/v1/inventory/operations")
     public ApiResponse<InventoryResponse> operate(HttpServletRequest http, @RequestBody Request request) {
-        InternalAccess.require(http, "ORDER_SERVICE");
+        access.require(http);
         if (request.items() == null || request.items().size() != 1 || request.items().get(0) == null) {
             throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
         }

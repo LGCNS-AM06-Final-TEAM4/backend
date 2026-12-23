@@ -4,7 +4,7 @@
 
 ## CAT-I01 · POST /internal/v1/products/batch
 
-주문·조합·커뮤니티의 내부 역할을 각각 ORDER_SERVICE, COMBINATION_SERVICE, COMMUNITY_SERVICE로 가정한다. 인증된 Principal과 컨테이너 역할을 모두 검사한다. 실제 서비스 인증 필터와 역할 매핑은 연동 확인이 필요하다. 헤더만으로는 접근할 수 없다.
+[PR #133 리뷰](https://github.com/LGCNS-AM06-Final-TEAM4/backend/pull/133#issuecomment-7973698403)에 따라 CAT-I01과 CAT-I04는 단일 `X-Internal-Key` 헤더를 서버의 `INTERNAL_API_KEY`와 비교한다. 서버 키가 비어 있거나 요청 키가 누락·중복·불일치하면 401을 반환한다. Principal과 역할은 검사하지 않는다. 공유 키만으로 호출 서비스를 구별할 수 없으므로 내부망 접근 제한과 재고 검증 환경 격리를 유지한다.
 
 요청 예시 `{"productIds":["01","3","1","2","missing","01"]}`. 1~200개 입력을 먼저 검증한 뒤 최초 등장 순서로 중복을 제거한다. 아래 테스트에서 items는 01, 1, 2이고 notFoundIds는 삭제된 3과 미등록 missing이다. 기존 상세 조회와 동일하게 deleted_at으로 조회 가능 여부를 판단한다.
 
@@ -21,12 +21,12 @@ CatalogOperationsPostgresTest의 격리 데이터다. 금액 단위는 원이다
 | 2 | 100 / 90 | SOLD_OUT | 없음 | — | — | — |
 
 - CAT-I01의 price와 discountPrice는 각각 product.list_price_krw와 product.price_krw다. 할인율은 두 값에서 계산한다. 금액·이미지 누락만으로 상품을 제외하지 않는다.
-- CAT-001의 options는 product_option.product_id로 연결한다. SKU별 단가는 product_option.price_krw이고 상품 판매가로 대체하지 않는다. 상품과 옵션 중 하나라도 품절이면 옵션은 품절이다. CAT-I01은 옵션이나 결제 확정 금액을 제공하지 않는다.
-- 대표 이미지 다음에 정렬된 GALLERY를 중복 없이 제공한다. 독립적인 이미지 판 근거가 없어 imageVersion은 null이다. 대표 재료의 사전 판 또는 연결 데이터의 유일한 판만 사용한다. 판이 혼재하고 대표 판도 없으면 판은 null, 재료와 속성은 빈 목록이다. 빈 목록으로 알레르기 안전을 판정할 수 없다.
+- CAT-001의 options는 product_option.product_id로 연결한다. SKU별 단가는 product_option.price_krw이고 상품 판매가로 대체하지 않는다. 상품과 옵션 중 하나라도 품절이면 옵션은 품절이다. CAT-I01은 옵션이나 결제 확정 금액을 제공하지 않는다. 옵션 목록 확장은 주문 담당자와 응답 계약 합의 후 별도로 진행한다.
+- 대표 이미지 다음에 정렬된 GALLERY를 중복 없이 제공한다. 독립적인 이미지 판 근거가 없어 imageVersion은 null이다. 재료와 속성은 dictionary_release.status가 PUBLISHED인 판만 조회한다. 대표 재료도 활성·발행 조건을 만족해야 semanticId를 제공한다. 발행된 대표 재료의 판 또는 발행된 연결 데이터의 유일한 판만 사용한다. 판이 혼재하고 대표 판도 없으면 판은 null, 재료와 속성은 빈 목록이다. 빈 목록으로 알레르기 안전을 판정할 수 없다.
 
 ## CAT-I04 · POST /internal/v1/inventory/operations
 
-격리 PostgreSQL에서만 inventory-test 프로필을 사용한다. 일반 프로필에는 엔드포인트가 없다. ORDER_SERVICE 역할만 허용한다. 테스트 초기 데이터는 Testcontainers에만 삽입한다. 공개 주문, 실결제, 판매 상태, 공용 이벤트를 변경하지 않는다.
+격리 PostgreSQL에서만 inventory-test 프로필을 사용한다. 일반 프로필에는 엔드포인트가 없다. 검증용 주문 호출에도 동일한 내부 공유 키가 필요하다. 테스트 초기 데이터는 Testcontainers에만 삽입한다. 공개 주문, 실결제, 판매 상태, 공용 이벤트를 변경하지 않는다.
 
 요청 예시 `{"commandId":"r","orderId":"order","operationType":"RESERVE","items":[{"skuId":"a","quantity":1}]}`
 
