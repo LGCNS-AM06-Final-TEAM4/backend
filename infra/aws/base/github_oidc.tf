@@ -57,6 +57,7 @@ data "aws_iam_policy_document" "github_ecr_push" {
       "ecr:CompleteLayerUpload",
       "ecr:DescribeImages",
       "ecr:DescribeRepositories",
+      "ecr:GetDownloadUrlForLayer", # Docker 29에서 이 권한 없이 push가 403으로 막혔다는 보고가 있어 넣는다 (actions/runner-images#13474)
       "ecr:InitiateLayerUpload",
       "ecr:PutImage",
       "ecr:UploadLayerPart",
