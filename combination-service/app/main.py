@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 
-from app.api import shopping, voice
+from app.api import event_cards, shopping, voice
 from app.api.common import install
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
@@ -72,6 +72,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app.state.settings = app_settings
     install(app)
     app.include_router(shopping.router)
+    app.include_router(event_cards.router)
     app.include_router(voice.router)
     app.include_router(combinations_router)
     return app
