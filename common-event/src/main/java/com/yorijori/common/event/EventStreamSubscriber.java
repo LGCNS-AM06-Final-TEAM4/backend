@@ -27,6 +27,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>consumer 이름을 그룹 이름으로 고정한다. 태스크가 바뀌어도(hostname 변경) 확인하지 못한 이벤트를 바로 이어받고,
  * 옛 consumer가 그룹에 쌓이지 않는다. 배포 중 태스크 둘이 같은 이벤트를 함께 잡을 수 있지만, inbox 기록이
  * 한쪽을 기다리게 해서 한 번만 반영된다.
+ *
+ * <p>모르는 eventType은 새 버전이 보낸 것일 수 있어 ACK하지 않고 둔다. consumer 이름이 같으므로 새 태스크가 pending을
+ * 읽을 때 그대로 이어받는다. 그동안 다른 이벤트는 계속 처리한다.
  */
 class EventStreamSubscriber extends EventWorker {
 
@@ -44,8 +47,11 @@ class EventStreamSubscriber extends EventWorker {
     private final TransactionTemplate tx;
 
     private final Map<RecordId, Integer> attempts = new HashMap<>();
-    private final Set<String> skippedTypes = new HashSet<>();
+    private final Map<RecordId, Long> held = new HashMap<>(); // 모르는 이벤트를 처음 본 때(nanoTime)
+    private final Set<String> reportedTypes = new HashSet<>();
     private boolean groupReady;
+    private boolean pendingChecked;
+    private long pendingCheckedAt;
     private long reportedTrimmed;
 
     /** @param subscriptions eventType별 구독. 모두 같은 stream이어야 한다 */
@@ -68,23 +74,50 @@ class EventStreamSubscriber extends EventWorker {
             groupReady = true;
             reportedTrimmed = 0;
         }
-        List<MapRecord<String, String, String>> messages = read(ReadOffset.from("0"), StreamReadOptions.empty());
-        if (messages.isEmpty()) {
-            attempts.clear();
-            warnIfTrimmedBeforeRead();
-            messages = read(ReadOffset.lastConsumed(), StreamReadOptions.empty().block(BLOCK));
+        // 실패한 뒤에는 pending부터 끝까지 다시 처리해야 뒤 이벤트가 앞지르지 않는다.
+        // 두고 있는 이벤트가 있으면 매번 다시 읽지 않게 간격을 둔다
+        if (!pendingChecked || held.isEmpty()
+                || System.nanoTime() - pendingCheckedAt >= props.retryDelay().toNanos()) {
+            processPending();
         }
-        for (MapRecord<String, String, String> message : messages) {
-            if (!active()) {
-                return;
-            }
-            process(message);
+        if (active()) {
+            warnIfTrimmedBeforeRead();
+            processAll(read(ReadOffset.lastConsumed(), StreamReadOptions.empty().block(BLOCK)));
         }
     }
 
     @Override
     void reset() {
         groupReady = false; // Redis가 비워졌을 수도 있어 그룹부터 다시 확인한다
+        pendingChecked = false;
+    }
+
+    /** ACK하지 않은 이벤트를 처음부터 끝까지 훑는다. 두기로 한 이벤트가 앞에 쌓여 있어도 그 뒤까지 본다. */
+    private void processPending() {
+        Set<RecordId> stillPending = new HashSet<>();
+        String after = "0";
+        List<MapRecord<String, String, String>> messages;
+        while (!(messages = read(ReadOffset.from(after), StreamReadOptions.empty())).isEmpty()) {
+            processAll(messages);
+            if (!active()) {
+                return;
+            }
+            messages.forEach(message -> stillPending.add(message.getId()));
+            after = messages.get(messages.size() - 1).getId().getValue();
+        }
+        attempts.clear();
+        held.keySet().retainAll(stillPending); // 다른 태스크가 처리한 것은 잊는다
+        pendingChecked = true;
+        pendingCheckedAt = System.nanoTime();
+    }
+
+    private void processAll(List<MapRecord<String, String, String>> messages) {
+        for (MapRecord<String, String, String> message : messages) {
+            if (!active()) {
+                return;
+            }
+            process(message);
+        }
     }
 
     @SuppressWarnings("unchecked") // 제네릭 가변 인자
@@ -105,8 +138,11 @@ class EventStreamSubscriber extends EventWorker {
         String eventType = fields.get("eventType");
         EventSubscription subscription = subscriptions.get(eventType);
         if (subscription == null && eventType != null && !eventType.isBlank()) {
-            if (skippedTypes.add(eventType)) {
-                log.info("구독하지 않는 이벤트는 건너뜀: stream={}, group={}, eventType={}", stream, group, eventType);
+            if (!props.ignoredTypesOf(stream).contains(eventType)) {
+                if (!holdExpired(message.getId(), eventType)) {
+                    return;
+                }
+                moveToDead(message, new InvalidEventException("모르는 eventType. 구독에도 events.ignored에도 없음"));
             }
             acknowledge(message);
             return;
@@ -126,6 +162,18 @@ class EventStreamSubscriber extends EventWorker {
         acknowledge(message);
     }
 
+    /** 처음 보는 이벤트면 지금부터 시간을 잰다. 태스크가 다시 뜨면 처음부터 다시 재므로 일찍 격리하는 일은 없다. */
+    private boolean holdExpired(RecordId id, String eventType) {
+        if (reportedTypes.add(eventType)) {
+            log.warn("모르는 이벤트를 ACK하지 않고 둠. 새 버전이 받을 이벤트가 아니면 events.ignored에 적어야 함: "
+                    + "stream={}, group={}, eventType={}, {}분 뒤 격리", stream, group, eventType,
+                    props.unknownHold().toMinutes());
+        }
+        long now = System.nanoTime();
+        Long since = held.putIfAbsent(id, now);
+        return now - (since == null ? now : since) >= props.unknownHold().toNanos();
+    }
+
     private void deliver(EventSubscription subscription, EventEnvelope event) {
         if (subscription.selfManaged()) {
             subscription.handler().handle(event);
@@ -143,6 +191,7 @@ class EventStreamSubscriber extends EventWorker {
     private void acknowledge(MapRecord<String, String, String> message) {
         streams.acknowledge(stream, group, message.getId());
         attempts.remove(message.getId());
+        held.remove(message.getId());
     }
 
     private void moveToDead(MapRecord<String, String, String> message, Throwable cause) {
