@@ -52,6 +52,12 @@ class Jobs(Protocol):
         """Register RUNNING / EVENT_CARDS. Dispatch only after commit."""
         ...
 
+    def transition(
+        self, db: Session, job_id: UUID, owner: str, status: Literal["CANCELED", "SUCCEEDED"]
+    ) -> bool:
+        """Update only matching id + owner + RUNNING, return rowcount == 1. Never commit."""
+        ...
+
     def read(self, db: Session, job_id: UUID) -> Job | None: ...
 
 

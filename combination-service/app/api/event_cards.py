@@ -8,6 +8,7 @@ from app.api.common import Problem, command, ok
 from app.api.shopping import DB, User, commit, owned, replay
 from app.models.shopping import Command
 from app.services.card_jobs import Snapshot, card_job, current_cards, jobs
+from app.services.job_completion import cancel
 
 router = APIRouter(prefix="/api/v1/ai-shopping", tags=["AI shopping"])
 PATH = "/requests/{requestId}/event-cards"
@@ -70,3 +71,10 @@ def selected_card(db, backend, user: str, request_id: UUID, event_card_id: str):
         if card.eventCardId == event_card_id:
             return card, row.revision, deepcopy(row.payload["conditions"])
     raise Problem(404, "EVENT_CARD_NOT_FOUND")
+
+
+@router.delete("/jobs/{jobId}")
+def cancel_job(jobId: UUID, request: Request, user: User, db: DB):
+    cancel(db, jobs(request), jobId, user)
+    commit(db)
+    return ok(None)
