@@ -8,7 +8,7 @@ import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.web.util.pattern.PathPattern;
 import org.springframework.web.util.pattern.PathPatternParser;
 
-final class PublicApiPaths {
+public final class PublicApiPaths {
 
     // 로그인 전에 부르는 API라 토큰 없이 통과시킵니다. 나머지는 모두 로그인이 필요합니다.
     private static final List<PathPattern> ANONYMOUS_AUTH_POST = patterns(
@@ -18,8 +18,12 @@ final class PublicApiPaths {
     }
 
     static boolean isAnonymousAuthPost(ServerHttpRequest request) {
-        PathContainer path = request.getPath().pathWithinApplication();
-        return request.getMethod() == HttpMethod.POST && isUnambiguous(path) && matches(ANONYMOUS_AUTH_POST, path);
+        return isAnonymousAuthPost(request.getMethod(), request.getPath().pathWithinApplication());
+    }
+
+    /** API 문서에서 토큰이 필요 없는 API를 가릴 때도 같은 목록을 쓴다. */
+    public static boolean isAnonymousAuthPost(HttpMethod method, PathContainer path) {
+        return method == HttpMethod.POST && isUnambiguous(path) && matches(ANONYMOUS_AUTH_POST, path);
     }
 
     private static boolean isUnambiguous(PathContainer path) {
