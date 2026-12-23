@@ -44,14 +44,23 @@ public class AuthService {
                 .fetchUser(request.authorizationCode(), request.redirectUri());
 
         String refreshToken = tokenProvider.createRefreshToken();
-        LoginResult result = loginWithRetry(userInfo, tokenProvider.hash(refreshToken));
-        UserAccount user = result.user();
+        String refreshTokenHash = tokenProvider.hash(refreshToken);
+        LoginUser loginUser = findOrRegisterWithRetry(userInfo, refreshTokenHash);
+        UserAccount user = loginUser.user();
+
+        // 방금 가입한 회원은 온보딩 기록이 있을 수 없어 조회하지 않습니다.
+        boolean onboardingCompleted = false;
+        if (!loginUser.isNewUser()) {
+            // 조회에 실패하면 로그인도 실패하므로 세션을 저장하기 전에 확인합니다.
+            onboardingCompleted = onboardingStatusClient.isCompleted(user.getUserId());
+            saveSession(user, refreshTokenHash);
+        }
 
         SocialLoginResponse response = new SocialLoginResponse(
                 tokenProvider.createAccessToken(user.getUserId()),
                 properties.jwt().accessTtl().toSeconds(),
-                result.isNewUser(),
-                onboardingStatusClient.isCompleted(user.getUserId()),
+                loginUser.isNewUser(),
+                onboardingCompleted,
                 SocialLoginResponse.User.from(user));
         return new SocialLoginResult(response, refreshToken);
     }
@@ -96,7 +105,7 @@ public class AuthService {
      * 동시에 가입하면 소셜 계정이나 닉네임의 UNIQUE 제약에 걸릴 수 있습니다.
      * 새 트랜잭션에서 처음부터 다시 하면 먼저 만들어진 회원을 찾거나 새 닉네임을 만듭니다.
      */
-    private LoginResult loginWithRetry(OAuthUserInfo userInfo, String refreshTokenHash) {
+    private LoginUser findOrRegisterWithRetry(OAuthUserInfo userInfo, String refreshTokenHash) {
         int maxAttempts = properties.nickname().maxAttempts();
         for (int attempt = 1; ; attempt++) {
             try {
@@ -109,7 +118,8 @@ public class AuthService {
         }
     }
 
-    private LoginResult findOrRegister(OAuthUserInfo userInfo, String refreshTokenHash) {
+    /** 새 회원은 세션까지 한 트랜잭션에 저장합니다. 세션 저장에 실패하면 가입도 취소됩니다. */
+    private LoginUser findOrRegister(OAuthUserInfo userInfo, String refreshTokenHash) {
         Optional<SocialAccount> existing = socialAccountRepository
                 .findByProviderAndProviderSubject(userInfo.provider(), userInfo.providerSubject());
         UserAccount user = existing.map(SocialAccount::getUser).orElseGet(() -> register(userInfo));
@@ -119,9 +129,15 @@ public class AuthService {
             throw new BusinessException(AuthErrorCode.OAUTH_FAILED);
         }
 
+        if (existing.isEmpty()) {
+            saveSession(user, refreshTokenHash);
+        }
+        return new LoginUser(user, existing.isEmpty());
+    }
+
+    private void saveSession(UserAccount user, String refreshTokenHash) {
         authSessionRepository.saveAndFlush(
                 new AuthSession(user, refreshTokenHash, Instant.now().plus(properties.jwt().refreshTtl())));
-        return new LoginResult(user, existing.isEmpty());
     }
 
     private UserAccount register(OAuthUserInfo userInfo) {
@@ -132,6 +148,6 @@ public class AuthService {
         return user;
     }
 
-    private record LoginResult(UserAccount user, boolean isNewUser) {
+    private record LoginUser(UserAccount user, boolean isNewUser) {
     }
 }

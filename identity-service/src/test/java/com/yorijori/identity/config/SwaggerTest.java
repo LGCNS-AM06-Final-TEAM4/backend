@@ -2,7 +2,6 @@ package com.yorijori.identity.config;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasKey;
-import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -49,8 +48,7 @@ class SwaggerTest extends TestJwtProperties {
                             containsString("VALIDATION_ERROR")))
                     .andExpect(jsonPath(LOGIN + ".responses['401'].description", containsString("OAUTH_FAILED")))
                     .andExpect(jsonPath(LOGIN + ".responses['500'].description", containsString("INTERNAL_ERROR")))
-                    // 온보딩 조회 실패 응답은 아직 구현하지 않았으므로 문서에도 없어야 한다
-                    .andExpect(jsonPath(LOGIN + ".responses", not(hasKey("503"))));
+                    .andExpect(jsonPath(LOGIN + ".responses['503'].description", containsString("SERVICE_UNAVAILABLE")));
         }
 
         @Test

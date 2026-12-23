@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -25,6 +26,7 @@ import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.common.security.TestJwtProperties;
 import com.yorijori.identity.client.GoogleOAuthClient;
 import com.yorijori.identity.client.OAuthUserInfo;
+import com.yorijori.identity.client.OnboardingStatusClient;
 import com.yorijori.identity.domain.AuthSession;
 import com.yorijori.identity.domain.OAuthProvider;
 import com.yorijori.identity.domain.UserStatus;
@@ -32,6 +34,7 @@ import com.yorijori.identity.exception.AuthErrorCode;
 import com.yorijori.identity.repository.AuthSessionRepository;
 import com.yorijori.identity.repository.SocialAccountRepository;
 import com.yorijori.identity.repository.UserAccountRepository;
+import com.yorijori.identity.service.TokenProvider;
 import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import java.time.Instant;
@@ -76,6 +79,8 @@ class AuthControllerTest extends TestJwtProperties {
 
     @MockitoSpyBean
     private JwtEncoder jwtEncoder;
+    @MockitoSpyBean
+    private TokenProvider tokenProvider;
     @Autowired
     private MockMvc mockMvc;
     @Autowired
@@ -88,6 +93,9 @@ class AuthControllerTest extends TestJwtProperties {
     private SecretKey jwtSecretKey;
     @MockitoBean
     private GoogleOAuthClient google;
+    // 실제 호출과 조회 실패는 LoginOnboardingStatusTest에서 확인한다
+    @MockitoBean
+    private OnboardingStatusClient onboardingStatusClient;
 
     @BeforeEach
     void setUp() {
@@ -122,6 +130,20 @@ class AuthControllerTest extends TestJwtProperties {
                 .andExpect(jsonPath("$.data.user.nickname").value("홍길동"));
         assertThat(users.count()).isEqualTo(1);
         assertThat(sessions.count()).isEqualTo(2);
+    }
+
+    // 회원만 남으면 다시 로그인할 때 신규 회원으로 안내받지 못한다
+    @Test
+    void failedSessionSaveRollsBackRegistration() throws Exception {
+        doReturn(null).doCallRealMethod().when(tokenProvider).hash(anyString());
+
+        login("GOOGLE", BODY).andExpect(status().isInternalServerError());
+        assertThat(users.count()).isZero();
+        assertThat(socialAccounts.count()).isZero();
+
+        login("GOOGLE", BODY)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isNewUser").value(true));
     }
 
     @Test
