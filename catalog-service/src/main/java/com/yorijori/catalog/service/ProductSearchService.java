@@ -7,6 +7,7 @@ import com.yorijori.catalog.domain.ProductPrice;
 import com.yorijori.catalog.domain.SearchProduct;
 import com.yorijori.catalog.domain.SearchText;
 import com.yorijori.catalog.dto.AutocompleteResponse;
+import com.yorijori.catalog.dto.RecentKeywordsResponse;
 import com.yorijori.catalog.dto.SearchResponse;
 import com.yorijori.catalog.exception.SearchErrorCode;
 import com.yorijori.catalog.repository.SearchRepository;
@@ -26,7 +27,9 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -42,6 +45,51 @@ public class ProductSearchService {
     private final PlatformTransactionManager transactionManager;
 
     public enum Sort { POPULAR, PRICE_ASC, PRICE_DESC }
+
+    public record History(String etag, RecentKeywordsResponse body) {}
+
+    public History recentKeywords(String user) {
+        try {
+            return new TransactionTemplate(transactionManager).execute(status -> {
+                Account account = repository.ensureSearchState(user);
+                return new History(tokens.historyTag(account), new RecentKeywordsResponse(repository.recentKeywords(user)));
+            });
+        } catch (DataAccessException | TransactionException e) {
+            throw new BusinessException(SearchErrorCode.SEARCH_HISTORY_NOT_READY);
+        }
+    }
+
+    public void deleteKeyword(String user, String display, String version, UUID id) {
+        if (version == null) { throw new BusinessException(SearchErrorCode.PRECONDITION_REQUIRED); }
+        if (id == null || !version.matches("\"[\\x21\\x23-\\x7E]*\"")) { invalid(); }
+        String keyword = SearchText.keyword(display);
+        String hash = tokens.fingerprint(List.of("RECENT_DELETE", keyword, version));
+        String result;
+        try {
+            result = new TransactionTemplate(transactionManager).execute(status -> {
+                Account account = repository.lockForDelete(user);
+                var receipt = repository.receipt(account, id);
+                if (receipt != null) {
+                    if (!"RECENT_DELETE".equals(receipt.commandType()) || !hash.equals(receipt.requestHash())) {
+                        throw new BusinessException(SearchErrorCode.COMMAND_PAYLOAD_MISMATCH);
+                    }
+                    return receipt.resultCode();
+                }
+                String code = "DELETED";
+                if (!tokens.historyTag(account).equals(version)) {
+                    code = SearchErrorCode.VERSION_CONFLICT.name();
+                } else if (!repository.deleteKeyword(user, keyword)) {
+                    code = SearchErrorCode.KEYWORD_NOT_FOUND.name();
+                }
+                repository.completeCommand(account, id, "RECENT_DELETE", hash, code);
+                return code;
+            });
+        } catch (DataAccessException | TransactionException e) {
+            throw new BusinessException(SearchErrorCode.SAVE_RESULT_UNKNOWN);
+        }
+        // 확정된 404·409 결과도 커밋한 뒤 응답해야 재시도에서 같은 결과를 돌려준다.
+        if (!"DELETED".equals(result)) { throw new BusinessException(SearchErrorCode.valueOf(result)); }
+    }
 
     public SearchResponse search(String user, String display, Sort sort, int size, String cursorValue,
             UUID request, String recentVersion) {

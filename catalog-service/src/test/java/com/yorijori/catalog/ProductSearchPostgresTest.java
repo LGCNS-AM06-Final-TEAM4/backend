@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -59,6 +60,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Tag("postgres")
 class ProductSearchPostgresTest {
     private static final String PATH = "/api/v1/products/search";
+    private static final String RECENT = PATH + "/recent-keywords";
     private static final Instant NOW = Instant.parse("2026-12-22T09:00:00Z");
     private static final JsonMapper JSON = JsonMapper.builder().build();
     @Container @ServiceConnection
@@ -251,6 +253,98 @@ class ProductSearchPostgresTest {
         assertFalse(result.has("queryId"));
     }
 
+    private MockHttpServletRequestBuilder remove(String keyword, String version, UUID key) {
+        return delete(RECENT).principal(() -> "u1").param("keyword", keyword)
+                .header("If-Match", version).header("Idempotency-Key", key);
+    }
+
+    @Test
+    void emptyHistoryHasPrivateAccountTagAndRequiresAuthentication() throws Exception {
+        mvc.perform(get(RECENT)).andExpect(status().isUnauthorized());
+        mvc.perform(get(RECENT).principal(() -> "new")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items").isEmpty())
+                .andExpect(header().string("Cache-Control", allOf(containsString("private"), containsString("no-store"))))
+                .andExpect(header().string("ETag", not(tag())));
+        assertEquals(0, repository.lockAccount("new").revision());
+        verifyNoInteractions(safety);
+    }
+
+    @Test
+    void deleteIsScopedAndReplayPreservesNewSearch() throws Exception {
+        String initial = mvc.perform(get(RECENT).principal(() -> "u1")).andReturn().getResponse().getHeader("ETag");
+        data(search().header("Search-Request-Id", UUID.randomUUID()).header("Recent-Search-Version", initial));
+        data(get(PATH).principal(() -> "u1").param("keyword", "ＡＢＣ")
+                .header("Search-Request-Id", UUID.randomUUID()).header("Recent-Search-Version", tag()));
+        String version = tag();
+        mvc.perform(get(RECENT).principal(() -> "u1")).andExpect(header().string("ETag", version))
+                .andExpect(jsonPath("$.data.items", hasSize(1))).andExpect(jsonPath("$.data.items[0].keyword").value("ＡＢＣ"))
+                .andExpect(jsonPath("$.data.items[0].searchedAt").value(NOW.toString()));
+        mvc.perform(remove("abc", tokens.historyTag(repository.lockAccount("u2")), UUID.randomUUID()).principal(() -> "u2"))
+                .andExpect(status().isNotFound());
+        UUID id = UUID.randomUUID();
+        mvc.perform(remove(" AbC ", version, id)).andExpect(status().isOk()).andExpect(jsonPath("$.data").value(nullValue()));
+        assertEquals(1, count("recent_search"));
+        assertEquals(3, repository.lockAccount("u1").revision());
+        assertTrue(data(get(RECENT).principal(() -> "u1")).get("items").isEmpty());
+        data(search().header("Search-Request-Id", UUID.randomUUID()).header("Recent-Search-Version", tag()));
+        mvc.perform(remove(" AbC ", version, id)).andExpect(status().isOk());
+        mvc.perform(remove("xyz", version, id)).andExpect(status().is(422));
+        mvc.perform(remove("abc", version, UUID.randomUUID())).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("VERSION_CONFLICT"));
+        assertEquals(4, repository.lockAccount("u1").revision());
+        assertEquals(1, data(get(RECENT).principal(() -> "u1")).get("items").size());
+        jdbc.update("UPDATE catalog.recent_search_state SET withdrawn_at=now() WHERE user_id='u1'");
+        mvc.perform(remove(" AbC ", version, id)).andExpect(status().isForbidden());
+        mvc.perform(get(RECENT).principal(() -> "u1")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void deleteValidatesConditionsAndReplaysMissingResult() throws Exception {
+        UUID key = UUID.randomUUID();
+        String version = tag();
+        mvc.perform(delete(RECENT).principal(() -> "u1").param("keyword", "abc").header("Idempotency-Key", key))
+                .andExpect(status().is(428));
+        mvc.perform(delete(RECENT).principal(() -> "u1").param("keyword", "abc").header("If-Match", version))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
+        mvc.perform(delete(RECENT).principal(() -> "u1").header("If-Match", version).header("Idempotency-Key", key))
+                .andExpect(status().isBadRequest());
+        mvc.perform(remove("abc", version, key).principal(() -> "missing")).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("SEARCH_HISTORY_NOT_READY"));
+        for (String invalid : List.of("*", "W/" + version, version + "," + version)) {
+            mvc.perform(remove("abc", invalid, key)).andExpect(status().isBadRequest());
+        }
+        mvc.perform(remove("abc", version, key)).andExpect(status().isNotFound());
+        data(search().header("Search-Request-Id", UUID.randomUUID()).header("Recent-Search-Version", version));
+        mvc.perform(remove("abc", version, key)).andExpect(status().isNotFound());
+        mvc.perform(remove("abc", tag(), key)).andExpect(status().is(422));
+        jdbc.update("UPDATE catalog.recent_search_state SET lifecycle_key='other' WHERE user_id='u1'");
+        mvc.perform(get(RECENT).principal(() -> "u1")).andExpect(status().isServiceUnavailable());
+        mvc.perform(remove("abc", version, key)).andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    void lockedHistoryCanBeRetriedAndReceiptFailureRollsBackDeletion() throws Exception {
+        data(search().header("Search-Request-Id", UUID.randomUUID()).header("Recent-Search-Version", tag()));
+        UUID key = UUID.randomUUID();
+        String version = tag();
+        try (var connection = jdbc.getDataSource().getConnection(); var statement = connection.createStatement()) {
+            connection.setAutoCommit(false);
+            statement.execute("SELECT 1 FROM catalog.recent_search_state WHERE user_id='u1' FOR UPDATE");
+            mvc.perform(remove("abc", version, key)).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error.code").value("COMMAND_IN_PROGRESS"));
+            connection.rollback();
+        }
+        jdbc.execute("ALTER TABLE catalog.command_receipt ADD CONSTRAINT fail_delete CHECK (command_type <> 'RECENT_DELETE')");
+        try {
+            mvc.perform(remove("abc", version, key)).andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.error.code").value("SAVE_RESULT_UNKNOWN"));
+        } finally {
+            jdbc.execute("ALTER TABLE catalog.command_receipt DROP CONSTRAINT fail_delete");
+        }
+        assertEquals(version, tag());
+        mvc.perform(remove("abc", version, key)).andExpect(status().isOk());
+    }
+
     @Test
     void historyIsRecordedOnceAndRetryDoesNotResurrectDeletedKeyword() throws Exception {
         UUID id = v7();
@@ -314,6 +408,9 @@ class ProductSearchPostgresTest {
                     .header("Search-Request-Id",UUID.randomUUID()).header("Recent-Search-Version",tag()));
         }
         assertEquals(10,count("recent_search"));
+        mvc.perform(get(RECENT).principal(() -> "u1")).andExpect(jsonPath("$.data.items", hasSize(10)))
+                .andExpect(jsonPath("$.data.items[0].keyword").value("검색11"))
+                .andExpect(jsonPath("$.data.items[9].keyword").value("검색2"));
         assertEquals(12,repository.lockAccount("u1").revision());
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM catalog.recent_search WHERE normalized_query IN ('검색0','검색1')",Integer.class));
     }

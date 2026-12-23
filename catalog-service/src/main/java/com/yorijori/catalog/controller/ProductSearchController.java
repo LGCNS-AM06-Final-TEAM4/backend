@@ -2,6 +2,7 @@ package com.yorijori.catalog.controller;
 
 import com.yorijori.catalog.dto.AutocompleteResponse;
 import com.yorijori.catalog.dto.CandidateResponse;
+import com.yorijori.catalog.dto.RecentKeywordsResponse;
 import com.yorijori.catalog.dto.SearchResponse;
 import com.yorijori.catalog.service.ProductCandidateService;
 import com.yorijori.catalog.service.ProductSearchService;
@@ -14,6 +15,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -25,6 +27,21 @@ public class ProductSearchController {
     private final ProductSearchService search;
     private final ProductCandidateService candidates;
     private final ServiceRequestAuth auth;
+
+    @GetMapping("/api/v1/products/search/recent-keywords")
+    public ResponseEntity<ApiResponse<RecentKeywordsResponse>> recentKeywords(HttpServletRequest request) {
+        var history = search.recentKeywords(ServiceRequestAuth.member(request));
+        return ResponseEntity.ok().eTag(history.etag()).cacheControl(CacheControl.noStore().cachePrivate())
+                .body(ApiResponse.ok(history.body()));
+    }
+
+    @DeleteMapping("/api/v1/products/search/recent-keywords")
+    public ResponseEntity<ApiResponse<Void>> deleteKeyword(HttpServletRequest request, @RequestParam(required = false) String keyword,
+            @RequestHeader(value = "If-Match", required = false) String version,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+        search.deleteKeyword(ServiceRequestAuth.member(request), keyword, version, requestId(key));
+        return response(null);
+    }
 
     @GetMapping("/api/v1/products/search")
     public ResponseEntity<ApiResponse<SearchResponse>> search(HttpServletRequest request, @RequestParam String keyword,

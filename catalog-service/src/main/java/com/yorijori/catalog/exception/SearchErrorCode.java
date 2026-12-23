@@ -11,6 +11,10 @@ public enum SearchErrorCode implements ErrorCode {
     ACCOUNT_BLOCKED(403, "탈퇴한 계정은 검색할 수 없어요"),
     COMMAND_PAYLOAD_MISMATCH(422, "같은 요청 ID에 다른 검색 조건을 사용할 수 없어요"),
     VERSION_CONFLICT(409, "최근 검색어를 다시 확인해 주세요"),
+    PRECONDITION_REQUIRED(428, "조회한 최근 검색어의 ETag를 보내 주세요"),
+    KEYWORD_NOT_FOUND(404, "최근 검색어를 찾을 수 없어요"),
+    COMMAND_IN_PROGRESS(409, "최근 검색어를 처리 중이에요. 같은 요청으로 다시 확인해 주세요"),
+    SAVE_RESULT_UNKNOWN(503, "삭제 결과를 확인할 수 없어요. 같은 요청으로 다시 확인해 주세요"),
     STALE_CURSOR(409, "검색 조건 또는 상품·안전 정보가 바뀌었어요"),
     SEARCH_QUERY_EXPIRED(410, "검색 실행이 만료됐어요");
 
