@@ -1,6 +1,7 @@
 package com.yorijori.catalog;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -18,6 +19,12 @@ class CatalogServiceApplicationTests {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Test
+    void inventoryIsNotRegisteredOutsideInventoryTest() throws Exception {
+        mockMvc.perform(post("/internal/v1/inventory/operations").contentType("application/json").content("{}"))
+                .andExpect(status().isNotFound());
+    }
 
     @Test
     void requiresLoginBeforeLookingUpProduct() throws Exception {
