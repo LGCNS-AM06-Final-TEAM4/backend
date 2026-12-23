@@ -10,6 +10,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.jdbc.core.RowMapper;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -25,15 +30,34 @@ public class SearchRepository {
     public record Receipt(String commandType, String requestHash) {}
 
     public Account lockAccount(String userId) {
+        return account(userId, true).orElseThrow(() -> new BusinessException(SearchErrorCode.SEARCH_HISTORY_NOT_READY));
+    }
+
+    public boolean hasActiveSearchState(String userId) {
+        return account(userId, false).isPresent();
+    }
+
+    // Identity에서 활성 상태를 확인한 뒤 호출한다. 동시 INSERT가 끝나면 다음 SELECT에서 승자 행을 읽는다.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void ensureSearchState(String userId) {
+        jdbc.sql("""
+                INSERT INTO catalog.recent_search_state (user_id, lifecycle_key)
+                VALUES (:user, :user) ON CONFLICT (user_id) DO NOTHING
+                """).param("user", userId).update();
+        lockAccount(userId);
+    }
+
+    private Optional<Account> account(String userId, boolean lock) {
         Account account = jdbc.sql("""
                 SELECT user_id, lifecycle_key, revision, withdrawn_at FROM catalog.recent_search_state
-                 WHERE user_id = :user FOR UPDATE
-                """).param("user", userId).query((rs, row) -> new Account(rs.getString(1), rs.getString(2), rs.getLong(3),
+                 WHERE user_id = :user
+                """ + (lock ? " FOR UPDATE" : "")).param("user", userId).query((rs, row) -> new Account(rs.getString(1), rs.getString(2), rs.getLong(3),
                         rs.getTimestamp(4) == null ? null : rs.getTimestamp(4).toInstant()))
-                .optional().orElseThrow(() -> new BusinessException(SearchErrorCode.SEARCH_HISTORY_NOT_READY));
+                .optional().orElse(null);
+        if (account == null) { return Optional.empty(); }
         if (account.withdrawnAt() != null) { throw new BusinessException(SearchErrorCode.ACCOUNT_BLOCKED); }
-        if (account.lifecycleKey().isBlank()) { throw new BusinessException(SearchErrorCode.SEARCH_HISTORY_NOT_READY); }
-        return account;
+        if (!userId.equals(account.lifecycleKey())) { throw new BusinessException(SearchErrorCode.SEARCH_HISTORY_NOT_READY); }
+        return Optional.of(account);
     }
 
     public Execution findExecution(Account account, String source, UUID request) {
@@ -146,23 +170,43 @@ public class SearchRepository {
                 .param("ids", ids).query(String.class).list();
     }
 
-    public List<CandidateResponse.Ingredient> ingredients(String product, String version) {
-        return jdbc.sql("""
-                SELECT i.semantic_id, i.canonical_name AS name FROM catalog.product_ingredient pi
-                JOIN catalog.ingredient i USING (semantic_id)
-                WHERE pi.product_id = :product AND i.active = true AND i.dictionary_version = :version
-                ORDER BY i.semantic_id COLLATE "C"
-                """).param("product", product).param("version", version)
-                .query(CandidateResponse.Ingredient.class).list();
+    public Map<String, List<String>> galleryImages(List<String> ids) {
+        return grouped(jdbc.sql("""
+                SELECT product_id, image_url FROM catalog.product_image
+                 WHERE product_id IN (:ids) AND image_kind = 'GALLERY' AND sort_order >= 0
+                 ORDER BY product_id, sort_order, image_id COLLATE "C"
+                """).param("ids", ids), (rs, row) -> rs.getString("image_url"));
     }
 
-    public List<CandidateResponse.Attribute> attributes(String product, String version) {
-        return jdbc.sql("""
-                SELECT d.attribute_id, d.kind, d.value FROM catalog.product_attribute a
+    public Map<String, List<CandidateResponse.Ingredient>> ingredients(List<String> ids, String version) {
+        return grouped(jdbc.sql("""
+                SELECT pi.product_id, i.semantic_id, i.canonical_name FROM catalog.product_ingredient pi
+                JOIN catalog.ingredient i USING (semantic_id)
+                WHERE pi.product_id IN (:ids) AND i.active = true AND i.dictionary_version = :version
+                ORDER BY pi.product_id, i.semantic_id COLLATE "C"
+                """).param("ids", ids).param("version", version),
+                (rs, row) -> new CandidateResponse.Ingredient(rs.getString("semantic_id"), rs.getString("canonical_name")));
+    }
+
+    public Map<String, List<CandidateResponse.Attribute>> attributes(List<String> ids, String version) {
+        return grouped(jdbc.sql("""
+                SELECT a.product_id, d.attribute_id, d.kind, d.value FROM catalog.product_attribute a
                 JOIN catalog.attribute_definition d USING (dictionary_version, attribute_id)
-                WHERE a.product_id = :product AND a.dictionary_version = :version
-                ORDER BY d.attribute_id COLLATE "C"
-                """).param("product", product).param("version", version)
-                .query(CandidateResponse.Attribute.class).list();
+                WHERE a.product_id IN (:ids) AND a.dictionary_version = :version
+                ORDER BY a.product_id, d.attribute_id COLLATE "C"
+                """).param("ids", ids).param("version", version),
+                (rs, row) -> new CandidateResponse.Attribute(rs.getString("attribute_id"), rs.getString("kind"), rs.getString("value")));
+    }
+
+    private static <T> Map<String, List<T>> grouped(JdbcClient.StatementSpec query, RowMapper<T> mapper) {
+        return query.query(rs -> {
+            Map<String, List<T>> result = new HashMap<>();
+            int row = 0;
+            while (rs.next()) {
+                result.computeIfAbsent(rs.getString("product_id"), ignored -> new ArrayList<>())
+                        .add(mapper.mapRow(rs, row++));
+            }
+            return result;
+        });
     }
 }

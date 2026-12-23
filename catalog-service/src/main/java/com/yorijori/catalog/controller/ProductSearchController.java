@@ -9,7 +9,7 @@ import com.yorijori.common.exception.BusinessException;
 import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.common.response.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
-import java.security.Principal;
+import com.yorijori.common.security.ServiceRequestAuth;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -24,20 +24,21 @@ import org.springframework.web.bind.annotation.RestController;
 public class ProductSearchController {
     private final ProductSearchService search;
     private final ProductCandidateService candidates;
+    private final ServiceRequestAuth auth;
 
     @GetMapping("/api/v1/products/search")
-    public ResponseEntity<ApiResponse<SearchResponse>> search(Principal principal, @RequestParam String keyword,
+    public ResponseEntity<ApiResponse<SearchResponse>> search(HttpServletRequest request, @RequestParam String keyword,
             @RequestParam(defaultValue = "POPULAR") ProductSearchService.Sort sort,
             @RequestParam(defaultValue = "20") int size, @RequestParam(required = false) String cursor,
             @RequestHeader(value = "Search-Request-Id", required = false) String requestId,
             @RequestHeader(value = "Recent-Search-Version", required = false) String recentVersion) {
-        return response(search.search(user(principal), keyword, sort, size, cursor, requestId(requestId), recentVersion));
+        return response(search.search(ServiceRequestAuth.member(request), keyword, sort, size, cursor, requestId(requestId), recentVersion));
     }
 
     @GetMapping("/api/v1/products/search/autocomplete")
-    public ResponseEntity<ApiResponse<AutocompleteResponse>> autocomplete(Principal principal, @RequestParam String keyword,
+    public ResponseEntity<ApiResponse<AutocompleteResponse>> autocomplete(HttpServletRequest request, @RequestParam String keyword,
             @RequestHeader(value = "Search-Request-Id", required = false) String requestId) {
-        return response(search.autocomplete(user(principal), keyword, requestId(requestId)));
+        return response(search.autocomplete(ServiceRequestAuth.member(request), keyword, requestId(requestId)));
     }
 
     @GetMapping("/internal/v1/products/candidates")
@@ -45,14 +46,8 @@ public class ProductSearchController {
             @RequestParam(required = false) String keyword, @RequestParam(required = false) String ingredient,
             @RequestParam(required = false) String categoryId, @RequestParam(defaultValue = "true") boolean excludeSoldOut,
             @RequestParam(defaultValue = "POPULAR") ProductSearchService.Sort sort, @RequestParam(defaultValue = "20") int size) {
-        if (!request.isUserInRole("COMBINATION_SERVICE")) { throw new BusinessException(CommonErrorCode.FORBIDDEN); }
+        auth.requireInternal(request);
         return response(candidates.candidates(keyword, ingredient, categoryId, excludeSoldOut, sort, size));
-    }
-
-    private static String user(Principal principal) {
-        String user = principal == null ? null : principal.getName();
-        if (user == null || user.isBlank() || user.length() > 64) { throw new BusinessException(CommonErrorCode.UNAUTHORIZED); }
-        return user;
     }
 
     private static UUID requestId(String value) {

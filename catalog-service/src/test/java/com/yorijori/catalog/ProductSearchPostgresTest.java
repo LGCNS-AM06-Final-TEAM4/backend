@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.yorijori.catalog.client.IdentityAccountClient;
 import com.yorijori.catalog.client.SearchSafetyProvider;
 import com.yorijori.catalog.client.SearchSafetyProvider.Context;
 import com.yorijori.catalog.exception.SearchErrorCode;
@@ -30,6 +31,9 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import com.yorijori.catalog.config.SearchProperties;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.junit.jupiter.Container;
@@ -39,7 +43,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(properties = {
-        "spring.cloud.config.enabled=false", "eureka.client.enabled=false",
+        "INTERNAL_API_KEY=test-only", "spring.cloud.config.enabled=false", "eureka.client.enabled=false",
         "spring.data.redis.password=test-only-not-used", "management.health.redis.enabled=false",
         "catalog.search.token-key=dGVzdC1vbmx5LXJhbmRvbS1rZXktMzItYnl0ZXMtbG9uZyEh",
         "catalog.search.dictionary-version=d1", "catalog.search.allergen-codes=MILK,SOY,EGG",
@@ -59,24 +63,28 @@ class ProductSearchPostgresTest {
     private static final Instant NOW = Instant.parse("2026-12-22T09:00:00Z");
     private static final JsonMapper JSON = JsonMapper.builder().build();
     @Container @ServiceConnection
-    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine").withUrlParam("currentSchema", "catalog");
+    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
+            .withCommand("postgres", "-c", "shared_preload_libraries=pg_stat_statements")
+            .withUrlParam("currentSchema", "catalog");
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @Autowired SearchTokens tokens;
     @Autowired SearchRepository repository;
     @MockitoBean SearchSafetyProvider safety;
+    @MockitoBean IdentityAccountClient identity;
     @MockitoBean Clock clock;
+    @MockitoSpyBean SearchProperties properties;
 
     @BeforeEach
     void seed() {
         // 이 클래스 전용 Testcontainers DB다. 서비스 트랜잭션의 실제 commit/rollback을 검증한다.
-        jdbc.execute("TRUNCATE catalog.product, catalog.dictionary_release, catalog.recent_search_state, "
+        jdbc.execute("TRUNCATE catalog.product, catalog.ingredient, catalog.dictionary_release, catalog.recent_search_state, "
                 + "catalog.search_query_execution, catalog.recent_search, catalog.command_receipt CASCADE");
         when(clock.instant()).thenReturn(NOW);
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
         when(safety.current(anyString())).thenReturn(new Context(List.of(), List.of(), "d1", "1"));
         jdbc.update("INSERT INTO catalog.dictionary_release VALUES ('d1', ?, 'PUBLISHED', now())", "a".repeat(64));
-        jdbc.update("INSERT INTO catalog.recent_search_state VALUES ('u1','life1',0,NULL),('u2','life2',0,NULL)");
+        jdbc.update("INSERT INTO catalog.recent_search_state VALUES ('u1','u1',0,NULL),('u2','u2',0,NULL)");
         jdbc.update("""
                 INSERT INTO catalog.product (product_id,name,brand,catalog_version,source_revision,list_price_krw,price_krw,
                     popularity_score,is_sold_out,allergens_text,ingredients_text) VALUES
@@ -101,8 +109,8 @@ class ProductSearchPostgresTest {
     private long count(String table) { return jdbc.queryForObject("SELECT count(*) FROM catalog." + table, Long.class); }
 
     @Test
-    void memberAuthenticationDoesNotTrustExternalHeader() throws Exception {
-        mvc.perform(get(PATH).header("X-User-Id", "u1").param("keyword", "abc")).andExpect(status().isUnauthorized());
+    void memberAuthenticationRejectsAmbiguousGatewayIds() throws Exception {
+        mvc.perform(get(PATH).header("X-User-Id", "u1", "u2").param("keyword", "abc")).andExpect(status().isUnauthorized());
         verifyNoInteractions(safety);
     }
 
@@ -313,7 +321,77 @@ class ProductSearchPostgresTest {
     }
 
     @Test
+    void firstSearchCreatesStateAndDoesNotResetRevisionOnRetry() throws Exception {
+        doAnswer(call -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            assertFalse(TransactionSynchronizationManager.hasResource(jdbc.getDataSource()));
+            return null;
+        }).when(identity).requireActive("new");
+        data(get(PATH).header("X-User-Id", "new").param("keyword", "abc"));
+        assertEquals(new SearchRepository.Account("new", "new", 0, null), repository.lockAccount("new"));
+        jdbc.update("UPDATE catalog.recent_search_state SET revision=7 WHERE user_id='new'");
+        data(get(PATH).header("X-User-Id", "new").param("keyword", "abc"));
+        assertEquals(7, repository.lockAccount("new").revision());
+        verify(identity, times(2)).requireActive("new");
+    }
+
+    @Test
+    void simultaneousFirstAutocompleteCreatesExactlyOneStateAndNoHistory() throws Exception {
+        int workers = 10;
+        var ready = new CountDownLatch(workers);
+        doAnswer(call -> {
+            ready.countDown();
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            return null;
+        }).when(identity).requireActive("new");
+        var pool = Executors.newFixedThreadPool(workers);
+        try {
+            java.util.concurrent.Callable<Integer> request = () -> mvc.perform(get(PATH + "/autocomplete")
+                    .header("X-User-Id", "new").param("keyword", "abc")).andReturn().getResponse().getStatus();
+            for (var result : pool.invokeAll(java.util.Collections.nCopies(workers, request), 30, TimeUnit.SECONDS)) {
+                assertEquals(200, result.get());
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(3, count("recent_search_state"));
+        assertEquals(new SearchRepository.Account("new", "new", 0, null), repository.lockAccount("new"));
+        assertEquals(0, count("recent_search"));
+        assertEquals(0, count("search_query_execution"));
+    }
+
+    @Test
+    void withdrawalWinsFirstInsertAndRejoinedAccountStartsSeparately() throws Exception {
+        doAnswer(call -> {
+            jdbc.update("INSERT INTO catalog.recent_search_state VALUES ('old','old',5,now())");
+            return null;
+        }).when(identity).requireActive("old");
+        mvc.perform(search().principal(() -> "old")).andExpect(status().isForbidden());
+        mvc.perform(search().principal(() -> "old")).andExpect(status().isForbidden());
+        verify(identity).requireActive("old");
+        verifyNoInteractions(safety);
+        assertEquals(5L, jdbc.queryForObject("SELECT revision FROM catalog.recent_search_state "
+                + "WHERE user_id='old' AND withdrawn_at IS NOT NULL", Long.class));
+        data(search().principal(() -> "new"));
+        assertEquals(new SearchRepository.Account("new", "new", 0, null), repository.lockAccount("new"));
+    }
+
+    @Test
+    void unverifiedOrConflictingAccountCannotInitializeOrOverwriteState() throws Exception {
+        doThrow(new BusinessException(SearchErrorCode.ACCOUNT_BLOCKED)).when(identity).requireActive("blocked");
+        mvc.perform(search().principal(() -> "blocked")).andExpect(status().isForbidden());
+        doThrow(new BusinessException(SearchErrorCode.SEARCH_HISTORY_NOT_READY)).when(identity).requireActive("unknown");
+        mvc.perform(search().principal(() -> "unknown")).andExpect(status().isServiceUnavailable());
+        jdbc.update("UPDATE catalog.recent_search_state SET lifecycle_key='other' WHERE user_id='u1'");
+        mvc.perform(search()).andExpect(status().isServiceUnavailable());
+        assertEquals("other", jdbc.queryForObject("SELECT lifecycle_key FROM catalog.recent_search_state WHERE user_id='u1'", String.class));
+        assertEquals(2, count("recent_search_state"));
+        verifyNoInteractions(safety);
+    }
+
+    @Test
     void unknownAccountFailsAndWithdrawalBlocksExistingExecution() throws Exception {
+        doThrow(new BusinessException(SearchErrorCode.SEARCH_HISTORY_NOT_READY)).when(identity).requireActive("missing");
         mvc.perform(search().principal(() -> "missing")).andExpect(status().isServiceUnavailable());
         String cursor = data(search().param("size","2")).get("nextCursor").asText();
         jdbc.update("UPDATE catalog.recent_search_state SET withdrawn_at=now() WHERE user_id='u1'");
@@ -332,8 +410,10 @@ class ProductSearchPostgresTest {
     }
 
     @Test
-    void candidatesRequireInternalRoleAndDoNotUseMemberAllergyFilter() throws Exception {
-        mvc.perform(get("/internal/v1/products/candidates").param("keyword","abc")).andExpect(status().isForbidden());
+    void candidatesRequireInternalKeyAndDoNotUseMemberAllergyFilter() throws Exception {
+        mvc.perform(get("/internal/v1/products/candidates").param("keyword","abc")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/internal/v1/products/candidates").param("keyword","abc")
+                .header("X-Internal-Key","wrong").header("X-User-Id","u1")).andExpect(status().isUnauthorized());
         mvc.perform(candidate().param("keyword","abc")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[*].productId").value(equalTo(List.of("001"))))
                 .andExpect(jsonPath("$.data.items[0].sourceRevision").value("1"))
@@ -366,7 +446,105 @@ class ProductSearchPostgresTest {
         assertEquals(0,count("search_query_execution"));
     }
 
+    @Test
+    void gatewaySearchAndAutocompleteReleaseDatabaseDuringPreferenceCall() throws Exception {
+        when(safety.current("u1")).thenAnswer(invocation -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            assertFalse(TransactionSynchronizationManager.hasResource(jdbc.getDataSource()));
+            return new Context(List.of(), List.of(), "d1", "1");
+        });
+        for (String path : List.of(PATH, PATH + "/autocomplete")) {
+            mvc.perform(get(path).header("X-User-Id", "u1").param("keyword", "abc"))
+                    .andExpect(status().isOk());
+        }
+        verify(safety, times(2)).current("u1");
+        assertEquals(1, count("search_query_execution"));
+    }
+
+    @Test
+    void withdrawalDuringPreferenceCallBlocksExecution() throws Exception {
+        when(safety.current("u1")).thenAnswer(invocation -> {
+            jdbc.update("UPDATE catalog.recent_search_state SET withdrawn_at=now() WHERE user_id='u1'");
+            return new Context(List.of(), List.of(), "d1", "1");
+        });
+        mvc.perform(search().header("Search-Request-Id", v7())).andExpect(status().isForbidden());
+        assertEquals(0, count("search_query_execution"));
+    }
+
+    @Test
+    void changedLifecycleDuringPreferenceCallCannotReuseOldSafetyResponse() throws Exception {
+        when(safety.current("u1")).thenAnswer(invocation -> {
+            jdbc.update("UPDATE catalog.recent_search_state SET lifecycle_key='other' WHERE user_id='u1'");
+            return new Context(List.of(), List.of(), "d1", "1");
+        });
+        mvc.perform(get(PATH + "/autocomplete").header("X-User-Id", "u1").param("keyword", "abc")
+                        .header("Search-Request-Id", v7()))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("SEARCH_HISTORY_NOT_READY"));
+        assertEquals(0, count("search_query_execution"));
+    }
+
+    @Test
+    void missingApprovalsFailClosedForAllergicMembersOnly() throws Exception {
+        doReturn(List.of()).when(properties).safetyApprovals();
+        when(safety.current("u1")).thenReturn(new Context(List.of("MILK"), List.of(), "d1", "2"));
+        for (String path : List.of(PATH, PATH + "/autocomplete")) {
+            mvc.perform(get(path).header("X-User-Id", "u1").param("keyword", "abc")
+                            .header("Search-Request-Id", v7()).header("Recent-Search-Version", tag()))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.error.code").value("SAFETY_CONTEXT_NOT_READY"))
+                    .andExpect(jsonPath("$.data.selectionToken").doesNotExist());
+        }
+        assertEquals(0, count("search_query_execution"));
+        assertEquals(0, count("recent_search"));
+        assertEquals(0, count("command_receipt"));
+        assertEquals(5, data(search().principal(() -> "u2")).get("totalCount").asInt());
+    }
+
+    @Test
+    void reviewedButExcludedIsEmptyWhileStaleApprovalsAreUnavailable() throws Exception {
+        when(safety.current("u1")).thenReturn(new Context(List.of("MILK"), List.of(), "d1", "2"));
+        assertEquals(0, data(get(PATH).header("X-User-Id", "u1").param("keyword", "우유")).get("totalCount").asInt());
+        jdbc.update("UPDATE catalog.product SET source_revision = 2");
+        mvc.perform(search()).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("SAFETY_CONTEXT_NOT_READY"));
+    }
+
+    @Test
+    void hundredsOfCandidateDetailsUseThreeBatchQueriesAndKeepEachProductSeparate() throws Exception {
+        jdbc.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public");
+        jdbc.update("""
+                INSERT INTO catalog.product(product_id, name, catalog_version, price_krw, is_sold_out, image_url)
+                SELECT 'p' || n, 'batch', 'v', n, false, 'main' || n FROM generate_series(1, 101) n
+                """);
+        jdbc.update("""
+                INSERT INTO catalog.product_image VALUES
+                ('a','p1','second','GALLERY',2), ('b','p1','first','GALLERY',1),
+                ('c','p1','main1','GALLERY',0), ('d','p2','detail','DETAIL',0)
+                """);
+        jdbc.update("INSERT INTO catalog.ingredient VALUES ('i','콩','콩','d1',true)");
+        jdbc.update("INSERT INTO catalog.product_ingredient VALUES ('p2','i','{}'::jsonb)");
+        jdbc.update("INSERT INTO catalog.attribute_definition VALUES ('a','d1','food','taste','sweet','sweet',true,'role')");
+        jdbc.update("INSERT INTO catalog.product_attribute VALUES ('p1','d1','a',NULL)");
+        jdbc.execute("SELECT public.pg_stat_statements_reset()");
+        mvc.perform(candidate().param("keyword","batch").param("size","100").param("sort","PRICE_ASC"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items", hasSize(100)))
+                .andExpect(jsonPath("$.data.items[0].imageUrls", contains("main1", "first", "second")))
+                .andExpect(jsonPath("$.data.items[0].ingredients").isEmpty())
+                .andExpect(jsonPath("$.data.items[0].attributes[0].value").value("sweet"))
+                .andExpect(jsonPath("$.data.items[1].imageUrls").value(equalTo(List.of("main2"))))
+                .andExpect(jsonPath("$.data.items[1].ingredients[0].semanticId").value("i"))
+                .andExpect(jsonPath("$.data.items[1].attributes").isEmpty())
+                .andExpect(jsonPath("$.data.items[99].productId").value("p100"));
+        for (String table : List.of("product_image", "product_ingredient", "product_attribute")) {
+            assertEquals(1L, jdbc.queryForObject(
+                    "SELECT sum(calls) FROM public.pg_stat_statements WHERE query LIKE ?",
+                    Long.class, "SELECT%FROM catalog." + table + "%"), table);
+        }
+    }
+
     private MockHttpServletRequestBuilder candidate() {
-        return get("/internal/v1/products/candidates").with(request -> { request.addUserRole("COMBINATION_SERVICE"); return request; });
+        return get("/internal/v1/products/candidates").header("X-Internal-Key","test-only");
     }
 }

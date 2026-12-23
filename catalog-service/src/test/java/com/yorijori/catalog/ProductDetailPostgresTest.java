@@ -78,7 +78,7 @@ class ProductDetailPostgresTest {
                     ('c', '42', '기타', 123, 'ON_SALE')
                 """);
 
-        mvc.perform(get("/api/v1/products/00042").principal(() -> "member-1"))
+        mvc.perform(get("/api/v1/products/00042").header("X-User-Id", "member-1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.productId").value("00042"))

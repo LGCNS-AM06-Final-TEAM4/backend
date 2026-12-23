@@ -1,5 +1,6 @@
 package com.yorijori.catalog.service;
 
+import com.yorijori.catalog.client.IdentityAccountClient;
 import com.yorijori.catalog.client.SearchSafetyProvider;
 import com.yorijori.catalog.client.SearchSafetyProvider.Context;
 import com.yorijori.catalog.config.SearchProperties;
@@ -21,33 +22,41 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.Set;
+import java.util.function.BiFunction;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 @RequiredArgsConstructor
 public class ProductSearchService {
     private final SearchRepository repository;
     private final SearchSafetyProvider safety;
+    private final IdentityAccountClient identity;
     private final SearchProperties properties;
     private final SearchTokens tokens;
     private final Clock clock;
+    private final PlatformTransactionManager transactionManager;
 
     public enum Sort { POPULAR, PRICE_ASC, PRICE_DESC }
 
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public SearchResponse search(String user, String display, Sort sort, int size, String cursorValue,
             UUID request, String recentVersion) {
         String keyword = SearchText.keyword(display);
         validateSize(size);
         if (recentVersion != null && request == null) { invalid(); }
-        Account account = repository.lockAccount(user);
-        Context context = context(user);
+        return withSafety(user, (account, context) ->
+                page(account, context, display, keyword, sort, size, cursorValue, request, recentVersion));
+    }
+
+    private SearchResponse page(Account account, Context context, String display, String keyword, Sort sort,
+            int size, String cursorValue, UUID request, String recentVersion) {
+        String user = account.userId();
         List<SearchProduct> matches = matches(keyword, context, sort);
         String hash = tokens.fingerprint(List.of("RESULTS", keyword, sort.name(), size));
         String snapshot = tokens.fingerprint(List.of(context, matches));
@@ -87,11 +96,12 @@ public class ProductSearchService {
                 next != null, eligible ? execution.queryId() : null, selection);
     }
 
-    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public AutocompleteResponse autocomplete(String user, String display, UUID request) {
         String keyword = SearchText.keyword(display);
-        Account account = repository.lockAccount(user);
-        Context context = context(user);
+        return withSafety(user, (account, context) -> suggestions(account, context, keyword, request));
+    }
+
+    private AutocompleteResponse suggestions(Account account, Context context, String keyword, UUID request) {
         List<SearchProduct> matches = matches(keyword, context, Sort.POPULAR);
         Map<String, String> suggestions = new TreeMap<>(SearchText::compareIds);
         for (SearchProduct product : matches) {
@@ -102,9 +112,9 @@ public class ProductSearchService {
         int productCount = Math.min(matches.size(), 10 - keywordCount);
         keywordCount = Math.min(suggestions.size(), 10 - productCount);
         List<SearchProduct> products = matches.subList(0, productCount);
-        Execution execution = execute(account, "AUTOCOMPLETE", request,
+        // 요청 ID가 없는 입력에는 페이지·재시도·선택 집계에 쓸 실행이 필요 없다.
+        Execution execution = request == null ? null : execute(account, "AUTOCOMPLETE", request,
                 tokens.fingerprint(List.of("AUTOCOMPLETE", keyword)));
-        checkTime(execution);
         boolean eligible = request != null && request.version() == 7;
         return new AutocompleteResponse(suggestions.values().stream().limit(keywordCount).toList(),
                 products.stream().map(p -> new AutocompleteResponse.Product(p.productId(), p.name(),
@@ -113,8 +123,22 @@ public class ProductSearchService {
                 eligible ? selection(account, "AUTOCOMPLETE", execution, products) : null);
     }
 
-    private Context context(String user) {
+    private <T> T withSafety(String user, BiFunction<Account, Context, T> action) {
+        // 원격 응답을 기다리는 동안 커넥션과 계정 잠금을 점유하지 않는다.
+        boolean initialized = repository.hasActiveSearchState(user);
+        identity.requireActive(user);
+        if (!initialized) { repository.ensureSearchState(user); }
         Context context = safety.current(user);
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        return transaction.execute(status -> {
+            Account account = repository.lockAccount(user);
+            validateContext(context);
+            return action.apply(account, context);
+        });
+    }
+
+    private void validateContext(Context context) {
         if (context == null || context.allergenCodes() == null || context.customAllergens() == null
                 || !context.customAllergens().isEmpty() || context.constraintVersion() == null
                 || !context.constraintVersion().matches("0|[1-9][0-9]*")
@@ -125,24 +149,33 @@ public class ProductSearchService {
                 || context.allergenCodes().stream().distinct().count() != context.allergenCodes().size()) {
             throw new BusinessException(SearchErrorCode.SAFETY_CONTEXT_NOT_READY);
         }
-        return context;
     }
 
     private List<SearchProduct> matches(String keyword, Context context, Sort sort) {
         Set<SearchProperties.SafetyApproval> approvals = Set.copyOf(properties.safetyApprovals());
-        return repository.products().stream().filter(p -> SearchText.normalize(p.name()).contains(keyword)
+        List<SearchProduct> products = repository.products();
+        // 현행 사전·상품 판과 맞는 검수 자료가 하나도 없으면 정상적인 검색 0건을 확정할 수 없다.
+        if (!context.allergenCodes().isEmpty() && (approvals.isEmpty()
+                || products.stream().noneMatch(p -> reviewed(p, context, approvals)))) {
+            throw new BusinessException(SearchErrorCode.SAFETY_CONTEXT_NOT_READY);
+        }
+        return products.stream().filter(p -> SearchText.normalize(p.name()).contains(keyword)
                         || SearchText.normalize(p.brand()).contains(keyword))
                 .filter(p -> safe(p, context, approvals)).sorted(comparator(sort)).toList();
     }
 
     private boolean safe(SearchProduct product, Context context, Set<SearchProperties.SafetyApproval> approvals) {
         if (context.allergenCodes().isEmpty()) { return true; }
+        return reviewed(product, context, approvals) && product.allergens().stream()
+                .noneMatch(a -> context.allergenCodes().contains(a.allergenCode()));
+    }
+
+    private boolean reviewed(SearchProduct product, Context context, Set<SearchProperties.SafetyApproval> approvals) {
         boolean approved = approvals.contains(new SearchProperties.SafetyApproval(product.productId(),
                 product.catalogVersion(), product.sourceRevision(), context.dictionaryVersion()));
         return approved && product.allergens().stream().allMatch(a -> "VERIFIED".equals(a.verificationStatus())
                 && properties.allergenCodes().contains(a.allergenCode())
-                && ("CONTAINS".equals(a.relationType()) || "MAY_CONTAIN".equals(a.relationType()))
-                && !context.allergenCodes().contains(a.allergenCode()));
+                && ("CONTAINS".equals(a.relationType()) || "MAY_CONTAIN".equals(a.relationType())));
     }
 
     public static Comparator<SearchProduct> comparator(Sort sort) {

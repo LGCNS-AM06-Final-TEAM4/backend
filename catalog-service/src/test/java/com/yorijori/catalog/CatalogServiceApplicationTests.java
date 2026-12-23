@@ -11,7 +11,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest
+@SpringBootTest(properties = "INTERNAL_API_KEY=")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class CatalogServiceApplicationTests {
@@ -28,10 +28,18 @@ class CatalogServiceApplicationTests {
     }
 
     @Test
-    void userIdHeaderDoesNotProveLogin() throws Exception {
-        mockMvc.perform(get("/api/v1/products/00042").header("X-User-Id", "member-1"))
+    void duplicateGatewayIdsAreRejected() throws Exception {
+        mockMvc.perform(get("/api/v1/products/00042").header("X-User-Id", "member-1", "member-2"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    void unconfiguredInternalKeyDeniesCandidatesEvenWithRole() throws Exception {
+        mockMvc.perform(get("/internal/v1/products/candidates").param("keyword", "abc")
+                        .header("X-Internal-Key", "anything")
+                        .with(request -> { request.addUserRole("COMBINATION_SERVICE"); return request; }))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

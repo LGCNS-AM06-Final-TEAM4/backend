@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 class SearchTokensTest {
     private static final Instant NOW = Instant.parse("2026-12-22T09:00:00Z");
     private SearchTokens tokens(Instant now, String key) {
-        return new SearchTokens(new SearchProperties(key,null,Set.of(),List.of(),false,null,null,null),Clock.fixed(now,ZoneOffset.UTC));
+        return new SearchTokens(new SearchProperties(key,null,Set.of(),List.of(),false,null,null),Clock.fixed(now,ZoneOffset.UTC));
     }
     private SearchTokens tokens(Instant now) { return tokens(now,"dGVzdC1vbmx5LXJhbmRvbS1rZXktMzItYnl0ZXMtbG9uZyEh"); }
 
