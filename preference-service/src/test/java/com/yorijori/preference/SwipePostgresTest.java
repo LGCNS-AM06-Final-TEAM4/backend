@@ -543,6 +543,56 @@ class SwipePostgresTest {
         assertThat(scalar("SELECT navigation_state->>'personalPosition' FROM preference.swipe_session WHERE user_id=?")).isNull();
     }
 
+    private String unlockWithOpenIntro(boolean shown) throws Exception {
+        var first = home(SCOPE,command(0,0).put("mode","POPULAR"),200);
+        String token = first.at("/guideClaims/0/claimToken").asString();
+        if (shown) home("/guides/HOME_INTRO",fresh().put("claimToken",token).put("action","SHOWN"),200);
+        send(SWIPE,command(1,1).put("direction","RIGHT"),200);
+        expose(2);
+        send(SWIPE,command(2,2).put("direction","UP"),200);
+        return token;
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true,false})
+    void homeGuideShownIntroDoesNotBlockUnlockAfterWriterChange(boolean takeover) throws Exception {
+        String token = unlockWithOpenIntro(true);
+        supply(7,card(1),card(2));
+        var change = takeover ? command(3,0).put("takeover",true) : fresh();
+        var result = home(SCOPE,change.put("mode","POPULAR"),200);
+        assertThat(result.at("/guideClaims/0/guideCode").asString("")).isEqualTo("FIRST_UNLOCK_MODAL");
+        assertThat(result.path("guideClaims").size()).isEqualTo(1);
+        assertThat(home(SCOPE,change,200)).isEqualTo(result);
+        var stale = home("/guides/HOME_INTRO",fresh().put("claimToken",token).put("action","COMPLETED"),409);
+        assertThat(stale.path("code").asString()).isEqualTo("STALE_CLAIM");
+        assertThat(scalar("""
+                SELECT claim_token FROM preference.user_guide_history WHERE user_id=? AND guide_code='HOME_INTRO'
+                  AND shown_at IS NOT NULL AND terminal_at IS NULL AND terminal_action IS NULL
+                """)).isEqualTo(token);
+        home("/unlock-status/modal-seen",fresh().put("claimToken",result.at("/guideClaims/0/claimToken").asString()),200);
+    }
+
+    @Test
+    void homeGuideActiveIntroCanStillFinishBeforeUnlockModal() throws Exception {
+        String token = unlockWithOpenIntro(true);
+        var resume = home(SCOPE,command(3,0).put("mode","POPULAR"),200);
+        assertThat(resume.path("guideClaims").isEmpty()).isTrue();
+        home("/guides/HOME_INTRO",fresh().put("claimToken",token).put("action","COMPLETED"),200);
+        var next = home(SCOPE,command(4,0).put("mode","POPULAR"),200);
+        assertThat(next.at("/guideClaims/0/guideCode").asString()).isEqualTo("FIRST_UNLOCK_MODAL");
+    }
+
+    @Test
+    void homeGuideUnacknowledgedIntroStaysReservedAfterTakeover() throws Exception {
+        String token = unlockWithOpenIntro(false);
+        var result = home(SCOPE,command(3,0).put("mode","POPULAR").put("takeover",true),200);
+        assertThat(result.path("guideClaims").isEmpty()).isTrue();
+        assertThat(scalar("""
+                SELECT claim_token FROM preference.user_guide_history WHERE user_id=? AND guide_code='HOME_INTRO'
+                  AND shown_at IS NULL AND terminal_at IS NULL
+                """)).isEqualTo(token);
+    }
+
     @Test
     void homeGuideClaimsRequireDisplayAndTerminalActionsMatchCode() throws Exception {
         var first = home(SCOPE,command(0,0).put("mode","POPULAR"),200);

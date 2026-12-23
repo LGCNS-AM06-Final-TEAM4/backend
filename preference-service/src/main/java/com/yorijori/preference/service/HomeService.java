@@ -128,7 +128,12 @@ public class HomeService {
             if (code.equals("TASTE_TAB_COACHMARK") && !s.mode().equals("PERSONAL")) break;
             var row = home.guide(s.user(),code).orElse(null);
             if (row == null || row.terminal() != null) continue;
-            if (row.shown() || row.token() != null) break;
+            // 표시 후 권한이 사라진 안내는 재표시하거나 임의로 종료하지 않고 다음 안내를 확인한다.
+            if (row.shown()) {
+                if (s.nav().path("guideToken").asString("").equals(row.token())) break;
+                continue;
+            }
+            if (row.token() != null) break;
             String token = UUID.randomUUID().toString();
             home.claim(s.user(),code,token);
             s.nav().put("guideToken",token);
