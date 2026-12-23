@@ -1,0 +1,70 @@
+name: night-down
+
+# 매일 저녁 ECS 태스크를 모두 0개로 줄인다. 휴일 · 주말에도 돌아서 손으로 켠 태스크도 남지 않는다.
+# cron은 기본 브랜치(develop)에서만 돌고 AWS 역할은 main에서만 받을 수 있어서, cron은 main의 이 워크플로를 실행하기만 한다.
+# 손으로 끌 때: Actions → night-down → Run workflow → 브랜치 main (저장소 변수와 상관없이 바로 끔)
+on:
+  schedule:
+    # UTC 기준. GitHub cron은 늦거나 빠질 수 있어 일찍 시작해 18:00까지 기다리고, 뒤에 두 번 더 확인한다
+    - cron: "35 8 * * *" # 한국 매일 17:35
+    - cron: "20 9 * * *" # 한국 매일 18:20
+    - cron: "20 11 * * *" # 한국 매일 20:20
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  relay:
+    if: ${{ github.event_name == 'schedule' && vars.ECS_SCHEDULE_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Wait until 18:00 KST and run this workflow on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: .github/scripts/ecs-on-off.sh relay-night
+
+  down:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
+    # 아침 켜기가 아직 돌고 있으면 멈추고 끈다
+    concurrency:
+      group: ecs-on-off-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Check branch and role secret
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::main에서만 실행할 수 있습니다. 아직 끄지 않았습니다. Run workflow에서 브랜치를 main으로 바꾸세요."
+            exit 1
+          fi
+          if [ -z "${AWS_DEPLOY_ROLE_ARN}" ]; then
+            echo "::error::AWS_DEPLOY_ROLE_ARN 시크릿이 없습니다."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true # 저장소가 공개라 로그에서 계정 번호를 가린다
+
+      - name: Scale down ECS services
+        run: .github/scripts/ecs-on-off.sh down

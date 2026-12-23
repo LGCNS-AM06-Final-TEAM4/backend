@@ -1,0 +1,65 @@
+name: morning-up
+
+# 평일 아침 ECS 태스크를 0개에서 1개로 늘린다. 켜는 날은 infra/aws/base/variables.tf의 operation_periods를 읽는다.
+# cron은 기본 브랜치(develop)에서만 돌고 AWS 역할은 main에서만 받을 수 있어서, cron은 main의 이 워크플로를 실행하기만 한다.
+# 손으로 켤 때: Actions → morning-up → Run workflow → 브랜치 main (저장소 변수와 상관없이 동작)
+on:
+  schedule:
+    # UTC 기준. GitHub cron은 늦거나 빠질 수 있어 두 번 둔다. 이미 켜져 있으면 바꾸지 않는다
+    - cron: "33 23 * * 0-4" # 한국 월~금 08:33 (RDS · NAT가 08:40에 켜지는 것을 기다림)
+    - cron: "17 0 * * 1-5" # 한국 월~금 09:17
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  relay:
+    if: ${{ github.event_name == 'schedule' && vars.ECS_SCHEDULE_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Run this workflow on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run morning-up.yml --ref main
+
+  up:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    permissions:
+      id-token: write
+      contents: read
+    # 저녁 끄기가 시작되면 켜는 중이던 실행을 멈춘다 (night-down.yml의 cancel-in-progress)
+    concurrency:
+      group: ecs-on-off-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Check branch and role secret
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::main에서만 실행할 수 있습니다. Run workflow에서 브랜치를 main으로 바꾸세요."
+            exit 1
+          fi
+          if [ -z "${AWS_DEPLOY_ROLE_ARN}" ]; then
+            echo "::error::AWS_DEPLOY_ROLE_ARN 시크릿이 없습니다."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          mask-aws-account-id: true # 저장소가 공개라 로그에서 계정 번호를 가린다
+
+      - name: Scale up ECS services
+        run: .github/scripts/ecs-on-off.sh up

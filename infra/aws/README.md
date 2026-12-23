@@ -112,6 +112,22 @@ aws logs tail /ecs/yorijori-dev/db-init --since 15m
 - `exitCode`가 `0`이 아니면 로그에서 이유를 보고, 고친 뒤 같은 명령을 다시 돌려요.
 - `exitCode`가 `null`이면 작업이 시작하지 못한 거예요. `reason`에서 이미지 받기(NAT)나 금고 읽기 오류를 확인해요.
 
+### 태스크 켜고 끄기
+
+RDS · NAT는 EventBridge가, ECS 태스크는 GitHub Actions(`morning-up`, `night-down`)가 켜고 꺼요.
+
+| 워크플로 | 예약 (한국시간) | 하는 일 |
+|---|---|---|
+| `morning-up` | 월~금 08:33, 09:17 | `operation_periods`에 있는 날만 RDS · NAT를 확인하고 platform → 업무 서비스 → gateway 순서로 1개씩 켜요 |
+| `night-down` | 매일 17:35(18:00까지 기다림), 18:20, 20:20 | 휴일 · 주말에도 gateway → 나머지 순서로 0개로 줄이고 남은 태스크가 없는지 봐요 |
+
+- **예약 켜기**: ③단계를 `apply`하고 두 파일이 `develop`과 `main`에 모두 있을 때 저장소 변수 `ECS_SCHEDULE_ENABLED`를 `true`로 만들어요. 그 전에는 예약이 아무것도 하지 않아요. `true`가 아니게 되돌리면 **저녁 끄기도 멈추니** 먼저 태스크를 꺼요.
+- **손으로 켜고 끄기**: Actions → `morning-up`이나 `night-down` → Run workflow → 브랜치를 꼭 `main`으로 골라요(처음에는 `develop`이 골라져 있어요). 저장소 변수와 상관없이 바로 돌아요.
+- **저녁 확인**: GitHub 예약은 늦거나 빠질 수 있어요. 세 번 다 빠지면 태스크가 밤새 켜져 있고 요금이 나가요. 18:15쯤 Actions에서 `night-down`이 초록색인지 보고, 없거나 실패했으면 손으로 돌려요. 18:10이 지나 RDS · NAT가 꺼져 있어도 끌 수 있어요.
+- **GitHub이 멈췄을 때**: 인프라 담당이 ECS 콘솔의 `yorijori-dev` 클러스터에서 서비스마다 원하는 태스크 수를 0으로 바꿔요. gateway부터 해요. 태스크 수는 Terraform이 무시해서 코드와 어긋나지 않아요.
+- **아침 예약이 빠졌을 때**: 태스크가 0개라 화면이 열리지 않아요. `morning-up`을 손으로 돌려요. 17:30부터는 켜지지 않아요.
+- **휴일 바꾸기**: `operation_periods`만 고쳐요. `apply`해야 RDS · NAT에, `main`까지 병합돼야 태스크에 반영돼요.
+
 ## 규칙
 
 - 리전은 서울만 (`variables.tf`에서 다른 값을 막아요).
