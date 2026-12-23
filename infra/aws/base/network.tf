@@ -1,6 +1,6 @@
 # 네트워크 (AWS 구성도 v41 · VPC 10.0.0.0/16, 2개 AZ)
 #   Public       : 인터넷 게이트웨이 · NAT 인스턴스 (③단계)
-#   Private App  : 비공개 ALB · ECS 태스크. 밖으로 나갈 때 NAT 인스턴스 경유 (③단계에서 라우트 추가)
+#   Private App  : 비공개 ALB · ECS 태스크. 밖으로 나갈 때 NAT 인스턴스 경유 (③단계, nat.tf)
 #   Private Data : RDS · ElastiCache. 인터넷 경로 없음
 
 resource "aws_vpc" "main" {
@@ -64,7 +64,7 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
-# App: 지금은 VPC 안 + S3만. 0.0.0.0/0 → NAT 인스턴스 라우트는 ③단계에서 추가한다
+# App: VPC 안 + S3(엔드포인트). ③단계에서 0.0.0.0/0 → NAT 인스턴스 라우트가 더해진다 (nat.tf)
 resource "aws_route_table" "app" {
   vpc_id = aws_vpc.main.id
   tags   = { Name = "${var.name}-app-rt" }
