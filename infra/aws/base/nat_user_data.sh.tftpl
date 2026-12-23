@@ -1,0 +1,20 @@
+#!/bin/bash
+# NAT 인스턴스 첫 부팅 설정 (Amazon Linux 2023). 설정은 파일로 저장해서 정지 · 시작 뒤에도 그대로 남는다.
+set -euo pipefail
+
+# 1) 패킷 전달 켜기
+echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/90-nat.conf
+sysctl --system
+
+# 2) App 서브넷에서 온 요청만 공인 IP로 바꿔 내보내기 (iptables 규칙을 /etc/sysconfig/iptables에 저장)
+dnf install -y iptables-services
+systemctl enable --now iptables
+IFACE=$(ip route show default | awk '{print $5; exit}')
+iptables -F FORWARD
+%{ for cidr in app_subnet_cidrs ~}
+iptables -t nat -A POSTROUTING -o "$IFACE" -s ${cidr} -j MASQUERADE
+iptables -A FORWARD -s ${cidr} -j ACCEPT
+%{ endfor ~}
+iptables -A FORWARD -m state --state RELATED,ESTABLISHED -j ACCEPT
+iptables -A FORWARD -j DROP
+iptables-save > /etc/sysconfig/iptables

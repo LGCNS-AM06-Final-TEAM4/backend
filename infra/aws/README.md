@@ -16,7 +16,7 @@
 |---|---|---|
 | ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 9개(빈 금고: 공통 1 + JWT 1 + 내부 공유 키 1 + 서비스별 6) · GitHub OIDC 역할 · 앱 S3 버킷 · Cloud Map(이름공간 1개 · 이름 2개) | ✅ 코드 · plan |
 | ② 데이터 | RDS PostgreSQL (db.t4g.small, 관리자 비밀번호는 RDS가 Secrets Manager에 직접 보관 → 10번째 비밀) · ElastiCache Valkey 8 (cache.t4g.micro, TLS + AUTH) · 비밀값 생성 · EventBridge RDS 시작·정지 (휴강일 제외 기간 3개). `data_stage_enabled = true`일 때만 생김 | ✅ 코드 · plan |
-| ③ 실행 | ECS 클러스터 · 서비스 · 비공개 ALB · CloudFront VPC Origin(+ S3 OAC) · NAT 인스턴스 | 예정 |
+| ③ 실행 | NAT 인스턴스(t4g.micro, 평일 시작·정지) · 비공개 ALB · ECS 클러스터 · 서비스 8개(태스크 0개로 시작) · CloudFront(VPC Origin + S3 OAC). `run_stage_enabled = true`일 때만 생기고 ②단계가 켜져 있어야 함. 모니터링(1월)과 적재 Batch는 아직 안 만듦 | ✅ 코드 · plan |
 
 ## 준비
 
@@ -69,19 +69,37 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - 나머지 업무 서비스는 Eureka로 찾아서 여기에 넣지 않아요.
 - 요금은 사설 호스팅 영역 1개, 월 0.50달러예요. 만들 때와 매달 1일에 한 달 치가 나가요 ([Route 53 요금](https://aws.amazon.com/route53/pricing/)).
 
+### ③단계 켜기
+
+`data_stage_enabled`가 이미 `true`인 상태에서 `run_stage_enabled` 기본값을 `true`로 바꿔 커밋한 뒤 `plan` · `apply` 해요 (②단계와 같은 이유로 `-var`로만 켜지 않아요).
+②단계 없이 켜면 `plan`이 바로 멈춰요 (태스크가 RDS · Valkey 주소와 금고 값을 쓰고, NAT 일정이 ②단계 Scheduler 역할을 같이 써서).
+
+- 켜는 순간부터 요금: 비공개 ALB와 NAT 인스턴스(+ 디스크 8GiB · 공인 IPv4). **태스크가 0개여도 나가요.** ALB는 끄는 기능이 없어서 밤 · 주말에도 나가고, NAT는 만들자마자 켜진 채라 다음 평일 18:10까지 나가요. ECS는 태스크를 늘릴 때부터예요.
+- 태스크를 늘리기 전에 `yorijori/dev/identity-service` 금고에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 사람이 넣어야 해요. 이미 있는 `DB_PASSWORD`는 그대로 두고 두 값을 한 번에 저장해요. 없으면 identity 태스크가 시작하지 못해요.
+- RDS 안에 서비스별 DB 계정 · 스키마를 만드는 1회성 작업도 먼저 해야 해요 (아직 없음, `secret_values.tf`의 TODO).
+- 값이 정해지지 않은 환경변수(`SEARCH_*`, 홈 추천 안전 기준)는 `service_extra_env`(`base/variables.tf`)에 이름만 적어 뒀어요. 비어 있는 동안 해당 기능은 닫혀 있어요.
+- combination은 전용 보안 그룹을 써서 gateway와 order만 부를 수 있어요 (`TRUST_GATEWAY=true`라 `X-User-Id`를 그대로 믿기 때문).
+- CloudFront VPC Origin은 배포 완료까지 최대 15분 걸려요. ALB 보안 그룹은 VPC Origin이 만든 보안 그룹(`CloudFront-VPCOrigins-Service-SG`)에서만 받는데, 이 그룹은 VPC Origin이 생긴 뒤에 있어요. 처음 `apply`가 이 그룹을 못 찾아 멈추면 `apply`를 한 번 더 해요.
+- ECS 서비스는 태스크 0개로 만들어요. 이미지 태그 `bootstrap`은 ECR에 없어서, deploy.yml로 이미지를 올리기 전에 태스크를 늘리면 이미지를 못 받아 실패해요.
+- 태스크 수와 실행 중인 태스크 정의는 GitHub Actions가 바꿔서 Terraform은 무시해요. Terraform에서 환경변수를 바꾸면 다음 deploy.yml 실행 때 반영돼요.
+- `apply`가 끝나면 GitHub 저장소 변수 `ECS_ROLLOUT_ENABLED`를 `true`로 바꾸고 deploy.yml을 `all`로 한 번 돌려요. 그 전에는 이미지만 올라가요. 켠 뒤에는 ECS 이름이 다르거나 권한이 없으면 배포가 실패로 끝나요.
+- 태스크를 늘리는 순서: platform(eureka · config)이 healthy가 된 뒤 업무 서비스 6개, 마지막에 gateway예요. Java 서비스는 Config Server가 없으면 재시도 없이 약 10초 만에 종료돼요 (`SPRING_CLOUD_CONFIG_FAIL_FAST=true`).
+- 아침: NAT · RDS가 08:40에 켜진 뒤 태스크를 늘려요. 저녁: 18:00에 태스크를 0개로 줄인 뒤 18:10에 NAT · RDS를 꺼요.
+
 ## 규칙
 
 - 리전은 서울만 (`variables.tf`에서 다른 값을 막아요).
 - 모든 리소스에 `Project=yorijori`, `Env`, `Service` 태그 (`default_tags`).
 - 비밀값은 Terraform 변수 · 코드 · tfstate에 넣지 않아요. 비밀번호는 실행 중에만 만들어(ephemeral) RDS · Valkey · 금고에 쓰기 전용(`*_wo`)으로 보내요. 다시 만들려면 `secret_generation`을 1 올려요.
-- `OPENAI_API_KEY`는 Terraform이 넣지 않아요. combination 금고에 사람이 직접 추가해요.
-- 금고는 서비스가 봐도 되는 값끼리 묶어요: `common`(REDIS_PASSWORD, gateway도 엶) / `jwt`(JWT_SECRET, identity-service와 gateway만 엶) / `internal-api`(INTERNAL_API_KEY, 업무 서비스 6개만 엶. gateway는 안 엶) / 서비스별(자기 DB_PASSWORD만, 그 서비스만 엶).
-- GitHub Actions는 OIDC 역할 `yorijori-github-deploy`만 써요. 액세스 키를 만들지 않아요. 지금은 backend 레포 `main` 브랜치에서 ECR에 이미지를 올리는 권한만 있어요.
-- RDS 켜기 · 끄기 기간은 `operation_periods`(`base/variables.tf`)에 있어요. 끝난 기간은 목록에서 빼요. 끝난 일정은 더 돌지 않지만, 남겨 두면 다시 만들거나 고칠 때 AWS가 지난 종료일을 거부할 수 있어요. 빼면 그 기간의 일정 2개가 plan에 삭제로 나와요.
+- `OPENAI_API_KEY`(combination 금고)와 `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET`(identity 금고)은 Terraform이 넣지 않아요. 사람이 직접 추가해요.
+- 금고는 서비스가 봐도 되는 값끼리 묶어요: `common`(REDIS_PASSWORD, gateway도 엶) / `jwt`(JWT_SECRET, identity-service와 gateway만 엶) / `internal-api`(INTERNAL_API_KEY, 실제로 읽는 Java 업무 서비스 5개만 엶. gateway와 combination은 안 엶) / 서비스별(자기 DB_PASSWORD, catalog는 + SEARCH_TOKEN_KEY, identity는 + GOOGLE_*. 그 서비스만 엶).
+- GitHub Actions는 OIDC 역할 `yorijori-github-deploy`만 써요. 액세스 키를 만들지 않아요. backend 레포 `main` 브랜치에서만 쓸 수 있고, ECR에 이미지 올리기와 (③단계부터) 우리 클러스터의 ECS 서비스 배포 · 태스크 수 바꾸기만 할 수 있어요.
+- ECS 실행 역할은 서비스마다 따로 있어요. JWT 금고는 identity-service · gateway만, 내부 공유 키 금고는 Java 업무 서비스 5개만, 서비스 금고는 그 서비스만 열 수 있어요.
+- RDS(③단계부터 NAT 인스턴스도) 켜기 · 끄기 기간은 `operation_periods`(`base/variables.tf`)에 있어요. 끝난 기간은 목록에서 빼요. 끝난 일정은 더 돌지 않지만, 남겨 두면 다시 만들거나 고칠 때 AWS가 지난 종료일을 거부할 수 있어요. 빼면 그 기간의 일정 2개(③단계부터 NAT까지 4개)가 plan에 삭제로 나와요.
 - 이미 시작한 기간은 시작일 없이 만들어요. 시작일이 지나면 plan에 그 일정의 `start_date`를 지우는 변경이 한 번 나오는데, 정상이에요.
 - 비용이 드는 리소스를 추가하거나 사양을 올리는 변경은 인프라 담당 승인 후에 해요.
 - 프로젝트가 끝나면(1/27 이후) RDS를 그대로 두지 말고 정리해요. 꺼 둔 RDS는 7일 뒤 AWS가 자동으로 다시 켜요.
 - 처음 apply가 중간에 실패해서 다시 실행했다면 `secret_generation`을 1 올려 한 번 더 apply해요. 실패 전에 만들어진 금고와 다시 만든 Valkey의 비밀번호가 달라질 수 있어서예요.
-- `secret_generation`을 올리면 combination 금고가 덮어써져서, 사람이 넣은 `OPENAI_API_KEY`를 다시 넣어야 해요.
+- `secret_generation`을 올리면 서비스 금고가 덮어써져서, 사람이 넣은 `OPENAI_API_KEY`와 `GOOGLE_*` 값을 다시 넣어야 해요.
 - `secret_generation`을 올리면 `INTERNAL_API_KEY`도 바뀌어요. 한쪽만 새 키를 쓰면 내부 API 호출이 401로 막히고 기존 회원의 로그인도 실패할 수 있어요. 이 키를 읽는 업무 서비스를 모두 함께 다시 띄워요.
 - 프로젝트를 정리할 때는 `-var="rds_deletion_protection=false"`로 apply한 뒤 삭제해요. 마지막 스냅샷은 남아요.

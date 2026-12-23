@@ -1,5 +1,5 @@
-# EventBridge Scheduler: 평일 아침 RDS 켜기 · 저녁 끄기 (사용신청서 "RDS · NAT 시작 · 정지 예약")
-# NAT 인스턴스 켜기 · 끄기는 ③단계에서 같은 기간 · 같은 방식으로 추가한다.
+# EventBridge Scheduler: 평일 아침 RDS · NAT 인스턴스 켜기 · 저녁 끄기 (사용신청서 "RDS · NAT 시작 · 정지 예약")
+# NAT 인스턴스 일정은 ③단계(var.run_stage_enabled)에서 같은 기간 · 같은 방식으로 더한다.
 #
 # 휴강 · 공휴일을 건너뛰려고 기간(var.operation_periods)마다 일정을 따로 만들고 시작일 · 종료일을 건다.
 # cron은 한국시간으로 해석한다 (schedule_expression_timezone). 요금: 월 1,400만 회까지 무료
@@ -64,11 +64,25 @@ locals {
     stop  = { cron = var.rds_stop_cron, api = "stopDBInstance" }
   }
 
+  nat_actions = {
+    start = { cron = var.nat_start_cron, api = "startInstances" }
+    stop  = { cron = var.nat_stop_cron, api = "stopInstances" }
+  }
+
   rds_schedules = merge([
     for pk, p in local.periods : {
       for ak, a in local.rds_actions : "rds-${ak}-${pk}" => merge(a, p, {
         # AWS는 UTC로 저장하므로 처음부터 UTC로 바꿔 넘긴다 (plan마다 차이가 생기지 않게)
         # 한국 00:00:00 = 전날 15:00:00Z, 한국 23:59:59 = 같은 날 14:59:59Z
+        start_utc = timeadd("${p.start}T00:00:00Z", "-9h")
+        end_utc   = timeadd("${p.end}T23:59:59Z", "-9h")
+      })
+    }
+  ]...)
+
+  nat_schedules = merge([
+    for pk, p in local.periods : {
+      for ak, a in local.nat_actions : "nat-${ak}-${pk}" => merge(a, p, {
         start_utc = timeadd("${p.start}T00:00:00Z", "-9h")
         end_utc   = timeadd("${p.end}T23:59:59Z", "-9h")
       })
@@ -101,6 +115,50 @@ resource "aws_scheduler_schedule" "rds" {
     arn      = "arn:aws:scheduler:::aws-sdk:rds:${each.value.api}"
     role_arn = aws_iam_role.scheduler[0].arn
     input    = jsonencode({ DbInstanceIdentifier = aws_db_instance.main[0].identifier })
+
+    retry_policy {
+      maximum_retry_attempts = 3
+    }
+  }
+}
+
+# ---------- ③단계: NAT 인스턴스 켜기 · 끄기 ----------
+# ②단계의 Scheduler 역할 · 그룹을 같이 쓴다 (run_stage_enabled는 data_stage_enabled가 켜져 있어야 켤 수 있음)
+data "aws_iam_policy_document" "scheduler_nat" {
+  count = var.run_stage_enabled ? 1 : 0
+
+  statement {
+    actions   = ["ec2:StartInstances", "ec2:StopInstances"]
+    resources = [aws_instance.nat[0].arn]
+  }
+}
+
+resource "aws_iam_role_policy" "scheduler_nat" {
+  count = var.run_stage_enabled ? 1 : 0
+
+  name   = "nat-start-stop"
+  role   = aws_iam_role.scheduler[0].id
+  policy = data.aws_iam_policy_document.scheduler_nat[0].json
+}
+
+resource "aws_scheduler_schedule" "nat" {
+  for_each   = var.run_stage_enabled ? local.nat_schedules : {}
+  name       = "${var.name}-${each.key}"
+  group_name = aws_scheduler_schedule_group.main[0].name
+
+  schedule_expression          = each.value.cron
+  schedule_expression_timezone = "Asia/Seoul"
+  start_date                   = timecmp(each.value.start_utc, local.start_date_cutoff) > 0 ? each.value.start_utc : null
+  end_date                     = each.value.end_utc
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = "arn:aws:scheduler:::aws-sdk:ec2:${each.value.api}"
+    role_arn = aws_iam_role.scheduler[0].arn
+    input    = jsonencode({ InstanceIds = [aws_instance.nat[0].id] })
 
     retry_policy {
       maximum_retry_attempts = 3

@@ -58,3 +58,33 @@ output "valkey_endpoint" {
   description = "서비스 환경변수 REDIS_HOST 값 (포트 6379, TLS 필수)"
   value       = one(aws_elasticache_replication_group.main[*].primary_endpoint_address)
 }
+
+# ---------- ③단계 (켜기 전에는 null) ----------
+output "cloudfront_domain" {
+  description = "앱 주소 (https://<이 값>). /api/* 는 비공개 ALB로 간다"
+  value       = one(aws_cloudfront_distribution.main[*].domain_name)
+}
+
+output "cloudfront_distribution_id" {
+  description = "프론트 배포 후 캐시 무효화(create-invalidation)에 쓰는 ID"
+  value       = one(aws_cloudfront_distribution.main[*].id)
+}
+
+output "ecs_cluster_name" {
+  description = "deploy.yml · 켜고 끄기 워크플로의 ECS_CLUSTER 값"
+  value       = one(aws_ecs_cluster.main[*].name)
+}
+
+output "ecs_services" {
+  description = "ECS 서비스 이름 → 태스크 정의 패밀리"
+  value       = var.run_stage_enabled ? { for k, t in aws_ecs_task_definition.service : k => t.family } : null
+}
+
+output "ecs_capacity" {
+  description = "ECS 합계 (모니터링 몫 포함, 사용신청서: 서비스 9 · 컨테이너 11 · 8 vCPU · 16GB)"
+  value       = var.run_stage_enabled ? local.ecs_total : null
+}
+
+output "nat_instance_id" {
+  value = one(aws_instance.nat[*].id)
+}

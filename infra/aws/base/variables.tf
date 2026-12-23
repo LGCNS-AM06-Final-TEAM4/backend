@@ -176,3 +176,91 @@ variable "rds_stop_cron" {
   type        = string
   default     = "cron(10 18 ? * MON-FRI *)"
 }
+
+# ---------- ③단계: 실행 (사양은 AWS 구성도 v41 · 클라우드 사용신청서 v2.11) ----------
+variable "run_stage_enabled" {
+  description = <<-EOT
+    ③단계(NAT 인스턴스 · 비공개 ALB · ECS · Cloud Map · CloudFront)를 만들지 여부. 켜면 NAT · ALB 요금이 시작된다.
+    ②단계가 먼저 켜져 있어야 한다. 태스크가 RDS · Valkey 주소와 금고 값(DB_PASSWORD 등)을 읽고,
+    NAT 시작 · 정지 일정이 ②단계의 Scheduler 역할 · 그룹을 같이 쓰기 때문이다.
+    켠 뒤에 false로 되돌리면 ③단계 리소스가 모두 삭제 대상이 되니 되돌리지 않는다.
+  EOT
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.run_stage_enabled || var.data_stage_enabled
+    error_message = "run_stage_enabled는 data_stage_enabled = true일 때만 켤 수 있어요. 태스크가 RDS · Valkey와 금고 값을 써요."
+  }
+}
+
+variable "nat_instance_type" {
+  description = "사용신청서: NAT EC2 t4g.micro 1대 (arm64)"
+  type        = string
+  default     = "t4g.micro"
+}
+
+variable "nat_start_cron" {
+  description = "NAT 인스턴스 켜기 (한국시간). ECS 태스크를 늘리기(09:00 전후) 전에 켜져 있어야 한다. 켜지는 데 1~2분"
+  type        = string
+  default     = "cron(40 8 ? * MON-FRI *)"
+}
+
+variable "nat_stop_cron" {
+  description = "NAT 인스턴스 끄기 (한국시간). 18:00에 ECS를 0개로 줄인 뒤, RDS와 같은 시각"
+  type        = string
+  default     = "cron(10 18 ? * MON-FRI *)"
+}
+
+variable "log_retention_days" {
+  description = "ECS 로그(CloudWatch Logs) 보관 기간. 개발 · 시연용이라 짧게 둔다"
+  type        = number
+  default     = 7
+}
+
+variable "ecs_bootstrap_image_tag" {
+  description = <<-EOT
+    Terraform이 처음 등록하는 태스크 정의의 이미지 태그. 이 태그의 이미지는 ECR에 없다.
+    desired_count가 0이라 apply 때는 이미지를 받지 않는다. 실제 이미지(git 커밋 해시)는 deploy.yml이 새 리비전으로 넣는다.
+  EOT
+  type        = string
+  default     = "bootstrap"
+}
+
+variable "service_extra_env" {
+  description = <<-EOT
+    Java 업무 서비스에 더 넣을 환경변수 { 서비스 = { 이름 = 값 } }. 비밀값은 적지 않는다 (금고에 둔다).
+    아래는 코드가 읽지만 값을 아직 정하지 못해 비워 둔 것이다. 비어 있으면 코드 기본값(기능 닫힘)으로 뜬다. TODO(team)
+      catalog-service    SEARCH_PREFERENCE_URL (preference의 고정 주소가 아직 없음), SEARCH_DICTIONARY_VERSION,
+                         SEARCH_ALLERGEN_CODES, SEARCH_INGREDIENT_DICTIONARY_VERSION, SEARCH_INGREDIENT_DATA_READY
+      preference-service PREFERENCE_HOME_APPROVED_DICTIONARY (preference.home.approved-dictionary),
+                         PREFERENCE_HOME_APPROVED_SAFETY_METADATA (preference.home.approved-safety-metadata)
+  EOT
+  type        = map(map(string))
+  default     = {}
+
+  validation {
+    condition     = length(setsubtract(keys(var.service_extra_env), ["identity-service", "catalog-service", "preference-service", "order-service", "community-service"])) == 0
+    error_message = "service_extra_env에는 Java 업무 서비스 5개 이름만 쓸 수 있어요."
+  }
+}
+
+# 앱 S3 버킷 안의 경로. CloudFront로 공개하는 경로만 적는다 (적재 CSV 경로는 공개하지 않는다)
+# TODO(team): 프론트 빌드를 올릴 경로와 공개 이미지 경로 이름은 FE · BE와 확인 전 임시값
+variable "cdn_web_prefix" {
+  description = "앱 화면(프론트 빌드)을 올리는 경로. CloudFront 기본 동작이 이 경로를 사이트 맨 위로 보여 준다"
+  type        = string
+  default     = "web"
+}
+
+variable "cdn_public_prefixes" {
+  description = "CloudFront로 공개하는 이미지 경로. /<경로>/* 요청을 같은 경로의 S3 객체로 보낸다"
+  type        = list(string)
+  default     = ["images", "community"]
+}
+
+variable "cdn_blocked_prefixes" {
+  description = "공개 경로 안이지만 열지 않는 경로 (presigned 업로드 임시 폴더)"
+  type        = list(string)
+  default     = ["community/tmp"]
+}
