@@ -22,7 +22,7 @@
 
 기존 `search_query_execution`, `recent_search_state`, `recent_search`, `command_receipt`를 재사용한다. 스키마 변경과 새 마이그레이션은 없다. 검색·알레르기 테이블은 PostgreSQL의 같은 읽기 스냅샷에서 확인한다.
 
-- 재가입 시 항상 새 사용자 ID를 발급하고 이전 ID는 재사용하지 않는다. 이에 따라 Catalog는 `lifecycle_key = user_id`로 처리한다. 검색·자동완성에서 기존 탈퇴 표식과 수명 불일치를 먼저 차단하고 Identity의 활성 상태를 확인한다. 최초 요청이면 상태 행을 초기화한다. PREF-I03 호출 뒤 REPEATABLE READ 트랜잭션에서 계정 행을 잠그고 탈퇴 여부와 수명을 다시 확인한다. 두 원격 호출 모두 DB 트랜잭션 밖에서 수행한다.
+- 재가입 시 새 ID를 발급하고 기존 ID를 재사용하지 않는 정책에 따라 `lifecycle_key = user_id`로 처리한다. 검색·자동완성은 Gateway가 검증한 회원 ID로 최초 상태를 생성하고 기존 탈퇴 표식과 수명 불일치를 차단한다. DB 트랜잭션 밖에서 PREF-I03을 호출한 뒤 REPEATABLE READ 트랜잭션에서 계정 행을 잠그고 탈퇴 여부와 수명을 다시 확인한다.
 - 같은 사용자·수명·출처·Search-Request-Id는 같은 실행을 사용한다. 조건이 바뀌면 422다. 요청 ID가 없는 자동완성은 실행 행을 저장하지 않는다. 신규 UUIDv7은 서버 시각 ±5분 안에서만 등록하며, 기존 재시도에 이 등록 시간 검사를 다시 적용하지 않는다.
 - UUIDv7에만 queryId·서명된 selectionToken을 제공한다. 헤더 없음/UUIDv4에는 선택 집계용 ID·토큰을 노출하지 않는다. 토큰은 해당 페이지 상품 ID와 사용자·수명·출처·실행을 묶고 최초 발급 시각부터 30분이며 재발급으로 연장하지 않는다. DB 실행 만료는 24시간이다. CAT-008 수락·집계와 만료 행 정리는 2.3.9 연동 범위다.
 - 서명 커서는 사용자·수명·조건·실행·페이지 크기·다음 위치·상품 결과 및 안전 판 지문을 묶는다. 결과가 그대로인 동안만 위치 기반 다음 페이지를 허용한다. 조건·상품 결과·안전 판 변경은 409, 유효 시간 만료는 410이다.
@@ -39,7 +39,6 @@ PREF-I03은 아직 공급 구현과 인증 연동 검증이 필요하다. 이 �
 | 환경변수 | 의미 |
 |---|---|
 | SEARCH_TOKEN_KEY | 전용 무작위 키 32바이트 이상을 표준 Base64로 인코딩. 서비스 인스턴스 간 동일하게 공급. 로그인 서명 키와 분리 |
-| SEARCH_IDENTITY_URL | Identity 내부 기본 URL. 아래 계정 수명 조회 연동 전까지 미설정 시 검색·자동완성 503 |
 | SEARCH_PREFERENCE_URL | 확인된 취향서비스 기본 URL. 운영은 인증된 내부 TLS 경로 사용 |
 | INTERNAL_API_KEY | 업무 서비스가 공유하는 내부 호출 키. 미설정, 누락, 중복 또는 불일치 시 내부 요청은 401. 취향 조회 실패 시 회원 검색은 503 |
 | SEARCH_DICTIONARY_VERSION / SEARCH_ALLERGEN_CODES | 승인한 알레르기 사전 판과 정규 코드 목록. DB dictionary_release의 PUBLISHED 판과 일치해야 함 |
@@ -55,15 +54,19 @@ Gateway가 외부의 `X-User-Id`를 제거하고 JWT 검증 후 사용자 ID를 
 
 ## [최초 검색 상태 생성](https://github.com/LGCNS-AM06-Final-TEAM4/backend/pull/120#pullrequestreview-6471068384)
 
-Catalog가 가정한 연동안은 내부 키로 인증하는 `GET /internal/v1/users/{userId}/lifecycle`이다. Identity의 실제 구현과 공유 API 확정은 별도다. 응답 예시는 다음과 같다.
+[추가 리뷰](https://github.com/LGCNS-AM06-Final-TEAM4/backend/pull/120#pullrequestreview-6471892720)에 따라 미구현 Identity 계정 수명 API 호출과 설정을 제거했다. 회원 인증 누락은 401, 로컬 탈퇴 표식은 403, 수명 불일치는 503 SEARCH_HISTORY_NOT_READY로 처리한다.
 
-```json
-{"success":true,"data":{"userId":"u1","lifecycleKey":"u1","status":"ACTIVE"},"error":null}
-```
-
-- 탈퇴 이벤트 연동 전에는 기존 회원도 요청마다 활성 여부를 확인한다. ID와 수명 키가 요청 사용자와 일치하고 ACTIVE일 때만 진행한다. WITHDRAWN 또는 로컬 탈퇴 표식은 403이다. 미설정·통신 실패·응답 불일치·수명 불일치는 503 SEARCH_HISTORY_NOT_READY로 차단한다.
 - 최초 요청은 짧은 READ COMMITTED 트랜잭션에서 사용자 PK 충돌 시 삽입을 생략한 뒤 행을 잠그고 재검증한다. 기존 행의 수명·revision·탈퇴 표식을 덮어쓰지 않는다. 이후 취향 조회가 실패하더라도 초기 상태 행은 남을 수 있으며, 검색 실행과 최근 검색어는 기록하지 않는다.
-- 탈퇴 처리 측에서도 상태 행이 없는 사용자를 포함해 같은 PK로 차단 표식을 저장해야 한다. 원격 확인 직후의 탈퇴를 차단하는 서비스 간 연동은 별도 검증이 필요하다.
+- 탈퇴 처리 측은 상태 행이 없는 사용자에게도 같은 PK로 차단 표식을 저장해야 한다. Catalog의 EVT-001 수신은 아직 구현되지 않았다.
+
+### 탈퇴 차단 연동 현황
+
+[develop 36b3463](https://github.com/LGCNS-AM06-Final-TEAM4/backend/tree/36b3463) 코드 검토 기준이다.
+
+- Identity는 WITHDRAWN 계정의 로그인과 갱신을 거부한다. 탈퇴 API와 EVT-001 발행 코드는 확인되지 않았다.
+- Gateway는 JWT 서명, 시간 및 사용자 식별자를 검증한다. 기존 토큰의 탈퇴 여부는 조회하지 않으므로 Catalog의 차단 표식이 없으면 만료 전까지 요청이 통과할 수 있다. 탈퇴 즉시 차단은 보장되지 않는다.
+- Order는 Redis Streams의 identity-events에서 UserWithdrawn을 받아 withdrawal_state로 먼저 차단하고 처리 결과를 EVT-007 Outbox에 저장한다. 이 상태는 Catalog에 공유되지 않는다.
+- 실제 검색에는 PREF-I03 공급 및 검색 환경변수 설정이 필요하다. 미연동 시 안전 정보 조회가 503으로 실패할 수 있다.
 
 ## 조회 테이블 7열 비교
 
@@ -107,6 +110,10 @@ Java 17에서 `./gradlew.bat build --continue --console=plain`이 3분 44초 만
 
 후보 부가 정보 조회 횟수만 측정했다. 운영 응답 시간과 실제 Gateway → Catalog → PREF-I03 연동은 검증하지 않았다.
 
-### WBS 2.3.4 · 최초 검색 상태 생성 검증 · 2026-12-23
+### 이전 구현 검증 · Identity 호출 제거 전 최초 검색 상태 생성 · 2026-12-23
 
 Java 17 전체 Gradle 빌드가 49초에 성공했다. 70개 작업 중 7개를 실행하고 63개는 최신 상태였다. Catalog 79건(검색 PostgreSQL 34건과 Identity HTTP 대역 2건 포함), 전체 Java 보고서 422건에서 실패·오류·생략은 0건이다. 첫 자동완성 10건을 동시에 요청해 10건 모두 성공하고 상태 행이 하나만 추가됨을 확인했다. 기존 revision 보존, 탈퇴 표식 우선 처리, 재가입 ID 분리, 미확인 계정과 수명 불일치 차단을 검증했다. 실제 Identity와 PREF-I03 연동은 대기 중이다.
+
+### WBS 2.3.4 · Identity 동기 조회 제거 · 2026-12-23
+
+2.3.4 브랜치에서 Java 17 Gradle 전체 빌드가 성공했다. Catalog 78건, 전체 Java 보고서 421건에서 실패·오류·생략은 모두 0건이다. 70개 작업 중 7개를 실행하고 63개는 최신 상태였다. PostgreSQL 테스트에서 최초 자동완성 동시 10건, 인증 누락, 탈퇴 표식과 최초 생성 충돌, 검색 및 자동완성 403, 취향 조회 중 탈퇴와 수명 변경을 검증했다. 테스트에서 탈퇴 표식을 직접 저장했다. 실제 이벤트 송수신 및 최신 develop 병합 빌드는 검증하지 않았다.

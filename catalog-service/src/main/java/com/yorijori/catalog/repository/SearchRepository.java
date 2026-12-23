@@ -37,7 +37,7 @@ public class SearchRepository {
         return account(userId, false).isPresent();
     }
 
-    // Identity에서 활성 상태를 확인한 뒤 호출한다. 동시 INSERT가 끝나면 다음 SELECT에서 승자 행을 읽는다.
+    // 최초 요청과 탈퇴 표식 저장이 겹쳐도 기존 행을 덮어쓰지 않고 잠금 후 재검증한다.
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void ensureSearchState(String userId) {
         jdbc.sql("""

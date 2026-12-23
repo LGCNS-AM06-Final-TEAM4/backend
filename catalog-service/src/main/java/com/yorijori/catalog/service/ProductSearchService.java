@@ -1,6 +1,5 @@
 package com.yorijori.catalog.service;
 
-import com.yorijori.catalog.client.IdentityAccountClient;
 import com.yorijori.catalog.client.SearchSafetyProvider;
 import com.yorijori.catalog.client.SearchSafetyProvider.Context;
 import com.yorijori.catalog.config.SearchProperties;
@@ -37,7 +36,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ProductSearchService {
     private final SearchRepository repository;
     private final SearchSafetyProvider safety;
-    private final IdentityAccountClient identity;
     private final SearchProperties properties;
     private final SearchTokens tokens;
     private final Clock clock;
@@ -125,9 +123,7 @@ public class ProductSearchService {
 
     private <T> T withSafety(String user, BiFunction<Account, Context, T> action) {
         // 원격 응답을 기다리는 동안 커넥션과 계정 잠금을 점유하지 않는다.
-        boolean initialized = repository.hasActiveSearchState(user);
-        identity.requireActive(user);
-        if (!initialized) { repository.ensureSearchState(user); }
+        if (!repository.hasActiveSearchState(user)) { repository.ensureSearchState(user); }
         Context context = safety.current(user);
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);

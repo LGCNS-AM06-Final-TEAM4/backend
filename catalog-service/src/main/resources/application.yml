@@ -69,7 +69,6 @@ catalog:
     token-key: ${SEARCH_TOKEN_KEY:}
     dictionary-version: ${SEARCH_DICTIONARY_VERSION:}
     allergen-codes: ${SEARCH_ALLERGEN_CODES:}
-    identity-url: ${SEARCH_IDENTITY_URL:}
     preference-url: ${SEARCH_PREFERENCE_URL:}
     ingredient-data-ready: ${SEARCH_INGREDIENT_DATA_READY:false}
     ingredient-dictionary-version: ${SEARCH_INGREDIENT_DICTIONARY_VERSION:}

@@ -7,7 +7,6 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-import com.yorijori.catalog.client.IdentityAccountClient;
 import com.yorijori.catalog.client.SearchSafetyProvider;
 import com.yorijori.catalog.client.SearchSafetyProvider.Context;
 import com.yorijori.catalog.exception.SearchErrorCode;
@@ -71,7 +70,6 @@ class ProductSearchPostgresTest {
     @Autowired SearchTokens tokens;
     @Autowired SearchRepository repository;
     @MockitoBean SearchSafetyProvider safety;
-    @MockitoBean IdentityAccountClient identity;
     @MockitoBean Clock clock;
     @MockitoSpyBean SearchProperties properties;
 
@@ -322,32 +320,25 @@ class ProductSearchPostgresTest {
 
     @Test
     void firstSearchCreatesStateAndDoesNotResetRevisionOnRetry() throws Exception {
-        doAnswer(call -> {
-            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
-            assertFalse(TransactionSynchronizationManager.hasResource(jdbc.getDataSource()));
-            return null;
-        }).when(identity).requireActive("new");
         data(get(PATH).header("X-User-Id", "new").param("keyword", "abc"));
         assertEquals(new SearchRepository.Account("new", "new", 0, null), repository.lockAccount("new"));
         jdbc.update("UPDATE catalog.recent_search_state SET revision=7 WHERE user_id='new'");
         data(get(PATH).header("X-User-Id", "new").param("keyword", "abc"));
         assertEquals(7, repository.lockAccount("new").revision());
-        verify(identity, times(2)).requireActive("new");
     }
 
     @Test
     void simultaneousFirstAutocompleteCreatesExactlyOneStateAndNoHistory() throws Exception {
         int workers = 10;
         var ready = new CountDownLatch(workers);
-        doAnswer(call -> {
-            ready.countDown();
-            assertTrue(ready.await(10, TimeUnit.SECONDS));
-            return null;
-        }).when(identity).requireActive("new");
         var pool = Executors.newFixedThreadPool(workers);
         try {
-            java.util.concurrent.Callable<Integer> request = () -> mvc.perform(get(PATH + "/autocomplete")
-                    .header("X-User-Id", "new").param("keyword", "abc")).andReturn().getResponse().getStatus();
+            java.util.concurrent.Callable<Integer> request = () -> {
+                ready.countDown();
+                assertTrue(ready.await(10, TimeUnit.SECONDS));
+                return mvc.perform(get(PATH + "/autocomplete").header("X-User-Id", "new")
+                        .param("keyword", "abc")).andReturn().getResponse().getStatus();
+            };
             for (var result : pool.invokeAll(java.util.Collections.nCopies(workers, request), 30, TimeUnit.SECONDS)) {
                 assertEquals(200, result.get());
             }
@@ -362,13 +353,14 @@ class ProductSearchPostgresTest {
 
     @Test
     void withdrawalWinsFirstInsertAndRejoinedAccountStartsSeparately() throws Exception {
-        doAnswer(call -> {
-            jdbc.update("INSERT INTO catalog.recent_search_state VALUES ('old','old',5,now())");
-            return null;
-        }).when(identity).requireActive("old");
-        mvc.perform(search().principal(() -> "old")).andExpect(status().isForbidden());
-        mvc.perform(search().principal(() -> "old")).andExpect(status().isForbidden());
-        verify(identity).requireActive("old");
+        assertFalse(repository.hasActiveSearchState("old"));
+        jdbc.update("INSERT INTO catalog.recent_search_state VALUES ('old','old',5,now())");
+        var blocked = assertThrows(BusinessException.class, () -> repository.ensureSearchState("old"));
+        assertEquals(SearchErrorCode.ACCOUNT_BLOCKED, blocked.getErrorCode());
+        for (String path : List.of(PATH, PATH + "/autocomplete")) {
+            mvc.perform(get(path).header("X-User-Id", "old").param("keyword", "abc"))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.code").value("ACCOUNT_BLOCKED"));
+        }
         verifyNoInteractions(safety);
         assertEquals(5L, jdbc.queryForObject("SELECT revision FROM catalog.recent_search_state "
                 + "WHERE user_id='old' AND withdrawn_at IS NOT NULL", Long.class));
@@ -377,11 +369,16 @@ class ProductSearchPostgresTest {
     }
 
     @Test
-    void unverifiedOrConflictingAccountCannotInitializeOrOverwriteState() throws Exception {
-        doThrow(new BusinessException(SearchErrorCode.ACCOUNT_BLOCKED)).when(identity).requireActive("blocked");
-        mvc.perform(search().principal(() -> "blocked")).andExpect(status().isForbidden());
-        doThrow(new BusinessException(SearchErrorCode.SEARCH_HISTORY_NOT_READY)).when(identity).requireActive("unknown");
-        mvc.perform(search().principal(() -> "unknown")).andExpect(status().isServiceUnavailable());
+    void unauthenticatedRequestCannotInitializeState() throws Exception {
+        for (String path : List.of(PATH, PATH + "/autocomplete")) {
+            mvc.perform(get(path).param("keyword", "abc")).andExpect(status().isUnauthorized());
+        }
+        assertEquals(2, count("recent_search_state"));
+        verifyNoInteractions(safety);
+    }
+
+    @Test
+    void conflictingLifecycleCannotOverwriteState() throws Exception {
         jdbc.update("UPDATE catalog.recent_search_state SET lifecycle_key='other' WHERE user_id='u1'");
         mvc.perform(search()).andExpect(status().isServiceUnavailable());
         assertEquals("other", jdbc.queryForObject("SELECT lifecycle_key FROM catalog.recent_search_state WHERE user_id='u1'", String.class));
@@ -390,9 +387,7 @@ class ProductSearchPostgresTest {
     }
 
     @Test
-    void unknownAccountFailsAndWithdrawalBlocksExistingExecution() throws Exception {
-        doThrow(new BusinessException(SearchErrorCode.SEARCH_HISTORY_NOT_READY)).when(identity).requireActive("missing");
-        mvc.perform(search().principal(() -> "missing")).andExpect(status().isServiceUnavailable());
+    void withdrawalBlocksExistingExecution() throws Exception {
         String cursor = data(search().param("size","2")).get("nextCursor").asText();
         jdbc.update("UPDATE catalog.recent_search_state SET withdrawn_at=now() WHERE user_id='u1'");
         mvc.perform(search().param("size","2").param("cursor",cursor)).andExpect(status().isForbidden());
