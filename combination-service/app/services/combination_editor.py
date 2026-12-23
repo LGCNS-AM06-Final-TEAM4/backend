@@ -1,0 +1,133 @@
+"""Deterministic slider snapshots and transactional edits, with no AI dependency."""
+
+import logging
+from datetime import UTC, datetime
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from app.models.combination import Combination
+from app.schemas.combination_detail import CurrentProduct, DetailContext, SliderLevel
+from app.services.combination_detail import DetailAssemblyError, assemble_combination_detail
+
+
+class CombinationError(ValueError):
+    def __init__(self, status: int, code: str):
+        super().__init__(code)
+        self.status, self.code = status, code
+
+
+def slider_context(context: DetailContext) -> DetailContext:
+    """Keep every main item; add supplied side items in their saved recommendation order."""
+    main = [item.itemId for item in context.items if item.role == "MAIN"]
+    if not main or any(item.excluded for item in context.items if item.role == "MAIN"):
+        raise DetailAssemblyError("MAIN_ITEMS_INVALID")
+    side = [item.itemId for item in context.items if item.role == "SIDE"]
+    levels = [
+        SliderLevel(
+            level=index,
+            includedItemIds=main + side[:index],
+            totalAmount=0,
+            reasonMessage=("메인 상품을 유지한 기본 구성입니다." if index == 0 else
+                           f"메인 상품에 추천 사이드 {index}개를 더한 구성입니다."),
+        )
+        for index in range(len(side) + 1)
+    ]
+    included = {item.itemId for item in context.items if not item.excluded}
+    selected = next((level.level for level in levels if set(level.includedItemIds) == included), None)
+    if selected is None:
+        raise DetailAssemblyError("SLIDER_SNAPSHOT_INVALID")
+    return context.model_copy(update={"sliderLevels": levels, "sliderLevel": selected})
+
+
+def select_level(context: DetailContext, level: int) -> DetailContext:
+    selected = next((row for row in context.sliderLevels if row.level == level), None)
+    if selected is None:
+        raise CombinationError(400, "INVALID_SLIDER_LEVEL")
+    included = set(selected.includedItemIds)
+    main = {item.itemId for item in context.items if item.role == "MAIN"}
+    if not main or not main <= included:
+        raise DetailAssemblyError("MAIN_ITEMS_INVALID")
+    return context.model_copy(update={
+        "sliderLevel": level,
+        "items": [item.model_copy(update={"excluded": item.itemId not in included})
+                  for item in context.items],
+    })
+
+
+def render(calculation: dict, context: DetailContext, products: list[CurrentProduct]):
+    # Reprice all saved configurations from one current snapshot, never reselect products.
+    levels = []
+    for level in context.sliderLevels:
+        result = assemble_combination_detail(
+            calculation, select_level(context, level.level), products
+        )
+        levels.append(level.model_copy(update={"totalAmount": result.response.totalAmount}))
+    result = assemble_combination_detail(
+        calculation, context.model_copy(update={"sliderLevels": levels}), products
+    )
+    for issue in result.review_issues:
+        logging.getLogger(__name__).warning(
+            "Combination review required: combination=%s item=%s code=%s",
+            context.combinationId, issue.item_id, issue.code,
+        )
+    return result.response
+
+
+def store_completed_combination(
+    db: Session, owner: str, calculation: dict, context: DetailContext,
+    products: list[CurrentProduct],
+) -> Combination:
+    """#129 hook: context.combinationId MUST be its resultId. Caller commits result/outbox.
+
+    Inputs contain main and ordered side candidates already selected by generation.
+    No synthetic rows are created on server startup or on a missing GET.
+    """
+    context = slider_context(context)
+    response = render(calculation, context, products)
+    context = context.model_copy(update={"sliderLevels": response.sliderLevels})
+    row = Combination(
+        id=context.combinationId, owner=owner, version=context.version,
+        calculation=calculation, context=context.model_dump(mode="json"),
+        product_reviews=[{
+            "productId": product.productId, "skuId": product.skuId,
+            "warnings": product.warnings, "allergyChecked": product.allergyChecked,
+        } for product in products],
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def owned_combination(db: Session, combination_id: str, owner: str) -> Combination:
+    row = db.scalar(select(Combination).where(Combination.id == combination_id))
+    if row is None:
+        raise CombinationError(404, "COMBINATION_NOT_FOUND")
+    if row.owner != owner:
+        raise CombinationError(403, "FORBIDDEN")
+    return row
+
+
+def edit_combination(db: Session, row: Combination, change, products: list[CurrentProduct]):
+    if row.version != change.version:
+        raise CombinationError(409, "COMBINATION_VERSION_CONFLICT")
+    context = DetailContext.model_validate(row.context)
+    if change.sliderLevel is not None:
+        context = select_level(context, change.sliderLevel)
+    context = context.model_copy(update={
+        "title": change.title if change.title is not None else context.title,
+        "version": row.version + 1,
+        "draftSavedAt": datetime.now(UTC).isoformat(),
+    })
+    response = render(row.calculation, context, products)
+    context = context.model_copy(update={"sliderLevels": response.sliderLevels})
+    changed = db.execute(
+        update(Combination).where(Combination.id == row.id, Combination.owner == row.owner,
+                                  Combination.version == change.version)
+        .values(context=context.model_dump(mode="json"), version=context.version)
+        .execution_options(synchronize_session=False)
+    )
+    if changed.rowcount != 1:
+        raise CombinationError(409, "COMBINATION_VERSION_CONFLICT")
+    db.commit()
+    return response

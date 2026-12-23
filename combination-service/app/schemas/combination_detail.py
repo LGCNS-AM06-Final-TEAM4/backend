@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def nonblank(value: str) -> str:
@@ -100,3 +100,18 @@ class CombinationDetail(DetailModel):
     sideItems: list[CombinationItem]
     excludedItems: list[CombinationItem]
     pantryExcludedIngredients: list[str]
+
+
+class CombinationUpdate(DetailModel):
+    version: Quantity
+    title: Annotated[str, Field(strict=True, min_length=1, max_length=100),
+                     AfterValidator(nonblank)] | None = None
+    sliderLevel: Money | None = None
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if self.title is None and self.sliderLevel is None:
+            raise ValueError("title or sliderLevel is required")
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("explicit null is not allowed")
+        return self
