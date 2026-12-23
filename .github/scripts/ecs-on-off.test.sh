@@ -22,6 +22,7 @@ all="$*"
 shift 2
 [ "${AWS_REGION}" = ap-northeast-2 ] || { echo "wrong region" >&2; exit 1; }
 if [ "${DENY:-}" = "${cmd}" ]; then echo "AccessDeniedException: ${cmd}" >&2; exit 254; fi
+if [ "${DENY_LATE:-}" = "${cmd}" ] && grep -qxF -- "${LATE_AFTER}" "$S/log"; then echo "AccessDeniedException: ${cmd}" >&2; exit 254; fi
 opt() { local k="$1"; shift; while [ $# -gt 0 ]; do [ "$1" = "$k" ] && { echo "$2"; return; }; shift; done; }
 case "${cmd}" in
   ecs\ *) [ "$(opt --cluster "$@")" = yorijori-dev ] || { echo ClusterNotFoundException >&2; exit 254; } ;;
@@ -72,6 +73,8 @@ esac
 FAKE
 cat >"${ROOT}/bin/date" <<'FAKE'
 #!/usr/bin/env bash
+# 기록에 LATE_AFTER 줄이 생긴 뒤로는 시각이 LATE_NOW가 된다 (기다리는 동안 시간이 흐른 것)
+if [ -n "${LATE_AFTER:-}" ] && grep -qxF -- "${LATE_AFTER}" "$S/log"; then NOW="${NOW% *} ${LATE_NOW}"; fi
 if [ "$(uname)" = Darwin ]; then exec /bin/date -j -f "%Y-%m-%d %H:%M:%S" "${NOW}" "$@"; fi
 exec /usr/bin/date -d "${NOW}" "$@"
 FAKE
@@ -107,7 +110,14 @@ before() { # 앞 기록이 뒤 기록보다 먼저
   a=$(grep -nxF -- "$1" "$S/log" | head -1 | cut -d: -f1); b=$(grep -nxF -- "$2" "$S/log" | head -1 | cut -d: -f1)
   [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] || { echo "순서가 다름: $1 → $2"; return 1; }
 }
+ups() { # ups <개수> [기록 줄]: 늘린 횟수. 기록 줄을 주면 그 줄 뒤만 센다
+  local n
+  if [ $# -gt 1 ]; then n=$(awk -v m="$2" 'f && /=1$/ { n++ } $0 == m { f = 1 } END { print f ? n + 0 : "기준 없음" }' "$S/log")
+  else n=$(grep -c '=1$' "$S/log" || true); fi
+  [ "$n" = "$1" ] || { echo "늘린 횟수 $n, 기대 $1 (${2:-전체})"; return 1; }
+}
 WORKDAY="2026-12-28 08:33:00"
+LATE_START="2026-12-28 17:29:00"
 
 # ---------- 경우 ----------
 case_up_normal() {
@@ -136,6 +146,39 @@ case_up_periods_unreadable() {
   run 1 up 0 "${WORKDAY}" PERIODS_FILE="$S/none.tf" && no_change
 }
 case_up_too_late() { run 1 up 0 "2026-12-28 17:30:00" && no_change && says "17:30이 지나"; }
+# 17:29에 시작해 기다리는 동안 켜기 마감(17:50)이 지난 경우
+case_up_late_after_power() {
+  run 1 up 0 "${LATE_START}" RDS_POLLS=3 LATE_AFTER="power ready" LATE_NOW=17:50:00 && no_change && ups 0 "power ready" \
+    && says "켜기 마감 17:50이 지나(지금 17:50) platform부터" && says "켜져 있는 서비스는 없습니다"
+}
+case_up_late_after_platform() {
+  run 1 up 0 "${LATE_START}" LATE_AFTER="platform healthy" LATE_NOW=17:55:00 && ups 1 && ups 0 "platform healthy" && counts 1 platform \
+    && says "켜져 있는 서비스: platform. 18:00 night-down이나 18:05"
+}
+case_up_late_after_business() {
+  local t
+  for t in 17:50:00 18:07:00; do
+    run 1 up 0 "${LATE_START}" LATE_AFTER="order-service healthy" LATE_NOW="$t" && ups 7 && ups 0 "order-service healthy" && counts 0 gateway \
+      && says "gateway부터 켜지 않고" || { echo "$t"; return 1; }
+    rm -f "$S"/age.*
+  done
+}
+case_up_late_business_never_healthy() { # 리뷰에서 나온 경우: 업무 서비스가 끝내 준비되지 않고 18:07이 됨
+  run 1 up 0 "${LATE_START}" NEVER_HEALTHY=order-service LATE_AFTER="community-service healthy" LATE_NOW=18:07:00 \
+    && ups 7 && ups 0 "community-service healthy" && counts 0 gateway && says "gateway부터 켜지 않고"
+}
+case_up_late_between_business() {
+  run 1 up 0 "${LATE_START}" LATE_AFTER="catalog-service=1" LATE_NOW=17:50:00 && ups 3 && ups 0 "catalog-service=1" \
+    && counts 1 platform identity-service catalog-service && counts 0 preference-service combination-service order-service community-service gateway \
+    && says "preference-service부터 켜지 않고"
+}
+case_up_just_before_deadline() {
+  run 0 up 0 "${LATE_START}" LATE_AFTER="power ready" LATE_NOW=17:49:59 && ups 8 && counts 1 ${SERVICES} && says "모두 켜졌습니다"
+}
+case_up_late_already_on() { run 0 up 1 "${LATE_START}" LATE_AFTER="power ready" LATE_NOW=17:55:00 && no_change && says "모두 켜졌습니다"; }
+case_up_late_describe_denied() { # 이미 켠 것을 조회하지 못해도 더 켜지 않는다
+  run 1 up 0 "${LATE_START}" LATE_AFTER="platform healthy" LATE_NOW=17:55:00 DENY_LATE="ecs describe-services" && ups 1 && says "ECS 콘솔에서 확인하세요"
+}
 case_up_missing_service() { run 1 up 0 "${WORKDAY}" MISSING=order-service && no_change && says "order-service가 클러스터"; }
 case_up_denied() {
   local c

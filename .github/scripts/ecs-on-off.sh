@@ -18,6 +18,12 @@ ALL=(platform "${BUSINESS[@]}" gateway)
 # 켜는 날은 Terraform의 operation_periods 한 곳에서만 읽는다 (EventBridge의 RDS · NAT 일정과 같은 목록)
 PERIODS_FILE="${PERIODS_FILE:-$(dirname "$0")/../../infra/aws/base/variables.tf}"
 
+# 켜기 제한 시각(한국시간 HHMM). 시작할 때 한 번, 태스크를 늘리기 직전마다 한 번씩 본다.
+# 저녁 끄기(night-down 18:00, EventBridge 예비 예약 18:05) 뒤에 늘리면 밤새 남는다.
+# 17:50은 18:00보다 10분 앞이다. 마지막에 켠 gateway를 기다리는 시간(최대 6분)과 AWS 응답이 늦는 경우까지 18:00 전에 끝난다
+START_BEFORE=1730
+SCALE_UP_BEFORE=1750
+
 # 최대 대기 시간(초). 테스트에서 짧게 바꾼다
 POLL="${POLL:-15}"
 WAIT_POWER="${WAIT_POWER:-1500}"             # RDS는 08:40에 켜지기 시작해 5~10분 걸린다
@@ -72,6 +78,23 @@ describe_services() {
   services=$(aws ecs describe-services --cluster "${CLUSTER}" --services "${ALL[@]}" --output json)
 }
 
+# 켜기 마감이 지났으면 켜져 있는 서비스를 알려 주고 끝낸다. $1 = 켜려던 서비스
+check_deadline() {
+  local on
+  [ "$(kst +%H%M)" -ge "${SCALE_UP_BEFORE}" ] || return 0
+  if ! describe_services; then
+    on="켜져 있는 서비스를 조회하지 못했으니 ECS 콘솔에서 확인하세요."
+  else
+    on=$(jq -r '[.services[] | select(.desiredCount > 0) | .serviceName] | join(" ")' <<<"${services}")
+    if [ -z "${on}" ]; then
+      on="켜져 있는 서비스는 없습니다."
+    else
+      on="켜져 있는 서비스: ${on}. 18:00 night-down이나 18:05 EventBridge 예비 예약이 끕니다. 지금 끄거나 18:05 뒤에도 켜져 있으면 night-down을 직접 실행하세요."
+    fi
+  fi
+  die "켜기 마감 ${SCALE_UP_BEFORE:0:2}:${SCALE_UP_BEFORE:2}이 지나(지금 $(kst +%H:%M)) $1부터 켜지 않고 멈춥니다. ${on}"
+}
+
 # 0개인 서비스만 1개로 늘린다. 이미 켜져 있으면 그대로 둔다
 scale_up() {
   local svc
@@ -79,6 +102,7 @@ scale_up() {
     if jq -e --arg S "${svc}" 'any(.services[]; .serviceName == $S and .desiredCount > 0)' <<<"${services}" >/dev/null; then
       echo "${svc}: 이미 켜져 있음"
     else
+      check_deadline "${svc}"
       aws ecs update-service --cluster "${CLUSTER}" --service "${svc}" --desired-count 1 >/dev/null \
         || die "${svc}를 1개로 늘리지 못했습니다."
       echo "${svc}: 0 → 1"
@@ -120,7 +144,7 @@ up() {
     return 0
   fi
   # cron이 아주 늦게 돌면 저녁 끄기보다 뒤에 켜질 수 있다
-  [ "$(kst +%H%M)" -lt 1730 ] || die "17:30이 지나 켜지 않습니다. 저녁 끄기 뒤에 태스크가 남을 수 있습니다."
+  [ "$(kst +%H%M)" -lt "${START_BEFORE}" ] || die "${START_BEFORE:0:2}:${START_BEFORE:2}이 지나 켜지 않습니다. 저녁 끄기 뒤에 태스크가 남을 수 있습니다."
 
   # 하나라도 없으면 아무것도 바꾸기 전에 멈춘다
   local svc failed=""
