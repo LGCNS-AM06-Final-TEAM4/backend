@@ -1,6 +1,7 @@
 package com.yorijori.identity.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.not;
@@ -9,9 +10,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -29,7 +33,9 @@ import com.yorijori.identity.repository.AuthSessionRepository;
 import com.yorijori.identity.repository.SocialAccountRepository;
 import com.yorijori.identity.repository.UserAccountRepository;
 import jakarta.servlet.http.Cookie;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -38,6 +44,8 @@ import javax.crypto.SecretKey;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -45,6 +53,8 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncodingException;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
@@ -169,6 +179,56 @@ class AuthControllerTest extends TestJwtProperties {
 
         login("GOOGLE", BODY).andExpect(status().isUnauthorized());
         assertThat(sessions.count()).isEqualTo(1);
+    }
+
+    // 사용자가 구글 화면에서 취소하면 프론트는 이 API를 부르지 않는다. 인가 코드 없이 불려도 구글로 요청하지 않아야 한다
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"redirectUri\":\"http://localhost:5173/cb\"}",
+            "{\"authorizationCode\":null,\"redirectUri\":\"http://localhost:5173/cb\"}",
+            "{\"authorizationCode\":\" \",\"redirectUri\":\"http://localhost:5173/cb\"}",
+            "{\"authorizationCode\":\"code\"}",
+            "{\"error\":\"access_denied\"}",
+            "{}"})
+    void loginWithoutCodeOrRedirectUriDoesNotCallGoogle(String body) throws Exception {
+        login("GOOGLE", body).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+
+        verify(google, never()).fetchUser(any(), any());
+        assertThat(users.count()).isZero();
+        assertThat(sessions.count()).isZero();
+    }
+
+    @Test
+    void failedLoginIssuesNothingAndKeepsExistingSession() throws Exception {
+        String existingToken = loginAndGetRefreshToken();
+        given(google.fetchUser(anyString(), anyString()))
+                .willThrow(new BusinessException(AuthErrorCode.OAUTH_FAILED));
+
+        login("GOOGLE", BODY).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data").value(nullValue()))
+                .andExpect(jsonPath("$.error.code").value("OAUTH_FAILED"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+
+        assertThat(users.count()).isEqualTo(1);
+        assertThat(sessions.count()).isEqualTo(1);
+        refresh(existingToken).andExpect(status().isOk());
+    }
+
+    @Test
+    void accessTokenLasts30MinutesAndRefreshTokenLasts14Days() throws Exception {
+        var loginResponse = login("GOOGLE", BODY).andReturn().getResponse();
+        expectAccessTokenExpiresIn30Minutes(loginResponse);
+        assertThat(sessions.findAll()).singleElement().satisfies(this::expectSessionExpiresIn14Days);
+
+        // 재발급한 토큰도 남은 시간을 이어받지 않고 처음부터 다시 센다
+        updateOnlySession("expiresAt", Instant.now().plusSeconds(60));
+        var refreshResponse = refresh(loginResponse.getCookie("refresh_token").getValue()).andReturn().getResponse();
+        expectAccessTokenExpiresIn30Minutes(refreshResponse);
+        assertThat(sessions.findAll()).filteredOn(s -> s.getRevokedAt() == null)
+                .singleElement().satisfies(this::expectSessionExpiresIn14Days);
     }
 
     @Test
@@ -318,7 +378,20 @@ class AuthControllerTest extends TestJwtProperties {
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.data").value(nullValue()))
                 .andExpect(jsonPath("$.error.code").value("INVALID_REFRESH_TOKEN"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
                 .andExpect(jsonPath("$.error.message").isNotEmpty());
+    }
+
+    private void expectAccessTokenExpiresIn30Minutes(MockHttpServletResponse response) throws Exception {
+        String accessToken = JsonPath.read(response.getContentAsString(), "$.data.accessToken");
+        Jwt jwt = NimbusJwtDecoder.withSecretKey(jwtSecretKey).build().decode(accessToken);
+        assertThat(jwt.getIssuedAt()).isCloseTo(Instant.now(), within(1, ChronoUnit.MINUTES));
+        assertThat(Duration.between(jwt.getIssuedAt(), jwt.getExpiresAt())).isEqualTo(Duration.ofMinutes(30));
+    }
+
+    private void expectSessionExpiresIn14Days(AuthSession session) {
+        assertThat(session.getExpiresAt())
+                .isCloseTo(Instant.now().plus(Duration.ofDays(14)), within(1, ChronoUnit.MINUTES));
     }
 
     private void updateOnlySession(String field, Instant value) {
