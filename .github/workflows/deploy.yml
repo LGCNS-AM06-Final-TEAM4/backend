@@ -68,6 +68,8 @@ jobs:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
           TARGET_SERVICE: ${{ inputs.service || 'all' }}
+          # 이미지에 출처 기록을 붙이지 않는다. 붙이면 ECR에 한 번에 여러 개로 올라가 "최근 10개만 남김" 규칙에 빨리 걸릴 수 있다
+          BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
         run: |
           set -euo pipefail
           # 이미지 버전(JAVA_VERSION, PYTHON_VERSION)은 로컬 compose와 같은 versions.env 한 곳에서 읽는다
