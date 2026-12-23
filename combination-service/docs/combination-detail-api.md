@@ -1,0 +1,116 @@
+# 2.5.8 조합 상세·슬라이더·이름 변경 (#198)
+
+최신 develop의 #144 상세 조립기를 CMB-011과 CMB-012에 연결한다.
+사용자 ID는 Gateway가 주입한 `X-User-Id`를 사용하며 업무 서비스 포트는 비공개망에 둔다.
+서버 시작 시 샘플 조합을 만들지 않는다. 없는 조합은 404, 다른 사용자 조합은 403이다.
+
+## API
+
+- CMB-011: `GET /api/v1/combinations/{combinationId}`
+- CMB-012: `PATCH /api/v1/combinations/{combinationId}`
+- 성공 응답은 `{"success": true, "data": <CombinationDetail>, "error": null}`이다.
+- 변경 요청은 현재 `version`과 `title` 또는 `sliderLevel`을 포함한다. 두 항목을 함께 바꿀 수도 있다.
+- 제목은 앞뒤 공백 없이 1~100자, 단계는 사전 계산된 0 이상의 정수다.
+  null, 빈 변경, 문자열 단계, 임의 상품·수량 변경 필드는 400 `VALIDATION_ERROR`다.
+- 범위 밖 단계는 400 `INVALID_SLIDER_LEVEL`, 오래된 version은 409
+  `COMBINATION_VERSION_CONFLICT`다. 충돌 시 상세를 다시 조회한 뒤 수정한다.
+- 변경 성공 시 version이 1 증가하고 draftSavedAt이 UTC 시각으로 갱신된다.
+  응답에는 변경된 전체 상세가 담기며, 독립 DB 세션의 재조회에서도 같은 값이 반환된다.
+
+```http
+PATCH /api/v1/combinations/combination-sample-001
+X-User-Id: user-1
+Content-Type: application/json
+
+{"version": 1, "sliderLevel": 0, "title": "새 이름"}
+```
+
+가상 테스트의 주요 응답 값:
+
+```json
+{
+  "combinationId": "combination-sample-001",
+  "title": "새 이름",
+  "version": 2,
+  "sliderLevel": 0,
+  "totalAmount": 7500,
+  "soldOutCount": 0
+}
+```
+
+위 예시는 data 중 주요 필드만 발췌했다. 전체 필드는 OpenAPI의 `DetailEnvelope`와
+기존 `CombinationDetail`을 따른다. `saved`는 생성/저장 흐름이 전달한 마지막 저장 상태를
+유지한다. 이번 변경은 Order 저장·EVT-005 발행을 수행하지 않는다.
+
+## 단계 구성과 현재가
+
+생성 작업이 전달한 모든 MAIN 상품은 모든 단계에 포함한다. 단계 0은 메인만 포함하며,
+이후 단계마다 전달받은 추천 순서의 SIDE 상품 한 줄씩을 누적한다. 이 순서는 저장 후
+고정되고 상품·SKU·포장 수량은 바꾸지 않는다. 임의 재추천이나 AI 호출은 없다.
+각 단계에는 기본 추천 문구, 포함 itemId 목록과 금액을 저장한다.
+초기 제외 상태는 이 단계 중 하나와 일치해야 하며 메인 제외는 허용하지 않는다.
+
+조회/변경마다 기존 Catalog 상품 상세 API `GET /api/v1/products/{productId}`에서 현재가를
+조회한다. `CATALOG_SERVICE_URL` 기본값은 `http://catalog-service:8082`이며 별도 실행 시
+접근 가능한 주소로 지정한다. 요청에는 확인된 사용자 ID를 전달하며 타임아웃은 5초다.
+SKU는 응답 options의 정확히 일치하는 skuId와 해당 price·saleStatus를 사용한다.
+상품 기본 판매가로 SKU 가격을 대체하지 않는다.
+
+한 요청에서 받은 같은 상품 스냅샷으로 모든 단계와 선택 단계 합계를 계산하므로,
+선택 단계의 totalAmount와 sliderLevels의 금액이 일치한다. 판매가가 같으면 변경 후
+재조회 금액도 같다. 이후 판매가나 품절 상태가 바뀌면 현재가로 다시 계산한다.
+품절은 표시를 유지하되 합계에서 제외한다. 상품 ID 앞자리 0은 보존한다.
+
+Catalog 장애·누락·잘못된 응답은 503 `CURRENT_PRODUCT_UNAVAILABLE`이며 생성 시점
+가격으로 대체하지 않는다. 가격/판매 상태 미확인이나 미완료 계산 등 조립 오류는
+409와 기존 상세 조립 오류 코드를 반환한다. 실패한 변경은 저장하지 않는다.
+알레르기 경고는 생성 흐름이 제공한 판정을 보존한다. allergyChecked=false이면
+`ALLERGY_NOT_VERIFIED`를 내부 로그에 남기며 안전 판정이나 가짜 ALLERGY 경고를 만들지 않는다.
+상품/사용자 알레르기의 실시간 재검증 및 미검증 UI 정책은 별도 작업이다.
+
+## #129 생성 결과 연결과 DB 배포
+
+#129는 현재 develop에 병합되지 않았다. 그 브랜치를 가져오거나 생성·취소 API를 다시
+구현하지 않는다. 병합 후 생성 worker의 결과·outbox 저장 트랜잭션에서 다음 함수를 호출한다.
+
+```python
+store_completed_combination(db, owner, calculation, context, current_products)
+```
+
+- context.combinationId에는 반드시 CMB-006의 resultId를 그대로 넣는다.
+- calculation은 기존 계산기의 SUCCEEDED 결과로, 슬라이더에 사용할 메인·사이드 전체를 포함한다.
+- context.items는 고정 itemId·productId·skuId·MAIN/SIDE·초기 제외 여부를 제공한다.
+  SIDE의 순서는 생성 작업에서 이미 정해진 추천 순서다.
+- context의 title·imageUrl·saved·version·draftSavedAt·pantryLabels는 생성 작업 책임이다.
+  함수는 초기 sliderLevels를 생성하므로 입력의 기존 단계 스냅샷은 사용하지 않는다.
+- current_products는 단계 금액과 기존 경고 판정을 저장하는 입력이다. 상세 재조회 가격은
+  이 입력을 재사용하지 않고 Catalog에서 읽는다.
+- 함수는 flush만 수행한다. 호출자가 결과·outbox와 함께 commit/rollback한다.
+  같은 combinationId의 중복 저장은 PK로 거절하며 실행 재시도 조정은 #129 책임이다.
+
+배포 전 combination 스키마에 서비스 마이그레이션
+`src/main/resources/db/migration/V1__combination_detail.sql`을 적용한다.
+Python 서비스에는 Flyway 자동 실행기가 아직 없으므로 SQL 파일 추가만으로 테이블이
+생기지는 않는다. 애플리케이션의 create_all로 운영 DB를 변경하지 않는다.
+마이그레이션 적용과 #129 worker 연결 전에는 실제 생성 조합을 이 API에서 조회할 수 없다.
+다른 서비스 스키마는 읽거나 쓰지 않는다.
+
+## 검증
+
+Python 3.11에서 다음 명령을 실행한다.
+
+```powershell
+.venv/Scripts/python.exe -m pytest -v
+node --test tests/test_publish_output.mjs
+```
+
+통합 테스트는 가상 상품만 쓰며 임시 파일 SQLite DB와 요청별 독립 세션으로
+상세 → 단계/이름 변경 → 재조회를 검증한다. 동시 수정 충돌, commit 실패 롤백,
+잘못된 입력, 가격 미확인, 품절, 다른 사용자 접근, AI 호출 금지도 검증한다.
+Catalog 어댑터는 httpx MockTransport로 실제 Java 응답 필드와 SKU 계약을 검증한다.
+실제 PostgreSQL·Gateway·Catalog·Order·#129 생성 worker를 묶은 검증은 별도로 필요하다.
+
+2026-12-24 검증 결과: Python 3.11.1 전체 pytest 247개와 subtest 138건 통과,
+비공개 `CATALOG_RELEASE_ZIP` 미제공으로 1개 건너뜀. 신규 계산·저장·HTTP·Catalog 검증
+31개 통과, Node 출력 복구 테스트 7개 통과, 변경 Python 파일 Ruff 검사 통과.
+실제 PostgreSQL 마이그레이션과 서비스 간 네트워크 통합 검증은 실행하지 않았다.

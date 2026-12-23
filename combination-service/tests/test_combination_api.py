@@ -1,0 +1,161 @@
+from unittest.mock import Mock
+
+import httpx
+import pytest
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.api.combination_details import current_products
+from app.core.config import Settings
+from app.core.database import get_db
+from app.main import create_app
+from app.services.combination_editor import CombinationError, store_completed_combination
+
+
+@pytest.fixture
+def api(engine, completed, monkeypatch):
+    # Any attempted OpenAI construction in GET/PATCH fails this suite.
+    monkeypatch.setattr("openai.AsyncOpenAI", Mock(side_effect=AssertionError("AI called")))
+    monkeypatch.setattr("openai.OpenAI", Mock(side_effect=AssertionError("AI called")))
+    with Session(engine) as db:
+        store_completed_combination(db, "user-1", *completed)
+        db.commit()
+    app = create_app(Settings(_env_file=None, db_password="test-only"))
+
+    def database():
+        with Session(engine) as db:
+            yield db
+
+    class Products:
+        calls = 0
+        unavailable = False
+
+        async def current(self, context, owner, reviews):
+            self.calls += 1
+            if self.unavailable:
+                raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
+            return completed[2]
+
+    products = Products()
+    app.dependency_overrides[get_db] = database
+    app.dependency_overrides[current_products] = lambda: products
+    return app, products, f"/api/v1/combinations/{completed[1].combinationId}"
+
+
+@pytest.mark.asyncio
+async def test_get_patch_and_fresh_get_match(api):
+    app, products, path = api
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                 headers={"X-User-Id": "user-1"}) as client:
+        first = await client.get(path)
+        assert first.status_code == 200
+        before = first.json()["data"]
+        assert before["totalAmount"] == 8500
+        changed = await client.patch(path, json={
+            "version": 1, "sliderLevel": 0, "title": "새 이름",
+        })
+        assert changed.status_code == 200
+        data = changed.json()["data"]
+        assert data["title"] == "새 이름" and data["sliderLevel"] == 0
+        assert data["totalAmount"] == 7500 and data["version"] == 2
+        assert data["mainItems"] == before["mainItems"]
+        assert data["draftSavedAt"] != before["draftSavedAt"]
+        assert (await client.get(path)).json() == changed.json()
+        stale = await client.patch(path, json={"version": 1, "title": "오래된 변경"})
+        assert stale.status_code == 409
+        assert stale.json()["error"]["code"] == "COMBINATION_VERSION_CONFLICT"
+    assert products.calls == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["GET", "PATCH"])
+async def test_ownership_checked_before_catalog(api, method):
+    app, products, path = api
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        kwargs = {"json": {"version": 1, "sliderLevel": 0}} if method == "PATCH" else {}
+        for headers, status in [({}, 401), ({"X-User-Id": "user-2"}, 403),
+                                ({"X-User-Id": "user-1,user-2"}, 401)]:
+            response = await c.request(method, path, headers=headers, **kwargs)
+            assert response.status_code == status
+            assert response.json()["success"] is False
+        duplicated = await c.request(method, path,
+                                     headers=[("X-User-Id", "user-1"),
+                                              ("X-User-Id", "user-2")], **kwargs)
+        assert duplicated.status_code == 401
+        missing = await c.request(method, "/api/v1/combinations/missing",
+                                  headers={"X-User-Id": "user-1"}, **kwargs)
+        assert missing.status_code == 404
+    assert products.calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [
+    {}, {"version": 1}, {"version": 1, "title": " "}, {"version": 1, "title": "x" * 101},
+    {"version": 1, "title": None}, {"version": 1, "sliderLevel": None},
+    {"version": 1, "sliderLevel": True}, {"version": 1, "sliderLevel": -1},
+    {"version": 1, "sliderLevel": "0"}, {"version": 1, "sliderLevel": 99},
+    {"version": 1, "title": "ok", "mainItems": []},
+])
+async def test_invalid_change_does_not_mutate(api, body):
+    app, _, path = api
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                 headers={"X-User-Id": "user-1"}) as c:
+        before = (await c.get(path)).json()
+        assert (await c.patch(path, json=body)).status_code == 400
+        assert (await c.get(path)).json() == before
+
+
+@pytest.mark.asyncio
+async def test_catalog_failure_does_not_save(api):
+    app, products, path = api
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                 headers={"X-User-Id": "user-1"}) as c:
+        before = (await c.get(path)).json()
+        products.unavailable = True
+        assert (await c.patch(path, json={"version": 1, "title": "미저장"})).status_code == 503
+        products.unavailable = False
+        assert (await c.get(path)).json() == before
+
+
+@pytest.mark.asyncio
+async def test_title_only_then_level_only_and_sold_out(api, completed):
+    app, _, path = api
+    completed[2][0] = completed[2][0].model_copy(update={
+        "saleStatus": "SOLD_OUT", "soldOut": True,
+    })
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                 headers={"X-User-Id": "user-1"}) as c:
+        title = (await c.patch(path, json={"version": 1, "title": "이름만 변경"})).json()["data"]
+        assert title["sliderLevel"] == 1 and title["totalAmount"] == 5500
+        level = (await c.patch(path, json={"version": 2, "sliderLevel": 0})).json()["data"]
+        assert level["title"] == "이름만 변경" and level["totalAmount"] == 4500
+        assert level["soldOutCount"] == 1
+        assert (await c.get(path)).json()["data"] == level
+
+
+@pytest.mark.asyncio
+async def test_commit_failure_rolls_back_change(api, monkeypatch):
+    app, _, path = api
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                 headers={"X-User-Id": "user-1"}) as c:
+        before = (await c.get(path)).json()
+        monkeypatch.setattr(Session, "commit", Mock(side_effect=SQLAlchemyError("private SQL")))
+        failed = await c.patch(path, json={"version": 1, "title": "저장 실패"})
+        assert failed.status_code == 503
+        assert "private SQL" not in failed.text
+        assert (await c.get(path)).json() == before
+
+
+@pytest.mark.asyncio
+async def test_unknown_price_is_not_zero_or_saved(api, completed):
+    app, _, path = api
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                 headers={"X-User-Id": "user-1"}) as c:
+        before = (await c.get(path)).json()
+        original = completed[2][0]
+        completed[2][0] = original.model_copy(update={"discountPrice": None})
+        failed = await c.patch(path, json={"version": 1, "title": "저장 실패"})
+        assert failed.status_code == 409
+        assert failed.json()["error"]["code"] == "CURRENT_PRICE_UNKNOWN"
+        completed[2][0] = original
+        assert (await c.get(path)).json() == before

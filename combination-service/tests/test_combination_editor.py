@@ -1,14 +1,9 @@
-import json
-from pathlib import Path
-
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.core.database import Base
 from app.models.combination import Combination
 from app.schemas.combination_detail import CombinationUpdate
-from app.services.combination_detail import DetailAssemblyError, parse_detail_inputs
+from app.services.combination_detail import DetailAssemblyError
 from app.services.combination_editor import (
     CombinationError,
     edit_combination,
@@ -16,38 +11,6 @@ from app.services.combination_editor import (
     render,
     store_completed_combination,
 )
-
-
-@pytest.fixture
-def completed():
-    root = Path(__file__).parent / "fixtures/combination"
-    calculation = json.loads((root / "expected.json").read_text(encoding="utf-8"))
-    display = json.loads((root / "detail_context.json").read_text(encoding="utf-8"))
-    # A synthetic side candidate, not a recommendation about the original main recipe.
-    calculation["items"].append({
-        "productId": "0003001", "quantity": 2, "unitPrice": 500, "amount": 1000,
-    })
-    calculation["itemCount"] += 1
-    calculation["totalAmount"] += 1000
-    display["context"]["items"].append({
-        "itemId": "item-side", "productId": "0003001", "skuId": None,
-        "role": "SIDE", "excluded": False,
-    })
-    display["products"].append({
-        "productId": "0003001", "skuId": None, "name": "가상 사이드", "imageUrl": None,
-        "price": 600, "discountPrice": 500, "saleStatus": "ON_SALE", "soldOut": False,
-        "warnings": [], "allergyChecked": False,
-    })
-    context, products = parse_detail_inputs(display["context"], display["products"])
-    return calculation, context, products
-
-
-@pytest.fixture
-def engine(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'combination.sqlite'}")
-    Base.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
 
 
 def test_slider_save_and_reload_with_main_fixed(engine, completed):
@@ -119,3 +82,20 @@ def test_worker_transaction_can_rollback(engine, completed):
         db.rollback()
     with Session(engine) as db:
         assert db.get(Combination, completed[1].combinationId) is None
+
+
+def test_concurrent_stale_snapshot_cannot_overwrite(engine, completed):
+    with Session(engine) as seed:
+        store_completed_combination(seed, "user-1", *completed)
+        seed.commit()
+    with Session(engine) as first, Session(engine) as second:
+        row1 = owned_combination(first, completed[1].combinationId, "user-1")
+        row2 = owned_combination(second, completed[1].combinationId, "user-1")
+        edit_combination(first, row1, CombinationUpdate(version=1, title="먼저 저장"), completed[2])
+        with pytest.raises(CombinationError, match="VERSION_CONFLICT"):
+            edit_combination(second, row2, CombinationUpdate(version=1, sliderLevel=0), completed[2])
+        second.rollback()
+    with Session(engine) as db:
+        row = owned_combination(db, completed[1].combinationId, "user-1")
+        assert row.context["title"] == "먼저 저장"
+        assert row.context["sliderLevel"] == 1 and row.version == 2

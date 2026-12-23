@@ -1,0 +1,64 @@
+import httpx
+import pytest
+
+from app.services.combination_editor import CombinationError
+from app.services.combination_products import CatalogProducts
+
+
+def product_payload(item):
+    return {"success": True, "error": None, "data": {
+        "productId": item.productId, "name": item.name, "imageUrls": [],
+        "price": item.price, "discountPrice": item.discountPrice,
+        "saleStatus": item.saleStatus, "soldOut": item.soldOut,
+        "options": [{"skuId": "sku-001", "price": 321, "saleStatus": "ON_SALE"}],
+    }}
+
+
+@pytest.mark.asyncio
+async def test_catalog_contract_preserves_ids_and_sku_prices(completed):
+    _, context, products = completed
+    context = context.model_copy(update={"items": [
+        item.model_copy(update={"skuId": "sku-001"}) for item in context.items
+    ]})
+    reviews = [{"productId": item.productId, "skuId": "sku-001", "warnings": ["ALLERGY"],
+                "allergyChecked": False} for item in products]
+
+    def respond(request):
+        assert request.headers["X-User-Id"] == "user-1"
+        item = next(item for item in products if request.url.path.endswith(item.productId))
+        return httpx.Response(200, json=product_payload(item))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond),
+                                 base_url="http://catalog") as client:
+        result = await CatalogProducts(client).current(context, "user-1", reviews)
+    assert result[0].productId == "0001002"
+    assert result[0].skuId == "sku-001" and result[0].discountPrice == 321
+    assert result[0].warnings == ["ALLERGY"] and not result[0].allergyChecked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["missing", "wrong-id", "malformed", "timeout", "bad-sku"])
+async def test_catalog_failures_never_fall_back_to_generation_price(completed, case):
+    _, context, products = completed
+    reviews = [p.model_dump() for p in products]
+
+    def respond(request):
+        if case == "timeout":
+            raise httpx.ReadTimeout("timeout")
+        if case == "missing":
+            return httpx.Response(404)
+        payload = product_payload(products[0])
+        if case == "wrong-id":
+            payload["data"]["productId"] = "wrong"
+        if case == "malformed":
+            payload = {"success": True}
+        return httpx.Response(200, json=payload)
+
+    if case == "bad-sku":
+        context = context.model_copy(update={"items": [
+            item.model_copy(update={"skuId": "missing"}) for item in context.items
+        ]})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond),
+                                 base_url="http://catalog") as client:
+        with pytest.raises(CombinationError, match="CURRENT_PRODUCT_UNAVAILABLE"):
+            await CatalogProducts(client).current(context, "user-1", reviews)
