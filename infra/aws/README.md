@@ -118,6 +118,44 @@ aws logs tail /ecs/yorijori-dev/db-init --since 15m
 - `exitCode`가 `0`이 아니면 로그에서 이유를 보고, 고친 뒤 같은 명령을 다시 돌려요.
 - `exitCode`가 `null`이면 작업이 시작하지 못한 거예요. `reason`에서 이미지 받기(NAT)나 금고 읽기 오류를 확인해요.
 
+### Eureka에 등록된 주소 확인 (처음 켠 날)
+
+서비스가 Eureka에 VPC 주소(`10.0.x.x`)로 등록됐는지 봐요. Fargate의 내부용 주소(`169.254.x.x`)로 등록되면 gateway가 서비스를 부르지 못해요. 헬스체크는 자기 컨테이너만 봐서 `morning-up`은 그래도 성공으로 끝나요.
+Eureka는 VPC 안에서만 열려 있어서, "DB 계정 만들기"의 태스크 정의로 작은 작업을 한 번 띄워 물어봐요. 명령만 바꿔 실행하므로 DB는 건드리지 않아요.
+
+태스크가 모두 켜진 뒤 `infra/aws/base` 폴더에서 실행해요.
+
+```bash
+export AWS_PROFILE=yorijori AWS_REGION=ap-northeast-2
+CHECK=$(cat <<'EOF'
+exec 3<>/dev/tcp/platform.yorijori.internal/8761 || exit 1
+printf 'GET /eureka/apps HTTP/1.0\r\nHost: eureka\r\nAccept: application/json\r\n\r\n' >&3
+grep -oE '"(app|ipAddr|status)":"[^"]*"' <&3 | cut -d'"' -f4 | paste -d' ' - - -
+EOF
+)
+CLUSTER=$(terraform output -raw ecs_cluster_name)
+SUBNET=$(terraform output -json subnet_ids | jq -r '.app[0]')
+SG=$(terraform output -json security_group_ids | jq -r '.ecs')
+TASK=$(aws ecs run-task --cluster "$CLUSTER" --task-definition yorijori-dev-db-init --launch-type FARGATE \
+  --network-configuration "awsvpcConfiguration={subnets=[$SUBNET],securityGroups=[$SG],assignPublicIp=DISABLED}" \
+  --overrides "$(jq -nc --arg c "$CHECK" '{containerOverrides: [{name: "db-init", command: [$c]}]}')" \
+  --query 'tasks[0].taskArn' --output text)
+aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK"
+aws logs tail /ecs/yorijori-dev/db-init --log-stream-names "db-init/db-init/${TASK##*/}" --since 15m --format short
+```
+
+- 성공: `GATEWAY 10.0.10.25 UP`처럼 Java 서비스 6개가 한 줄씩 나오고 주소가 모두 `10.0.`으로 시작해요. combination은 Eureka를 쓰지 않아 안 나와요.
+- 6줄보다 적으면 1분 뒤 다시 해요. 막 켜진 서비스는 목록에 늦게 나와요.
+- `169.254.`로 시작하는 주소가 있으면 멈추고, 실행 중인 태스크 정의에 설정이 있는지 봐요. 그 서비스 이름으로 바꿔 실행해요.
+
+```bash
+RUNNING=$(aws ecs describe-services --cluster yorijori-dev --services gateway --query 'services[0].taskDefinition' --output text)
+aws ecs describe-task-definition --task-definition "$RUNNING" \
+  --query "taskDefinition.containerDefinitions[0].environment[?name=='SPRING_CLOUD_INETUTILS_PREFERREDNETWORKS'].value" --output text
+```
+
+`10.0.`이 나와야 해요. 비어 있으면 `apply`한 뒤 deploy.yml을 `all`로 다시 돌려요. 값이 있는데도 `169.254.`면 태스크를 끄고 원인을 찾아요.
+
 ### 태스크 켜고 끄기
 
 RDS · NAT는 EventBridge가, ECS 태스크는 GitHub Actions(`morning-up`, `night-down`)가 켜고 꺼요. 저녁에는 EventBridge가 한 번 더 꺼요.

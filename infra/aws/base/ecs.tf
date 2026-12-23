@@ -34,6 +34,10 @@ locals {
     CONFIG_SERVER_URI             = "http://${local.platform_host}:${var.services["config-server"]}"
     SPRING_CLOUD_CONFIG_FAIL_FAST = "true"
     EUREKA_URI                    = "http://${local.platform_host}:${var.services["eureka-server"]}/eureka/"
+    # Fargate 태스크에는 VPC 주소 말고 내부용 주소(169.254.172.x)가 더 붙을 수 있다. 그 주소로 Eureka에 등록되면 아무도 부르지 못한다.
+    # 앞 두 자리가 vpc_cidr와 같은 주소만 고르게 한다 (10.0.0.0/16 → "10.0."). VPC는 /16보다 클 수 없어서 앞 두 자리는 늘 같다.
+    # eureka-server · config-server는 Eureka에 등록하지 않아 필요 없다
+    SPRING_CLOUD_INETUTILS_PREFERREDNETWORKS = "${join(".", slice(split(".", var.vpc_cidr), 0, 2))}."
   }
 
   # ②단계 주소. run_stage_enabled는 data_stage_enabled가 켜져야만 켤 수 있어서 값이 항상 있다
