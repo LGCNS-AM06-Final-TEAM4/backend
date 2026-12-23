@@ -49,19 +49,23 @@ public class SwipeRepository {
     }
 
     public Optional<Session> session(String user, SwipeCommand c) {
+        return active(user).filter(s -> s.id().equals(c.sessionId())
+                && s.generation() == Long.parseLong(c.scopeGeneration()));
+    }
+
+    public Optional<Session> active(String user) {
         return jdbc.query("""
-                SELECT u.preference_epoch, h.generation, u.authority_revision, h.snapshot_revision,
+                SELECT h.session_id,u.preference_epoch, h.generation, u.authority_revision, h.snapshot_revision,
                        h.scope_key, h.mode, h.navigation_state, u.confirmed_like_count, u.personalization_unlocked,
-                       NOT EXISTS (SELECT 1 FROM preference.user_guide_history g WHERE g.user_id=u.user_id
+                       NOT EXISTS (SELECT 1 FROM preference.user_guide_history g WHERE g.user_id=u.user_id AND g.source_lifecycle_key=u.user_id
                          AND g.guide_code='FIRST_UNLOCK_MODAL' AND (g.shown_at IS NOT NULL OR g.terminal_at IS NOT NULL))
                   FROM preference.swipe_session h JOIN preference.user_preference u USING (user_id)
-                 WHERE h.user_id=? AND h.session_id=? AND h.status='ACTIVE' AND h.generation=u.session_generation
-                   AND h.generation=? AND jsonb_typeof(h.navigation_state)='object'
+                 WHERE h.user_id=? AND h.status='ACTIVE' AND h.generation=u.session_generation
+                   AND jsonb_typeof(h.navigation_state)='object'
                  FOR UPDATE OF h
-                """, (rs, i) -> new Session(user, c.sessionId(), rs.getLong(1), rs.getLong(2), rs.getLong(3),
-                rs.getLong(4), rs.getString(5), rs.getString(6), json.readValue(rs.getString(7), ObjectNode.class),
-                rs.getLong(8), rs.getBoolean(9), rs.getBoolean(10)), user, c.sessionId(),
-                Long.parseLong(c.scopeGeneration())).stream().findFirst();
+                """, (rs, i) -> new Session(user, rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4),
+                rs.getLong(5), rs.getString(6), rs.getString(7), json.readValue(rs.getString(8), ObjectNode.class),
+                rs.getLong(9), rs.getBoolean(10), rs.getBoolean(11)), user).stream().findFirst();
     }
 
     public Optional<Slot> slot(Session s, int no) {
@@ -180,7 +184,7 @@ public class SwipeRepository {
                 nav.toString(), s.id());
     }
 
-    private void saveSlot(Session s, Slot slot, String state) {
+    public void saveSlot(Session s, Slot slot, String state) {
         jdbc.update("""
                 UPDATE preference.swipe_slot SET slot_state=?,delivery_context=?::jsonb
                 WHERE session_id=? AND slot_no=?

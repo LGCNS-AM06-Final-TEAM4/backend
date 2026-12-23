@@ -1,0 +1,157 @@
+package com.yorijori.preference.service;
+
+import static com.yorijori.preference.exception.SwipeErrorCode.*;
+
+import com.yorijori.common.exception.BusinessException;
+import com.yorijori.common.exception.CommonErrorCode;
+import com.yorijori.preference.dto.HomeCommand;
+import com.yorijori.preference.dto.HomeCommand.*;
+import com.yorijori.preference.repository.HomeRepository;
+import com.yorijori.preference.repository.HomeRepository.State;
+import com.yorijori.preference.repository.OnboardingRepository;
+import com.yorijori.preference.repository.SwipeRepository;
+import com.yorijori.preference.repository.SwipeRepository.Session;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+@Service
+@RequiredArgsConstructor
+public class HomeService {
+    private final OnboardingService transactions;
+    private final OnboardingRepository users;
+    private final HomeRepository home;
+    private final SwipeRepository swipes;
+    private final HomeNavigation navigation;
+    private final Optional<HomeCartCounts> cart;
+    private final JsonMapper json;
+
+    private <T> T locked(String user, Function<State,T> work) {
+        return transactions.write(() -> {
+            users.lockUser(user);
+            if (users.withdrawn(user)) throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
+            return work.apply(home.state(user));
+        });
+    }
+
+    public JsonNode categories(String user) {
+        if (users.withdrawn(user)) throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
+        var items = new ArrayList<HomeRepository.Category>();
+        items.add(new HomeRepository.Category(null,"전체",0));
+        items.addAll(home.categories());
+        return json.createObjectNode().set("items",json.valueToTree(items));
+    }
+
+    public JsonNode unlock(String user) {
+        return locked(user, u -> progress(u.likes(),u.unlocked(),u.modalPending()));
+    }
+
+    static ObjectNode progress(long likes, boolean unlocked, boolean eligible) {
+        return tools.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                .put("likeCount",likes).put("target",10).put("status",unlocked ? "UNLOCKED" : "LOCKED")
+                .put("firstUnlockModalPending",unlocked && eligible);
+    }
+
+    public JsonNode summary(String user) {
+        ZoneId zone = ZoneId.of("Asia/Seoul");
+        var today = LocalDate.now(zone);
+        var start = today.atStartOfDay(zone).toInstant();
+        var result = locked(user, u -> {
+            var session = swipes.active(user).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
+            if (!"PERSONAL".equals(session.mode()) || !session.nav().path("exhausted").asBoolean(false)
+                    || !home.validExhaustion(session,u.constraints()) || home.hasStaged(u)) throw new BusinessException(CARDS_NOT_READY);
+            return json.createObjectNode().put("date",today.toString())
+                    .put("viewedCount",home.viewed(u,start,today.plusDays(1).atStartOfDay(zone).toInstant()))
+                    .putNull("cartAddedCount").putNull("currentCartCount");
+        });
+        // 외부 응답을 기다리는 동안 사용자 잠금을 유지하지 않는다.
+        try {
+            cart.flatMap(c -> c.since(user,start)).ifPresent(counts -> {
+                if (counts.addedCount()!=null && counts.addedCount()>=0) result.put("cartAddedCount",counts.addedCount());
+                if (counts.currentCount()!=null && counts.currentCount()>=0) result.put("currentCartCount",counts.currentCount());
+            });
+        } catch (HomeCartCounts.Unavailable ignored) {
+            // Order 지연은 확정된 홈 소진과 노출 수를 바꾸지 않는다.
+        }
+        return result;
+    }
+
+    public JsonNode products(String user, Products query) {
+        return locked(user, u -> navigation.products(u,query));
+    }
+
+    public JsonNode command(String user, String op, HomeCommand c) {
+        String hash = OnboardingService.requestHash(List.of("HOME",op,c));
+        return transactions.write(() -> {
+            if (!swipes.claim(user,c.commandId())) throw new BusinessException(CommonErrorCode.COMMAND_IN_PROGRESS);
+            users.lockUser(user);
+            if (users.withdrawn(user)) throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
+            State u = home.state(user);
+            var receipt = swipes.receipt(user,c.commandId());
+            if (receipt.isPresent()) {
+                var saved = receipt.get();
+                if (saved.epoch() != u.epoch()) throw new BusinessException(STALE_EPOCH);
+                if (!hash.equals(saved.hash())) throw new BusinessException(CommonErrorCode.COMMAND_PAYLOAD_MISMATCH);
+                return saved.response().body();
+            }
+            JsonNode body = json.nullNode();
+            if (c instanceof Scope scope) {
+                Session s = navigation.switchScope(u,scope);
+                body = navigation.response(u,s,claim(s));
+                home.navigate(s.id(),s.nav());
+            } else if (c instanceof Impression display) {
+                navigation.impress(u,display);
+            } else if (c instanceof Guide guide) {
+                record(u,op,guide);
+            } else throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
+            home.receipt(u,c.commandId(),hash,op,body);
+            return body;
+        });
+    }
+
+    private JsonNode claim(Session s) {
+        var claims = json.createArrayNode();
+        if (s.nav().hasNonNull("safetyActionId") || s.nav().path("exhausted").asBoolean(false)) return claims;
+        home.ensureGuide(s.user(),"HOME_INTRO");
+        for (String code : List.of("HOME_INTRO","FIRST_UNLOCK_MODAL","TASTE_TAB_COACHMARK")) {
+            if (!code.equals("HOME_INTRO") && !s.unlocked()) break;
+            if (code.equals("TASTE_TAB_COACHMARK") && !s.mode().equals("PERSONAL")) break;
+            var row = home.guide(s.user(),code).orElse(null);
+            if (row == null || row.terminal() != null) continue;
+            if (row.shown() || row.token() != null) break;
+            String token = UUID.randomUUID().toString();
+            home.claim(s.user(),code,token);
+            s.nav().put("guideToken",token);
+            claims.addObject().put("guideCode",code).put("claimToken",token);
+            break;
+        }
+        return claims;
+    }
+
+    private void record(State u, String code, Guide g) {
+        if (g.action() == null || !switch (code) {
+            case "HOME_INTRO" -> Set.of("SHOWN","COMPLETED","SKIPPED").contains(g.action());
+            case "FIRST_UNLOCK_MODAL" -> Set.of("SHOWN","COMPLETED","LATER").contains(g.action());
+            case "TASTE_TAB_COACHMARK" -> Set.of("SHOWN","COMPLETED").contains(g.action());
+            default -> false;
+        }) throw new BusinessException(INVALID_ACTION);
+        if (!code.equals("HOME_INTRO") && !u.unlocked()) throw new BusinessException(NOT_UNLOCKED);
+        var row = home.guide(u.user(),code).orElseThrow(() -> new BusinessException(STALE_CLAIM));
+        if (!g.claimToken().equals(row.token())) throw new BusinessException(STALE_CLAIM);
+        var s = swipes.active(u.user()).orElseThrow(() -> new BusinessException(STALE_CLAIM));
+        if (!g.claimToken().equals(s.nav().path("guideToken").asString(""))) throw new BusinessException(STALE_CLAIM);
+        if (row.terminal() != null && !row.terminal().equals(g.action())
+                || !row.shown() && !"SHOWN".equals(g.action())) throw new BusinessException(GUIDE_STATE_CONFLICT);
+        home.recordGuide(u.user(),g.claimToken(),g.action());
+    }
+}
