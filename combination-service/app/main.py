@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 
+from app.api.generation_jobs import install_generation_jobs
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
@@ -62,6 +63,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         return metrics_response()
 
     app.include_router(combinations_router)
+    install_generation_jobs(app)
     return app
 
 
