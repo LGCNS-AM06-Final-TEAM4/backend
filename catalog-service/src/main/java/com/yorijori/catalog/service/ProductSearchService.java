@@ -10,6 +10,7 @@ import com.yorijori.catalog.dto.AutocompleteResponse;
 import com.yorijori.catalog.dto.RecentKeywordsResponse;
 import com.yorijori.catalog.dto.SearchResponse;
 import com.yorijori.catalog.exception.SearchErrorCode;
+import com.yorijori.catalog.repository.ProductSearchQueryRepository;
 import com.yorijori.catalog.repository.SearchRepository;
 import com.yorijori.catalog.repository.SearchRepository.Account;
 import com.yorijori.catalog.repository.SearchRepository.Execution;
@@ -38,6 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class ProductSearchService {
     private final SearchRepository repository;
+    private final ProductSearchQueryRepository searchQueries;
     private final SearchSafetyProvider safety;
     private final SearchProperties properties;
     private final SearchTokens tokens;
@@ -103,7 +105,7 @@ public class ProductSearchService {
     private SearchResponse page(Account account, Context context, String display, String keyword, Sort sort,
             int size, String cursorValue, UUID request, String recentVersion) {
         String user = account.userId();
-        List<SearchProduct> matches = matches(keyword, context, sort);
+        List<SearchProduct> matches = searchMatches(keyword, context, sort);
         String hash = tokens.fingerprint(List.of("RESULTS", keyword, sort.name(), size));
         String snapshot = tokens.fingerprint(List.of(context, matches));
         Execution execution;
@@ -195,6 +197,20 @@ public class ProductSearchService {
         }
     }
 
+    /** 검색용. 검색어와 정렬은 DB에서, 알레르기는 여기서 거른다. */
+    private List<SearchProduct> searchMatches(String keyword, Context context, Sort sort) {
+        Set<SearchProperties.SafetyApproval> approvals = Set.copyOf(properties.safetyApprovals());
+        List<SearchProduct> products = searchQueries.search(keyword, sort);
+        // 검색된 상품에 검수 자료가 없으면 다른 상품에는 있는지 확인한다. 하나도 없으면 0건으로 확정할 수 없다.
+        if (!context.allergenCodes().isEmpty() && products.stream().noneMatch(p -> reviewed(p, context, approvals))
+                && searchQueries.findByIds(approvals.stream().map(SearchProperties.SafetyApproval::productId).toList())
+                        .stream().noneMatch(p -> reviewed(p, context, approvals))) {
+            throw new BusinessException(SearchErrorCode.SAFETY_CONTEXT_NOT_READY);
+        }
+        return products.stream().filter(p -> safe(p, context, approvals)).toList();
+    }
+
+    /** 자동완성용. 이름과 브랜드에서 추천어도 뽑아야 해서 Java에서 거른다. 규칙은 searchMatches와 같아야 한다. */
     private List<SearchProduct> matches(String keyword, Context context, Sort sort) {
         Set<SearchProperties.SafetyApproval> approvals = Set.copyOf(properties.safetyApprovals());
         List<SearchProduct> products = repository.products();

@@ -603,6 +603,23 @@ class ProductSearchPostgresTest {
     }
 
     @Test
+    void onlyUnreviewedMatchesAreEmptyWhileAnotherProductIsReviewed() throws Exception {
+        when(safety.current("u1")).thenReturn(new Context(List.of("MILK"), List.of(), "d1", "2"));
+        for (String keyword : List.of("%_", "일치없음")) {
+            assertEquals(0, data(get(PATH).principal(() -> "u1").param("keyword", keyword)).get("totalCount").asInt());
+        }
+    }
+
+    @Test
+    void searchReadsOnlyMatchingProducts() throws Exception {
+        jdbc.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public");
+        jdbc.execute("SELECT public.pg_stat_statements_reset()");
+        assertEquals(1, data(get(PATH).principal(() -> "u1").param("keyword", "흰 우유")).get("totalCount").asInt());
+        assertEquals(1L, jdbc.queryForObject("SELECT sum(rows) FROM public.pg_stat_statements "
+                + "WHERE query ILIKE 'SELECT%FROM catalog.product %'", Long.class));
+    }
+
+    @Test
     void hundredsOfCandidateDetailsUseThreeBatchQueriesAndKeepEachProductSeparate() throws Exception {
         jdbc.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public");
         jdbc.update("""

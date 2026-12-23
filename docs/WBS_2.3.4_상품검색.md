@@ -32,6 +32,16 @@
 
 selectionToken 소비자는 `SearchTokens.selection`의 서명·만료 검증 후 현재 사용자·수명·허용 출처·DB 실행·상품 소속을 확인해야 한다. 실제 선택 기록은 이번 작업에서 만들지 않는다.
 
+## 검색 조회 방식 (QueryDSL)
+
+상품 검색(CAT-003)은 `ProductSearchQueryRepository`가 QueryDSL로 검색어 조건과 정렬을 DB에서 처리하고, 조건에 맞는 상품만 읽는다. 알레르기 판정, totalCount, 커서 지문과 페이지 자르기는 전처럼 `ProductSearchService`가 한다. API 요청·응답은 바뀌지 않는다.
+
+자동완성(CAT-004)과 후보 조회(CAT-I02)는 전처럼 `SearchRepository.products()`로 읽어 Java에서 거른다. 두 방식의 규칙이 같아야 하므로 `SearchText`, `ProductPrice.won`, `ProductSearchService.comparator`를 바꾸면 `ProductSearchQueryRepository`도 함께 바꾼다. `ProductSearchQueryRepositoryPostgresTest`가 두 결과를 비교한다.
+
+- QueryDSL은 OpenFeign이 관리하는 `io.github.openfeign.querydsl` 7.8을 쓴다.
+- 소문자 변환에 `pg_unicode_fast`를 써서 PostgreSQL 18 이상이 필요하다.
+- 상품명 일부를 찾는 조건이라 일반 인덱스를 쓰지 못하고 상품 전체를 훑는다.
+
 ## 안전 공급과 배포 설정
 
 PREF-I03은 아직 공급 구현과 인증 연동 검증이 필요하다. 이 작업은 취향 DB를 직접 읽거나 사용자 원문을 복사하지 않는다. `PreferenceSearchSafetyClient`는 설정된 내부 URL에 `X-Internal-Key`를 전송하고 2초 연결·3초 응답 제한, 리다이렉트 미추적을 적용한다. 현재는 요청마다 재조회하여 별도 EVT-003 캐시 무효화 없이 오래된 제약을 재사용하지 않는다. 새 내부 동기 호출의 인프라 협의·권한 확인 전 배포 활성화하지 않는다.
@@ -80,7 +90,7 @@ Gateway가 외부의 `X-User-Id`를 제거하고 JWT 검증 후 사용자 ID를 
 | source_revision | 원본 수정판과 일치만으로 독립 이미지 판 검증을 대신할 수 없음 |
 | image_version | 원본 상품 이미지 묶음 판의 발급 근거가 없어 검증 불가 |
 
-따라서 조회 테이블로 전환하지 않는다. 통합 테스트는 사본에 잘못된 상품명/대표 이미지를 넣고도 원본 응답이 유지되는지 검증한다. 조회 성능 개선과 실제 14,431건 부하 수치는 아직 측정하지 않았으며 개선율을 주장하지 않는다.
+따라서 조회 테이블로 전환하지 않는다. 통합 테스트는 사본에 잘못된 상품명/대표 이미지를 넣고도 원본 응답이 유지되는지 검증한다.
 
 ## 최초 구현 검증 기록
 
