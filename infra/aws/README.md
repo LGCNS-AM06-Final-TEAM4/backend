@@ -14,7 +14,7 @@
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 8개(빈 금고: 공통 1 + JWT 1 + 서비스별 6) · GitHub OIDC 역할 · 앱 S3 버킷 | ✅ 코드 · plan |
+| ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 8개(빈 금고: 공통 1 + JWT 1 + 서비스별 6) · GitHub OIDC 역할 · 앱 S3 버킷 · Cloud Map(이름공간 1개 · 이름 2개) | ✅ 코드 · plan |
 | ② 데이터 | RDS PostgreSQL (db.t4g.small, 관리자 비밀번호는 RDS가 Secrets Manager에 직접 보관 → 9번째 비밀) · ElastiCache Valkey 8 (cache.t4g.micro, TLS + AUTH) · 비밀값 생성 · EventBridge RDS 시작·정지 (휴강일 제외 기간 3개). `data_stage_enabled = true`일 때만 생김 | ✅ 코드 · plan |
 | ③ 실행 | ECS 클러스터 · 서비스 · 비공개 ALB · CloudFront VPC Origin(+ S3 OAC) · NAT 인스턴스 | 예정 |
 
@@ -54,6 +54,20 @@ terraform apply base.tfplan
 
 기본값은 ①단계만 만들어요. RDS · Valkey를 켤 때 `variables.tf`의 `data_stage_enabled` 기본값을 `true`로 바꿔 커밋한 뒤 `plan` · `apply` 해요.
 `-var`로만 켜면 다음 사람이 그냥 `apply`할 때 RDS · Valkey가 삭제 대상으로 나와서, 꼭 코드에서 바꿔요.
+
+### 서비스 내부 주소 (Cloud Map)
+
+VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고, 실제 IP는 ③단계에서 ECS 태스크가 뜰 때 자동으로 등록돼요. 그 전에는 조회해도 답이 없는 게 정상이에요.
+
+| 대상 | 주소 |
+|---|---|
+| eureka-server | `http://platform.yorijori.internal:8761/eureka/` |
+| config-server | `http://platform.yorijori.internal:8888` |
+| combination-service | `http://combination.yorijori.internal:8085` |
+
+- eureka와 config는 한 태스크에서 같이 돌아서 이름(`platform`) 하나를 포트만 다르게 써요.
+- 나머지 업무 서비스는 Eureka로 찾아서 여기에 넣지 않아요.
+- 요금은 사설 호스팅 영역 1개, 월 0.50달러예요. 만들 때와 매달 1일에 한 달 치가 나가요 ([Route 53 요금](https://aws.amazon.com/route53/pricing/)).
 
 ## 규칙
 

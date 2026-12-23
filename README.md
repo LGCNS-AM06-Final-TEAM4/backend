@@ -143,7 +143,7 @@ yorijori-backend/
                                                               └─ /api/v1/feeds/**, /api/v1/hashtags/**                                -> community-service (8087)
 ```
 
-- **상시 스택**: AWS 서울(`ap-northeast-2`)에 9개 ECS Fargate 서비스, RDS PostgreSQL 18(6개 스키마), ElastiCache Valkey 8.1(TLS), Cloud Map(`yorijori.local`)을 Terraform(`infra/aws/`)으로 관리합니다. 지금 코드에는 ① 기초(VPC · 보안 그룹 · ECR · Secrets Manager · GitHub OIDC)와 ② 데이터(RDS · Valkey · RDS 켜기/끄기 예약)까지 있고, ECS · ALB · CloudFront · NAT · Cloud Map은 ③단계에서 추가합니다.
+- **상시 스택**: AWS 서울(`ap-northeast-2`)에 9개 ECS Fargate 서비스, RDS PostgreSQL 18(6개 스키마), ElastiCache Valkey 8.1(TLS), Cloud Map(`yorijori.internal`)을 Terraform(`infra/aws/`)으로 관리합니다. 지금 코드에는 ① 기초(VPC · 보안 그룹 · ECR · Secrets Manager · GitHub OIDC · Cloud Map)와 ② 데이터(RDS · Valkey · RDS 켜기/끄기 예약)까지 있고, ECS · ALB · CloudFront · NAT는 ③단계에서 추가합니다.
 - **비용 절감 스케줄**: EventBridge Scheduler가 평일 `08:40 KST`에 RDS를 켜고 `18:10 KST`에 끕니다(휴강 · 공휴일 제외, Valkey 8.1은 상시 과금). NAT 켜기/끄기와 ECS 확장 · 0개 축소 스케줄은 ③단계에서 추가합니다.
 
 ## 관련 문서
