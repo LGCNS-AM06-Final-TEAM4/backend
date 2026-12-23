@@ -1,5 +1,11 @@
 # 2.5.8 조합 상세·슬라이더·이름 변경 (#198)
 
+간식·음료 선정과 최초 한 번의 LLM 추천 이유 생성은
+[combination-llm-recommendations.md](combination-llm-recommendations.md)를 따른다.
+새 생성 경로는 최소 단계 0으로 시작하며 FE 응답에 전체 sideRecommendations를 포함한다.
+아래의 store_completed_combination은 기존 완료 결과를 저장하는 하위 함수다.
+새 생성 worker는 generate_completed_combination을 호출해야 후보 선정·LLM 이유 생성까지 이어진다.
+
 최신 develop의 #144 상세 조립기를 CMB-011과 CMB-012에 연결한다.
 사용자 ID는 Gateway가 주입한 `X-User-Id`를 사용하며 업무 서비스 포트는 비공개망에 둔다.
 서버 시작 시 샘플 조합을 만들지 않는다. 없는 조합은 404, 다른 사용자 조합은 403이다.
