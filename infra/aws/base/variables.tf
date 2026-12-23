@@ -88,6 +88,18 @@ variable "github_repo_id" {
   default     = "1456606004"
 }
 
+variable "github_frontend_repo" {
+  description = "앱 화면을 배포하는 레포 (github_oidc_frontend.tf)"
+  type        = string
+  default     = "frontend"
+}
+
+variable "github_frontend_repo_id" {
+  description = "frontend 레포 ID (OIDC 토큰의 sub에 들어감. 공개된 값)"
+  type        = string
+  default     = "1456720367"
+}
+
 variable "deploy_branches" {
   description = "GitHub Actions가 AWS 역할을 받을 수 있는 브랜치 (협업규칙: main = 배포 기준)"
   type        = list(string)
@@ -260,7 +272,7 @@ variable "service_extra_env" {
 # 앱 S3 버킷 안의 경로. CloudFront로 공개하는 경로만 적는다 (적재 CSV 경로는 공개하지 않는다)
 # TODO(team): 프론트 빌드를 올릴 경로와 공개 이미지 경로 이름은 FE · BE와 확인 전 임시값
 variable "cdn_web_prefix" {
-  description = "앱 화면(프론트 빌드)을 올리는 경로. CloudFront 기본 동작이 이 경로를 사이트 맨 위로 보여 준다"
+  description = "앱 화면(프론트 빌드)을 올리는 경로. CloudFront 기본 동작이 이 경로를 사이트 맨 위로 보여 준다. frontend 레포 deploy.yml의 경로와 같아야 한다"
   type        = string
   default     = "web"
 }
