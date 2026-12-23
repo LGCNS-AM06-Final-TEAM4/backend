@@ -150,6 +150,7 @@ yorijori-backend/
 
 ## 관련 문서
 
+- [AGENTS.md](AGENTS.md): AI 도구용 안내. pull한 뒤 "AGENTS.md 보고 내 로컬 설정 맞춰 줘"라고 요청하면 됩니다.
 - [docs/개발환경.md](docs/개발환경.md): JDK 17, Python 3.11, Docker Compose, Terraform, Git 훅 상세 안내
 - [docs/협업규칙.md](docs/협업규칙.md): 팀 공통(FE/BE/AI/Infra) 이슈, 브랜치, 커밋, PR, 코드 리뷰 규칙
 - [infra/aws/README.md](infra/aws/README.md): AWS 서울(`ap-northeast-2`) Terraform IaC 구성 및 적용 절차
