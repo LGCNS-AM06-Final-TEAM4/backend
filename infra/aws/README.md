@@ -83,5 +83,5 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - 프로젝트가 끝나면(1/27 이후) RDS를 그대로 두지 말고 정리해요. 꺼 둔 RDS는 7일 뒤 AWS가 자동으로 다시 켜요.
 - 처음 apply가 중간에 실패해서 다시 실행했다면 `secret_generation`을 1 올려 한 번 더 apply해요. 실패 전에 만들어진 금고와 다시 만든 Valkey의 비밀번호가 달라질 수 있어서예요.
 - `secret_generation`을 올리면 combination 금고가 덮어써져서, 사람이 넣은 `OPENAI_API_KEY`를 다시 넣어야 해요.
-- `secret_generation`을 올리면 `INTERNAL_API_KEY`도 바뀌어요. 한쪽만 새 키를 쓰면 내부 API 호출이 401로 막히니 identity-service와 community-service를 함께 다시 띄워요.
+- `secret_generation`을 올리면 `INTERNAL_API_KEY`도 바뀌어요. 한쪽만 새 키를 쓰면 내부 API 호출이 401로 막히고 기존 회원의 로그인도 실패할 수 있어요. 이 키를 읽는 업무 서비스를 모두 함께 다시 띄워요.
 - 프로젝트를 정리할 때는 `-var="rds_deletion_protection=false"`로 apply한 뒤 삭제해요. 마지막 스냅샷은 남아요.

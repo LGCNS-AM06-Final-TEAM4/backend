@@ -65,7 +65,7 @@ resource "aws_secretsmanager_secret_version" "jwt" {
 }
 
 # 내부 공유 키 금고: INTERNAL_API_KEY (업무 서비스만 연다)
-# secret_generation을 올리면 이 키도 바뀐다. 키를 확인하는 identity-service와 보내는 community-service를 함께 다시 띄운다
+# secret_generation을 올리면 이 키도 바뀐다. 이 키를 읽는 업무 서비스를 모두 함께 다시 띄운다
 resource "aws_secretsmanager_secret_version" "internal_api" {
   count = var.data_stage_enabled ? 1 : 0
 
