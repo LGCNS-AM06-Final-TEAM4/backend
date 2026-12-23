@@ -33,7 +33,8 @@ docker rm -f yorijori-postgres yorijori-valkey yorijori-config-server yorijori-e
 | 필요한 것 | 확인 |
 |---|---|
 | Docker Desktop (Compose v2.20 이상) | `docker compose version` |
-| Docker 메모리 6GB 이상 권장 | 전부 띄우면 약 4GB를 써요 |
+| Docker 메모리 6GB 이상 권장 | 전부 띄우면 약 4.6GB를 써요 |
+| Windows는 Git Bash 또는 WSL | 이 문서의 명령은 PowerShell과 명령 프롬프트에서 그대로 동작하지 않아요 |
 
 config 레포는 없어도 돼요. Config Server는 기본으로 레포 안 `config-server/src/main/resources/config-repo`를 읽어요.
 팀 config 레포를 backend 옆에 클론해 그 설정으로 띄우려면 `.env`에 `CONFIG_REPO_DIR=../../../config`를 적어요.
@@ -57,11 +58,11 @@ scripts/init-env.sh
 - `.env`가 이미 있으면 아무것도 바꾸지 않고 멈춰요. DB 계정은 처음 만들 때의 비밀번호를 기억하기 때문이에요.
   기존 DB · Valkey 비밀번호는 그대로 두세요. `JWT_SECRET`이 없거나 UTF-8 기준 32바이트보다 짧으면 해당 항목만 `openssl rand -hex 32`로 만든 값으로 채워요. 기존 키가 32바이트 이상이면 그대로 사용해요.
 - 손으로 만들 때는 `.env.example`을 복사한 뒤 DB · Valkey 비밀번호는 `openssl rand -hex 16`으로, `JWT_SECRET`과 `INTERNAL_API_KEY`는 `openssl rand -hex 32`로 각각 채워요.
-- `JWT_SECRET`은 `openssl rand -hex 32`가 출력한 64자리 문자열을 그대로 사용해요. 인증 변경이 적용된 Identity와 Gateway는 같은 값을 사용하고, 각각 기동할 때 UTF-8 기준 32바이트 이상인지 확인해요.
+- `JWT_SECRET`은 `openssl rand -hex 32`가 출력한 64자리 문자열을 그대로 사용해요. Identity와 Gateway는 같은 값을 사용하고, 각각 기동할 때 UTF-8 기준 32바이트 이상인지 확인해요.
 - `INTERNAL_API_KEY`는 서비스끼리 내부 API(`/internal/**`)를 부를 때 쓰는 공유 키예요. 업무 서비스 6개에 같은 값을 넘기고 gateway에는 넘기지 않아요. 지금 실제로 읽는 서비스는 identity-service와 community-service(PR #102)예요. 비어 있어도 서비스는 뜨지만 내부 호출이 401이 되고, 피드 작성자 사진이 `null`로 나와요. 기존 `.env`에 없으면 `openssl rand -hex 32`로 만든 값을 한 줄 추가한 뒤 업무 서비스를 다시 띄워요.
-- `--profile identity` 또는 `--profile all`로 띄우기 전에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 모두 채워요. 기존 `.env`에 항목이 없으면 두 항목을 직접 추가해요. 인증 변경이 적용된 Identity는 둘 중 하나라도 비어 있으면 시작하지 않아요. 초기화 스크립트는 두 값을 빈 칸으로 남겨요.
-- `docker compose up -d postgres valkey`에는 JWT와 Google 설정이 필요 없어요. 인증 변경이 적용된 Gateway 기동에는 JWT 키가 필요해요.
-- Gateway는 `COMBINATION_SERVICE_URI`로 combination에 요청을 보내요. 기본 주소는 `http://combination-service:8085`예요. Compose는 같은 값을 order-service에도 전달해요. Order의 주소 소비는 향후 연동 범위예요.
+- `--profile identity` 또는 `--profile all`로 띄우기 전에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 모두 채워요. 기존 `.env`에 항목이 없으면 두 항목을 직접 추가해요. Identity는 둘 중 하나라도 비어 있으면 시작하지 않아요. 초기화 스크립트는 두 값을 빈 칸으로 남겨요.
+- Google 로그인을 쓰지 않으면 두 값에 `local` 같은 아무 값이나 넣어도 떠요(로그인만 안 돼요). `docker compose up -d postgres valkey`에는 JWT와 Google 설정이 필요 없어요. Gateway 기동에는 JWT 키가 필요해요.
+- Gateway는 `COMBINATION_SERVICE_URI`로 combination에 요청을 보내요. 기본 주소는 `http://combination-service:8085`예요. Compose는 같은 값을 order-service에도 전달해요.
 
 `.env`는 git에 올라가지 않아요(`.gitignore`). 절대 커밋하지 마세요.
 
@@ -124,13 +125,13 @@ combination(Python)을 compose 없이 실행하는 방법은 `docs/개발환경.
 
 ## 4. 잘 떴는지 확인
 
-처음 빌드는 몇 분 걸려요. `ps`에서 모두 `(healthy)`가 되면 아래를 확인해요.
+처음 빌드는 몇 분 걸려요. `docker compose --profile all ps -a`에서 모두 `(healthy)`가 되면 아래를 확인해요. `-a`를 빼면 시작하다 멈춘 서비스가 목록에 안 보여요.
 
 | 확인 | 주소 | 기대 결과 |
 |---|---|---|
 | Eureka 대시보드 | http://localhost:8761 | 띄운 Java 서비스(gateway 포함)가 IP로 등록됨. combination(Python)은 등록하지 않아요 |
 | gateway 상태 | http://localhost:8080/actuator/health | `{"status":"UP"}` |
-| gateway → combination (토큰 없이 GET) | http://localhost:8080/api/v1/combinations/health | Gateway JWT 인증 적용 전에는 서비스가 정상이면 HTTP 200, 적용 후에는 HTTP 401 |
+| gateway → combination (토큰 없이 GET) | http://localhost:8080/api/v1/combinations/health | HTTP 401 (로그인 토큰이 필요한 경로라 정상이에요) |
 | Config 설정 | http://localhost:8888/identity-service/dev | 설정 파일 목록(JSON) |
 
 Gateway 경로는 API 명세서 v1.0 기준 `/api/v1/...`예요 (서비스별 경로는 루트 `README.md` 모듈 표).
@@ -141,7 +142,8 @@ gateway 응답 코드 읽는 법:
 
 | 코드 | 뜻 |
 |---|---|
-| 400 | PR #50의 경로 차단이 적용된 Gateway에서 `/internal` 및 하위 경로 요청을 라우팅 전에 차단함 |
+| 400 | gateway가 막은 경로(`/internal`, `/actuator/health` 외의 `/actuator` 등)이거나, 서비스가 입력값을 거절함 |
+| 401 | 로그인 토큰이 없거나 만료됨. 토큰 없이 되는 요청은 `POST /api/v1/auth/oauth/{provider}/login`과 `POST /api/v1/auth/token/refresh`뿐이에요 |
 | 503 | gateway가 그 서비스를 Eureka에서 못 찾음 (안 띄웠거나, 막 띄워서 아직 목록에 없음) |
 | 404 | 서비스까지 갔지만 그 API가 없음, 또는 gateway에 그 경로 라우트가 없음 |
 | 500 | Eureka 목록에는 있는데 서비스가 막 죽음 (목록이 갱신되면 503으로 바뀜) |
@@ -196,10 +198,11 @@ Spring Boot · Spring Cloud 버전은 `gradle/libs.versions.toml`, Gradle 버전
 | 증상 | 원인 · 해결 |
 |---|---|
 | `required variable ... is missing a value` | `.env`에 그 값이 비어 있어요 |
-| `env file .../.env not found` | `scripts/init-env.sh`를 안 했어요 |
+| `.env: no such file or directory` 또는 `env file .../.env not found` | `scripts/init-env.sh`를 안 했어요 |
+| identity-service가 `exited (1)`, 로그에 `GOOGLE_CLIENT_ID가 필요합니다` | `.env`의 Google 값 두 개를 채워요 (2절) |
 | 서비스가 `exited (1)`, 로그에 `password authentication failed` | `.env` 비밀번호를 DB를 만든 **뒤에** 바꿨어요. DB 계정은 처음 만들 때만 생겨요 → `docker compose --profile all down -v` 후 다시 띄우기 (로컬 데이터 지워짐) |
 | 서비스가 `exited (1)`, 로그에 `ConfigClientFailFastException` | config-server가 안 떠 있거나 `CONFIG_REPO_DIR` 경로가 틀렸어요 |
-| `port is already allocated` | Mac에서 이미 5432 · 6379 · 8080 등을 쓰는 프로그램이 있어요. 그 프로그램을 끄세요 |
+| `port is already allocated` 또는 `address already in use` | 5432 · 6379 · 8080 · 8761 · 8888 중 하나를 이미 쓰고 있어요. 앞의 문구는 다른 Docker 컨테이너, 뒤의 문구는 내 컴퓨터의 프로그램이에요. 그쪽을 끄세요 |
 | 계속 503 | 1분 기다려도 503이면 http://localhost:8761 에 그 서비스가 있는지 확인 |
 | 빌드가 느림 | 처음만 느려요. Gradle · pip 캐시가 남아서 다음부터는 빨라요 |
 
