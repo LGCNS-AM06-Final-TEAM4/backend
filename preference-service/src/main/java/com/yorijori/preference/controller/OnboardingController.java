@@ -34,7 +34,7 @@ import tools.jackson.databind.type.LogicalType;
 public class OnboardingController {
 
     // 요청 타입 강제 변환과 중복 키 때문에 서로 다른 제출이 같은 명령으로 처리되지 않게 한다.
-    private static final JsonMapper INPUT = JsonMapper.builder()
+    static final JsonMapper INPUT = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)

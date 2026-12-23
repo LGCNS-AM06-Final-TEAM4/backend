@@ -37,24 +37,29 @@ public class OnboardingService {
     }
 
     public void complete(String userId, UUID key, OnboardingRequest request) {
-        String hash = requestHash(request);
+        String hash = requestHash(List.of("PREF-003", request));
+        write(() -> {
+            long epoch = repository.lockUser(userId);
+            if (repository.withdrawn(userId)) {
+                throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
+            }
+            // 성공한 키는 이후 설문이나 사전이 바뀌어도 원래 결과를 재확인한다.
+            var receipt = repository.receipt(userId, key);
+            if (receipt.isPresent()) {
+                if (!hash.equals(receipt.get())) {
+                    throw new BusinessException(CommonErrorCode.COMMAND_PAYLOAD_MISMATCH);
+                }
+                return null;
+            }
+            var constraints = validator.validate(request);
+            repository.save(userId, key, hash, epoch, OnboardingCatalog.VERSION, request, constraints);
+            return null;
+        });
+    }
+
+    <T> T write(java.util.function.Supplier<T> work) {
         try {
-            transactions.executeWithoutResult(tx -> {
-                long epoch = repository.lockUser(userId);
-                if (repository.withdrawn(userId)) {
-                    throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
-                }
-                // 성공한 키는 이후 설문이나 사전이 바뀌어도 원래 결과를 재확인한다.
-                var receipt = repository.receipt(userId, key);
-                if (receipt.isPresent()) {
-                    if (!hash.equals(receipt.get())) {
-                        throw new BusinessException(CommonErrorCode.COMMAND_PAYLOAD_MISMATCH);
-                    }
-                    return;
-                }
-                var constraints = validator.validate(request);
-                repository.save(userId, key, hash, epoch, OnboardingCatalog.VERSION, request, constraints);
-            });
+            return transactions.execute(tx -> work.get());
         } catch (TransactionException | TransientDataAccessException | DataAccessResourceFailureException e) {
             throw new BusinessException(OnboardingErrorCode.SAVE_RESULT_UNKNOWN);
         } catch (DataAccessException e) {
@@ -80,11 +85,11 @@ public class OnboardingService {
         }
     }
 
-    private String requestHash(OnboardingRequest request) {
+    static String requestHash(List<?> fields) {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
             // 고정 필드의 레코드로 직렬화해 객체 키 순서만 정규화한다.
-            byte[] payload = JSON.writeValueAsBytes(List.of("PREF-003", request));
+            byte[] payload = JSON.writeValueAsBytes(fields);
             return HexFormat.of().formatHex(digest.digest(payload));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);

@@ -53,6 +53,17 @@ public class OnboardingRepository {
                 """, Timestamp.class, user).stream().findFirst().map(Timestamp::toInstant);
     }
 
+    public void addDirect(String user, List<OnboardingConstraint> constraints) {
+        for (var c : constraints) {
+            jdbc.update("""
+                    INSERT INTO preference.user_constraint
+                        (constraint_id, user_id, source_type, target_type, target_id, display_name, status,
+                         raw_input_text, mapping_status, mapping_dictionary_version)
+                    VALUES (?, ?, 'DIRECT', ?, ?, ?, 'ACTIVE', ?, ?, ?)
+                    """, UUID.randomUUID().toString(), user, c.type(), c.id(), c.name(), c.raw(), c.mapping(), c.dictionary());
+        }
+    }
+
     public void save(String user, UUID key, String hash, long epoch, String questionnaireVersion,
                      OnboardingRequest request, List<OnboardingConstraint> constraints) {
         // household_size는 별도로 지정한 조합 기본 인원이다. 온보딩에서는 범주만 저장한다.
@@ -75,14 +86,7 @@ public class OnboardingRepository {
         if (inserted == 0) {
             throw new BusinessException(OnboardingErrorCode.ALREADY_ONBOARDED);
         }
-        for (var c : constraints) {
-            jdbc.update("""
-                    INSERT INTO preference.user_constraint
-                        (constraint_id, user_id, source_type, target_type, target_id, display_name, status,
-                         raw_input_text, mapping_status, mapping_dictionary_version)
-                    VALUES (?, ?, 'DIRECT', ?, ?, ?, 'ACTIVE', ?, ?, ?)
-                    """, UUID.randomUUID().toString(), user, c.type(), c.id(), c.name(), c.raw(), c.mapping(), c.dictionary());
-        }
+        addDirect(user, constraints);
         // 미응답에서 명시적 없음으로 전환할 때도 안전 판정의 준비 상태가 바뀐다.
         jdbc.update("""
                 UPDATE preference.user_preference
