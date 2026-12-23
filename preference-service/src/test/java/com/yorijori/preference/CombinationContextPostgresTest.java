@@ -1,0 +1,276 @@
+package com.yorijori.preference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.networknt.schema.*;
+import com.yorijori.preference.repository.CombinationContextRepository;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.mockito.Mockito;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@SpringBootTest(properties = {
+        "preference.home.approved-dictionary=d1", "INTERNAL_API_KEY=test-only",
+        "preference.onboarding.ingredients[0].semantic-id=egg", "preference.onboarding.ingredients[0].name=egg",
+        "preference.context.seasonings[0].pantry-item-id=salt",
+        "preference.context.seasonings[0].dictionary-version=p1",
+        "preference.context.seasonings[0].seasoning-id=0007",
+        "spring.cloud.config.enabled=false", "eureka.client.enabled=false",
+        "spring.datasource.password=test-only", "spring.data.redis.password=test-only",
+        "management.health.redis.enabled=false"
+})
+@AutoConfigureMockMvc
+@Testcontainers(disabledWithoutDocker = true)
+@Tag("postgres")
+class CombinationContextPostgresTest {
+    @Container @ServiceConnection
+    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
+            .withUrlParam("currentSchema", "preference");
+    static final String API = "/internal/v1/preferences/users/{user}/combination-context";
+    static final JsonSchemaFactory factory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
+    static final JsonSchema success = schema("context");
+    static final JsonSchema error = schema("error");
+
+    private static JsonSchema schema(String name) {
+        return factory.getSchema(CombinationContextPostgresTest.class.getResourceAsStream("/ai/" + name + ".schema.json"));
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate db;
+    @Autowired JsonMapper json;
+    @MockitoSpyBean CombinationContextRepository repository;
+    final String user = UUID.randomUUID().toString();
+
+    @BeforeEach
+    void setup() {
+        db.update("INSERT INTO preference.user_preference(user_id,authority_revision) VALUES (?,30)", user);
+        db.update("""
+                INSERT INTO preference.onboarding(user_id,questionnaire_version,usage_contexts,favorite_food_ids,
+                       allergy_selection_status,completed_at,revision,household_size_band)
+                VALUES (?,'v1','["SOLO","DIET"]','["DESSERT"]','NONE',now(),7,'THREE_FOUR')
+                """, user);
+        db.update("""
+                INSERT INTO preference.swipe_session(session_id,user_id,generation,scope_key,mode,status)
+                VALUES (?,?,0,'ALL','POPULAR','ACTIVE')
+                """, user,user);
+        db.update("""
+                INSERT INTO preference.catalog_replica_state(catalog_version,dictionary_version,manifest_hash)
+                VALUES ('v1','d1','hash') ON CONFLICT (singleton) DO UPDATE SET dictionary_version='d1'
+                """);
+    }
+
+    private MockHttpServletRequestBuilder request(String id) {
+        return get(API,id).header("X-Internal-Key","test-only");
+    }
+
+    private JsonNode read() throws Exception {
+        var response = mvc.perform(request(user)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(header().string("Preference-Profile-Version","7")).andReturn().getResponse();
+        String body = response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(success.validate(body, InputFormat.JSON)).isEmpty();
+        return json.readTree(body);
+    }
+
+    private void failure(MockHttpServletRequestBuilder request, int status, String code) throws Exception {
+        var response = mvc.perform(request).andExpect(status().is(status))
+                .andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(header().doesNotExist("Preference-Profile-Version")).andReturn().getResponse();
+        String body = response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(error.validate(body, InputFormat.JSON)).isEmpty();
+        assertThat(json.readTree(body).path("code").asString()).isEqualTo(code);
+        assertThat(json.readTree(body).path("retryable").asBoolean()).isEqualTo(status == 503);
+    }
+
+    @Test
+    void concurrentUpdateCannotMixProfileAndSafetyVersions() throws Exception {
+        // 첫 SELECT 후 별도 연결에서 새 프로필과 미확인 안전 상태를 커밋한다.
+        Mockito.doAnswer(invocation -> {
+            CompletableFuture.runAsync(() -> db.update("""
+                    UPDATE preference.onboarding SET revision=8,household_size=6,
+                        allergy_selection_status='SELECTED' WHERE user_id=?
+                    """,user)).get(5, TimeUnit.SECONDS);
+            return invocation.callRealMethod();
+        }).doCallRealMethod().when(repository).state(user);
+        assertThat(read().at("/onboarding/answers/householdSize").asInt()).isEqualTo(3);
+        failure(request(user),503,"CONTEXT_NOT_READY");
+    }
+
+    @Test
+    void directRestrictionsUseVerifiedDictionariesOnly() throws Exception {
+        db.update("UPDATE preference.onboarding SET allergy_selection_status='SELECTED' WHERE user_id=?",user);
+        db.update("""
+                INSERT INTO preference.user_constraint(constraint_id,user_id,source_type,target_type,target_id,
+                    display_name,status,mapping_status,mapping_dictionary_version)
+                VALUES (?,?,'DIRECT','ALLERGEN','MILK','milk','ACTIVE','MAPPED','ADR-0001-2026-12-18-FINAL'),
+                       (?,?,'DIRECT','INGREDIENT','egg','egg','ACTIVE',null,null)
+                """,user,user,UUID.randomUUID().toString(),user);
+        var body = read();
+        assertThat(body.at("/safety/allergens/0/allergenId").asString()).isEqualTo("MILK");
+        assertThat(body.at("/safety/confirmedExclusions/0/dictionaryVersion").asString()).isEqualTo("d1");
+        db.update("""
+                UPDATE preference.user_constraint SET mapping_status='UNMAPPED',target_id=null,
+                    mapping_dictionary_version=null,raw_input_text='private' WHERE constraint_id=?
+                """,user);
+        failure(request(user),503,"CONTEXT_NOT_READY");
+    }
+
+    @Test
+    void internalAccessAndWithdrawal() throws Exception {
+        failure(get(API,user),401,"UNAUTHORIZED");
+        failure(request(user).header("X-Internal-Key","duplicate"),401,"UNAUTHORIZED");
+        failure(request(user).header("X-User-Id","other"),403,"FORBIDDEN");
+        failure(request("a".repeat(65)),400,"VALIDATION_ERROR");
+        failure(request("absent"),404,"ACCOUNT_NOT_AVAILABLE");
+        db.update("INSERT INTO preference.privacy_operation VALUES (?,?,'life','BLOCKED',now(),null)",user,user);
+        failure(request(user),404,"ACCOUNT_NOT_AVAILABLE");
+    }
+
+    @Test
+    void emptyAndSavedHeadcount() throws Exception {
+        var body = read();
+        assertThat(body.at("/generalPreference/status").asString()).isEqualTo("EMPTY");
+        assertThat(body.at("/onboarding/answers/householdSize").asInt()).isEqualTo(3);
+        assertThat(body.at("/onboarding/answers/usageContext").isNull()).isTrue();
+        assertThat(body.at("/onboarding/answers/dietHabits").isNull()).isTrue();
+        assertThat(body.at("/pantry/items").size()).isZero();
+        db.update("UPDATE preference.onboarding SET household_size=4,usage_contexts='[\"SOLO\"]' WHERE user_id=?",user);
+        var answers = read().at("/onboarding/answers");
+        assertThat(answers.path("householdSize").asInt()).isEqualTo(4);
+        assertThat(answers.path("usageContext").asString()).isEqualTo("SOLO");
+    }
+
+    @Test
+    void missingEvidenceIsNotEmpty() throws Exception {
+        db.update("UPDATE preference.onboarding SET completed_at=null WHERE user_id=?",user);
+        failure(request(user),503,"CONTEXT_NOT_READY");
+        db.update("UPDATE preference.onboarding SET completed_at=now(),allergy_selection_status='SELECTED' WHERE user_id=?",user);
+        failure(request(user),503,"CONTEXT_NOT_READY");
+        db.update("UPDATE preference.onboarding SET allergy_selection_status='NONE' WHERE user_id=?",user);
+        db.update("UPDATE preference.user_preference SET next_event_ord=2 WHERE user_id=?",user);
+        failure(request(user),503,"CONTEXT_NOT_READY");
+    }
+
+    @Test
+    void pantryRequiresReviewedMapping() throws Exception {
+        db.update("""
+                INSERT INTO preference.pantry_item(pantry_item_id,name,category,dictionary_version,active)
+                VALUES ('salt','salt','etc','p1',true),('unknown','unknown','etc','p1',true)
+                """);
+        db.update("INSERT INTO preference.user_pantry_item(user_id,pantry_item_id) VALUES (?,'salt')",user);
+        db.update("UPDATE preference.user_preference SET pantry_revision=2 WHERE user_id=?",user);
+        var body = read();
+        assertThat(body.at("/pantry/items/0/seasoningId").asString()).isEqualTo("0007");
+        assertThat(body.at("/versions/referencedDictionaryVersions").toString()).isEqualTo("[\"d1\",\"p1\"]");
+        db.update("INSERT INTO preference.user_pantry_item(user_id,pantry_item_id) VALUES (?,'unknown')",user);
+        failure(request(user),503,"CONTEXT_NOT_READY");
+        db.update("UPDATE preference.user_pantry_item SET owned=false WHERE user_id=?",user);
+        assertThat(read().at("/pantry/items").size()).isZero();
+    }
+
+    private String action(String type, Integer ord, int day) {
+        String id = UUID.randomUUID().toString();
+        db.update("""
+                INSERT INTO preference.swipe_action(action_id,user_id,session_id,command_id,product_id,preference_epoch,
+                    event_ord,action_type,status,occurred_at,activity_date,committed_at,frozen_attribute_ids,
+                    dictionary_version,catalog_version,scoring_policy_version,applied_weight,payload,
+                    price_krw,department_id,product_type_id)
+                VALUES (?,?,?,?,'001',0,?,?,?,now(),date '2026-12-01'+?,CASE WHEN ? THEN now() END,
+                    '["a","b"]','d1','v1','5.11',?,'{}',7900,'food','snack')
+                """,id,user,user,id,ord,type,ord == null ? "PENDING" : "CONFIRMED",day,ord != null,
+                type.equals("LIKE") ? 1 : type.equals("TASTE_DISLIKE") ? -1 : 0);
+        if (ord != null) db.update("""
+                UPDATE preference.user_preference SET next_event_ord=next_event_ord+1,
+                    confirmed_like_count=confirmed_like_count+? WHERE user_id=?
+                """,type.equals("LIKE") ? 1 : 0,user);
+        return id;
+    }
+
+    @Test
+    void activeWishOnlyContributesExtraAndPendingDoesNotLearn() throws Exception {
+        action("LIKE",1,0);
+        action("LIKE",null,1);
+        db.update("""
+                INSERT INTO preference.wishlist_event(event_id,user_id,command_id,product_id,event_type,preference_epoch,
+                    activity_date,signal,frozen_attribute_ids,dictionary_version,scoring_policy_version)
+                VALUES (?,?,?,'001','ADD',0,'2026-12-01',1.5,'["a","b"]','d1','wishlist-taste-e-w04-v1')
+                """,user,user,user);
+        db.update("INSERT INTO preference.wishlist VALUES ('001',?,?,now(),2)",user,user);
+        var body = read();
+        assertThat(body.at("/wishlist/items/0/productId").asString()).isEqualTo("001");
+        assertThat(body.at("/generalPreference/attributeWeights/0/weight").asString()).isEqualTo("0.42857142857142855");
+        assertThat(body.at("/versions/throughEventOrd").asString()).isEqualTo("1");
+        db.update("DELETE FROM preference.wishlist WHERE user_id=?",user);
+        assertThat(read().at("/generalPreference/attributeWeights/0/weight").asString()).isEqualTo("0.3333333333333333");
+    }
+
+    @Test
+    void previousEpochKeepsListButDoesNotTrain() throws Exception {
+        action("LIKE",1,0);
+        db.update("""
+                INSERT INTO preference.wishlist_event(event_id,user_id,command_id,product_id,event_type,preference_epoch,
+                    activity_date,signal,frozen_attribute_ids,dictionary_version,scoring_policy_version)
+                VALUES (?,?,?,'001','ADD',0,'2026-12-01',1.5,'["a","b"]','old','wishlist-taste-e-w04-v1')
+                """,user,user,user);
+        db.update("INSERT INTO preference.wishlist VALUES ('001',?,?,now(),2)",user,user);
+        db.update("""
+                UPDATE preference.user_preference SET preference_epoch=1,confirmed_like_count=0,next_event_ord=1
+                WHERE user_id=?
+                """,user);
+        var body = read();
+        assertThat(body.at("/wishlist/items/0/productId").asString()).isEqualTo("001");
+        assertThat(body.at("/generalPreference/status").asString()).isEqualTo("EMPTY");
+        assertThat(body.at("/versions/throughEventOrd").asString()).isEqualTo("0");
+    }
+
+    @Test
+    void independentWindowsAndRepeatedPrices() throws Exception {
+        for (int i=1; i<=8; i++) action("TASTE_DISLIKE",i,i);
+        action("PRICE_DISLIKE",9,0);
+        action("PRICE_DISLIKE",10,0);
+        String event = action("GENERAL_MODAL",11,1);
+        var body = read();
+        assertThat(body.at("/generalPreference/activityDates/0").asString()).isEqualTo("2026-12-03");
+        assertThat(body.at("/generalPreference/attributeWeights/0/weight").asString()).startsWith("-0.333");
+        assertThat(body.at("/pricePreference/groups/0/observations").size()).isEqualTo(2);
+        assertThat(body.at("/pricePreference/groups/0/observations/0/priceKrw").asString()).isEqualTo("7900");
+        assertThat(body.at("/generalModalPreference/events/0/eventId").asString()).isEqualTo(event);
+        db.update("UPDATE preference.swipe_action SET price_krw=null WHERE user_id=? AND event_ord=9",user);
+        failure(request(user),503,"CONTEXT_NOT_READY");
+    }
+
+    @Test
+    void pendingAndConfirmedSafety() throws Exception {
+        String id = action("CANNOT_EAT",null,0);
+        failure(request(user),503,"CONTEXT_NOT_READY");
+        db.update("""
+                INSERT INTO preference.user_constraint(constraint_id,user_id,source_type,target_type,target_id,
+                       display_name,status,preference_epoch,source_action_id)
+                VALUES (?,?,'SWIPE','PRODUCT','001','food','ACTIVE',0,?)
+                """,id,user,id);
+        assertThat(read().at("/safety/pendingExclusions/0/targetId").asString()).isEqualTo("001");
+        db.update("UPDATE preference.swipe_action SET status='STAGED_SAFETY' WHERE action_id=?",id);
+        assertThat(read().at("/safety/pendingExclusions/0/dictionaryVersion").isNull()).isTrue();
+        db.update("UPDATE preference.swipe_action SET status='CONFIRMED',event_ord=1,committed_at=now() WHERE action_id=?",id);
+        db.update("UPDATE preference.user_preference SET next_event_ord=2 WHERE user_id=?",user);
+        var body = read();
+        assertThat(body.at("/safety/confirmedExclusions/0/targetId").asString()).isEqualTo("001");
+        assertThat(body.at("/safety/pendingExclusions").size()).isZero();
+    }
+}

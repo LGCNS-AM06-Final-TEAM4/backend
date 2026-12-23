@@ -1,0 +1,151 @@
+package com.yorijori.preference.service;
+
+import com.yorijori.preference.config.ContextPantryProperties;
+import com.yorijori.preference.dto.CombinationContext;
+import com.yorijori.preference.dto.CombinationContext.*;
+import com.yorijori.preference.repository.CombinationContextRepository;
+import com.yorijori.preference.repository.CombinationContextRepository.State;
+import com.yorijori.preference.repository.ProfileRepository;
+import com.yorijori.preference.repository.ProfileRepository.Profile;
+import java.time.Instant;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+
+@Service
+@RequiredArgsConstructor
+@EnableConfigurationProperties(ContextPantryProperties.class)
+public class CombinationContextService {
+    private final CombinationContextRepository repository;
+    private final ProfileRepository profiles;
+    private final ProfileService profileService;
+    private final OnboardingCatalog catalog;
+    private final ContextPantryProperties pantry;
+    private final JsonMapper json;
+
+    @Value("${preference.home.approved-dictionary:}")
+    private String approvedDictionary;
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Optional<Versioned> read(String user) {
+        var profile = profiles.find(user);
+        if (profile.isEmpty()) return Optional.empty();
+        var p = profile.get();
+        var s = repository.state(user);
+        require(s.completed() != null && OnboardingCatalog.VERSION.equals(s.questionnaire()));
+        require(id(s.dictionary()).equals(approvedDictionary));
+        // event_ord는 현재 epoch 내에서 유일하다. 중간 유실이나 불일치가 있으면 최신 판을 붙이지 않는다.
+        require(!s.invalid() && s.count() == s.through() && s.lastOrd() == s.through()
+                && (s.count() == 0 || s.firstOrd() == 1) && s.actualLikes() == s.likes()
+                && (s.likes() < 10 || s.unlocked()));
+
+        var dictionaries = new TreeSet<String>();
+        dictionaries.add(s.dictionary());
+        var safety = safety(user, p, dictionaries);
+        var wishes = repository.wishes(user).stream().map(w -> {
+            require(w.revision() > 0 && w.revision() <= s.authority() && w.epoch() != null
+                    && w.epoch() >= 0 && w.epoch() <= p.epoch());
+            return new Wish(id(w.product()), number(w.revision()));
+        }).toList();
+        var items = seasonings(user, dictionaries);
+        var activity = new ContextActivity(repository.signals(user, p.epoch()), dictionaries, json);
+        var versions = new Versions(number(p.epoch()), number(s.authority()), number(s.through()),
+                number(p.constraintVersion()), number(s.pantry()), id(s.catalog()), s.dictionary(),
+                dictionaries, "poc-scoring-v1");
+        var body = new CombinationContext("1.0", user, Instant.now(), versions,
+                new Personalization(number(s.likes()), s.unlocked(), "10"), onboarding(p, s),
+                activity.general(), activity.price(), activity.modal(), safety, new Items<>(wishes), new Items<>(items));
+        return Optional.of(new Versioned(number(p.version()), body));
+    }
+
+    private Onboarding onboarding(Profile p, State s) {
+        var contexts = ids(json, s.contexts());
+        Integer size = s.size();
+        if (size == null && p.band() != null) {
+            size = switch (p.band()) {
+                case "ONE" -> 1;
+                case "TWO" -> 2;
+                case "THREE_FOUR" -> 3;
+                case "FIVE_PLUS" -> 5;
+                default -> throw new IllegalStateException();
+            };
+        }
+        require(size == null || size > 0);
+        require(p.shopping() == null || !p.shopping().isBlank());
+        require(p.frequency() == null || !p.frequency().isBlank());
+        // 선호 음식과 안전 제약은 식습관·비선호 응답이 아니다.
+        return new Onboarding(s.questionnaire(), s.completed(), new Answers(p.shopping(),
+                contexts.size() == 1 ? contexts.get(0) : null, null, null, size, p.frequency()));
+    }
+
+    private Safety safety(String user, Profile p, Set<String> dictionaries) {
+        var rows = profiles.constraints(user, p.epoch());
+        for (var row : rows) id(row.value().id());
+        var checked = profileService.safety(p, rows);
+        require(checked.ready());
+        var allergens = checked.codes().stream().map(code -> new Allergen(code, OnboardingCatalog.ALLERGEN_VERSION)).toList();
+        if (!allergens.isEmpty()) dictionaries.add(OnboardingCatalog.ALLERGEN_VERSION);
+        var confirmed = new LinkedHashSet<Exclusion>();
+        var pending = new LinkedHashSet<Exclusion>();
+        for (var row : repository.exclusions(user, p.epoch())) {
+            boolean direct = "DIRECT".equals(row.source());
+            boolean ingredient = "INGREDIENT".equals(row.kind());
+            require(ingredient || "PRODUCT".equals(row.kind()));
+            require(direct || ("SWIPE".equals(row.source()) && row.status() != null
+                    && Set.of("CONFIRMED", "PENDING", "STAGED_SAFETY").contains(row.status())));
+            String target = id(row.target());
+            if (direct) {
+                require(ingredient && catalog.options().cannotEatIngredients().stream()
+                        .anyMatch(i -> target.equals(i.semanticId())));
+            }
+            if (ingredient && !direct) require(approvedDictionary.equals(row.dictionary()));
+            var item = new Exclusion(row.kind(), target, ingredient ? approvedDictionary : null);
+            if (direct || "CONFIRMED".equals(row.status())) confirmed.add(item);
+            else pending.add(item);
+        }
+        return new Safety("READY", allergens, List.copyOf(confirmed), List.copyOf(pending));
+    }
+
+    private List<Seasoning> seasonings(String user, Set<String> dictionaries) {
+        var result = new TreeMap<String, Seasoning>();
+        for (var item : repository.owned(user)) {
+            require(item.active());
+            var matches = pantry.seasonings().stream().filter(m -> item.dictionary().equals(m.dictionaryVersion())
+                    && item.id().equals(m.pantryItemId())).toList();
+            require(matches.size() == 1);
+            String seasoning = id(matches.get(0).seasoningId());
+            dictionaries.add(id(item.dictionary()));
+            var value = new Seasoning(seasoning, item.dictionary());
+            var previous = result.putIfAbsent(seasoning, value);
+            require(previous == null || previous.equals(value));
+        }
+        return List.copyOf(result.values());
+    }
+
+    static List<String> ids(JsonMapper json, String raw) {
+        var node = json.readTree(raw);
+        require(node.isArray());
+        var values = new LinkedHashSet<String>();
+        for (var item : node) require(item.isString() && values.add(id(item.asString())));
+        return List.copyOf(values);
+    }
+
+    static String id(String value) {
+        require(value != null && !value.isBlank());
+        return value;
+    }
+
+    static String number(long value) {
+        require(value >= 0);
+        return Long.toString(value);
+    }
+
+    static void require(boolean valid) {
+        if (!valid) throw new IllegalStateException("Context evidence unavailable");
+    }
+}
