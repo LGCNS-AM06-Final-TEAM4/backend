@@ -1,7 +1,5 @@
 package com.yorijori.preference.repository;
 
-import com.yorijori.common.exception.BusinessException;
-import com.yorijori.preference.exception.SwipeErrorCode;
 import com.yorijori.preference.dto.SwipeCommand;
 import com.yorijori.preference.dto.SwipeCommand.Operation;
 import java.util.List;
@@ -25,7 +23,11 @@ public class SwipeRepository {
     public record Session(String user, String id, long epoch, long generation, long revision, long snapshot,
                           String scope, String mode, ObjectNode nav, long likes, boolean unlocked, boolean guideEligible) {}
     public record Slot(int no, String product, String snapshot, String state, boolean exposed, ObjectNode context,
-                       String catalog, String dictionary, JsonNode item, boolean wished, String name) {}
+                       String catalog, String dictionary, JsonNode item, boolean wished, boolean eligible, boolean versionChanged) {
+        public JsonNode exposure() {
+            return context.path("firstExposure");
+        }
+    }
     public record Action(String id, String session, String product, String type, JsonNode payload) {}
 
     public boolean claim(String user, String key) {
@@ -67,20 +69,39 @@ public class SwipeRepository {
                 SELECT l.product_id,l.snapshot_id,l.slot_state,l.exposed_at IS NOT NULL,l.delivery_context,
                        n.catalog_version,r.dictionary_version,p.source_payload->'recommendationV2',
                        EXISTS (SELECT 1 FROM preference.wishlist w WHERE w.user_id=h.user_id
-                               AND w.product_id=l.product_id), p.name
+                               AND w.product_id=l.product_id),
+                       p.catalog_version=r.catalog_version AND p.deleted_at IS NULL
+                       AND p.is_sold_out IS NOT TRUE AND p.recommendable IS NOT FALSE,
+                       p.catalog_version<>n.catalog_version
                   FROM preference.swipe_slot l JOIN preference.swipe_session h USING(session_id)
                   JOIN preference.recommendation_snapshot n ON n.snapshot_id=l.snapshot_id
                    AND n.session_id=h.session_id AND n.user_id=h.user_id AND n.session_generation=h.generation
                   LEFT JOIN preference.catalog_replica_state r ON r.catalog_version=n.catalog_version
                   LEFT JOIN preference.product_snapshot p ON p.product_id=l.product_id
-                   AND p.catalog_version=r.catalog_version AND p.deleted_at IS NULL
-                   AND p.is_sold_out IS NOT TRUE AND p.recommendable IS NOT FALSE
                  WHERE l.session_id=? AND l.slot_no=? AND n.preference_epoch=?
                    AND jsonb_typeof(l.delivery_context)='object' FOR UPDATE OF l
                 """, (rs, i) -> new Slot(no, rs.getString(1), rs.getString(2), rs.getString(3), rs.getBoolean(4),
                 json.readValue(rs.getString(5), ObjectNode.class), rs.getString(6), rs.getString(7),
                 rs.getString(8) == null ? json.createObjectNode() : json.readTree(rs.getString(8)),
-                rs.getBoolean(9), rs.getString(10)), s.id(), no, s.epoch()).stream().findFirst();
+                rs.getBoolean(9), rs.getBoolean(10), rs.getBoolean(11)), s.id(), no, s.epoch()).stream().findFirst();
+    }
+
+    // PREF-026 최초 노출용 근거다. 재개·복귀 시 기존 근거를 덮어쓰지 않는다.
+    public Optional<JsonNode> exposureEvidence(String product, String catalog) {
+        return jdbc.query("""
+                SELECT jsonb_build_object(
+                    'catalogVersion',p.catalog_version,'dictionaryVersion',r.dictionary_version,
+                    'priceKrw',p.price_krw,'departmentId',p.department,'productTypeId',item->>'productTypeId',
+                    'ingredientIds',item->'ingredientIds','safetyMetadataVersion',item->>'safetyMetadataVersion',
+                    'attributeIds',COALESCE((SELECT jsonb_agg(attribute_id ORDER BY attribute_id)
+                       FROM preference.product_attribute_snapshot a WHERE a.product_id=p.product_id
+                       AND a.dictionary_version=r.dictionary_version),'[]'::jsonb))
+                  FROM preference.product_snapshot p
+                  JOIN preference.catalog_replica_state r ON r.catalog_version=p.catalog_version
+                  CROSS JOIN LATERAL (SELECT p.source_payload->'recommendationV2' AS item) v
+                 WHERE p.product_id=? AND p.catalog_version=? AND p.deleted_at IS NULL
+                   AND item->>'productId'=p.product_id AND item->>'safetyInfoStatus'='COMPLETE'
+                """, (rs, i) -> json.readTree(rs.getString(1)), product, catalog).stream().findFirst();
     }
 
     public Optional<Action> action(Session s, String status) {
@@ -92,25 +113,23 @@ public class SwipeRepository {
     }
 
     public void insert(Session s, Slot slot, SwipeCommand c, String action, String status, ObjectNode payload) {
-        int inserted = jdbc.update("""
+        var exposure = slot.exposure();
+        jdbc.update("""
                 INSERT INTO preference.swipe_action
                   (action_id,user_id,session_id,command_id,product_id,preference_epoch,action_type,status,
                    occurred_at,activity_date,frozen_attribute_ids,dictionary_version,catalog_version,
                    price_krw,department_id,product_type_id,scoring_policy_version,applied_weight,payload)
-                SELECT ?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,
-                       COALESCE((SELECT jsonb_agg(attribute_id ORDER BY attribute_id)
-                         FROM preference.product_attribute_snapshot WHERE product_id=p.product_id
-                         AND dictionary_version=?),'[]'::jsonb),?,?,p.price_krw,p.department,
-                       p.source_payload->'recommendationV2'->>'productTypeId',?,?,?::jsonb
-                  FROM preference.product_snapshot p WHERE p.product_id=? AND p.catalog_version=? AND p.deleted_at IS NULL
+                VALUES (?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')::date,
+                        ?::jsonb,?,?,?::numeric,?,?,?,?,?::jsonb)
                 """, action, s.user(), s.id(), c.commandId(), slot.product(), s.epoch(), c.type(), status,
-                slot.dictionary(), slot.dictionary(), slot.catalog(), slot.context().path("policyVersion").asString(),
+                exposure.path("attributeIds").toString(), exposure.path("dictionaryVersion").asString(), slot.catalog(),
+                exposure.path("priceKrw").asString(null), exposure.path("departmentId").asString(null),
+                exposure.path("productTypeId").asString(null), slot.context().path("policyVersion").asString(),
                 switch (c.type()) {
                     case "LIKE" -> 1;
                     case "TASTE_DISLIKE" -> -1;
                     default -> 0;
-                }, payload.toString(), slot.product(), slot.catalog());
-        if (inserted != 1) throw new BusinessException(SwipeErrorCode.PRODUCT_NOT_FOUND);
+                }, payload.toString());
     }
 
     public void exclude(Session s, String action, String kind, String target, String name) {

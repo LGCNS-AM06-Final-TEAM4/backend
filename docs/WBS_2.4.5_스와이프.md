@@ -28,9 +28,18 @@ PREF-016 요청 예시다. 실제 값은 PREF-011·012와 직전 성공 응답�
 
 - 같은 사용자·명령의 동시 처리는 409 COMMAND_IN_PROGRESS다. 커밋 후 같은 명령·본문은 기존 응답을 반환한다. 다른 본문은 422다. 탈퇴 또는 초기화 이전 응답은 재생하지 않는다. 503 SAVE_RESULT_UNKNOWN이면 명령 ID와 본문을 유지한다.
 - 사용자 행, 세션, 슬롯 순으로 잠근다. 정상 전환마다 직전 Pending에만 event_ord와 committed_at을 부여한다. 확정 LIKE 10건에서 해금한다. 사용자 판·변경 저널·응답 기록을 함께 커밋한다. 채널별 집계와 추천 재계산은 후속 WBS에서 처리한다.
-- CANNOT_EAT는 semanticIds 생략 또는 빈 배열이면 상품만 제외한다. 선택한 ID는 현재 카드와 상품 사본 양쪽에 있어야 한다. SWIPE 제약 및 EVT-003을 저장하고 준비 슬롯을 재검사한다. 다음 카드가 없으면 기존 Pending과 STAGED_SAFETY가 공존한다. PREF-012로 복구한 뒤 별도 commandId와 기존 safetyActionId로 PREF-027을 호출한다.
+- CANNOT_EAT는 semanticIds 생략 또는 빈 배열이면 상품만 제외한다. 선택한 ID는 서버가 배정한 카드와 최초 노출 당시 검증한 재료 목록에 있어야 한다. SWIPE 제약 및 EVT-003을 저장하고 준비 슬롯을 재검사한다. 다음 카드가 없으면 기존 Pending과 STAGED_SAFETY가 공존한다. PREF-012로 복구한 뒤 별도 commandId와 기존 safetyActionId로 PREF-027을 호출한다.
+
+## 노출 후 품절·추천 중단·Catalog 교체
+
+- 최초 노출 시 PREF-026은 SwipeRepository.exposureEvidence(product, catalog) 결과를 delivery_context.firstExposure에 병합한다. catalogVersion, dictionaryVersion, attributeIds, priceKrw, departmentId, productTypeId, ingredientIds, safetyMetadataVersion을 원노출과 함께 보존한다. 노출 전 판매·안전 검증은 별도로 필요하다. 재개·복귀 때 이 값을 갱신하지 않는다.
+- PREF-016·018은 이미 노출된 상품의 행동을 위 근거로 저장한다. 현재 상품의 판매 상태가 바뀌어도 입력은 유효하다. 다음 카드, Undo 복원 대상, Undo 이후 재개 대상은 모두 적용 중인 Catalog 판과 판매·안전 조건을 통과해야 한다.
+- 최초 노출 근거가 빈 객체인 초기 슬롯은 같은 상품판의 근거로 보완한다. 상품판만 바뀌었고 기존 추천판의 사전이 남아 있다면 서버에 보존된 카드의 재료·가격을 사용한다. 이때 확인할 수 없는 속성은 빈 배열로 둔다. 기존 사전까지 사라져 원래 근거를 확인할 수 없으면 STALE_EXPOSURE를 반환한다.
 
 ## 2.4.6·2.4.13 연동 기준
+
+- 2.4.6에서 세션을 교체하기 전에 활성 STAGED_SAFETY를 조회한다. 기존 세션에서 접수를 복구하고 PREF-027을 완료할 때까지 세션 교체를 보류한다. 새 세션으로 바꾸면 기존 접수를 새 세션에서 전환할 수 없다.
+- 프론트는 새 카드의 최초 표시를 PREF-026으로 기록한 뒤 Undo를 활성화한다. 노출 수락 전 요청은 409 EXPOSURE_REQUIRED다. RESTORE 및 이미 노출된 RESUME은 다시 집계하지 않는다.
 
 기존 V2 JSONB를 사용한다. 아래는 서버 내부 저장 규칙이다. 후속 공급·노출 경로에서도 같은 사용자 잠금과 epoch, 제약 판, 세션 세대를 확인한다.
 

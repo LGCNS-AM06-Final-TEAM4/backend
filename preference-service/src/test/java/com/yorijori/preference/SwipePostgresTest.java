@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.yorijori.preference.repository.SwipeRepository;
 import java.util.UUID;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -44,6 +47,7 @@ class SwipePostgresTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
+    @Autowired SwipeRepository repository;
     @Autowired JsonMapper json;
     private final String user = UUID.randomUUID().toString();
     private static final String SWIPE = "/swipes";
@@ -74,8 +78,8 @@ class SwipePostgresTest {
         for (int i=1; i<=3; i++) {
             String product = user + i;
             db.update("""
-                    INSERT INTO preference.product_snapshot(product_id,name,catalog_version,source_revision,source_payload)
-                    VALUES (?,'food','v1',1,?::jsonb)
+                    INSERT INTO preference.product_snapshot(product_id,name,catalog_version,source_revision,price_krw,source_payload)
+                    VALUES (?,'food','v1',1,1200,?::jsonb)
                     """, product, """
                     {"recommendationV2":{"productId":"%s","recommendable":true,"saleStatus":"ON_SALE",
                     "safetyInfoStatus":"COMPLETE","safetyMetadataVersion":"v1","allergenIds":[],"ingredientIds":["egg"]}}
@@ -95,9 +99,9 @@ class SwipePostgresTest {
     private void expose(int i) {
         db.update("""
                 UPDATE preference.swipe_slot SET exposed_at=now(),slot_state='EXPOSED',
-                  delivery_context=delivery_context||jsonb_build_object('firstExposure','{}'::jsonb,'countedExposureId',slot_no::text)
+                  delivery_context=delivery_context||jsonb_build_object('firstExposure',?::jsonb,'countedExposureId',slot_no::text)
                  WHERE session_id=? AND slot_no=?
-                """,user,i);
+                """,repository.exposureEvidence(user+i, "v1").orElseThrow().toString(), user, i);
     }
 
     private ObjectNode command(int revision, int slot) {
@@ -253,6 +257,114 @@ class SwipePostgresTest {
         assertThat(scalar("SELECT status FROM preference.swipe_action WHERE user_id=?")).isEqualTo("PENDING");
         db.update("UPDATE preference.user_preference SET preference_epoch=1 WHERE user_id=?",user);
         assertThat(send(SWIPE,body,409).path("code").asString()).isEqualTo("STALE_EPOCH");
+    }
+
+    private void changeProduct(int slot, String change) {
+        String product = user + slot;
+        switch (change) {
+            case "soldOut" -> db.update("UPDATE preference.product_snapshot SET is_sold_out=true WHERE product_id=?", product);
+            case "disabled" -> db.update("UPDATE preference.product_snapshot SET recommendable=false WHERE product_id=?", product);
+            case "version" -> db.update("""
+                    UPDATE preference.product_snapshot SET catalog_version='v2',price_krw=9000,
+                           source_payload=jsonb_set(source_payload,'{recommendationV2,ingredientIds}','["milk"]')
+                     WHERE product_id=?
+                    """, product);
+            default -> throw new IllegalArgumentException(change);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"soldOut", "disabled", "version"})
+    void ingredientExclusionUsesFirstExposure(String change) throws Exception {
+        changeProduct(1, change);
+        var body = command(0,1).put("reason","CANNOT_EAT");
+        body.putArray("semanticIds").add("milk");
+        send(FEEDBACK,body,400);
+        body.putArray("semanticIds").add("egg");
+        var staged = send(FEEDBACK,body,202);
+        assertThat(staged.path("actionStatus").asString()).isEqualTo("STAGED_SAFETY");
+        assertThat(send(FEEDBACK,body,202)).isEqualTo(staged);
+        assertThat(scalar("SELECT target_id FROM preference.user_constraint WHERE user_id=?")).isEqualTo("egg");
+        assertThat(scalar("SELECT source_action_id FROM preference.user_constraint WHERE user_id=?"))
+                .isEqualTo(staged.path("safetyActionId").asString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"soldOut", "disabled", "version"})
+    void productExclusionStillAdvancesToEligibleNext(String change) throws Exception {
+        changeProduct(1, change);
+        var result = send(FEEDBACK,command(0,1).put("reason","CANNOT_EAT"),202);
+        assertThat(result.hasNonNull("pendingActionId")).isTrue();
+        assertThat(scalar("SELECT target_id FROM preference.user_constraint WHERE user_id=?")).isEqualTo(user+"1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"soldOut", "disabled", "version"})
+    void actionRetainsOriginalPriceAndCatalog(String change) throws Exception {
+        changeProduct(1, change);
+        send(SWIPE,command(0,1).put("direction","UP"),200);
+        assertThat(scalar("SELECT catalog_version FROM preference.swipe_action WHERE user_id=?")).isEqualTo("v1");
+        assertThat(scalar("SELECT price_krw::int FROM preference.swipe_action WHERE user_id=?")).isEqualTo("1200");
+        expose(2);
+        changeProduct(2, change);
+        send(FEEDBACK,command(1,2).put("reason","JUST_DISLIKE"),202);
+        assertThat(scalar("SELECT status FROM preference.swipe_action WHERE user_id=? AND action_type='SKIP'"))
+                .isEqualTo("CONFIRMED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"soldOut", "disabled", "version"})
+    void undoChecksDestinationAndDoesNotResumeUnavailableCard(String change) throws Exception {
+        var a = send(SWIPE,command(0,1).put("direction","UP"),200);
+        expose(2);
+        changeProduct(2, change);
+        var undo = command(1,0).put("cardToken","t2").put("pendingActionId",a.path("pendingActionId").asString());
+        var restored = send(UNDO,undo,200);
+        var retry = command(2,1).put("direction","UP").put("cardToken",restored.at("/restoredCard/cardToken").asString());
+        assertThat(send(SWIPE,retry,503).path("code").asString()).isEqualTo("CARD_NOT_READY");
+    }
+
+    @Test
+    void earlierSlotWithOnlyDeliveredCardStillAcceptsDisplayedIngredient() throws Exception {
+        db.update("""
+                UPDATE preference.swipe_slot SET delivery_context=jsonb_set(delivery_context,'{firstExposure}','{}')
+                 WHERE session_id=? AND slot_no=1
+                """, user);
+        changeProduct(1, "version");
+        var body = command(0,1).put("reason","CANNOT_EAT");
+        body.putArray("semanticIds").add("milk");
+        send(FEEDBACK,body,400);
+        body.putArray("semanticIds").add("egg");
+        send(FEEDBACK,body,202);
+        assertThat(scalar("SELECT target_id FROM preference.user_constraint WHERE user_id=?")).isEqualTo("egg");
+    }
+
+    @Test
+    void unavailableNextKeepsPendingOnCurrentCard() throws Exception {
+        var a = send(SWIPE,command(0,1).put("direction","RIGHT"),200);
+        expose(2);
+        changeProduct(2, "soldOut");
+        changeProduct(3, "disabled");
+        send(FEEDBACK,command(1,2).put("reason","JUST_DISLIKE"),503);
+        var staged = send(FEEDBACK,command(1,2).put("reason","CANNOT_EAT"),202);
+        assertThat(staged.path("actionStatus").asString()).isEqualTo("STAGED_SAFETY");
+        assertThat(scalar("SELECT action_id FROM preference.swipe_action WHERE user_id=? AND status='PENDING'"))
+                .isEqualTo(a.path("pendingActionId").asString());
+    }
+
+    @Test
+    void replicaReplacedKeepsSafetyButRejectsStaleNext() throws Exception {
+        db.update("UPDATE preference.catalog_replica_state SET catalog_version='v2',dictionary_version='d2'");
+        try {
+            send(SWIPE,command(0,1).put("direction","UP"),503);
+            var body = command(0,1).put("reason","CANNOT_EAT");
+            body.putArray("semanticIds").add("egg");
+            assertThat(send(FEEDBACK,body,202).path("actionStatus").asString()).isEqualTo("STAGED_SAFETY");
+            assertThat(scalar("SELECT dictionary_version FROM preference.swipe_action WHERE user_id=?")).isEqualTo("d1");
+            assertThat(scalar("SELECT target_id FROM preference.user_constraint WHERE user_id=?")).isEqualTo("egg");
+        } finally {
+            db.update("UPDATE preference.catalog_replica_state SET catalog_version='v1',dictionary_version='d1'");
+        }
     }
 
     @Test

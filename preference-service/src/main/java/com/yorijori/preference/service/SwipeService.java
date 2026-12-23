@@ -70,7 +70,7 @@ public class SwipeService {
         var profile = profiles.find(s.user()).orElseThrow(() -> new BusinessException(STALE_SCOPE));
         var safety = profileService.safety(profile, profiles.constraints(s.user(), s.epoch()));
         boolean exclude = c.reason() == Reason.CANNOT_EAT;
-        if (!exclude && op != ADVANCE && !safe(current, safety)) throw new BusinessException(STALE_EXPOSURE);
+        if (op == SWIPE || op == FEEDBACK) requireEvidence(current);
         List<String> invalidated = List.of();
         var body = json.createObjectNode().put("authorityRevision", Long.toString(s.revision() + 1));
         String id = staged == null ? UUID.randomUUID().toString() : staged.id();
@@ -140,9 +140,39 @@ public class SwipeService {
                 || c.productId() != null && !c.productId().equals(slot.product())) throw new BusinessException(STALE_EXPOSURE);
         if (!slot.exposed() || !"EXPOSED".equals(slot.state()) || ctx.path("countedExposureId").asString("").isBlank()
                 || !ctx.path("firstExposure").isObject()) throw new BusinessException(EXPOSURE_REQUIRED);
-        if (slot.name() == null || !slot.product().equals(slot.item().path("productId").asString("")))
-            throw new BusinessException(PRODUCT_NOT_FOUND);
         return slot;
+    }
+
+    private void requireEvidence(Slot slot) {
+        var exposure = slot.exposure();
+        // 구형 슬롯은 같은 판의 상품 사본 또는 서버가 배정한 원래 카드만 사용한다.
+        if (exposure.isEmpty()) {
+            exposure = repository.exposureEvidence(slot.product(), slot.catalog())
+                    .orElseGet(() -> originalCardEvidence(slot));
+            slot.context().set("firstExposure", exposure);
+        }
+        if (!slot.catalog().equals(exposure.path("catalogVersion").asString(""))
+                || exposure.path("dictionaryVersion").asString("").isBlank()
+                || !exposure.path("attributeIds").isArray()) throw new BusinessException(STALE_EXPOSURE);
+    }
+
+    private ObjectNode originalCardEvidence(Slot slot) {
+        var card = slot.context().path("card");
+        // 추천판과 일치하는 사전이 남아 있는 경우에만 기존 카드의 재료 ID를 해석한다.
+        if (!slot.versionChanged() || slot.dictionary() == null || !card.isObject()
+                || !slot.product().equals(card.path("productId").asString(slot.product()))) {
+            throw new BusinessException(STALE_EXPOSURE);
+        }
+        var evidence = json.createObjectNode().put("catalogVersion", slot.catalog())
+                .put("dictionaryVersion", slot.dictionary()).put("source", "DELIVERED_CARD");
+        evidence.putArray("attributeIds");
+        var ids = evidence.putArray("ingredientIds");
+        for (var ingredient : card.path("ingredients")) {
+            if (ingredient.path("semanticId").isString()) ids.add(ingredient.path("semanticId").asString());
+        }
+        var price = card.path("discountPrice").isNumber() ? card.path("discountPrice") : card.path("price");
+        if (price.isNumber()) evidence.set("priceKrw", price);
+        return evidence;
     }
 
     private boolean assigned(Session s, Slot slot, String role) {
@@ -169,7 +199,7 @@ public class SwipeService {
 
     private boolean safe(Slot slot, ProfileService.Safety safety) {
         var item = slot.item();
-        return safety.ready() && !dictionary.isBlank() && dictionary.equals(slot.dictionary()) && !metadata.isBlank()
+        return slot.eligible() && safety.ready() && !dictionary.isBlank() && dictionary.equals(slot.dictionary()) && !metadata.isBlank()
                 && metadata.equals(item.path("safetyMetadataVersion").asString(""))
                 && slot.product().equals(item.path("productId").asString(""))
                 && item.path("recommendable").asBoolean(false) && "ON_SALE".equals(item.path("saleStatus").asString(""))
@@ -201,20 +231,26 @@ public class SwipeService {
 
     private void exclude(Session s, Slot slot, SwipeCommand c, String id) {
         if (c.semanticIds() == null || c.semanticIds().isEmpty()) {
-            repository.exclude(s, id, "PRODUCT", slot.product(), slot.name());
+            String name = slot.context().at("/card/name").asString("");
+            repository.exclude(s, id, "PRODUCT", slot.product(), name.isBlank() ? slot.product() : name);
             return;
+        }
+        var evidence = slot.exposure();
+        boolean fromCard = "DELIVERED_CARD".equals(evidence.path("source").asString(""));
+        if (dictionary.isBlank() || !dictionary.equals(evidence.path("dictionaryVersion").asString(""))
+                || metadata.isBlank() || (!fromCard && !metadata.equals(evidence.path("safetyMetadataVersion").asString("")))) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
         }
         for (String target : c.semanticIds()) {
             boolean verified = false;
-            for (var value : slot.item().path("ingredientIds")) {
+            for (var value : slot.exposure().path("ingredientIds")) {
                 if (target.equals(value.asString(""))) verified = true;
             }
             String name = null;
             for (var ingredient : slot.context().at("/card/ingredients")) {
                 if (target.equals(ingredient.path("semanticId").asString(""))) name = ingredient.path("name").asString("");
             }
-            if (name == null || name.isBlank() || !verified || dictionary.isBlank() || !dictionary.equals(slot.dictionary())
-                    || metadata.isBlank() || !metadata.equals(slot.item().path("safetyMetadataVersion").asString("")))
+            if (name == null || name.isBlank() || !verified)
                 throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
             repository.exclude(s, id, "INGREDIENT", target, name);
         }
