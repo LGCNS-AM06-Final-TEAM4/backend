@@ -166,6 +166,7 @@ public class ProductSearchService {
         boolean eligible = request != null && request.version() == 7;
         return new AutocompleteResponse(suggestions.values().stream().limit(keywordCount).toList(),
                 products.stream().map(p -> new AutocompleteResponse.Product(p.productId(), p.name(),
+                        blankToNull(p.imageUrl()),
                         ProductPrice.won(p.listPriceKrw()), ProductPrice.won(p.priceKrw()))).toList(),
                 eligible ? execution.queryId() : null,
                 eligible ? selection(account, "AUTOCOMPLETE", execution, products) : null);

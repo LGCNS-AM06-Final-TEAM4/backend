@@ -502,6 +502,19 @@ class ProductSearchPostgresTest {
     }
 
     @Test
+    void autocompleteImageUrlMatchesSearchAndIsNullWhenMissing() throws Exception {
+        jdbc.update("UPDATE catalog.product SET image_url='https://img.example/001.jpg' WHERE product_id='001'");
+        jdbc.update("UPDATE catalog.product SET image_url=' ' WHERE product_id='01'");
+        List<String> images = List.of("https://img.example/001.jpg", "null", "null", "null", "null");
+        for (String path : List.of(PATH, PATH + "/autocomplete")) {
+            JsonNode result = data(get(path).principal(() -> "u1").param("keyword", "abc"));
+            JsonNode products = result.get(path.equals(PATH) ? "items" : "products");
+            assertEquals(List.of("001", "01", "1", "2", "10"), products.findValuesAsString("productId"), path);
+            assertEquals(images, products.findValues("imageUrl").stream().map(url -> url.isNull() ? "null" : url.asString()).toList(), path);
+        }
+    }
+
+    @Test
     void candidatesRequireInternalKeyAndDoNotUseMemberAllergyFilter() throws Exception {
         mvc.perform(get("/internal/v1/products/candidates").param("keyword","abc")).andExpect(status().isUnauthorized());
         mvc.perform(get("/internal/v1/products/candidates").param("keyword","abc")
