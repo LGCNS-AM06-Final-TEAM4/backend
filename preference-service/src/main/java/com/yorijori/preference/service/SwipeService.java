@@ -8,6 +8,7 @@ import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.preference.dto.SwipeCommand;
 import com.yorijori.preference.dto.SwipeCommand.Operation;
 import com.yorijori.preference.dto.SwipeCommand.Reason;
+import com.yorijori.preference.repository.HomeRepository;
 import com.yorijori.preference.repository.OnboardingRepository;
 import com.yorijori.preference.repository.ProfileRepository;
 import com.yorijori.preference.repository.SwipeRepository;
@@ -31,6 +32,7 @@ public class SwipeService {
     private final OnboardingService transactions;
     private final OnboardingRepository users;
     private final SwipeRepository repository;
+    private final HomeRepository home;
     private final ProfileRepository profiles;
     private final ProfileService profileService;
     private final JsonMapper json;
@@ -115,6 +117,7 @@ public class SwipeService {
         }
         long likes = s.likes() + (confirmed && "LIKE".equals(pending.type()) ? 1 : 0);
         boolean unlocked = s.unlocked() || likes >= 10;
+        if (unlocked && !s.unlocked()) home.unlockGuides(s.user());
         if (op != ADVANCE) {
             body.putObject("unlock").put("likeCount", likes).put("target", 10)
                     .put("status", unlocked ? "UNLOCKED" : "LOCKED").put("unlockedNow", unlocked && !s.unlocked())
@@ -175,7 +178,7 @@ public class SwipeService {
         return evidence;
     }
 
-    private boolean assigned(Session s, Slot slot, String role) {
+    boolean assigned(Session s, Slot slot, String role) {
         var ctx = slot.context();
         String writer = s.nav().path("writerId").asString("");
         return !writer.isBlank() && writer.equals(ctx.path("writerId").asString(""))
@@ -197,14 +200,17 @@ public class SwipeService {
         return next;
     }
 
-    private boolean safe(Slot slot, ProfileService.Safety safety) {
-        var item = slot.item();
-        return slot.eligible() && safety.ready() && !dictionary.isBlank() && dictionary.equals(slot.dictionary()) && !metadata.isBlank()
+    boolean safe(Slot slot, ProfileService.Safety safety) {
+        return slot.eligible() && safeProduct(slot.product(), slot.dictionary(), slot.item(), safety);
+    }
+
+    boolean safeProduct(String product, String version, JsonNode item, ProfileService.Safety safety) {
+        return safety.ready() && !dictionary.isBlank() && dictionary.equals(version) && !metadata.isBlank()
                 && metadata.equals(item.path("safetyMetadataVersion").asString(""))
-                && slot.product().equals(item.path("productId").asString(""))
+                && product.equals(item.path("productId").asString(""))
                 && item.path("recommendable").asBoolean(false) && "ON_SALE".equals(item.path("saleStatus").asString(""))
                 && "COMPLETE".equals(item.path("safetyInfoStatus").asString(""))
-                && !safety.products().contains(slot.product()) && clear(item.path("ingredientIds"), safety.ingredients())
+                && !safety.products().contains(product) && clear(item.path("ingredientIds"), safety.ingredients())
                 && clear(item.path("allergenIds"), safety.codes());
     }
 

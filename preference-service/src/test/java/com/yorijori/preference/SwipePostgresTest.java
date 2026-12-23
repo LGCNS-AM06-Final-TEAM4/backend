@@ -1,5 +1,14 @@
 package com.yorijori.preference;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import com.yorijori.preference.service.HomeSupply;
+import com.yorijori.preference.service.HomeCartCounts;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import java.util.Optional;
+import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -90,7 +99,8 @@ class SwipePostgresTest {
                     """, i,user,product,user, """
                     {"writerId":"w","assignmentGeneration":0,"policyVersion":"5.11","actualType":"POPULAR",
                      "frozenRole":"%s","gateEvidence":"READY","cardToken":"t%d","nextSlotNo":%d,
-                     "card":{"name":"food","ingredients":[{"semanticId":"egg","name":"달걀"}]}}
+                     "card":{"name":"food","price":1200,"soldOut":false,"imageUrls":["food.jpg"],"rating":4,"reviewCount":3,
+                     "requestedSlotType":"POPULAR","relaxationLevel":0,"slotType":"POPULAR","ingredients":[{"semanticId":"egg","name":"달걀"}]}}
                     """.formatted(i==1 ? "CURRENT" : "NEXT", i, i+1));
         }
         expose(1);
@@ -385,5 +395,223 @@ class SwipePostgresTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @MockitoBean HomeSupply supply;
+    @MockitoBean HomeCartCounts cart;
+    private static final String SCOPE = "/sessions/current/scope";
+
+    private ObjectNode fresh() {
+        return json.createObjectNode().put("commandId",UUID.randomUUID().toString());
+    }
+
+    private JsonNode home(String path, ObjectNode body, int statusCode) throws Exception {
+        String url = "/api/v1/home"+path;
+        var request = body==null ? get(url) : put(url).contentType(MediaType.APPLICATION_JSON).content(body.toString());
+        var response = mvc.perform(request.header("X-User-Id",user)).andExpect(status().is(statusCode))
+                .andReturn().getResponse();
+        return json.readTree(response.getContentAsByteArray()).path(statusCode>=400 ? "error" : "data");
+    }
+
+    private ObjectNode card(int n) {
+        var card = json.createObjectNode().put("productId",user+n).put("name","food").put("price",1200)
+                .put("slotType","POPULAR").put("requestedSlotType","POPULAR").put("relaxationLevel",0)
+                .put("soldOut",false).put("reasonAvailable",false).put("rating",4).put("reviewCount",3);
+        card.putArray("ingredients").addObject().put("semanticId","egg").put("name","달걀");
+        card.putArray("imageUrls").add("food.jpg");
+        return card;
+    }
+
+    private void supply(long version, ObjectNode... cards) {
+        when(supply.load(any())).thenReturn(Optional.of(new HomeSupply.Batch(version,"v1","5.11",
+                List.of(cards),null,cards.length==0)));
+    }
+
+    @Test
+    void homeSupplyFailureAndLockedModeDoNotReplaceSession() throws Exception {
+        var create = fresh().put("mode","POPULAR");
+        assertThat(home(SCOPE,create,503).path("code").asString()).isEqualTo("CARDS_NOT_READY");
+        home(SCOPE,fresh().put("mode","PERSONAL"),403);
+        home(SCOPE,fresh().put("mode","PERSONAL").put("categoryId","veg"),400);
+        home(SCOPE,command(0,0).put("mode","POPULAR").put("epoch","1"),409);
+        home(SCOPE,command(1,0).put("mode","POPULAR"),409);
+        supply(7,card(1).putNull("name"));
+        home(SCOPE,create,503);
+        assertThat(scalar("SELECT status FROM preference.swipe_session WHERE user_id=?")).isEqualTo("ACTIVE");
+        supply(7,card(1),card(2));
+        var result = home(SCOPE,create,200);
+        assertThat(result.path("cards").size()).isEqualTo(2);
+        assertThat(home(SCOPE,create,200)).isEqualTo(result);
+        home(SCOPE,create.put("view","LIST"),422);
+        assertThat(scalar("SELECT count(*) FROM preference.swipe_session WHERE status='ACTIVE' AND user_id=?")).isEqualTo("1");
+    }
+
+    @Test
+    void homeListingAndReturnPreservePendingUntilRealChange() throws Exception {
+        var pending = send(SWIPE,command(0,1).put("direction","RIGHT"),200).path("pendingActionId");
+        var list = home(SCOPE,command(1,0).put("mode","POPULAR").put("view","LIST"),200);
+        assertThat(list.path("pendingActionId")).isEqualTo(pending);
+        String path = "/products?sessionId="+user+"&scopeGeneration=0&epoch=0&snapshotVersion=0&anchorProductId="+user+"2";
+        home(path,null,503);
+        supply(0,card(1));
+        home(path,null,409);
+        supply(0,card(2),card(3));
+        assertThat(home(path,null,200).at("/items/0/productId").asString()).isEqualTo(user+"2");
+        home(path+"&restart=true",null,400);
+        home(SCOPE,command(2,0).put("mode","POPULAR"),400);
+        var back = home(SCOPE,command(2,0).put("mode","POPULAR").put("anchorProductId",user+"2")
+                .put("snapshotVersion","0"),200);
+        assertThat(back.path("pendingActionId")).isEqualTo(pending);
+        assertThat(scalar("SELECT count(exposed_at) FROM preference.swipe_slot WHERE session_id=?")).isEqualTo("1");
+        var change = command(3,0).put("mode","POPULAR").put("categoryId","veg");
+        when(supply.load(any())).thenReturn(Optional.empty());
+        home(SCOPE,change,503);
+        assertThat(scalar("SELECT status FROM preference.swipe_action WHERE user_id=?")).isEqualTo("PENDING");
+        supply(1,card(3));
+        var changed = home(SCOPE,change,200);
+        assertThat(changed.path("confirmedActionId")).isEqualTo(pending);
+        assertThat(changed.at("/unlock/unlockedNow").asBoolean()).isTrue();
+        assertThat(home("/unlock-status",null,200).path("likeCount").asInt()).isEqualTo(10);
+        assertThat(scalar("SELECT count(*) FROM preference.user_guide_history WHERE user_id=?")).isEqualTo("3");
+    }
+
+    @Test
+    void homeStagedRecoveryDoesNotShowExcludedCard() throws Exception {
+        db.update("UPDATE preference.swipe_slot SET slot_state='PREPARING' WHERE session_id=? AND slot_no=2",user);
+        var staged = send(FEEDBACK,command(0,1).put("reason","CANNOT_EAT"),202);
+        assertThat(home(SCOPE,fresh().put("mode","POPULAR"),409).path("code").asString()).isEqualTo("SAFETY_ADVANCE_REQUIRED");
+        home(SCOPE,command(1,0).put("mode","POPULAR").put("categoryId","other"),409);
+        var resumed = home(SCOPE,command(1,0).put("mode","POPULAR"),200);
+        assertThat(resumed.at("/stagedSafety/safetyActionId")).isEqualTo(staged.path("safetyActionId"));
+        assertThat(resumed.path("cards").isEmpty()).isTrue();
+    }
+
+    @Test
+    void homePersonalExposureIsCountedOnceAndSummaryNeedsExhaustion() throws Exception {
+        db.update("UPDATE preference.user_preference SET personalization_unlocked=true,confirmed_like_count=10 WHERE user_id=?",user);
+        supply(5,card(2).put("slotType","PERSONAL"),card(3).put("slotType","EXPLORE"));
+        var session = home(SCOPE,command(0,0).put("mode","PERSONAL"),200);
+        var event = fresh().put("sessionId",user).put("scopeGeneration","1").put("epoch","0")
+                .put("clientVisibleAt","2026-12-20T00:00:00Z").put("cardToken",session.at("/cards/1/cardToken").asString());
+        send("/impressions",event,409);
+        event.put("cardToken",session.at("/cards/0/cardToken").asString());
+        send("/impressions",event,200);
+        send("/impressions",event,200);
+        send("/impressions",event.put("commandId",UUID.randomUUID().toString()),200);
+        send("/impressions",event.put("clientVisibleAt","2026-12-20T00:00:01Z"),422);
+        assertThat(scalar("SELECT navigation_state->>'personalPosition' FROM preference.swipe_session WHERE user_id=?")).isEqualTo("1");
+        assertThat(scalar("SELECT authority_revision FROM preference.user_preference WHERE user_id=?")).isEqualTo("1");
+        home("/daily-summary",null,503);
+        supply(6);
+        var end = home(SCOPE,command(1,0).put("scopeGeneration","1").put("mode","PERSONAL").put("restart",true),200);
+        assertThat(end.path("exhausted").asBoolean()).isTrue();
+        var summary = home("/daily-summary",null,200);
+        assertThat(summary.path("viewedCount").asInt()).isEqualTo(2);
+        assertThat(summary.path("cartAddedCount").isNull()).isTrue();
+        when(cart.since(any(),any())).thenReturn(Optional.of(new HomeCartCounts.Counts(0,2)));
+        assertThat(home("/daily-summary",null,200).path("currentCartCount").asInt()).isEqualTo(2);
+        when(cart.since(any(),any())).thenThrow(new HomeCartCounts.Unavailable());
+        assertThat(home("/daily-summary",null,200).path("currentCartCount").isNull()).isTrue();
+        db.update("UPDATE preference.user_preference SET constraint_version=1 WHERE user_id=?",user);
+        home("/daily-summary",null,503);
+    }
+
+    @Test
+    void homeTakeoverRevokesOldTokenAndConcurrentFirstDisplayCountsOnce() throws Exception {
+        send(SWIPE,command(0,1).put("direction","RIGHT"),200);
+        var takeover = home(SCOPE,command(1,0).put("mode","POPULAR").put("takeover",true),200);
+        String token = takeover.at("/cards/0/cardToken").asString();
+        assertThat(token).isNotEqualTo("t2");
+        var event = fresh().put("sessionId",user).put("scopeGeneration","0").put("epoch","0")
+                .put("clientVisibleAt","2026-12-20T00:00:00Z").put("cardToken","t2");
+        send("/impressions",event,409);
+        var barrier = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Integer> display = () -> {
+                var body = event.deepCopy().put("commandId",UUID.randomUUID().toString()).put("cardToken",token);
+                barrier.await(5,TimeUnit.SECONDS);
+                return mvc.perform(request("/impressions",body)).andReturn().getResponse().getStatus();
+            };
+            var a = pool.submit(display);
+            var b = pool.submit(display);
+            assertThat(List.of(a.get(10,TimeUnit.SECONDS),b.get(10,TimeUnit.SECONDS))).containsExactly(200,200);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(scalar("SELECT count(exposed_at) FROM preference.swipe_slot WHERE session_id=?")).isEqualTo("2");
+        assertThat(scalar("SELECT navigation_state->>'personalPosition' FROM preference.swipe_session WHERE user_id=?")).isNull();
+    }
+
+    private String unlockWithOpenIntro(boolean shown) throws Exception {
+        var first = home(SCOPE,command(0,0).put("mode","POPULAR"),200);
+        String token = first.at("/guideClaims/0/claimToken").asString();
+        if (shown) home("/guides/HOME_INTRO",fresh().put("claimToken",token).put("action","SHOWN"),200);
+        send(SWIPE,command(1,1).put("direction","RIGHT"),200);
+        expose(2);
+        send(SWIPE,command(2,2).put("direction","UP"),200);
+        return token;
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true,false})
+    void homeGuideShownIntroDoesNotBlockUnlockAfterWriterChange(boolean takeover) throws Exception {
+        String token = unlockWithOpenIntro(true);
+        supply(7,card(1),card(2));
+        var change = takeover ? command(3,0).put("takeover",true) : fresh();
+        var result = home(SCOPE,change.put("mode","POPULAR"),200);
+        assertThat(result.at("/guideClaims/0/guideCode").asString("")).isEqualTo("FIRST_UNLOCK_MODAL");
+        assertThat(result.path("guideClaims").size()).isEqualTo(1);
+        assertThat(home(SCOPE,change,200)).isEqualTo(result);
+        var stale = home("/guides/HOME_INTRO",fresh().put("claimToken",token).put("action","COMPLETED"),409);
+        assertThat(stale.path("code").asString()).isEqualTo("STALE_CLAIM");
+        assertThat(scalar("""
+                SELECT claim_token FROM preference.user_guide_history WHERE user_id=? AND guide_code='HOME_INTRO'
+                  AND shown_at IS NOT NULL AND terminal_at IS NULL AND terminal_action IS NULL
+                """)).isEqualTo(token);
+        home("/unlock-status/modal-seen",fresh().put("claimToken",result.at("/guideClaims/0/claimToken").asString()),200);
+    }
+
+    @Test
+    void homeGuideActiveIntroCanStillFinishBeforeUnlockModal() throws Exception {
+        String token = unlockWithOpenIntro(true);
+        var resume = home(SCOPE,command(3,0).put("mode","POPULAR"),200);
+        assertThat(resume.path("guideClaims").isEmpty()).isTrue();
+        home("/guides/HOME_INTRO",fresh().put("claimToken",token).put("action","COMPLETED"),200);
+        var next = home(SCOPE,command(4,0).put("mode","POPULAR"),200);
+        assertThat(next.at("/guideClaims/0/guideCode").asString()).isEqualTo("FIRST_UNLOCK_MODAL");
+    }
+
+    @Test
+    void homeGuideUnacknowledgedIntroStaysReservedAfterTakeover() throws Exception {
+        String token = unlockWithOpenIntro(false);
+        var result = home(SCOPE,command(3,0).put("mode","POPULAR").put("takeover",true),200);
+        assertThat(result.path("guideClaims").isEmpty()).isTrue();
+        assertThat(scalar("""
+                SELECT claim_token FROM preference.user_guide_history WHERE user_id=? AND guide_code='HOME_INTRO'
+                  AND shown_at IS NULL AND terminal_at IS NULL
+                """)).isEqualTo(token);
+    }
+
+    @Test
+    void homeGuideClaimsRequireDisplayAndTerminalActionsMatchCode() throws Exception {
+        var first = home(SCOPE,command(0,0).put("mode","POPULAR"),200);
+        String token = first.at("/guideClaims/0/claimToken").asString();
+        var guide = fresh().put("claimToken",token).put("action","COMPLETED");
+        home("/guides/HOME_INTRO",guide,409);
+        home("/guides/HOME_INTRO",guide.put("action","LATER"),400);
+        home("/guides/HOME_INTRO",guide.put("action","SHOWN"),200);
+        home("/guides/HOME_INTRO",guide,200);
+        home("/guides/HOME_INTRO",fresh().put("claimToken",token).put("action","SKIPPED"),200);
+        send(SWIPE,command(1,1).put("direction","RIGHT"),200);
+        expose(2);
+        send(SWIPE,command(2,2).put("direction","UP"),200);
+        var modal = home(SCOPE,command(3,0).put("mode","POPULAR"),200);
+        assertThat(modal.at("/guideClaims/0/guideCode").asString()).isEqualTo("FIRST_UNLOCK_MODAL");
+        String claim = modal.at("/guideClaims/0/claimToken").asString();
+        home("/unlock-status/modal-seen",fresh().put("claimToken",claim),200);
+        home("/guides/FIRST_UNLOCK_MODAL",fresh().put("claimToken",claim).put("action","LATER"),200);
+        assertThat(home("/unlock-status",null,200).path("firstUnlockModalPending").asBoolean()).isFalse();
+        assertThat(home("/categories",null,200).at("/items/0/name").asString()).isEqualTo("전체");
     }
 }
