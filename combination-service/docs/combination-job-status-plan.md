@@ -1,5 +1,9 @@
 # 2.5.5 생성 작업 접수·상태 조회 구현 준비
 
+> 2026-12-23: 다른 컴퓨터에서 작성한 준비 문서를 보존했다. #128 병합 후 구현을 시작했으며,
+> 실제 구현 범위·계약·남은 의존성과 실행 방법은 [generation-jobs.md](generation-jobs.md)를 따른다.
+> 아래의 "새 문서 한 파일뿐", "아직 구현하지 않았다"는 최초 준비 커밋 시점의 기록이다.
+
 - 구현 이슈: [#129](https://github.com/LGCNS-AM06-Final-TEAM4/backend/issues/129)
 - 선행 계산 PR: [#128](https://github.com/LGCNS-AM06-Final-TEAM4/backend/pull/128), 이슈 #118
 - 관련 공통·조건 API PR: [#107](https://github.com/LGCNS-AM06-Final-TEAM4/backend/pull/107)
