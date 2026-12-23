@@ -502,6 +502,19 @@ class ProductSearchPostgresTest {
     }
 
     @Test
+    void autocompleteImageUrlMatchesSearchAndIsNullWhenMissing() throws Exception {
+        jdbc.update("UPDATE catalog.product SET image_url='https://img.example/001.jpg' WHERE product_id='001'");
+        jdbc.update("UPDATE catalog.product SET image_url=' ' WHERE product_id='01'");
+        List<String> images = List.of("https://img.example/001.jpg", "null", "null", "null", "null");
+        for (String path : List.of(PATH, PATH + "/autocomplete")) {
+            JsonNode result = data(get(path).principal(() -> "u1").param("keyword", "abc"));
+            JsonNode products = result.get(path.equals(PATH) ? "items" : "products");
+            assertEquals(List.of("001", "01", "1", "2", "10"), products.findValuesAsString("productId"), path);
+            assertEquals(images, products.findValues("imageUrl").stream().map(url -> url.isNull() ? "null" : url.asString()).toList(), path);
+        }
+    }
+
+    @Test
     void candidatesRequireInternalKeyAndDoNotUseMemberAllergyFilter() throws Exception {
         mvc.perform(get("/internal/v1/products/candidates").param("keyword","abc")).andExpect(status().isUnauthorized());
         mvc.perform(get("/internal/v1/products/candidates").param("keyword","abc")
@@ -600,6 +613,36 @@ class ProductSearchPostgresTest {
         jdbc.update("UPDATE catalog.product SET source_revision = 2");
         mvc.perform(search()).andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.error.code").value("SAFETY_CONTEXT_NOT_READY"));
+    }
+
+    @Test
+    void onlyUnreviewedMatchesAreEmptyWhileAnotherProductIsReviewed() throws Exception {
+        when(safety.current("u1")).thenReturn(new Context(List.of("MILK"), List.of(), "d1", "2"));
+        for (String keyword : List.of("%_", "일치없음")) {
+            assertEquals(0, data(get(PATH).principal(() -> "u1").param("keyword", keyword)).get("totalCount").asInt());
+        }
+    }
+
+    @Test
+    void manyApprovalsDoNotBreakSearchWithoutReviewedMatches() throws Exception {
+        // PostgreSQL은 한 쿼리에 값을 65,535개까지만 넣을 수 있다
+        var approvals = new java.util.ArrayList<>(java.util.stream.IntStream.range(0, 70_000)
+                .mapToObj(i -> new SearchProperties.SafetyApproval("old" + i, "c1", 1, "d1")).toList());
+        when(safety.current("u1")).thenReturn(new Context(List.of("MILK"), List.of(), "d1", "2"));
+        doReturn(approvals).when(properties).safetyApprovals();
+        mvc.perform(get(PATH).principal(() -> "u1").param("keyword", "일치없음")).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("SAFETY_CONTEXT_NOT_READY"));
+        approvals.add(new SearchProperties.SafetyApproval("001", "c1", 1, "d1"));
+        assertEquals(0, data(get(PATH).principal(() -> "u1").param("keyword", "일치없음")).get("totalCount").asInt());
+    }
+
+    @Test
+    void searchReadsOnlyMatchingProducts() throws Exception {
+        jdbc.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public");
+        jdbc.execute("SELECT public.pg_stat_statements_reset()");
+        assertEquals(1, data(get(PATH).principal(() -> "u1").param("keyword", "흰 우유")).get("totalCount").asInt());
+        assertEquals(1L, jdbc.queryForObject("SELECT sum(rows) FROM public.pg_stat_statements "
+                + "WHERE query ILIKE 'SELECT%FROM catalog.product %'", Long.class));
     }
 
     @Test
