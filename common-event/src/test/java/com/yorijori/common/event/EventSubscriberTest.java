@@ -2,9 +2,11 @@ package com.yorijori.common.event;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
@@ -15,18 +17,19 @@ import tools.jackson.databind.json.JsonMapper;
 class EventSubscriberTest extends EventTestSupport {
 
     @Test
-    void 한_스트림에_여러_이벤트가_와도_각자의_handler로_가고_나머지는_건너뛴다() {
+    void 한_스트림에_여러_이벤트가_와도_각자의_handler로_가고_무시하기로_한_것은_건너뛴다() {
         service.send("A", "a1", 1);
-        service.send("Unknown", "x1", 2);
+        service.send("Ignored", "x1", 2);
         service.send("B", "b1", 3);
 
-        service.start(props(Map.of()), service.recording("A"), service.recording("B"));
+        service.start(props(Set.of("Ignored"), Duration.ofMinutes(30)), service.recording("A"), service.recording("B"));
 
         await("처리", () -> service.appliedRevisions().size() == 2 && service.pending() == 0);
         assertThat(service.appliedRevisions()).containsExactly(1L, 3L);
         assertThat(service.jdbc.sql("SELECT consumer_name FROM inbox_event ORDER BY 1").query(String.class).list())
                 .containsExactly("consumer.A", "consumer.B");
         assertThat(service.redis.hasKey(dead)).isFalse();
+        assertThat(logs("WARN")).isEmpty();
     }
 
     @Test

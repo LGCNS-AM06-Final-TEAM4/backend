@@ -1,4 +1,4 @@
-# 비밀번호 만들기 · 넣기 (12/18 결정 B안의 금고 7개 + 12/22 JWT 금고에 값을 채운다)
+# 비밀번호 만들기 · 넣기 (12/18 결정 B안의 금고 7개 + 12/22 JWT · 내부 공유 키 금고에 값을 채운다)
 #
 # tfstate · 코드에 비밀번호가 남지 않게 두 가지를 쓴다.
 #   ephemeral : 실행하는 동안에만 메모리에 있는 값. state에 저장되지 않는다
@@ -29,6 +29,13 @@ ephemeral "aws_secretsmanager_random_password" "jwt" {
   exclude_punctuation = true
 }
 
+ephemeral "aws_secretsmanager_random_password" "internal_api" {
+  count = var.data_stage_enabled ? 1 : 0
+
+  password_length     = 64
+  exclude_punctuation = true
+}
+
 ephemeral "aws_secretsmanager_random_password" "db" {
   for_each            = toset(var.data_stage_enabled ? local.business_services : [])
   password_length     = 32
@@ -53,6 +60,18 @@ resource "aws_secretsmanager_secret_version" "jwt" {
   secret_id = aws_secretsmanager_secret.jwt.id
   secret_string_wo = jsonencode({
     JWT_SECRET = ephemeral.aws_secretsmanager_random_password.jwt[0].random_password
+  })
+  secret_string_wo_version = var.secret_generation
+}
+
+# 내부 공유 키 금고: INTERNAL_API_KEY (업무 서비스만 연다)
+# secret_generation을 올리면 이 키도 바뀐다. 키를 확인하는 identity-service와 보내는 community-service를 함께 다시 띄운다
+resource "aws_secretsmanager_secret_version" "internal_api" {
+  count = var.data_stage_enabled ? 1 : 0
+
+  secret_id = aws_secretsmanager_secret.internal_api.id
+  secret_string_wo = jsonencode({
+    INTERNAL_API_KEY = ephemeral.aws_secretsmanager_random_password.internal_api[0].random_password
   })
   secret_string_wo_version = var.secret_generation
 }

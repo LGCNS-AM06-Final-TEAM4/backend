@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration;
@@ -69,6 +71,29 @@ class EventAutoConfigurationTest extends EventTestSupport {
         app().run(context -> assertThat(context).getFailure().rootCause().hasMessageContaining("events.group"));
         app().withPropertyValues("events.group=" + group, "events.max-len=0")
                 .run(context -> assertThat(context).getFailure().rootCause().hasMessageContaining("events.max-len"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"events.retry-delay", "events.unknown-hold", "events.outbox.poll-delay",
+            "events.outbox.batch-size"})
+    void 간격이나_건수가_0이나_음수면_시작하지_않는다(String key) {
+        for (String value : new String[] {"0", "-1"}) {
+            app().withPropertyValues("events.group=" + group, key + "=" + value)
+                    .run(context -> assertThat(context).getFailure().rootCause().hasMessageContaining(key));
+        }
+    }
+
+    @Test
+    void 무시할_이벤트를_설정에서_읽고_구독과_겹치면_시작하지_않는다() {
+        String ignored = "events.ignored." + stream;
+        app().withPropertyValues("events.group=" + group, ignored + "=Other,Another").run(context -> {
+            EventProperties props = context.getBean(EventProperties.class);
+            assertThat(props.ignoredTypesOf(stream)).containsExactlyInAnyOrder("Other", "Another");
+            assertThat(props.ignoredTypesOf("other")).isEmpty();
+            assertThat(props.unknownHold()).isEqualTo(java.time.Duration.ofMinutes(30));
+        });
+        app().withPropertyValues("events.group=" + group, ignored + "=Sample")
+                .run(context -> assertThat(context).getFailure().rootCause().hasMessageContaining("events.ignored"));
     }
 
     @Test

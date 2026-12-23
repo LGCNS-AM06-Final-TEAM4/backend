@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
@@ -217,8 +218,19 @@ abstract class EventTestSupport {
     }
 
     EventProperties props(Map<String, String> routes, Map<String, Long> maxLenByStream) {
-        return new EventProperties(true, group, Duration.ofMillis(100), 3, 10_000, maxLenByStream, 1_000,
-                "{stream}:{group}:dead", new EventProperties.Outbox(true, Duration.ofMillis(50), 50, 3, routes));
+        return props(routes, maxLenByStream, Set.of(), Duration.ofMinutes(30));
+    }
+
+    /** @param ignoredTypes 이 서비스가 일부러 받지 않는 eventType */
+    EventProperties props(Set<String> ignoredTypes, Duration unknownHold) {
+        return props(Map.of(), Map.of(), ignoredTypes, unknownHold);
+    }
+
+    private EventProperties props(Map<String, String> routes, Map<String, Long> maxLenByStream,
+                                  Set<String> ignoredTypes, Duration unknownHold) {
+        return new EventProperties(true, group, Duration.ofMillis(100), 3, Map.of(stream, ignoredTypes), unknownHold,
+                10_000, maxLenByStream, 1_000, "{stream}:{group}:dead",
+                new EventProperties.Outbox(true, Duration.ofMillis(50), 50, 3, routes));
     }
 
     static void await(String what, BooleanSupplier condition) {
