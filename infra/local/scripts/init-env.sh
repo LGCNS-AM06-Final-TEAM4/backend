@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # infra/local/.env를 처음 한 번 만든다.
-# - .env.example을 복사하고, DB · Valkey 비밀번호 8개와 JWT 서명 키, 내부 API 공유 키를 랜덤으로 채운다.
+# - .env.example을 복사하고, DB · Valkey 비밀번호 8개와 JWT 서명 키, 내부 API 공유 키, 검색 서명 키를 랜덤으로 채운다.
 # - 주석 처리된 선택 항목은 그대로 둔다.
 # - .env가 이미 있으면 아무것도 바꾸지 않고 실패로 끝난다 (DB는 처음 만들 때의 비밀번호를 기억하므로 덮어쓰지 않는다).
 # - 비밀번호 값은 화면에 찍지 않는다. 만든 .env의 권한은 600.
@@ -23,6 +23,7 @@ required_keys=(
     REDIS_PASSWORD
     JWT_SECRET
     INTERNAL_API_KEY
+    SEARCH_TOKEN_KEY
 )
 
 fail() {
@@ -54,7 +55,7 @@ while IFS= read -r line || [ -n "${line}" ]; do
         # 값이 비어 있는 "KEY=" 줄만 채운다 (주석 줄 "# KEY=" 는 건드리지 않음)
         if [ "${line}" = "${key}=" ]; then
             bytes=16
-            if [ "${key}" = JWT_SECRET ] || [ "${key}" = INTERNAL_API_KEY ]; then
+            if [ "${key}" = JWT_SECRET ] || [ "${key}" = INTERNAL_API_KEY ] || [ "${key}" = SEARCH_TOKEN_KEY ]; then
                 bytes=32
             fi
             value="$(openssl rand -hex "${bytes}")"

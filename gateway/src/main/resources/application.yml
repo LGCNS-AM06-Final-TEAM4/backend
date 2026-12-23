@@ -30,6 +30,13 @@ spring:
                   - OPTIONS
                 allowedHeaders:
                   - "*"
+                # 브라우저가 응답에서 읽는 헤더
+                # ETag: 최근 검색어 삭제의 If-Match로, Preference-Profile-Version: 취향 수정의 If-Preference-Profile-Version으로 보낸다
+                # Preference-Epoch: 취향이 초기화됐는지 확인할 때 쓴다
+                exposedHeaders:
+                  - ETag
+                  - Preference-Profile-Version
+                  - Preference-Epoch
                 allowCredentials: true
           routes:
             - id: identity-service
