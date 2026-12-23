@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,7 +15,9 @@ class Settings(BaseSettings):
 
     stt_timeout_seconds: float = Field(default=30, gt=0, le=120)
     stt_enabled: bool = False
-    internal_key: str = Field(default="", repr=False)
+    internal_key: str = Field(
+        default="", repr=False, validation_alias=AliasChoices("INTERNAL_API_KEY", "internal_key")
+    )
     extract_input_usd_per_million: float | None = Field(None, ge=0, allow_inf_nan=False)
     extract_output_usd_per_million: float | None = Field(None, ge=0, allow_inf_nan=False)
     household_write_url: str | None = None

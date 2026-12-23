@@ -80,6 +80,8 @@ async def create(body: ShoppingInput, user: User, cfg: Config, db: DB):
             shopping_extract.extract(body.utterance, cfg, metrics), timeout=10
         )
         check_count(c.headcount)
+    except shopping_extract.TooManyTerms as exc:
+        raise Problem(400, "VALIDATION_ERROR") from exc
     except (TimeoutError, OpenAIError, ValueError, IndexError) as exc:
         failure = (
             Problem(504, "AI_TIMEOUT", requestId=rid)
@@ -145,7 +147,7 @@ def patch(requestId: UUID, body: Change, request: Request, user: User, db: DB, c
         if row.dirty_count or "saveHeadcountAsDefault" in data or "headcount" in data:
             key = command(request)
             if body.saveHeadcountAsDefault or (
-                (row.dirty_count or "saveHeadcountAsDefault" in data)
+                "saveHeadcountAsDefault" in data
                 and (
                     cfg.household_read_url
                     or cfg.household_write_url

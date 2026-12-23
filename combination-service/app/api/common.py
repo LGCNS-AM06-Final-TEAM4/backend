@@ -1,3 +1,4 @@
+import logging
 import re
 from uuid import UUID
 
@@ -75,8 +76,19 @@ def install(app):
             ),
         )
 
+    def log_db_error(exc):
+        # SQL and parameters can contain user utterances.
+        cause = getattr(exc, "orig", None)
+        logging.getLogger(__name__).error(
+            "Database failure type=%s cause=%s sqlstate=%s",
+            type(exc).__name__,
+            type(cause).__name__,
+            getattr(cause, "sqlstate", None),
+        )
+
     @app.exception_handler(SQLAlchemyError)
     async def unavailable(request, exc):
+        log_db_error(exc)
         return await problem(request, Problem(503, "SERVICE_UNAVAILABLE"))
 
     @app.exception_handler(Exception)
@@ -105,6 +117,8 @@ def install(app):
             ) as cache:
                 if not cache.ping():
                     raise Problem(503, "SERVICE_UNAVAILABLE")
-        except (RedisError, SQLAlchemyError):
+        except (RedisError, SQLAlchemyError) as exc:
+            if isinstance(exc, SQLAlchemyError):
+                log_db_error(exc)
             raise Problem(503, "SERVICE_UNAVAILABLE") from None
         return ok({"status": "UP"})

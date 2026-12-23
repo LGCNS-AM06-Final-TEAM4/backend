@@ -77,16 +77,38 @@ COUNTS = {
 }
 
 
-COUNTS.update(
-    {
-        "열" + word: 10 + COUNTS[word]
-        for word in ("한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉")
-    }
-)
+for tens, prefix in enumerate(
+    ("열", "스물", "서른", "마흔", "쉰", "예순", "일흔", "여든", "아흔"), 1
+):
+    COUNTS[prefix] = tens * 10
+    for unit in ("한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉"):
+        COUNTS[prefix + unit] = tens * 10 + COUNTS[unit]
 COUNTS["스무"] = 20
 COUNT_UNIT = r"(?:명|인분|사람|인(?![가-힣]))"
 RANGE = re.compile(rf"\d+\s*[-~–]\s*\d+\s*{COUNT_UNIT}")
 COUNT = re.compile(rf"(-?\d+|{'|'.join(sorted(COUNTS, key=len, reverse=True))})\s*{COUNT_UNIT}")
+
+
+CORRECTION = r"\s*[,，]?\s*(?:말고|아니라|아니고|아니)\s*[,，]?\s*"
+DATE_TOKEN = r"(?:(?:다음|이번)\s*주\s*)?[월화수목금토일]요일|오늘|내일|모레|(?:\d{4}년\s*)?\d{1,2}월\s*\d{1,2}일"
+COUNT_TOKEN = rf"{RANGE.pattern}|{COUNT.pattern}"
+COUNT_CORRECTION = re.compile(rf"(?:{COUNT_TOKEN}){CORRECTION}(?={COUNT_TOKEN})")
+DATE_CORRECTION = re.compile(rf"(?:{DATE_TOKEN}){CORRECTION}(?={DATE_TOKEN})")
+
+
+MONEY_TOKEN = r"\d[\d,.]*(?:\s*만)?(?:\s*\d+)?(?:\s*천)?\s*원"
+MONEY_CORRECTION = re.compile(rf"{MONEY_TOKEN}{CORRECTION}(?={MONEY_TOKEN})")
+
+
+def corrected_text(text):
+    # Remove a rejected value only when another value of the same kind follows.
+    text = re.sub(
+        r"(열|스물|서른|마흔|쉰|예순|일흔|여든|아흔)\s+(?=(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉)\s*(?:명|인|사람))",
+        r"\1",
+        text,
+    )
+    text = MONEY_CORRECTION.sub("", text)
+    return DATE_CORRECTION.sub("", COUNT_CORRECTION.sub("", text))
 
 
 def amount_krw(text):
@@ -122,6 +144,7 @@ def parse_date(text, today):
 
 
 def extract_rules(text, today):
+    text = corrected_text(text)
     c = Conditions()
     c.situation = next((w for w in SITUATIONS if w in text), None)
     c.place = next((v for k, v in PLACES.items() if k in text), None)
@@ -131,7 +154,7 @@ def extract_rules(text, today):
             c.timeOfDay = v
     if RANGE.search(text):
         c.headcount = None
-    elif m := COUNT.search(text.replace("열 ", "열")):
+    elif m := COUNT.search(text):
         c.headcount = COUNTS[m[1]] if m[1] in COUNTS else int(m[1])
     else:
         c.headcount = next((COUNTS[k] for k in ("혼자", "둘이", "셋이", "넷이") if k in text), None)
@@ -170,12 +193,18 @@ def extract_rules(text, today):
         if x not in ("있어", "그리고", "저는", "나는", "제", "내", "저", "있고")
     ]
     c.excludes = list(dict.fromkeys(terms(group + r"\s*(?:빼|제외|못\s*먹)")))
+    if len(c.excludes) > 40 or len(c.allergens) > 40:
+        raise TooManyTerms
     remaining = text
     for food in FOODS:
         if food in remaining and food not in c.excludes + c.allergens:
             c.dishes.append(food)
             remaining = remaining.replace(food, "")
     return c
+
+
+class TooManyTerms(ValueError):
+    """The request cannot represent all explicit constraints without data loss."""
 
 
 def merge_conditions(text, rules, content):
@@ -187,7 +216,15 @@ def merge_conditions(text, rules, content):
         if value is None or key not in Conditions.model_fields or key == "situationCode":
             continue
         if key in ("allergens", "excludes", "dishes") and isinstance(value, list):
-            value = [x for x in value if isinstance(x, str) and 0 < len(x.strip()) <= 120]
+            value = list(
+                dict.fromkeys(
+                    x.strip() for x in value if isinstance(x, str) and 0 < len(x.strip()) <= 120
+                )
+            )
+            if len(value) > 40:
+                value = [x for x in value if x in text]
+                if len(value) > 40:
+                    raise TooManyTerms
         try:
             field = Conditions.model_validate({key: value})
         except ValueError:
@@ -195,10 +232,22 @@ def merge_conditions(text, rules, content):
         if key == "headcount" and not 1 <= value <= 20:
             continue
         setattr(parsed, key, getattr(field, key))
+    text = corrected_text(text)
     for key in rules.model_fields_set:
         value = getattr(rules, key)
         if key in ("excludes", "allergens", "dishes"):
             value = list(dict.fromkeys(value + getattr(parsed, key)))
+            if len(value) > 40:
+                # Preserve all rule terms and model terms explicitly grounded in the input.
+                value = [term for term in value if term in getattr(rules, key) or term in text]
+                if len(value) > 40:
+                    raise TooManyTerms
+        elif (
+            key in ("place", "situation", "timeOfDay", "cookingTime")
+            and key in parsed.model_fields_set
+            and getattr(parsed, key) not in (None, "ANY")
+        ):
+            continue
         if value is not None:
             setattr(parsed, key, value)
     if RANGE.search(text):
@@ -207,6 +256,8 @@ def merge_conditions(text, rules, content):
         setattr(
             parsed, key, [x for x in getattr(parsed, key) if x not in {"원", "만원", "천원", "건"}]
         )
+    if rules.date is None and re.search(r"\d{1,2}월\s*\d{1,2}일", text):
+        parsed.date = None
     parsed.dishes = [x for x in parsed.dishes if x not in parsed.excludes + parsed.allergens]
     return Conditions.model_validate(parsed.model_dump())
 

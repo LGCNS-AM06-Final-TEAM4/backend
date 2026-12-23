@@ -14,6 +14,10 @@ Gateway가 외부 X-User-Id를 제거하고 인증된 ID를 넣는 환경에서�
 
 ## 연동 설정
 
-HOUSEHOLD_READ_URL, HOUSEHOLD_WRITE_URL에 {userId}를 포함한 내부 URL을 설정하고 INTERNAL_KEY를 주입한다. 저장 시 headcount, 해제 시 useOnboardingDefault=true와 함께 expectedVersion 및 Idempotency-Key를 전달한다. 연동 설정과 기존 기본값이 모두 없는 경우 미체크 확정은 로컬에서만 처리한다.
+HOUSEHOLD_READ_URL, HOUSEHOLD_WRITE_URL에 {userId}를 포함한 내부 URL을 설정하고 INTERNAL_API_KEY를 주입한다. 저장 시 headcount, 해제 시 useOnboardingDefault=true와 함께 If-Preference-Profile-Version 및 Idempotency-Key를 전달한다. 연동 설정과 기존 기본값이 모두 없는 경우 미체크 확정은 로컬에서만 처리한다.
 
 live 조건 추출의 ai_call_log에는 요청 ID, 모델, 토큰, 지연(ms), 예상 USD 비용, 상태만 남긴다. 모델에 맞게 EXTRACT_INPUT_USD_PER_MILLION 및 EXTRACT_OUTPUT_USD_PER_MILLION을 설정한다. 단가 또는 사용량이 없으면 비용은 NULL이다. 캐시 할인은 반영하지 않는다.
+
+조회는 응답 본문의 onboarding.answers.householdSize와 응답 헤더 Preference-Profile-Version을 사용한다. 저장 성공 시 새 버전도 같은 응답 헤더로 확인한다. 두 요청에 X-Internal-Key가 필요하다. 인원 변경만으로는 기존 기본값을 해제하지 않는다. 해제하려면 confirm=true, saveHeadcountAsDefault=false를 명시한다.
+
+로컬 compose는 Gateway가 외부 사용자 헤더를 제거하고 인증된 ID를 전달하는 내부 네트워크에서만 TRUST_GATEWAY를 활성화한다. 음성 인식은 STT_ENABLED=true로 별도 활성화한다.
