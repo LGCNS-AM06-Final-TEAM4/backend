@@ -17,24 +17,34 @@ scripts/init-env.sh
 **② `.env`가 있으면 빠졌거나 빈 키의 이름만 확인하기.** `.env`를 덮어쓰거나 지우지 않아요.
 
 ```bash
-grep -oE '^[A-Z_]+=' .env.example | while read -r key; do
-  tr -d '\r' < .env | grep -qE "^${key}[\"' ]*[^\"' ]" || echo "${key%=}"
-done
+awk '
+  /^[ \t]*(export[ \t]+)?[A-Z_]+[ \t]*[=:]/ {
+    name = $0; sub(/^[ \t]*(export[ \t]+)?/, "", name); sub(/[ \t]*[=:].*/, "", name)
+    value = $0; sub(/^[^=:]*[=:]/, "", value)
+    if (FILENAME == ".env.example") names[++n] = name
+    else filled[name] = (value !~ /^[ \t]*(("[ \t]*"|\047[ \t]*\047)[ \t]*(#.*)?)?[ \t\r]*$/)
+  }
+  END { for (i = 1; i <= n; i++) if (!filled[names[i]]) print names[i] }
+' .env.example .env
 ```
 
 - `INTERNAL_API_KEY`나 `SEARCH_TOKEN_KEY`가 나오면 ③으로 채워요.
 - `*_PASSWORD`가 나오면 직접 채우지 말고 사용자에게 알려요. DB 비밀번호는 처음 만들 때 볼륨에 저장돼서, `.env`만 바꾸면 접속이 막혀요.
 - `JWT_SECRET`, `GOOGLE_*`는 [infra/local/README.md](infra/local/README.md) 2절을 봐요.
 
-**③ `INTERNAL_API_KEY`와 `SEARCH_TOKEN_KEY` 채우기.** 없거나 비어 있는 키만 채워요. 이미 값이 있으면 그대로 두고, 값은 화면에 나오지 않아요.
+**③ `INTERNAL_API_KEY`와 `SEARCH_TOKEN_KEY` 채우기.** 없거나 비어 있는 키만 채워요. 이미 값이 있으면 그대로 두고, 값은 화면에 나오지 않아요. ②와 ③은 Compose처럼 `export`나 `=` 앞뒤 공백이 있는 줄도 읽고, 같은 키가 여러 줄이면 마지막 줄을 봐요. 중복된 줄은 지우지 않아요.
 
 ```bash
 for name in INTERNAL_API_KEY SEARCH_TOKEN_KEY; do
   key=$(openssl rand -hex 32) && [ ${#key} -eq 64 ] && (umask 077; NAME=$name KEY=$key awk '
-    BEGIN { prefix = ENVIRON["NAME"] "=" }
-    index($0, prefix) == 1 { seen = 1; if (substr($0, length(prefix) + 1) ~ /^["\047 \r]*$/) $0 = prefix ENVIRON["KEY"] }
-    { print }
-    END { if (!seen) print prefix ENVIRON["KEY"] }
+    { line[NR] = $0 }
+    $0 ~ "^[ \t]*(export[ \t]+)?" ENVIRON["NAME"] "[ \t]*[=:]" { last = NR }
+    END {
+      if (!last) line[last = NR + 1] = ENVIRON["NAME"] "="
+      value = line[last]; sub(/^[^=:]*[=:]/, "", value)
+      if (value ~ /^[ \t]*(("[ \t]*"|\047[ \t]*\047)[ \t]*(#.*)?)?[ \t\r]*$/) sub(/[=:].*/, "=" ENVIRON["KEY"], line[last])
+      for (i = 1; i in line; i++) print line[i]
+    }
   ' .env > .env.tmp && mv .env.tmp .env); rm -f .env.tmp; unset key
 done
 ```
