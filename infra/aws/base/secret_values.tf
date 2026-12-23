@@ -12,8 +12,8 @@
 #
 # 넣지 않는 것: OPENAI_API_KEY (사람이 직접 combination 금고에 추가), GOOGLE_CLIENT_ID · GOOGLE_CLIENT_SECRET (사람이 직접
 #              identity 금고에 추가), RDS 관리자 비밀번호 (RDS가 직접 관리)
-# TODO(③단계): 서비스별 DB 계정(<스키마>_svc)을 RDS 안에 만드는 일. 로컬 infra/local/db/init/01-schemas.sh처럼
-#              관리자 비밀번호 + 각 금고의 DB_PASSWORD로 계정 · 스키마를 만드는 1회성 ECS 작업으로 할 예정
+# 서비스별 DB 계정(<스키마>_svc)은 여기서 만든 DB_PASSWORD로 ③단계의 1회성 ECS 작업이 RDS 안에 만든다 (db_init.tf).
+# secret_generation을 올리면 그 작업을 다시 돌려야 RDS 계정 비밀번호가 새 값과 맞는다
 
 # 기호를 빼서 JDBC URL · psql · Redis AUTH 어디에 넣어도 따옴표 문제가 없게 한다
 ephemeral "aws_secretsmanager_random_password" "redis" {

@@ -76,7 +76,7 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 
 - 켜는 순간부터 요금: 비공개 ALB와 NAT 인스턴스(+ 디스크 8GiB · 공인 IPv4). **태스크가 0개여도 나가요.** ALB는 끄는 기능이 없어서 밤 · 주말에도 나가고, NAT는 만들자마자 켜진 채라 다음 평일 18:10까지 나가요. ECS는 태스크를 늘릴 때부터예요.
 - 태스크를 늘리기 전에 `yorijori/dev/identity-service` 금고에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 사람이 넣어야 해요. 이미 있는 `DB_PASSWORD`는 그대로 두고 두 값을 한 번에 저장해요. 없으면 identity 태스크가 시작하지 못해요.
-- RDS 안에 서비스별 DB 계정 · 스키마를 만드는 1회성 작업도 먼저 해야 해요 (아직 없음, `secret_values.tf`의 TODO).
+- 태스크를 늘리기 전에 아래 "DB 계정 만들기"를 한 번 돌려요. 안 하면 Java 서비스 5개가 DB에 접속하지 못해 종료돼요.
 - 값이 정해지지 않은 환경변수(`SEARCH_*`, 홈 추천 안전 기준)는 `service_extra_env`(`base/variables.tf`)에 이름만 적어 뒀어요. 비어 있는 동안 해당 기능은 닫혀 있어요.
 - combination은 전용 보안 그룹을 써서 gateway와 order만 부를 수 있어요 (`TRUST_GATEWAY=true`라 `X-User-Id`를 그대로 믿기 때문).
 - CloudFront VPC Origin은 배포 완료까지 최대 15분 걸려요. ALB 보안 그룹은 VPC Origin이 만든 보안 그룹(`CloudFront-VPCOrigins-Service-SG`)에서만 받는데, 이 그룹은 VPC Origin이 생긴 뒤에 있어요. 처음 `apply`가 이 그룹을 못 찾아 멈추면 `apply`를 한 번 더 해요.
@@ -85,6 +85,32 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - `apply`가 끝나면 GitHub 저장소 변수 `ECS_ROLLOUT_ENABLED`를 `true`로 바꾸고 deploy.yml을 `all`로 한 번 돌려요. 그 전에는 이미지만 올라가요. 켠 뒤에는 ECS 이름이 다르거나 권한이 없으면 배포가 실패로 끝나요.
 - 태스크를 늘리는 순서: platform(eureka · config)이 healthy가 된 뒤 업무 서비스 6개, 마지막에 gateway예요. Java 서비스는 Config Server가 없으면 재시도 없이 약 10초 만에 종료돼요 (`SPRING_CLOUD_CONFIG_FAIL_FAST=true`).
 - 아침: NAT · RDS가 08:40에 켜진 뒤 태스크를 늘려요. 저녁: 18:00에 태스크를 0개로 줄인 뒤 18:10에 NAT · RDS를 꺼요.
+
+### DB 계정 만들기 (③단계 뒤 한 번)
+
+RDS 안에 스키마 6개와 서비스별 계정(`<스키마>_svc`)을 만들어요. `apply`로는 실행되지 않아서 사람이 직접 돌려요.
+다시 돌려도 데이터는 그대로이고 비밀번호만 금고 값에 맞춰요. `secret_generation`을 올린 뒤에는 꼭 다시 돌리고 서비스도 다시 띄워요.
+
+RDS와 NAT 인스턴스가 켜져 있을 때 실행해요.
+
+```bash
+export AWS_PROFILE=yorijori AWS_REGION=ap-northeast-2
+cd infra/aws/base
+CLUSTER=$(terraform output -raw ecs_cluster_name)
+SUBNET=$(terraform output -json subnet_ids | jq -r '.app[0]')
+SG=$(terraform output -json security_group_ids | jq -r '.ecs')
+TASK=$(aws ecs run-task --cluster "$CLUSTER" --task-definition yorijori-dev-db-init --launch-type FARGATE \
+  --network-configuration "awsvpcConfiguration={subnets=[$SUBNET],securityGroups=[$SG],assignPublicIp=DISABLED}" \
+  --query 'tasks[0].taskArn' --output text)
+aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK"
+aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" \
+  --query 'tasks[0].{exitCode:containers[0].exitCode,reason:stoppedReason}'
+aws logs tail /ecs/yorijori-dev/db-init --since 15m
+```
+
+- 성공: `exitCode`가 `0`이고 로그 마지막 줄이 `완료: 스키마 6개와 서비스 계정이 준비됐어요`예요.
+- `exitCode`가 `0`이 아니면 로그에서 이유를 보고, 고친 뒤 같은 명령을 다시 돌려요.
+- `exitCode`가 `null`이면 작업이 시작하지 못한 거예요. `reason`에서 이미지 받기(NAT)나 금고 읽기 오류를 확인해요.
 
 ## 규칙
 

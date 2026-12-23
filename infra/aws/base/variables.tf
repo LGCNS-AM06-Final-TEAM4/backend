@@ -227,6 +227,12 @@ variable "ecs_bootstrap_image_tag" {
   default     = "bootstrap"
 }
 
+variable "db_init_image" {
+  description = "DB 계정 만들기 작업(db_init.tf)의 이미지. 메이저 버전은 infra/local/versions.env의 POSTGRES_VERSION과 맞춘다"
+  type        = string
+  default     = "public.ecr.aws/docker/library/postgres:18"
+}
+
 variable "service_extra_env" {
   description = <<-EOT
     Java 업무 서비스에 더 넣을 환경변수 { 서비스 = { 이름 = 값 } }. 비밀값은 적지 않는다 (금고에 둔다).
