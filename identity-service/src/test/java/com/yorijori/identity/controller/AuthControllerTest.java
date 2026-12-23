@@ -25,6 +25,7 @@ import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.common.security.TestJwtProperties;
 import com.yorijori.identity.client.GoogleOAuthClient;
 import com.yorijori.identity.client.OAuthUserInfo;
+import com.yorijori.identity.client.OnboardingStatusClient;
 import com.yorijori.identity.domain.AuthSession;
 import com.yorijori.identity.domain.OAuthProvider;
 import com.yorijori.identity.domain.UserStatus;
@@ -88,6 +89,9 @@ class AuthControllerTest extends TestJwtProperties {
     private SecretKey jwtSecretKey;
     @MockitoBean
     private GoogleOAuthClient google;
+    // 실제 호출과 조회 실패는 LoginOnboardingStatusTest에서 확인한다
+    @MockitoBean
+    private OnboardingStatusClient onboardingStatusClient;
 
     @BeforeEach
     void setUp() {

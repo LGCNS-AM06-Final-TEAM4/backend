@@ -43,15 +43,21 @@ public class AuthService {
         OAuthUserInfo userInfo = findClient(provider)
                 .fetchUser(request.authorizationCode(), request.redirectUri());
 
+        LoginUser loginUser = findOrRegisterWithRetry(userInfo);
+        UserAccount user = loginUser.user();
+        // 방금 가입한 회원은 온보딩 기록이 있을 수 없어 조회하지 않습니다.
+        // 조회에 실패하면 로그인도 실패하므로 세션을 저장하기 전에 확인합니다.
+        boolean onboardingCompleted = !loginUser.isNewUser() && onboardingStatusClient.isCompleted(user.getUserId());
+
         String refreshToken = tokenProvider.createRefreshToken();
-        LoginResult result = loginWithRetry(userInfo, tokenProvider.hash(refreshToken));
-        UserAccount user = result.user();
+        authSessionRepository.save(new AuthSession(
+                user, tokenProvider.hash(refreshToken), Instant.now().plus(properties.jwt().refreshTtl())));
 
         SocialLoginResponse response = new SocialLoginResponse(
                 tokenProvider.createAccessToken(user.getUserId()),
                 properties.jwt().accessTtl().toSeconds(),
-                result.isNewUser(),
-                onboardingStatusClient.isCompleted(user.getUserId()),
+                loginUser.isNewUser(),
+                onboardingCompleted,
                 SocialLoginResponse.User.from(user));
         return new SocialLoginResult(response, refreshToken);
     }
@@ -96,11 +102,11 @@ public class AuthService {
      * 동시에 가입하면 소셜 계정이나 닉네임의 UNIQUE 제약에 걸릴 수 있습니다.
      * 새 트랜잭션에서 처음부터 다시 하면 먼저 만들어진 회원을 찾거나 새 닉네임을 만듭니다.
      */
-    private LoginResult loginWithRetry(OAuthUserInfo userInfo, String refreshTokenHash) {
+    private LoginUser findOrRegisterWithRetry(OAuthUserInfo userInfo) {
         int maxAttempts = properties.nickname().maxAttempts();
         for (int attempt = 1; ; attempt++) {
             try {
-                return transactionTemplate.execute(status -> findOrRegister(userInfo, refreshTokenHash));
+                return transactionTemplate.execute(status -> findOrRegister(userInfo));
             } catch (DataIntegrityViolationException e) {
                 if (attempt >= maxAttempts) {
                     throw e;
@@ -109,7 +115,7 @@ public class AuthService {
         }
     }
 
-    private LoginResult findOrRegister(OAuthUserInfo userInfo, String refreshTokenHash) {
+    private LoginUser findOrRegister(OAuthUserInfo userInfo) {
         Optional<SocialAccount> existing = socialAccountRepository
                 .findByProviderAndProviderSubject(userInfo.provider(), userInfo.providerSubject());
         UserAccount user = existing.map(SocialAccount::getUser).orElseGet(() -> register(userInfo));
@@ -119,9 +125,7 @@ public class AuthService {
             throw new BusinessException(AuthErrorCode.OAUTH_FAILED);
         }
 
-        authSessionRepository.saveAndFlush(
-                new AuthSession(user, refreshTokenHash, Instant.now().plus(properties.jwt().refreshTtl())));
-        return new LoginResult(user, existing.isEmpty());
+        return new LoginUser(user, existing.isEmpty());
     }
 
     private UserAccount register(OAuthUserInfo userInfo) {
@@ -132,6 +136,6 @@ public class AuthService {
         return user;
     }
 
-    private record LoginResult(UserAccount user, boolean isNewUser) {
+    private record LoginUser(UserAccount user, boolean isNewUser) {
     }
 }
