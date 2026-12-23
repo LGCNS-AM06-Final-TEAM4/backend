@@ -4,6 +4,7 @@ import {
   sanitizeReviewText,
 } from './shared.mjs';
 import { safeReadLocalFile } from './context.mjs';
+import { softenText } from './text.mjs';
 
 export const GUIDELINES_REL_PATH = '.github/review-guidelines.md';
 export const MEMORY_LABEL = 'review-memory';
@@ -75,8 +76,8 @@ export function parseMemoryEntries(issueBody) {
     if (!match) continue;
     entries.push({
       id: match[1].toUpperCase(),
-      scope: match[2].trim(),
-      rule: match[3].trim(),
+      scope: match[2].replace(/\u200b/g, '').trim(),
+      rule: match[3].replace(/\u200b/g, '').trim(),
       source: match[4].trim(),
     });
   }
@@ -96,7 +97,7 @@ export function formatMemoryIssueBody(entries = []) {
     lines.push('(등록된 규칙 없음)');
   } else {
     for (const entry of entries) {
-      lines.push(`- [${entry.id}] [${entry.scope}] ${entry.rule} (출처: ${entry.source})`);
+      lines.push(`- [${entry.id}] [${softenText(entry.scope)}] ${softenText(entry.rule)} (출처: ${entry.source})`);
     }
   }
   return lines.join('\n');

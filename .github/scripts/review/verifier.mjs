@@ -21,10 +21,18 @@ import {
   sanitizeReviewText,
 } from './shared.mjs';
 import { formatReviewMarker } from './context.mjs';
+import { formatCoverageNotices, formatUnseenMarker } from './core.mjs';
+import {
+  INTERACTION_GUIDE,
+  assessReview,
+  isSameFinding,
+  reconcileSummary,
+  softenText,
+} from './text.mjs';
 
 export const VERIFIER_CONFIDENCE_THRESHOLD = 0.85;
 export const PASS2_FALLBACK_CRITICAL_THRESHOLD = 0.9;
-export const PASS2_RESERVE_MS = 60_000;
+export { POST_RESERVE_MS as PASS2_RESERVE_MS } from './core.mjs';
 export const MAX_NOTES_COUNT = 3;
 export const PASS2_FALLBACK_NOTICE =
   'Pass 2 교차 검증을 완료하지 못해 미검증 Major 항목은 참고 사항으로 내렸습니다.';
@@ -42,7 +50,7 @@ export function buildSystemPrompt() {
     '- 한국어, 간결한 실무 톤으로 작성합니다.',
     '- Critical 또는 Major 수준의 실질적 결함만 인라인 지적 대상으로 분류합니다. 가벼운 개선 권고는 severity를 "Minor"로 표기하고, 단순 포맷·네이밍 취향(nit)은 생략합니다.',
     '- 모델명, AI 도구 출처 문구, 로봇 이모지, 긴 대시(em dash)를 출력에 절대 포함하지 않습니다.',
-    '- score는 1~10 정수로 PR 품질 점수를 평가하고, verdict는 "머지 가능", "수정 후 머지 권장", "필수 수정 필요" 중 하나를 선택합니다.',
+    '- score는 1~10 정수(Critical 있음 1~5, Major 있음 6~8, 둘 다 없음 9~10 기준)로 평가하고, verdict는 "머지 가능", "수정 후 머지 권장", "필수 수정 필요" 중 하나를 선택합니다.',
     '- highlights에는 잘 설계되거나 신경 쓴 점을 최대 2개까지 간결히 적습니다(없으면 빈 배열).',
     '- walkthrough에는 변경된 파일별 핵심 변경 사항을 한국어 한 줄로 요약합니다(변경 요약이 없으면 빈 배열).',
     '정확한 줄 번호 및 suggested_code 규칙:',
@@ -281,10 +289,9 @@ export function buildVerifierUserPrompt({
     `PR 제목: ${escapeUntrustedTag(prTitle || '(제목 없음)')}`,
     'PR 본문:',
     escapeUntrustedTag(prBody || '(본문 없음)'),
-    '',
-    'Pass 1 후보 지적 목록:',
-    escapeUntrustedTag(JSON.stringify(candidatePayload, null, 2)),
   ];
+
+  sections.push('', 'Pass 1 후보 지적 목록:', escapeUntrustedTag(JSON.stringify(candidatePayload, null, 2)));
 
   if (dependencySummary) sections.push('', '실제 의존성 버전:', escapeUntrustedTag(dependencySummary));
   if (discussionsText) sections.push('', 'PR 기존 논의 및 작성자 의도:', escapeUntrustedTag(discussionsText));
@@ -330,6 +337,7 @@ export async function verifyFindingsWithPass2({
   deadline = null,
   logger = console,
   secretsToRedact = [],
+  budget = undefined,
 }) {
   const allFindings = Array.isArray(review?.findings) ? review.findings : [];
   const candidates = allFindings.filter((f) => f.severity === 'Critical' || f.severity === 'Major');
@@ -368,6 +376,7 @@ export async function verifyFindingsWithPass2({
     deadline,
     logger,
     secretsToRedact,
+    budget,
     label: 'code-review:pass2',
   });
 
@@ -419,35 +428,29 @@ export async function verifyFindingsWithPass2({
   };
 }
 
-export function reconcileReviewSummary(review, finalFindings = []) {
-  const findings = Array.isArray(finalFindings) ? finalFindings : [];
-  const criticalCount = findings.filter((f) => f.severity === 'Critical').length;
-  const majorCount = findings.filter((f) => f.severity === 'Major').length;
-  const rawScore = normalizeScore(review?.score);
-
-  let score = rawScore;
-  let risk = review?.risk ?? '보통';
-  let verdict = normalizeVerdict(review?.verdict);
-
-  if (criticalCount >= 1) {
-    score = rawScore !== null ? Math.min(5, Math.max(1, rawScore)) : 4;
-    risk = '높음';
-    verdict = '필수 수정 필요';
-  } else if (majorCount >= 1) {
-    score = rawScore !== null ? Math.min(8, Math.max(6, rawScore)) : 7;
-    verdict = '수정 후 머지 권장';
-  } else {
-    score = rawScore !== null ? Math.min(10, Math.max(9, rawScore)) : 9;
-    risk = '낮음';
-    verdict = '머지 가능';
-  }
-
+export function reconcileReviewSummary(
+  review,
+  finalFindings = [],
+  { incomplete = false, reviewedFileCount = 0, unseenFileCount = 0 } = {},
+) {
   return {
     ...review,
-    score,
-    risk,
-    verdict,
-    findings,
+    ...assessReview({
+      score: normalizeScore(review?.score),
+      risk: review?.risk,
+      kept: finalFindings,
+      incomplete,
+    }),
+    summary: reconcileSummary({
+      summary: review?.summary,
+      judgements: review?.judgements ?? [review ?? {}],
+      kept: finalFindings,
+      candidates: review?.findings ?? [],
+      incomplete,
+      reviewedFileCount,
+      unseenFileCount,
+    }),
+    findings: finalFindings,
   };
 }
 
@@ -460,11 +463,13 @@ function extractTitleFromCommentBody(body) {
 
 export function partitionFindings({ findings, validLinesByPath, existingComments = [] }) {
   const existingKeys = new Set();
+  const known = [];
   for (const comment of existingComments) {
     const line = comment?.line ?? comment?.original_line;
     const title = extractTitleFromCommentBody(comment?.body);
     if (comment?.path && Number.isInteger(line) && title) {
       existingKeys.add(`${comment.path}:${line}:${normalizeTitleKey(title)}`);
+      known.push({ path: comment.path, line, title });
     }
   }
 
@@ -478,10 +483,11 @@ export function partitionFindings({ findings, validLinesByPath, existingComments
     const validLines = finding.path ? validLinesByPath.get(finding.path) : undefined;
     if (Number.isInteger(finding.line) && validLines?.has(finding.line)) {
       const key = `${finding.path}:${finding.line}:${normalizeTitleKey(finding.title)}`;
-      if (existingKeys.has(key) || seenInline.has(key)) {
+      if (existingKeys.has(key) || seenInline.has(key) || known.some((item) => isSameFinding(item, finding))) {
         skippedDuplicates += 1;
       } else {
         seenInline.add(key);
+        known.push(finding);
         inlineToPost.push(finding);
       }
     } else {
@@ -559,6 +565,8 @@ export function formatInlineComment(
 
   const suggestion = finding.suggestion ? sanitizeReviewText(finding.suggestion, models) : '';
   if (suggestion) parts.push('', '**제안**', suggestion);
+  const prose = softenText(parts.splice(0).join('\n'));
+  parts.push(prose);
 
   const rawNormalizedCode = finding.suggested_code ? normalizeSuggestedCode(finding.suggested_code) : '';
   const suggestedCode = rawNormalizedCode ? sanitizeCodeText(rawNormalizedCode, models) : '';
@@ -638,6 +646,9 @@ export function formatSummaryComment({
   generalFindings = [],
   notes = [],
   pass2FallbackNotice = '',
+  failedPaths = [],
+  omittedPaths = [],
+  incomplete = false,
   reviewableCount = null,
   headSha = '',
   models = DEFAULT_MODELS,
@@ -659,7 +670,7 @@ export function formatSummaryComment({
     Number.isInteger(reviewableCount) && reviewableCount >= 0 ? reviewableCount : walkthrough.length;
   const findingCount = Array.isArray(review?.findings) ? review.findings.length : 0;
 
-  const lines = [formatReviewMarker(headSha), '### 요리조리 코드 리뷰', ''];
+  const lines = ['### 요리조리 코드 리뷰', ''];
 
   if (score !== null || verdict !== null) {
     const metaSegments = [];
@@ -695,8 +706,13 @@ export function formatSummaryComment({
     );
   }
 
-  if (findingCount === 0) {
-    lines.push('', '치명적 결함이나 주요 이슈가 발견되지 않았습니다.');
+  if (findingCount === 0 && reviewableCount !== 0) {
+    lines.push(
+      '',
+      incomplete
+        ? '검토를 마친 범위에서 확정된 주요 이슈는 없습니다.'
+        : '치명적 결함이나 주요 이슈가 발견되지 않았습니다.',
+    );
   } else if (inlinePostedCount > 0) {
     lines.push('', `주요 이슈 ${inlinePostedCount}건을 코드 인라인 코멘트로 등록했습니다.`);
   } else if (skippedDuplicates > 0 && generalFindings.length === 0) {
@@ -735,5 +751,12 @@ export function formatSummaryComment({
     lines.push('', `> ${safeNotice}`);
   }
 
-  return sanitizeReviewText(lines.join('\n'), models);
+  for (const notice of formatCoverageNotices({ failedPaths, omittedPaths })) lines.push('', notice);
+
+  lines.push('', INTERACTION_GUIDE);
+
+  const body = softenText(sanitizeReviewText(lines.join('\n'), models));
+  return [formatReviewMarker(headSha), body, formatUnseenMarker(omittedPaths)]
+    .filter(Boolean)
+    .join('\n');
 }
