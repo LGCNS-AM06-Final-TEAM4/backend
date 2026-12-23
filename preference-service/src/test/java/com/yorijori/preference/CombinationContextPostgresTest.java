@@ -13,6 +13,9 @@ import org.mockito.Mockito;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -157,6 +160,17 @@ class CombinationContextPostgresTest {
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void traceMatchesSanitizedServerLog(CapturedOutput output) throws Exception {
+        db.update("UPDATE preference.onboarding SET allergy_selection_status='SELECTED' WHERE user_id=?",user);
+        var response = mvc.perform(request(user)).andExpect(status().isServiceUnavailable()).andReturn().getResponse();
+        String trace = json.readTree(response.getContentAsByteArray()).path("traceId").asString();
+        assertThat(trace).isNotBlank();
+        assertThat(output.getAll()).contains("CONTEXT_NOT_READY traceId=" + trace + " reason=SAFETY")
+                .doesNotContain(user, "SELECTED", "DESSERT");
+    }
+
+    @Test
     void missingEvidenceIsNotEmpty() throws Exception {
         db.update("UPDATE preference.onboarding SET completed_at=null WHERE user_id=?",user);
         failure(request(user),503,"CONTEXT_NOT_READY");
@@ -237,6 +251,19 @@ class CombinationContextPostgresTest {
         assertThat(body.at("/wishlist/items/0/productId").asString()).isEqualTo("001");
         assertThat(body.at("/generalPreference/status").asString()).isEqualTo("EMPTY");
         assertThat(body.at("/versions/throughEventOrd").asString()).isEqualTo("0");
+    }
+
+    @Test
+    void unclassifiedHistoryDoesNotDisplaceValidPriceDaysOrChangeEventOrder() throws Exception {
+        for (int i=1; i<=9; i++) action("PRICE_DISLIKE",i,i);
+        db.update("UPDATE preference.swipe_action SET department_id=null WHERE user_id=? AND event_ord=8",user);
+        db.update("UPDATE preference.swipe_action SET product_type_id='  ' WHERE user_id=? AND event_ord=9",user);
+        var body = read();
+        assertThat(body.at("/pricePreference/activityDates").size()).isEqualTo(7);
+        assertThat(body.at("/pricePreference/activityDates/0").asString()).isEqualTo("2026-12-02");
+        assertThat(body.at("/versions/throughEventOrd").asString()).isEqualTo("9");
+        db.update("UPDATE preference.swipe_action SET product_type_id=null WHERE user_id=?",user);
+        assertThat(read().at("/pricePreference/status").asString()).isEqualTo("EMPTY");
     }
 
     @Test

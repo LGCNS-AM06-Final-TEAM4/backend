@@ -7,6 +7,7 @@ import com.yorijori.preference.service.CombinationContextService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 import tools.jackson.core.JacksonException;
 
 @RestController
+@Slf4j
 @RequiredArgsConstructor
 public class CombinationContextController {
     private final ServiceRequestAuth auth;
@@ -46,8 +48,13 @@ public class CombinationContextController {
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class, IllegalStateException.class,
             IllegalArgumentException.class, ArithmeticException.class, JacksonException.class})
-    ResponseEntity<ErrorBody> unavailable() {
-        return error(503, "CONTEXT_NOT_READY", "취향 정보를 확인할 수 없습니다.");
+    ResponseEntity<ErrorBody> unavailable(Exception failure) {
+        var response = error(503, "CONTEXT_NOT_READY", "취향 정보를 확인할 수 없습니다.");
+        // SQL, 원문, 사용자 식별자가 포함될 수 있는 예외 메시지와 스택은 기록하지 않는다.
+        String reason = failure instanceof CombinationContextService.NotReady e ? e.reason().name()
+                : failure.getClass().getSimpleName();
+        log.warn("CONTEXT_NOT_READY traceId={} reason={}", response.getBody().traceId(), reason);
+        return response;
     }
 
     private ResponseEntity<ErrorBody> forbidden() {

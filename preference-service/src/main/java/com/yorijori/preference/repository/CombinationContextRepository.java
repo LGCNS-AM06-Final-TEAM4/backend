@@ -99,6 +99,9 @@ public class CombinationContextRepository {
                     FROM preference.swipe_action
                     WHERE user_id=? AND preference_epoch=? AND status='CONFIRMED'
                       AND action_type IN ('LIKE','TASTE_DISLIKE','PRICE_DISLIKE','GENERAL_MODAL')
+                      -- 과거 분류 누락은 가격 활동일 선정 전에만 제외한다. 확정 순번 검증에는 포함한다.
+                      AND (action_type <> 'PRICE_DISLIKE' OR
+                           (department_id ~ '[^[:space:]]' AND product_type_id ~ '[^[:space:]]'))
                     UNION ALL
                     SELECT a.activity_date,a.product_id,'WISH',a.event_id,a.frozen_attribute_ids,a.dictionary_version,
                            NULL,a.signal,NULL,NULL,NULL,NULL

@@ -37,12 +37,12 @@ public class CombinationContextService {
         if (profile.isEmpty()) return Optional.empty();
         var p = profile.get();
         var s = repository.state(user);
-        require(s.completed() != null && OnboardingCatalog.VERSION.equals(s.questionnaire()));
-        require(id(s.dictionary()).equals(approvedDictionary));
+        require(s.completed() != null && OnboardingCatalog.VERSION.equals(s.questionnaire()), Failure.ONBOARDING);
+        require(!approvedDictionary.isBlank() && approvedDictionary.equals(s.dictionary()), Failure.DICTIONARY);
         // event_ord는 현재 epoch 내에서 유일하다. 중간 유실이나 불일치가 있으면 최신 판을 붙이지 않는다.
         require(!s.invalid() && s.count() == s.through() && s.lastOrd() == s.through()
                 && (s.count() == 0 || s.firstOrd() == 1) && s.actualLikes() == s.likes()
-                && (s.likes() < 10 || s.unlocked()));
+                && (s.likes() < 10 || s.unlocked()), Failure.EVENT_STATE);
 
         var dictionaries = new TreeSet<String>();
         dictionaries.add(s.dictionary());
@@ -87,7 +87,7 @@ public class CombinationContextService {
         var rows = profiles.constraints(user, p.epoch());
         for (var row : rows) id(row.value().id());
         var checked = profileService.safety(p, rows);
-        require(checked.ready());
+        require(checked.ready(), Failure.SAFETY);
         var allergens = checked.codes().stream().map(code -> new Allergen(code, OnboardingCatalog.ALLERGEN_VERSION)).toList();
         if (!allergens.isEmpty()) dictionaries.add(OnboardingCatalog.ALLERGEN_VERSION);
         var confirmed = new LinkedHashSet<Exclusion>();
@@ -114,15 +114,15 @@ public class CombinationContextService {
     private List<Seasoning> seasonings(String user, Set<String> dictionaries) {
         var result = new TreeMap<String, Seasoning>();
         for (var item : repository.owned(user)) {
-            require(item.active());
+            require(item.active(), Failure.PANTRY);
             var matches = pantry.seasonings().stream().filter(m -> item.dictionary().equals(m.dictionaryVersion())
                     && item.id().equals(m.pantryItemId())).toList();
-            require(matches.size() == 1);
+            require(matches.size() == 1, Failure.PANTRY);
             String seasoning = id(matches.get(0).seasoningId());
             dictionaries.add(id(item.dictionary()));
             var value = new Seasoning(seasoning, item.dictionary());
             var previous = result.putIfAbsent(seasoning, value);
-            require(previous == null || previous.equals(value));
+            require(previous == null || previous.equals(value), Failure.PANTRY);
         }
         return List.copyOf(result.values());
     }
@@ -145,7 +145,23 @@ public class CombinationContextService {
         return Long.toString(value);
     }
 
+    public enum Failure { ONBOARDING, DICTIONARY, EVENT_STATE, SAFETY, PANTRY, PRICE, INVALID_EVIDENCE }
+
+    public static final class NotReady extends IllegalStateException {
+        private final Failure reason;
+
+        private NotReady(Failure reason) {
+            this.reason = reason;
+        }
+
+        public Failure reason() { return reason; }
+    }
+
+    static void require(boolean valid, Failure reason) {
+        if (!valid) throw new NotReady(reason);
+    }
+
     static void require(boolean valid) {
-        if (!valid) throw new IllegalStateException("Context evidence unavailable");
+        require(valid, Failure.INVALID_EVIDENCE);
     }
 }

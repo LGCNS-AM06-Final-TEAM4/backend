@@ -24,7 +24,7 @@ final class ContextActivity {
             dictionaries.add(id(s.dictionary()));
             switch (s.type()) {
                 case "PRICE_DISLIKE" -> {
-                    require(s.price() != null);
+                    require(s.price() != null, Failure.PRICE);
                     var key = new Key(id(s.department()), id(s.productType()));
                     priceDates.add(s.date());
                     prices.computeIfAbsent(key, k -> new ArrayList<>())

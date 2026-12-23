@@ -247,8 +247,75 @@ class SwipePostgresTest {
         assertThat(scalar("SELECT count(*) FROM preference.swipe_action WHERE user_id=?")).isEqualTo("1");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void missingPriceClassification(boolean legacy) throws Exception {
+        db.update("UPDATE preference.user_preference SET confirmed_like_count=0 WHERE user_id=?",user);
+        if (legacy) {
+            db.update("""
+                    UPDATE preference.swipe_slot SET delivery_context=jsonb_set(delivery_context,'{firstExposure}','{}')
+                    WHERE session_id=? AND slot_no=1
+                    """,user);
+            changeProduct(1,"version");
+        } else {
+            db.update("UPDATE preference.product_snapshot SET department='food' WHERE product_id=?",user+"1");
+            expose(1);
+        }
+        var error = send(FEEDBACK,command(0,1).put("reason","TOO_EXPENSIVE"),409);
+        assertThat(error.path("code").asString()).isEqualTo("STALE_EXPOSURE");
+        assertThat(scalar("SELECT count(*) FROM preference.swipe_action WHERE user_id=?")).isEqualTo("0");
+        assertThat(scalar("SELECT authority_revision FROM preference.user_preference WHERE user_id=?")).isEqualTo("0");
+        // 가격 이외의 피드백은 같은 카드에서 계속 사용할 수 있다.
+        send(FEEDBACK,command(0,1).put("reason","JUST_DISLIKE"),202);
+    }
+
+    private void classifiedProduct() {
+        db.update("""
+                UPDATE preference.product_snapshot SET department='food',
+                    source_payload=jsonb_set(source_payload,'{recommendationV2,productTypeId}','"snack"')
+                WHERE product_id=?
+                """,user+"1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"current","legacySnapshot","legacyCard"})
+    void priceFeedbackReachesContextWithOriginalClassification(String source) throws Exception {
+        db.update("UPDATE preference.user_preference SET confirmed_like_count=0 WHERE user_id=?",user);
+        classifiedProduct();
+        if (source.equals("current")) {
+            expose(1);
+        } else {
+            db.update("""
+                    UPDATE preference.swipe_slot SET delivery_context=jsonb_set(delivery_context,'{firstExposure}','{}')
+                    WHERE session_id=? AND slot_no=1
+                    """,user);
+            if (source.equals("legacyCard")) {
+                changeProduct(1,"version");
+                db.update("""
+                        UPDATE preference.swipe_slot SET delivery_context=jsonb_set(delivery_context,'{card}',
+                            (delivery_context->'card') || '{"departmentId":"old","productTypeId":"001","discountPrice":900}')
+                        WHERE session_id=? AND slot_no=1
+                        """,user);
+            }
+        }
+        send(FEEDBACK,command(0,1).put("reason","TOO_EXPENSIVE"),202);
+        expose(2);
+        send(SWIPE,command(1,2).put("direction","UP"),200);
+        assertThat(scalar("SELECT status FROM preference.swipe_action WHERE user_id=? AND action_type='PRICE_DISLIKE'"))
+                .isEqualTo("CONFIRMED");
+        var response = mvc.perform(get("/internal/v1/preferences/users/{user}/combination-context",user)
+                .header("X-Internal-Key","test-only")).andExpect(status().isOk()).andReturn().getResponse();
+        var group = json.readTree(response.getContentAsByteArray()).at("/pricePreference/groups/0");
+        boolean old = source.equals("legacyCard");
+        assertThat(group.path("departmentId").asString()).isEqualTo(old ? "old" : "food");
+        assertThat(group.path("productTypeId").asString()).isEqualTo(old ? "001" : "snack");
+        assertThat(group.at("/observations/0/priceKrw").asString()).isEqualTo(old ? "900" : "1200");
+    }
+
     @Test
     void buttonSourcesCannotBeUndoneAndUseSeparateChannels() throws Exception {
+        classifiedProduct();
+        expose(1);
         var a = send(FEEDBACK,command(0,1).put("reason","TOO_EXPENSIVE"),202);
         expose(2);
         var undo = command(1,0).put("cardToken","t2").put("pendingActionId",a.path("pendingActionId").asString());
