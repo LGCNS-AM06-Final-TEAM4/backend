@@ -91,8 +91,14 @@ public class ProfileRepository {
 
     public void invalidate(String user, boolean ready, Set<String> codes, Set<String> ingredients,
                            Set<String> products) {
+        invalidateSlots(user, ready, codes, ingredients, products);
+        publishSafety(user, codes, ingredients);
+    }
+
+    public List<String> invalidateSlots(String user, boolean ready, Set<String> codes, Set<String> ingredients,
+                                        Set<String> products) {
         // 노출 이력은 보존한다. 적용판에서 안전을 다시 증명할 수 없는 예약 카드도 차단한다.
-        jdbc.update("""
+        var invalidated = jdbc.queryForList("""
                 UPDATE preference.swipe_slot s SET slot_state = 'INVALIDATED'
                   FROM preference.swipe_session h
                  WHERE h.session_id = s.session_id AND h.user_id = ? AND s.exposed_at IS NULL
@@ -115,10 +121,15 @@ public class ProfileRepository {
                          AND NOT jsonb_exists_any(v.item->'ingredientIds', ?)
                          AND NOT (p.product_id = ANY(?))
                    )
-                """, user, ready && !approvedMetadata.isBlank() && !approvedDictionary.isBlank(),
+                RETURNING s.product_id
+                """, String.class, user, ready && !approvedMetadata.isBlank() && !approvedDictionary.isBlank(),
                 approvedDictionary, approvedMetadata,
                 codes.toArray(String[]::new), ingredients.toArray(String[]::new),
                 products.toArray(String[]::new));
+        return invalidated.stream().distinct().sorted().toList();
+    }
+
+    public void publishSafety(String user, Set<String> codes, Set<String> ingredients) {
         jdbc.update("""
                 INSERT INTO preference.outbox_event
                     (event_id, event_type, aggregate_type, aggregate_id, aggregate_revision, schema_version, payload)
