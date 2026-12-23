@@ -264,3 +264,66 @@ def test_demo_cli_has_no_aws_access_and_reports_plan_only():
     output = json.loads(result.stdout)
     assert output["verificationMode"] == "SYNTHETIC"
     assert output["uploadPlan"]["status"] == "PREPARED_NOT_UPLOADED"
+
+
+def test_attribute_dictionary_is_preserved_and_required_in_receipt(source_run, tmp_path):
+    source, _, refs = source_run
+    attributes = tmp_path / "attributes.json"
+    attributes.write_text('[{"id":42,"match_eligible":false}]', encoding="utf-8")
+    refs = refs | {"attribute_dictionary": attributes}
+    run = run_validation(source, refs["allergen_dictionary"], attribute_dictionary_path=attributes)
+    output = tmp_path / "batch"
+    manifest = prepare((source, run, refs), output)
+    entry = next(item for item in manifest["files"] if item["role"] == "attribute_dictionary")
+    assert entry["records"] == 1
+    assert (output / entry["relativePath"]).read_bytes() == attributes.read_bytes()
+    plan = upload_plan(output)
+    receipt = receipt_for(plan)
+    upload_receipt_evidence(output, receipt)
+    receipt["objects"] = [item for item in receipt["objects"] if item["key"] != entry["key"]]
+    with pytest.raises(LoadEvidenceError):
+        upload_receipt_evidence(output, receipt)
+    (output / entry["relativePath"]).write_text('[]', encoding="utf-8")
+    with pytest.raises(LoadEvidenceError):
+        upload_plan(output)
+
+
+def test_attribute_dictionary_changed_after_validation_is_rejected(source_run, tmp_path):
+    source, _, refs = source_run
+    attributes = tmp_path / "attributes.json"
+    attributes.write_text('[{"id":42}]', encoding="utf-8")
+    run = run_validation(source, refs["allergen_dictionary"], attribute_dictionary_path=attributes)
+    attributes.write_text('[{"id":43}]', encoding="utf-8")
+    with pytest.raises(LoadEvidenceError, match="Input changed"):
+        prepare((source, run, refs | {"attribute_dictionary": attributes}), tmp_path / "batch")
+
+
+@pytest.mark.parametrize("value", [[], {}, [None], [{"id": True}], [{"id": 0}], [{"id": 1}, {"id": 1}]])
+def test_invalid_attribute_dictionary_is_rejected(source_run, tmp_path, value):
+    source, _, refs = source_run
+    attributes = tmp_path / "attributes.json"
+    attributes.write_text(json.dumps(value), encoding="utf-8")
+    with pytest.raises(ValueError, match="Attribute dictionary"):
+        run_validation(source, refs["allergen_dictionary"], attribute_dictionary_path=attributes)
+
+
+def test_project_policy_preserves_null_approval_and_denials_through_batch(tmp_path):
+    source = tmp_path / "products.jsonl"
+    rows = [
+        product(product_id="APPROVED", project_candidate_eligible=True),
+        product(product_id="PROJECT", recommendable=None, project_candidate_eligible=True),
+        product(product_id="DENIED", recommendable=False, project_candidate_eligible=False),
+        product(product_id="SOLD", recommendable=None, is_sold_out=True, project_candidate_eligible=False),
+        product(product_id="UNKNOWN", recommendable=None),
+    ]
+    source.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    dictionary = tmp_path / "allergens.json"
+    dictionary.write_text('[{"code":"TEST"}]', encoding="utf-8")
+    run = run_validation(source, dictionary)
+    assert run.summary["products"]["recommendable"] == 2
+    assert run.summary["products"]["recommendation_excluded"] == 3
+    output = tmp_path / "batch"
+    prepare((source, run, {"allergen_dictionary": dictionary}), output)
+    curated, _ = read_rows(output / "curated/products.jsonl")
+    assert [row.value for row in curated] == rows
+    assert verify_prepared_batch(output)["recommendationExcludedProductRows"] == 3

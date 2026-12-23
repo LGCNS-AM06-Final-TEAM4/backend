@@ -32,6 +32,7 @@ AWS의 계층별 버킷 분리 권고를 프로젝트의 기존 앱 버킷 1개 
 ```text
 s3://<인프라가 제공한 앱 버킷>/catalog/<dev|stage|prod>/batches/<batchId>/
   raw/products.jsonl
+  raw/attribute-dictionary.json          # --attribute-dictionary로 제공한 숫자 속성 사전
   raw/allergen-code-dictionary.json
   raw/allergen-evidence.jsonl             # 검증에 제공한 경우
   raw/recipes.jsonl                       # 검증에 제공한 경우
@@ -44,7 +45,7 @@ s3://<인프라가 제공한 앱 버킷>/catalog/<dev|stage|prod>/batches/<batch
 ```
 
 - batchId: UTC `YYYYMMDDTHHMMSSZ-랜덤8자리hex`, 예: `20261223T010000Z-1234abcd`
-- datasetVersion: 제공받은 원천 데이터셋의 버전. 예: `dy-department-json-v1.1.0`
+- datasetVersion: 제공받은 원천 데이터셋의 버전. 현재 공유본: `dy-department-json-v2.0.1`
 - catalogVersion: `catalog-<batchId>`. 같은 원천을 다시 처리해도 새 배치는 새 버전이다.
 - S3 VersionId: S3가 객체 업로드마다 부여하는 식별자. 위의 논리 버전과 다른 값이다.
 - sourceSha256: 원천 products.jsonl의 바이트 해시. curated 파일 해시와 혼용하지 않는다.
@@ -169,14 +170,33 @@ Versioning이 이미 정의돼 있다. 실제 배포 상태를 이번 코드가 
 ```powershell
 .\combination-service\.venv\Scripts\python.exe combination-service/scripts/prepare_catalog_s3_batch.py `
   --products C:/PRIVATE_DATA/products.jsonl `
+  --attribute-dictionary C:/PRIVATE_DATA/attribute-dictionary.json `
   --allergen-dictionary C:/PRIVATE_DATA/allergen-code-dictionary.json `
   --allergen-evidence C:/PRIVATE_DATA/allergen-evidence.jsonl `
   --output C:/PRIVATE_BATCHES/batch-001 `
-  --bucket ACTUAL_APP_BUCKET --environment dev --dataset-version dy-department-json-v1.1.0
+  --bucket ACTUAL_APP_BUCKET --environment dev --dataset-version dy-department-json-v2.0.1
 ```
 
 선택 입력: --recipes / --ingredient-links / --ingredient-dictionary. 이전 검증과 같은 범위가 필요하면 모두 제공한다.
+`--attribute-dictionary`는 기존 입력과의 호환을 위해 선택 인자지만, 현재 공유본을 Catalog에 적재할 때는 반드시 제공한다.
+사전은 JSON 배열·고유 양의 정수 ID를 검사하고 원본 바이트·건수·해시를 summary와 배치에 함께 기록한다.
+이 검사는 상품 속성 연결의 전수 검증이나 취향 의미 검수를 대신하지 않는다.
 출력은 준비 계획이며 status=PREPARED_NOT_UPLOADED, activationAllowed=false다.
+
+## v2.0.1 공유본 재검증
+
+공유 ZIP을 먼저 [로컬 ZIP 통합 검증](catalog-v2.0.1-review.md)으로 검사한다.
+소스 manifest와 배치 manifest는 서로 다른 문서다. 소스 manifest는 공유본 전체 13개 파일을 식별하고,
+배치 manifest는 CLI에 제공한 상품·사전·근거와 생성된 curated/validation 파일만 식별한다.
+RULES.md·eligibility-source.jsonl·소스 manifest 등은 이 CLI가 S3에 포함하지 않는다.
+정책·원천 이력이 포함된 공유 ZIP과 해시를 담당자가 비공개 보관하고 배치 작업 이력에 연결해야 한다.
+`--dataset-version`은 호출자가 지정하는 라벨이므로 그 값만으로 소스 ZIP 무결성이 검증되지는 않는다.
+
+원천 `recommendable`은 보존한다. 명시적인 `project_candidate_eligible=true`는 기존 후보 판정에서
+지원하며, 원천 false·품절·판매 상태 미확인·0원 상품의 제외 규칙은 유지한다.
+원본 v2.0.0을 이 CLI가 자동 보정하지 않으며, 정책이 적용된 v2.0.1 파일을 입력해야 한다.
+초기 재고 생성값은 실제 재고 증거가 아니다. Catalog는 최초 적재 후 현재 운영 재고로 판단하고
+재적재 시 주문으로 변경된 재고를 초기값으로 덮어쓰지 않아야 한다. 이 importer 변경은 #172에서 확인한다.
 
 ```powershell
 # 업로드 전 파일 재검사와 순서 확인
@@ -198,5 +218,6 @@ Catalog 담당자의 동일 배치 DB 집계를 추가한다. candidate-evidence
 
 실제 업로드·DB 적재·전달 데이터는 로컬/비공개로 유지한다. GitHub에는 코드·계약·가상 테스트만 올린다.
 
-검증(2026-12-23): Python 3.11.18 전체 테스트 175개·하위 검증 138건 통과(신규 23개 포함),
-Node 테스트 7개 및 변경 Python Ruff 검사 통과. 실제 AWS 업로드·배포·DB 적재는 실행하지 않았다.
+최신 검증(2026-12-23): Python 3.11.9에서 실제 v2.0.1 ZIP 검증을 포함한 전체 테스트
+185개·하위 검증 138건과 변경 Python Ruff 검사 통과.
+자세한 범위는 [검수 기록](catalog-v2.0.1-review.md)을 따른다. 실제 AWS 업로드·배포·DB 적재는 실행하지 않았다.

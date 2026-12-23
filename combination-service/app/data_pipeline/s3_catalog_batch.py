@@ -20,6 +20,7 @@ RECEIPT_FORMAT = "catalog-s3-upload-receipt-v1"
 MAX_OBJECT_BYTES = 5 * 1024**3  # v1 uses single PutObject + full-object SHA-256
 ROLE_PATHS = {
     "products": "raw/products.jsonl",
+    "attribute_dictionary": "raw/attribute-dictionary.json",
     "curated_products": "curated/products.jsonl",
     "allergen_dictionary": "raw/allergen-code-dictionary.json",
     "allergen_evidence": "raw/allergen-evidence.jsonl",

@@ -60,7 +60,7 @@ def main():
     )
     parser.add_argument("--products", type=Path)
     parser.add_argument("--allergen-dictionary", type=Path)
-    for name in ("allergen-evidence", "recipes", "ingredient-links", "ingredient-dictionary"):
+    for name in ("attribute-dictionary", "allergen-evidence", "recipes", "ingredient-links", "ingredient-dictionary"):
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--bucket")
@@ -71,6 +71,7 @@ def main():
     prepare_args = (
         args.products,
         args.allergen_dictionary,
+        args.attribute_dictionary,
         args.allergen_evidence,
         args.recipes,
         args.ingredient_links,
@@ -119,9 +120,10 @@ def main():
                 args.recipes,
                 args.ingredient_links,
                 args.ingredient_dictionary,
+                attribute_dictionary_path=args.attribute_dictionary,
             )
             refs = {"allergen_dictionary": args.allergen_dictionary}
-            for role in ("allergen_evidence", "recipes", "ingredient_links"):
+            for role in ("attribute_dictionary", "allergen_evidence", "recipes", "ingredient_links"):
                 if getattr(args, role) is not None:
                     refs[role] = getattr(args, role)
             if args.ingredient_links:
