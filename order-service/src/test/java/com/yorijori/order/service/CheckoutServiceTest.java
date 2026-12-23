@@ -407,4 +407,32 @@ class CheckoutServiceTest {
         verify(stock, never()).send(anyString(), anyString(), any(), anyString(), anyInt());
         verify(orders, never()).insertPendingOrder(anyString(), anyString(), anyString(), anyString(), anyString(), any());
     }
+
+    @Test
+    void 재고모드_계산하는_사이_같은_키가_끝났으면_SKU_수와_상관없이_처음_응답을_준다() {
+        // 처음 요청(같은 본문)이 남긴 영수증을 만든다
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pA", product("pA", 1000, false),
+                "pB", product("pB", 5000, false)));
+        OrderDto.CheckoutResponse first = service.checkoutCart(USER, KEY, request());
+        ArgumentCaptor<String> hash = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(receipts).insert(eq(USER), eq(KEY), eq(CheckoutService.COMMAND_CHECKOUT_CART), hash.capture(), body.capture());
+
+        // 재고 모드: 준비 단계에서는 영수증이 없고(아직 처리 중), 계산하는 사이 끝나 payWithStock 잠금 안에서 보인다
+        stockMode();
+        when(selection.resolve(eq(CART), any(), any()))
+                .thenReturn(new CartSelection.Selected(List.of("e1"), List.of(itemA, itemB), List.of(entry)));
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pA", product("pA", 1000, false),
+                "pB", product("pB", 5000, false)));
+        when(receipts.find(USER, KEY)).thenReturn(Optional.empty(), Optional.of(
+                new CommandReceiptRepository.Receipt(CheckoutService.COMMAND_CHECKOUT_CART, hash.getValue(), body.getValue())));
+
+        OrderDto.CheckoutResponse again = stockService.checkoutCart(USER, KEY, request());
+
+        assertThat(again).isEqualTo(first); // SKU 2종이어도 400이 아니라 처음 응답
+        verify(stock, never()).send(anyString(), anyString(), any(), anyString(), anyInt());
+        verify(orders, times(1)).insertPendingOrder(anyString(), anyString(), anyString(), anyString(), anyString(), any());
+    }
 }
