@@ -64,6 +64,8 @@ clients:
     url: ${COMBINATION_SERVICE_URI}  # 기본값 없음: 운영에서 빠뜨리면 기동 실패. 로컬은 프로파일 설정에 둔다
   community:
     url: ${COMMUNITY_SERVICE_URI:}
+  # 내부 API 공유 키. X-Internal-Key 헤더로 보낸다. 모든 업무 서비스가 같은 값을 쓴다 (값을 로그에 남기지 않는다)
+  internal-key: ${INTERNAL_API_KEY:}
 
 # stream·event-type 이름은 명세에 아직 없어 임시 값이다. 팀에서 정하면 여기만 바꾼다
 events:
