@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     app_env: str = "local"
     server_port: int = 8085
+    catalog_service_url: str = "http://catalog-service:8082"
 
     db_host: str = "localhost"
     db_port: int = 5432

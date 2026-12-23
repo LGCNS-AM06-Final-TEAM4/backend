@@ -3,12 +3,18 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.combination_details import router as combination_details_router
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
+from app.services.combination_detail import DetailAssemblyError
+from app.services.combination_editor import CombinationError
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
 
@@ -33,6 +39,30 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         version=version,
         lifespan=lifespan,
     )
+    app.state.combination_settings = app_settings
+
+    def failure(status: int, code: str):
+        return JSONResponse(status_code=status, content={
+            "success": False, "data": None,
+            "error": {"code": code, "message": code.replace("_", " ").lower()},
+        })
+
+    @app.exception_handler(CombinationError)
+    async def combination_error(_: Request, exc: CombinationError):
+        return failure(exc.status, exc.code)
+
+    @app.exception_handler(DetailAssemblyError)
+    async def detail_error(_: Request, exc: DetailAssemblyError):
+        return failure(409, exc.code)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError):
+        return failure(400, "VALIDATION_ERROR")
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_error(_: Request, exc: SQLAlchemyError):
+        # Do not expose SQL parameters or connection credentials.
+        return failure(503, "SERVICE_UNAVAILABLE")
 
     @app.middleware("http")
     async def prometheus_metrics_middleware(
@@ -62,6 +92,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         return metrics_response()
 
     app.include_router(combinations_router)
+    app.include_router(combination_details_router)
     return app
 
 
