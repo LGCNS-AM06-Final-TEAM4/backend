@@ -17,6 +17,7 @@ import tools.jackson.databind.node.ObjectNode;
 public class SwipeRepository {
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
+    private final ContributionRepository contributions;
 
     public record Result(int status, JsonNode body) {}
     public record Receipt(String hash, long epoch, Result response) {}
@@ -150,6 +151,7 @@ public class SwipeRepository {
                        committed_at=CURRENT_TIMESTAMP FROM preference.user_preference u
                  WHERE a.user_id=u.user_id AND a.action_id=? AND a.status='PENDING'
                 """, pending.id());
+        if ("LIKE".equals(pending.type())) contributions.confirmedLike(pending.id());
     }
 
     public void cancel(Action pending) {

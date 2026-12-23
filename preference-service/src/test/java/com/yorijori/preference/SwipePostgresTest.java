@@ -3,6 +3,7 @@ package com.yorijori.preference;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import com.yorijori.preference.service.HomeSupply;
 import com.yorijori.preference.service.HomeCartCounts;
@@ -132,6 +133,53 @@ class SwipePostgresTest {
 
     private String scalar(String sql) {
         return db.queryForObject(sql,String.class,user);
+    }
+
+    @Test
+    void addingWishAfterTwoConfirmedLikesPreservesTheirFullWeight() throws Exception {
+        send(SWIPE,command(0,1).put("direction","RIGHT"),200);
+        expose(2);
+        send(SWIPE,command(1,2).put("direction","UP"),200);
+        db.update("""
+                INSERT INTO preference.swipe_action(action_id,user_id,session_id,command_id,product_id,preference_epoch,
+                  event_ord,action_type,status,occurred_at,activity_date,committed_at,frozen_attribute_ids,
+                  dictionary_version,catalog_version,scoring_policy_version,applied_weight,payload)
+                SELECT ?,user_id,session_id,?,product_id,preference_epoch,2,action_type,status,occurred_at,activity_date,
+                  committed_at,frozen_attribute_ids,dictionary_version,catalog_version,scoring_policy_version,applied_weight,payload
+                FROM preference.swipe_action WHERE user_id=? AND status='CONFIRMED'
+                """,UUID.randomUUID().toString(),UUID.randomUUID().toString(),user);
+        mvc.perform(put("/api/v1/wishes/"+user+"1").header("X-User-Id",user).header("Preference-Epoch","0")
+                .header("Idempotency-Key",UUID.randomUUID())).andExpect(status().isOk());
+        assertThat(scalar("SELECT effective_positive_signal::float8 FROM preference.product_day_contribution WHERE user_id=?"))
+                .isEqualTo("2");
+    }
+
+    @Test
+    void wishWhilePendingDoesNotMoveCardOrUnlockAndOnlyAddsTheDifference() throws Exception {
+        send(SWIPE,command(0,1).put("direction","RIGHT"),200);
+        String path = "/api/v1/wishes/"+user+"1";
+        var response = mvc.perform(put(path).header("X-User-Id",user).header("Preference-Epoch","0")
+                .header("Idempotency-Key",UUID.randomUUID())).andExpect(status().isOk()).andReturn().getResponse();
+        var wish = json.readTree(response.getContentAsByteArray()).path("data");
+        assertThat(scalar("SELECT confirmed_like_count FROM preference.user_preference WHERE user_id=?")).isEqualTo("9");
+        assertThat(scalar("SELECT status FROM preference.swipe_action WHERE user_id=?")).isEqualTo("PENDING");
+        assertThat(scalar("SELECT like_signal::int FROM preference.product_day_contribution WHERE user_id=?")).isEqualTo("0");
+        expose(2);
+        send(SWIPE,command(wish.path("authorityRevision").asInt(),2).put("direction","UP"),200);
+        String score = "SELECT effective_positive_signal::float8 FROM preference.product_day_contribution WHERE user_id=?";
+        assertThat(scalar(score)).isEqualTo("1.5");
+        assertThat(scalar("SELECT allocation_evidence->>'wishExtra' FROM preference.product_day_contribution WHERE user_id=?"))
+                .isEqualTo("0.50000000");
+        // 다음 날 해제를 재현한다. 당시 상품과 속성은 이미 변경될 수 있다.
+        for (String table : List.of("wishlist_event","swipe_action","product_day_contribution")) {
+            db.update("UPDATE preference."+table+" SET activity_date=activity_date-1 WHERE user_id=?",user);
+        }
+        db.update("UPDATE preference.product_snapshot SET deleted_at=now() WHERE product_id=?",user+"1");
+        mvc.perform(delete(path).header("X-User-Id",user).header("Preference-Epoch","0")
+                .header("Idempotency-Key",UUID.randomUUID()).header("If-Match",wish.path("wishTag").asString()))
+                .andExpect(status().isOk());
+        assertThat(scalar(score)).isEqualTo("1");
+        assertThat(scalar("SELECT confirmed_like_count FROM preference.user_preference WHERE user_id=?")).isEqualTo("10");
     }
 
     @Test
