@@ -32,7 +32,9 @@ concurrency:
 
 env:
   AWS_REGION: ap-northeast-2
-  ECS_CLUSTER: yorijori-prod-cluster
+  # Terraform(infra/aws/base/ecs.tf)이 만드는 이름과 같아야 한다: 클러스터 yorijori-dev, 태스크 정의 yorijori-dev-<ECS 서비스>
+  ECS_CLUSTER: yorijori-dev
+  ECS_FAMILY_PREFIX: yorijori-dev
 
 jobs:
   deploy:
@@ -42,16 +44,17 @@ jobs:
     env:
       AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
     steps:
-      - name: Skip notice when role secret is unset
+      # 여기서 실패하면 뒤 스텝은 모두 건너뛴다
+      - name: Fail when role secret is unset
         if: ${{ env.AWS_DEPLOY_ROLE_ARN == '' }}
-        run: echo "AWS_DEPLOY_ROLE_ARN 시크릿이 설정되지 않아 배포를 건너뜁니다."
+        run: |
+          echo "::error::AWS_DEPLOY_ENABLED는 true인데 AWS_DEPLOY_ROLE_ARN 시크릿이 비어 있어 배포할 수 없습니다."
+          exit 1
 
       - name: Checkout
-        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' }}
         uses: actions/checkout@v4
 
       - name: Configure AWS credentials via OIDC
-        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' }}
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
@@ -61,11 +64,9 @@ jobs:
 
       - name: Login to Amazon ECR
         id: login-ecr
-        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' }}
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Build and push immutable SHA images to ECR
-        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' }}
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
@@ -80,11 +81,20 @@ jobs:
           set +a
           JAVA_SERVICES="config-server eureka-server gateway identity-service catalog-service preference-service order-service community-service"
 
+          # 이미지가 없을 때만 1을 돌려준다. if 안에서 부르면 set -e가 꺼지므로 그 밖의 조회 오류는 직접 exit로 끝낸다
           image_exists_in_ecr() {
-            local svc="$1"
-            aws ecr describe-images \
+            local svc="$1" err
+            if err=$(aws ecr describe-images \
               --repository-name "yorijori/${svc}" \
-              --image-ids "imageTag=${IMAGE_TAG}" >/dev/null 2>&1
+              --image-ids "imageTag=${IMAGE_TAG}" 2>&1 >/dev/null); then
+              return 0
+            fi
+            if [[ "${err}" == *ImageNotFoundException* ]]; then
+              return 1
+            fi
+            echo "${err}" >&2
+            echo "::error::ECR에서 yorijori/${svc} 이미지를 조회하지 못해 배포를 멈춥니다. 위 오류를 확인하세요."
+            exit 1
           }
 
           build_and_push_java() {
@@ -130,47 +140,65 @@ jobs:
             build_and_push_java "${TARGET_SERVICE}"
           fi
 
+      # ③단계(ECS)를 apply한 뒤 저장소 변수 ECS_ROLLOUT_ENABLED를 true로 바꾼다. 그 전에는 이미지만 올린다
+      - name: Skip notice when ECS rollout is off
+        if: ${{ vars.ECS_ROLLOUT_ENABLED != 'true' }}
+        run: echo "::notice::ECS_ROLLOUT_ENABLED가 true가 아니라서 이미지만 올리고 ECS 반영은 건너뜁니다."
+
+      # 켠 뒤에는 이름이 다르거나 권한이 없으면 건너뛰지 않고 실패한다
       - name: Register task definitions and rollout ECS services
-        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' }}
+        if: ${{ vars.ECS_ROLLOUT_ENABLED == 'true' }}
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
           TARGET_SERVICE: ${{ inputs.service || 'all' }}
         run: |
           set -euo pipefail
-          ALL_SERVICES="config-server eureka-server gateway identity-service catalog-service preference-service combination-service order-service community-service"
-          SERVICES="${TARGET_SERVICE}"
-          if [ "${TARGET_SERVICE}" = "all" ]; then
-            SERVICES="${ALL_SERVICES}"
-          fi
+          # eureka-server와 config-server는 ECS 서비스 platform 하나에 같이 들어 있다. 나머지는 이름이 같다
+          case "${TARGET_SERVICE}" in
+            all) SERVICES="platform identity-service catalog-service preference-service combination-service order-service community-service gateway" ;;
+            config-server | eureka-server) SERVICES="platform" ;;
+            *) SERVICES="${TARGET_SERVICE}" ;;
+          esac
+
+          # 하나라도 없으면 아무것도 바꾸기 전에 멈춘다
+          # shellcheck disable=SC2086
+          active=$(aws ecs describe-services \
+            --cluster "${ECS_CLUSTER}" \
+            --services ${SERVICES} \
+            --query "services[?status=='ACTIVE'].serviceName" \
+            --output json)
+          for svc in ${SERVICES}; do
+            if ! jq -e --arg S "${svc}" 'index($S) != null' <<<"${active}" >/dev/null; then
+              echo "::error::ECS 서비스 ${svc}가 클러스터 ${ECS_CLUSTER}에 없습니다. infra/aws/base/ecs.tf의 이름과 비교하세요."
+              exit 1
+            fi
+          done
 
           for svc in ${SERVICES}; do
-            status=$(aws ecs describe-services \
-              --cluster "${ECS_CLUSTER}" \
-              --services "${svc}" \
-              --query "services[0].status" \
-              --output text 2>/dev/null || echo "NONE")
-            if [ "${status}" = "ACTIVE" ]; then
-              family="yorijori-prod-${svc}"
-              new_image="${ECR_REGISTRY}/yorijori/${svc}:${IMAGE_TAG}"
-              task_def=$(aws ecs describe-task-definition \
-                --task-definition "${family}" \
-                --query "taskDefinition" \
-                --output json)
-              updated_def=$(echo "${task_def}" | jq \
-                --arg IMAGE "${new_image}" \
-                'del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy) | .containerDefinitions[0].image = $IMAGE')
-              new_arn=$(aws ecs register-task-definition \
-                --cli-input-json "${updated_def}" \
-                --query "taskDefinition.taskDefinitionArn" \
-                --output text)
-              aws ecs update-service \
-                --cluster "${ECS_CLUSTER}" \
-                --service "${svc}" \
-                --task-definition "${new_arn}" \
-                --force-new-deployment >/dev/null
-              echo "Rolled out ${svc} -> ${new_arn}"
-            else
-              echo "ECS service ${svc} is not active yet (${status}); skipping rollout."
+            task_def=$(aws ecs describe-task-definition \
+              --task-definition "${ECS_FAMILY_PREFIX}-${svc}" \
+              --query "taskDefinition" \
+              --output json)
+            # 컨테이너 이름 = ECR 저장소 이름. 배포 대상 컨테이너의 이미지만 바꾼다
+            updated_def=$(jq \
+              --arg REPO "${ECR_REGISTRY}/yorijori" --arg TAG "${IMAGE_TAG}" --arg TARGET "${TARGET_SERVICE}" \
+              'del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)
+               | .containerDefinitions |= map(if $TARGET == "all" or .name == $TARGET then .image = "\($REPO)/\(.name):\($TAG)" else . end)' \
+              <<<"${task_def}")
+            # bootstrap은 Terraform이 처음 넣는 자리 표시 태그라 실제 이미지가 없다 (platform을 한쪽만 먼저 배포한 경우)
+            if jq -e 'any(.containerDefinitions[]; .image | endswith(":bootstrap"))' <<<"${updated_def}" >/dev/null; then
+              echo "::error::${svc}에 아직 이미지가 없는 컨테이너가 있습니다. service=all로 먼저 배포하세요."
+              exit 1
             fi
+            new_arn=$(aws ecs register-task-definition \
+              --cli-input-json "${updated_def}" \
+              --query "taskDefinition.taskDefinitionArn" \
+              --output text)
+            aws ecs update-service \
+              --cluster "${ECS_CLUSTER}" \
+              --service "${svc}" \
+              --task-definition "${new_arn}" \
+              --force-new-deployment >/dev/null
+            echo "Rolled out ${svc} -> ${new_arn}"
           done
