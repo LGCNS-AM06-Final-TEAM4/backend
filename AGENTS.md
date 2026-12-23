@@ -22,18 +22,21 @@ grep -oE '^[A-Z_]+=' .env.example | while read -r key; do
 done
 ```
 
-- `INTERNAL_API_KEY`가 나오면 ③으로 채워요.
+- `INTERNAL_API_KEY`나 `SEARCH_TOKEN_KEY`가 나오면 ③으로 채워요.
 - `*_PASSWORD`가 나오면 직접 채우지 말고 사용자에게 알려요. DB 비밀번호는 처음 만들 때 볼륨에 저장돼서, `.env`만 바꾸면 접속이 막혀요.
 - `JWT_SECRET`, `GOOGLE_*`는 [infra/local/README.md](infra/local/README.md) 2절을 봐요.
 
-**③ `INTERNAL_API_KEY` 채우기.** 없거나 비어 있을 때만 그 줄을 채워요. 이미 값이 있으면 그대로 두고, 값은 화면에 나오지 않아요.
+**③ `INTERNAL_API_KEY`와 `SEARCH_TOKEN_KEY` 채우기.** 없거나 비어 있는 키만 채워요. 이미 값이 있으면 그대로 두고, 값은 화면에 나오지 않아요.
 
 ```bash
-key=$(openssl rand -hex 32) && [ ${#key} -eq 64 ] && (umask 077; KEY=$key awk '
-  /^INTERNAL_API_KEY=/ { seen = 1; if ($0 ~ /^INTERNAL_API_KEY=["\047 \r]*$/) $0 = "INTERNAL_API_KEY=" ENVIRON["KEY"] }
-  { print }
-  END { if (!seen) print "INTERNAL_API_KEY=" ENVIRON["KEY"] }
-' .env > .env.tmp && mv .env.tmp .env); rm -f .env.tmp; unset key
+for name in INTERNAL_API_KEY SEARCH_TOKEN_KEY; do
+  key=$(openssl rand -hex 32) && [ ${#key} -eq 64 ] && (umask 077; NAME=$name KEY=$key awk '
+    BEGIN { prefix = ENVIRON["NAME"] "=" }
+    index($0, prefix) == 1 { seen = 1; if (substr($0, length(prefix) + 1) ~ /^["\047 \r]*$/) $0 = prefix ENVIRON["KEY"] }
+    { print }
+    END { if (!seen) print prefix ENVIRON["KEY"] }
+  ' .env > .env.tmp && mv .env.tmp .env); rm -f .env.tmp; unset key
+done
 ```
 
 **④ 쓰던 업무 서비스만 다시 띄우기.** 아래에서 필요 없는 이름은 빼요. DB와 Valkey는 다시 만들지 않아요.

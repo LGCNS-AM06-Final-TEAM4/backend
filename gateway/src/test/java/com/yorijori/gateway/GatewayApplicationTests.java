@@ -261,6 +261,20 @@ class GatewayApplicationTests extends TestJwtProperties {
                 .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin);
     }
 
+    // 최근 검색어 삭제에 쓸 ETag를 브라우저가 읽을 수 있어야 한다
+    @Test
+    void exposesEtagToAllowedOrigin() {
+        String origin = "http://localhost:5173";
+        String token = token(TEST_JWT_SECRET, SUBJECT, Instant.now().plusSeconds(60));
+        client().get().uri("http://localhost:8080/api/v1/products/search/recent-keywords")
+                .headers(headers -> headers.setBearerAuth(token))
+                .header(HttpHeaders.ORIGIN, origin)
+                .exchange()
+                .expectStatus().isNoContent()
+                .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+                .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, HttpHeaders.ETAG);
+    }
+
     private WebTestClient client() {
         return WebTestClient.bindToApplicationContext(context).build();
     }

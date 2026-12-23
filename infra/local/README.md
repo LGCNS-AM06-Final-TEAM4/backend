@@ -52,14 +52,15 @@ cd backend/infra/local
 scripts/init-env.sh
 ```
 
-`.env.example`을 복사해서 `.env`를 만들고, DB · Valkey 비밀번호 8개와 JWT 서명 키, 내부 API 공유 키를 각각 랜덤 값으로 채워요(값은 화면에 안 찍혀요, 권한 600).
+`.env.example`을 복사해서 `.env`를 만들고, DB · Valkey 비밀번호 8개와 JWT 서명 키, 내부 API 공유 키, 검색 서명 키를 각각 랜덤 값으로 채워요(값은 화면에 안 찍혀요, 권한 600).
 선택 항목(`LLM_MODE`, `CONFIG_REPO_DIR` 등)은 주석 그대로라 필요할 때 `.env`에서 직접 풀어요.
 
 - `.env`가 이미 있으면 아무것도 바꾸지 않고 멈춰요. DB 계정은 처음 만들 때의 비밀번호를 기억하기 때문이에요.
   기존 DB · Valkey 비밀번호는 그대로 두세요. `JWT_SECRET`이 없거나 UTF-8 기준 32바이트보다 짧으면 해당 항목만 `openssl rand -hex 32`로 만든 값으로 채워요. 기존 키가 32바이트 이상이면 그대로 사용해요.
-- 손으로 만들 때는 `.env.example`을 복사한 뒤 DB · Valkey 비밀번호는 `openssl rand -hex 16`으로, `JWT_SECRET`과 `INTERNAL_API_KEY`는 `openssl rand -hex 32`로 각각 채워요.
+- 손으로 만들 때는 `.env.example`을 복사한 뒤 DB · Valkey 비밀번호는 `openssl rand -hex 16`으로, `JWT_SECRET`, `INTERNAL_API_KEY`, `SEARCH_TOKEN_KEY`는 `openssl rand -hex 32`로 각각 채워요.
 - `JWT_SECRET`은 `openssl rand -hex 32`가 출력한 64자리 문자열을 그대로 사용해요. Identity와 Gateway는 같은 값을 사용하고, 각각 기동할 때 UTF-8 기준 32바이트 이상인지 확인해요.
 - `INTERNAL_API_KEY`는 서비스끼리 내부 API(`/internal/**`)를 부를 때 쓰는 공유 키예요. 업무 서비스 6개에 같은 값을 넘기고 gateway에는 넘기지 않아요. 지금 실제로 읽는 서비스는 identity-service와 community-service(PR #102)예요. 비어 있어도 서비스는 뜨지만 내부 호출이 401이 되고, 피드 작성자 사진이 `null`로 나와요. 기존 `.env`에 없으면 `openssl rand -hex 32`로 만든 값을 한 줄 추가한 뒤 업무 서비스를 다시 띄워요.
+- `SEARCH_TOKEN_KEY`는 catalog-service가 최근 검색어 ETag와 검색 토큰에 서명할 때 쓰는 키예요. catalog-service에만 넘겨요. Base64로 풀어 32바이트 이상이어야 하는데, `openssl rand -hex 32` 결과를 그대로 넣으면 돼요. 비어 있어도 서비스는 뜨지만 최근 검색어 조회와 삭제가 503이 돼요. 기존 `.env`에 없으면 한 줄 추가한 뒤 catalog-service를 다시 띄워요.
 - `--profile identity` 또는 `--profile all`로 띄우기 전에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 모두 채워요. 기존 `.env`에 항목이 없으면 두 항목을 직접 추가해요. Identity는 둘 중 하나라도 비어 있으면 시작하지 않아요. 초기화 스크립트는 두 값을 빈 칸으로 남겨요.
 - Google 로그인을 쓰지 않으면 두 값에 `local` 같은 아무 값이나 넣어도 떠요(로그인만 안 돼요). `docker compose up -d postgres valkey`에는 JWT와 Google 설정이 필요 없어요. Gateway 기동에는 JWT 키가 필요해요.
 - Gateway는 `COMBINATION_SERVICE_URI`로 combination에 요청을 보내요. 기본 주소는 `http://combination-service:8085`예요. Compose는 같은 값을 order-service에도 전달해요.
@@ -111,7 +112,7 @@ INTERNAL_API_KEY=(.env의 INTERNAL_API_KEY 값)
 EUREKA_CLIENT_ENABLED=false
 ```
 
-- 비밀번호는 서비스마다 달라요: catalog면 `CATALOG_DB_PASSWORD`, order면 `ORDERS_DB_PASSWORD` 값을 `DB_PASSWORD`에 넣어요.
+- 비밀번호는 서비스마다 달라요: catalog면 `CATALOG_DB_PASSWORD`, order면 `ORDERS_DB_PASSWORD` 값을 `DB_PASSWORD`에 넣어요. catalog는 `SEARCH_TOKEN_KEY`도 넣어요.
 - 주소는 안 넣어도 돼요. 서비스 `application.yml`의 기본값이 `localhost`예요.
 - `EUREKA_CLIENT_ENABLED=false`면 Eureka 없이 혼자 떠요. Config Server를 안 띄웠다는 경고(`localhost:8888`)는 나와도 서비스는 정상으로 떠요.
 - 실행 설정을 git에 올리지 마세요 (비밀번호가 들어 있어요). IntelliJ EnvFile 플러그인으로 `.env`를 읽게 해도 돼요.
@@ -181,7 +182,7 @@ gateway 응답 코드 읽는 법:
 | `stack.yml` | 서비스 정의 |
 | `versions.env` | 이미지 버전 숫자는 여기 한 곳 (Java · Python · PostgreSQL · Valkey). 배포(`deploy.yml`)도 이 파일을 읽어요 |
 | `.env.example` → `.env` | 비밀값 이름 (값은 각자, 커밋 금지) |
-| `scripts/init-env.sh` | `.env.example`로 `.env`를 만들고 DB · Valkey 비밀번호와 JWT 서명 키, 내부 API 공유 키를 랜덤으로 채움 (이미 있으면 멈춤) |
+| `scripts/init-env.sh` | `.env.example`로 `.env`를 만들고 DB · Valkey 비밀번호와 JWT 서명 키, 내부 API 공유 키, 검색 서명 키를 랜덤으로 채움 (이미 있으면 멈춤) |
 | `db/init/01-schemas.sh` | DB를 **처음** 만들 때 스키마 6개 + 서비스 계정 생성 |
 
 이미지를 만드는 Dockerfile은 배포에도 쓰여서 이 폴더 밖 `docker/`에 있어요.
