@@ -1,0 +1,24 @@
+{
+  "fixtureKind": "SYNTHETIC_ONLY",
+  "context": {
+    "combinationId": "combination-sample-001",
+    "title": "가상 레시피 조합",
+    "imageUrl": null,
+    "saved": false,
+    "version": 1,
+    "draftSavedAt": "2026-12-23T01:00:00Z",
+    "sliderLevel": 0,
+    "sliderLevels": [
+      {"level": 0, "includedItemIds": ["item-rice", "item-chicken"], "totalAmount": 7500, "reasonMessage": "가상 대표 카드의 저장된 구성"}
+    ],
+    "items": [
+      {"itemId": "item-rice", "productId": "0001002", "skuId": null, "role": "MAIN", "excluded": false},
+      {"itemId": "item-chicken", "productId": "0002001", "skuId": null, "role": "MAIN", "excluded": false}
+    ],
+    "pantryLabels": {"salt": "소금"}
+  },
+  "products": [
+    {"productId": "0001002", "skuId": null, "name": "가상 쌀 250g", "imageUrl": null, "price": 1300, "discountPrice": 1000, "saleStatus": "ON_SALE", "soldOut": false, "warnings": [], "allergyChecked": false},
+    {"productId": "0002001", "skuId": null, "name": "가상 닭고기 500g", "imageUrl": null, "price": 6000, "discountPrice": 4500, "saleStatus": "ON_SALE", "soldOut": false, "warnings": [], "allergyChecked": false}
+  ]
+}
