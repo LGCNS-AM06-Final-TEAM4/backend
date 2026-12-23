@@ -103,7 +103,10 @@ public class CombinationContextService {
                 require(ingredient && catalog.options().cannotEatIngredients().stream()
                         .anyMatch(i -> target.equals(i.semanticId())));
             }
-            if (ingredient && !direct) require(approvedDictionary.equals(row.dictionary()));
+            // 원장에 동결된 재료 ID는 다른 사전에서 같은 의미임을 보장할 수 없다.
+            if (ingredient && !direct) {
+                require(approvedDictionary.equals(row.dictionary()), Failure.INGREDIENT_DICTIONARY_MISMATCH);
+            }
             var item = new Exclusion(row.kind(), target, ingredient ? approvedDictionary : null);
             if (direct || "CONFIRMED".equals(row.status())) confirmed.add(item);
             else pending.add(item);
@@ -145,7 +148,9 @@ public class CombinationContextService {
         return Long.toString(value);
     }
 
-    public enum Failure { ONBOARDING, DICTIONARY, EVENT_STATE, SAFETY, PANTRY, PRICE, INVALID_EVIDENCE }
+    public enum Failure {
+        ONBOARDING, DICTIONARY, INGREDIENT_DICTIONARY_MISMATCH, EVENT_STATE, SAFETY, PANTRY, PRICE, INVALID_EVIDENCE
+    }
 
     public static final class NotReady extends IllegalStateException {
         private final Failure reason;

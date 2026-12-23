@@ -23,6 +23,26 @@
 - 503 응답 본문의 traceId로 서버 경고 로그의 CONTEXT_NOT_READY를 검색한다. reason에 실패 분류만 기록하고 원문, 사용자 ID, 예외 메시지, 스택은 남기지 않는다.
 - SwipePostgresTest에서 카드별 등록 → 다음 행동으로 확정 → 컨텍스트 조회를 확인한다. CombinationContextPostgresTest에서 과거 누락 기록과 로그 추적을 확인한다.
 
+## 재료 사전 전환과 스와이프 ‘못 먹어요’ (PR #188 재리뷰)
+
+이번 1차 PR은 운영 사전을 교체하지 않는다. 현재 코드에는 기존 스와이프 재료 제약을 다른 사전으로 재검증해 연결하는 절차가 없다. 직접 입력 알레르기의 매핑 상태나 조미료 매핑 설정은 이 검증의 근거로 사용할 수 없다.
+
+| 상황 | PREF-I01 처리 |
+|---|---|
+| 적용 사전과 승인 설정 불일치 | 503, 서버 로그에 DICTIONARY 기록 |
+| 두 값이 d2로 일치하나 현재 세대의 활성 스와이프 재료 제약이 d1을 참조 | 503, 서버 로그에 INGREDIENT_DICTIONARY_MISMATCH 기록. 확정·Pending·STAGED_SAFETY 모두 적용 |
+| 상품 자체를 제외한 경우 | 상품 ID를 유지하고 dictionaryVersion은 null로 반환 |
+
+기존 제약을 누락하거나 동일한 ID 문자열을 새 사전에서 임의로 해석하지 않는다. 503의 retryable은 v1 계약에 따라 true다. 설정이나 검증 상태가 그대로라면 재시도해도 해소되지 않는다. 응답의 traceId로 로그 사유를 확인하고, 조합서비스는 이를 빈 안전 목록으로 대체하지 않는다.
+
+### 실제 전환 전 확인할 사항
+
+1. [공유 WBS 2.4.11](https://docs.google.com/spreadsheets/d/1QUaSXXpdjc8veppYj1H6SUFwyQuC_sKAjVPCjSWDol4/edit?gid=1070010060&range=B74:H74)은 추천판·사전·해시·완결성 검증, DB 일괄 적용, 메모리 색인 재구축과 홈 후보 공급을 담당한다. 사용자 제약 재매핑은 해당 행에 명시되어 있지 않다.
+2. 새 판 활성화 전에 현재 세대의 활성 재료 제약과 원래 사전 판을 대조한다. 이전 판의 제약이 있다면 검수된 대응표와 별도 이행 절차가 준비될 때까지 전환을 보류한다. 검증 실패 시 기존 판을 유지한다. 이미 전환했다면 기존 판이 여전히 유효한지 확인한 뒤 해당 추천판과 승인 설정을 함께 복구한다.
+3. 향후 이행 시 원본 행동과 당시 사전 버전을 보존하고, 검증된 제약을 홈과 AI가 동일하게 해석하도록 한다. 안전 판 변경 시 constraint_version 갱신과 기존 안전 결과 무효화를 함께 검증한다. 새 판에서 확인된 제외가 유지되는 성공 경로 및 매핑 불명·충돌 시 차단은 이행 기능의 검증 항목이다.
+
+이번 테스트는 격리된 PostgreSQL과 테스트 설정으로 d1 조회 성공 → d2 전환 후 반복 503 → d1 복구 후 동일 제약 반환을 확인한다. 실제 운영판 전환과 d2 재매핑은 수행하지 않는다.
+
 ## 배포 및 후속 확인
 
 - 적용된 catalog_replica_state.dictionary_version과 기존 preference.home.approved-dictionary가 일치해야 한다. 직접 등록 재료는 preference.onboarding.ingredients의 검수된 semanticId를 사용한다.

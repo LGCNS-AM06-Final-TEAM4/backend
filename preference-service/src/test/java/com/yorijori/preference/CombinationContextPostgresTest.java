@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.networknt.schema.*;
 import com.yorijori.preference.repository.CombinationContextRepository;
+import com.yorijori.preference.service.CombinationContextService;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -16,10 +17,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.junit.jupiter.Container;
@@ -57,6 +61,7 @@ class CombinationContextPostgresTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
     @Autowired JsonMapper json;
+    @Autowired CombinationContextService service;
     @MockitoSpyBean CombinationContextRepository repository;
     final String user = UUID.randomUUID().toString();
 
@@ -280,6 +285,49 @@ class CombinationContextPostgresTest {
         assertThat(body.at("/generalModalPreference/events/0/eventId").asString()).isEqualTo(event);
         db.update("UPDATE preference.swipe_action SET price_krw=null WHERE user_id=? AND event_ord=9",user);
         failure(request(user),503,"CONTEXT_NOT_READY");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @ExtendWith(OutputCaptureExtension.class)
+    void dictionarySwitchPreservesUnverifiedExclusionAndBlocksUntilRollback(
+            boolean confirmed, CapturedOutput output) throws Exception {
+        String id = action("CANNOT_EAT", confirmed ? 1 : null, 0);
+        db.update("""
+                INSERT INTO preference.user_constraint(constraint_id,user_id,source_type,target_type,target_id,
+                       display_name,status,preference_epoch,source_action_id)
+                VALUES (?,?,'SWIPE','INGREDIENT','egg','egg','ACTIVE',0,?)
+                """,id,user,id);
+        String path = confirmed ? "/safety/confirmedExclusions/0" : "/safety/pendingExclusions/0";
+        var original = read().at(path);
+        assertThat(original.path("dictionaryVersion").asString()).isEqualTo("d1");
+        assertThat(original.path("targetId").asString()).isEqualTo("egg");
+        try {
+            // 적용판과 승인 설정이 모두 바뀌어도 기존 제약은 재해석하지 않는다.
+            db.update("UPDATE preference.catalog_replica_state SET catalog_version='v2',dictionary_version='d2'");
+            ReflectionTestUtils.setField(service, "approvedDictionary", "d2");
+            failure(request(user),503,"CONTEXT_NOT_READY");
+            failure(request(user),503,"CONTEXT_NOT_READY");
+            assertThat(output.getAll()).contains("reason=INGREDIENT_DICTIONARY_MISMATCH");
+        } finally {
+            ReflectionTestUtils.setField(service, "approvedDictionary", "d1");
+            db.update("UPDATE preference.catalog_replica_state SET catalog_version='v1',dictionary_version='d1'");
+        }
+        assertThat(read().at(path)).isEqualTo(original);
+    }
+
+    @Test
+    void previousIngredientDictionaryDoesNotBlockProductExclusion() throws Exception {
+        String id = action("CANNOT_EAT",1,0);
+        db.update("UPDATE preference.swipe_action SET dictionary_version='previous' WHERE action_id=?",id);
+        db.update("""
+                INSERT INTO preference.user_constraint(constraint_id,user_id,source_type,target_type,target_id,
+                       display_name,status,preference_epoch,source_action_id)
+                VALUES (?,?,'SWIPE','PRODUCT','001','food','ACTIVE',0,?)
+                """,id,user,id);
+        var exclusion = read().at("/safety/confirmedExclusions/0");
+        assertThat(exclusion.path("targetId").asString()).isEqualTo("001");
+        assertThat(exclusion.path("dictionaryVersion").isNull()).isTrue();
     }
 
     @Test
