@@ -1,0 +1,3 @@
+# Operator-only SDK; not installed into the API image by requirements.txt.
+-r requirements.txt
+boto3==1.45.6
