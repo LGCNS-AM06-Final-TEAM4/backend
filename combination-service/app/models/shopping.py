@@ -1,5 +1,6 @@
-from sqlalchemy import JSON, String, Float, ForeignKey
-from sqlalchemy.orm import mapped_column, Mapped
+from sqlalchemy import JSON, Float, ForeignKey, String
+from sqlalchemy.orm import Mapped, mapped_column
+
 from app.core.database import Base
 
 
@@ -22,3 +23,14 @@ class Command(Base):
     )
     body: Mapped[dict] = mapped_column(JSON)
     response: Mapped[dict] = mapped_column(JSON)
+
+
+class AiCallLog(Base):
+    __tablename__ = "ai_call_log"
+    request_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    model: Mapped[str] = mapped_column(String(255))
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    latency_ms: Mapped[int]
+    cost_usd: Mapped[float | None]
+    status: Mapped[str] = mapped_column(String(16))

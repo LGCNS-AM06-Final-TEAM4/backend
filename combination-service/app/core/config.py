@@ -15,6 +15,9 @@ class Settings(BaseSettings):
 
     stt_timeout_seconds: float = Field(default=30, gt=0, le=120)
     stt_enabled: bool = False
+    internal_key: str = Field(default="", repr=False)
+    extract_input_usd_per_million: float | None = Field(None, ge=0, allow_inf_nan=False)
+    extract_output_usd_per_million: float | None = Field(None, ge=0, allow_inf_nan=False)
     household_write_url: str | None = None
     household_read_url: str | None = None
     trust_gateway: bool = False

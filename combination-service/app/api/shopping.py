@@ -1,18 +1,19 @@
 import asyncio
-from typing import Annotated
+import logging
 from time import time
+from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from openai import OpenAIError
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
-from app.api.common import Problem, ok, owner, command, settings
+from app.api.common import Problem, command, ok, owner, settings
 from app.core.database import get_db
-from app.models.shopping import Shopping, Command
-from app.schemas.shopping import ShoppingInput, Change, Conditions
+from app.models.shopping import AiCallLog, Command, Shopping
+from app.schemas.shopping import Change, Conditions, ShoppingInput
 from app.services import household, shopping_extract
 
 User = Annotated[str, Depends(owner)]
@@ -60,12 +61,24 @@ def commit(db):
         raise Problem(409, "VERSION_CONFLICT")
 
 
+def record_call(engine, rid, metrics):
+    try:
+        with Session(engine) as session:
+            session.add(AiCallLog(request_id=rid, **metrics))
+            session.commit()
+    except Exception:  # noqa: BLE001 - telemetry must never invalidate a shopping request
+        logging.getLogger(__name__).warning("ai_call_log write failed for %s", rid)
+
+
 @router.post("/requests", status_code=201)
 async def create(body: ShoppingInput, user: User, cfg: Config, db: DB):
     rid = str(uuid4())
     failure = None
+    metrics = {}
     try:
-        c = await asyncio.wait_for(shopping_extract.extract(body.utterance, cfg), timeout=10)
+        c = await asyncio.wait_for(
+            shopping_extract.extract(body.utterance, cfg, metrics), timeout=10
+        )
         check_count(c.headcount)
     except (TimeoutError, OpenAIError, ValueError, IndexError) as exc:
         failure = (
@@ -74,19 +87,24 @@ async def create(body: ShoppingInput, user: User, cfg: Config, db: DB):
             else Problem(502, "AI_RESPONSE_FAILED", requestId=rid)
         )
         c = Conditions()
+    finally:
+        if metrics:
+            if failure and failure.status == 504:
+                metrics["status"] = "TIMEOUT"
+            await run_in_threadpool(record_call, db.get_bind(), rid, metrics)
     default, version = await run_in_threadpool(household.defaults, cfg, user)
     data = c.model_dump(mode="json")
-    payload = dict(
-        requestId=rid,
-        utterance=body.utterance,
-        cookMode=body.cookMode,
-        conditions=data,
-        mentionedFields=list(c.model_dump(exclude_defaults=True, exclude={"situationCode"})),
-        missingFields=missing(data),
-        defaultHeadcount=default,
-        status="FAILED" if failure else "EXTRACTED",
-        _version=version,
-    )
+    payload = {
+        "requestId": rid,
+        "utterance": body.utterance,
+        "cookMode": body.cookMode,
+        "conditions": data,
+        "mentionedFields": list(c.model_dump(exclude_defaults=True, exclude={"situationCode"})),
+        "missingFields": missing(data),
+        "defaultHeadcount": default,
+        "status": "FAILED" if failure else "EXTRACTED",
+        "_version": version,
+    }
     row = Shopping(id=rid, owner=user, payload=payload, expires=time() + 86400)
     result = view(row)
     db.add(row)
@@ -126,8 +144,13 @@ def patch(requestId: UUID, body: Change, request: Request, user: User, db: DB, c
             raise Problem(400, "VALIDATION_ERROR")
         if row.dirty_count or "saveHeadcountAsDefault" in data or "headcount" in data:
             key = command(request)
-            if "saveHeadcountAsDefault" in data or (
-                row.dirty_count and (cfg.household_read_url or p["defaultHeadcount"] is not None)
+            if body.saveHeadcountAsDefault or (
+                (row.dirty_count or "saveHeadcountAsDefault" in data)
+                and (
+                    cfg.household_read_url
+                    or cfg.household_write_url
+                    or p["defaultHeadcount"] is not None
+                )
             ):
                 count = c["headcount"] if body.saveHeadcountAsDefault else None
                 try:

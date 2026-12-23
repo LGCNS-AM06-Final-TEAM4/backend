@@ -1,0 +1,15 @@
+\set ON_ERROR_STOP on
+SELECT pg_advisory_lock(hashtext('combination.shopping.migrations'));
+SELECT to_regclass('combination.ai_shopping_request') IS NULL AS needs_requests \gset
+\if :needs_requests
+\ir 001_shopping.sql
+\endif
+SELECT to_regclass('combination.ai_shopping_command') IS NULL AS needs_commands \gset
+\if :needs_commands
+\ir 002_command.sql
+\endif
+SELECT to_regclass('combination.ai_call_log') IS NULL AS needs_log \gset
+\if :needs_log
+\ir 003_ai_call_log.sql
+\endif
+SELECT pg_advisory_unlock(hashtext('combination.shopping.migrations'));
