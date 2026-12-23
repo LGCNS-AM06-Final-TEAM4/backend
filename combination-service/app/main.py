@@ -11,6 +11,7 @@ from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
+from app.services.event_runtime import EventRuntime
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
 
@@ -70,6 +71,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         return metrics_response()
 
     app.state.settings = app_settings
+    app.state.shopping_jobs = EventRuntime()
     install(app)
     app.include_router(shopping.router)
     app.include_router(event_cards.router)

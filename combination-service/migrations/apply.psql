@@ -12,4 +12,8 @@ SELECT to_regclass('combination.ai_call_log') IS NULL AS needs_log \gset
 \if :needs_log
 \ir 003_ai_call_log.sql
 \endif
+SELECT to_regclass('combination.ai_event_card_run') IS NULL AS needs_cards \gset
+\if :needs_cards
+\ir 004_event_cards.sql
+\endif
 SELECT pg_advisory_unlock(hashtext('combination.shopping.migrations'));

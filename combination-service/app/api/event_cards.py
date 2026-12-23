@@ -2,7 +2,7 @@ from copy import deepcopy
 from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, BackgroundTasks, Request
 
 from app.api.common import Problem, command, ok
 from app.api.shopping import DB, User, commit, owned, replay
@@ -14,7 +14,7 @@ PATH = "/requests/{requestId}/event-cards"
 
 
 @router.post(PATH, status_code=202)
-def generate(requestId: UUID, request: Request, user: User, db: DB):
+def generate(tasks: BackgroundTasks, requestId: UUID, request: Request, user: User, db: DB):
     key = command(request)
     row = owned(db, requestId, user, True)
     p = row.payload
@@ -33,7 +33,11 @@ def generate(requestId: UUID, request: Request, user: User, db: DB):
     result = {"jobId": str(backend.start_cards(db, snapshot, key)), "status": "RUNNING"}
     row.payload = {**p, "_cardJob": result["jobId"]}
     db.add(Command(owner=user, key=key, request_id=row.id, body=body, response=result))
+    engine = db.get_bind()
     commit(db)
+    execute = getattr(backend, "execute", None)
+    if execute:
+        tasks.add_task(execute, engine, UUID(result["jobId"]), snapshot)
     return ok(result)
 
 
