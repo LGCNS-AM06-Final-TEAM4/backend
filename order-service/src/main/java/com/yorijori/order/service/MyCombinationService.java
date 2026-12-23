@@ -17,7 +17,6 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -59,7 +58,8 @@ public class MyCombinationService {
      * API-ORD-023 나만의 조합 목록 조회
      * ① tab·size·cursor 확인 ② 탭 전체 개수 + 이번 페이지(size+1개 읽어 다음 페이지 판단)
      * ③ 페이지 조합들의 구성 줄을 한 번에 읽고 상품 정보도 한 번에 받아 금액 계산 (품절 제외)
-     * ④ SAVED면 결제한 적 있는지(purchased), DRAFT면 남은 기간(expiresAt)
+     * ④ SAVED면 결제한 적 있는지(purchased)·공유했는지(shared), DRAFT면 남은 기간(expiresAt)
+     *    삭제한 조합(deleted_at)은 어느 탭에도 없다
      */
     public MyCombinationDto.ListResponse list(String userId, String tab, String cursor, Integer size) {
         String t = tab == null || tab.isBlank() ? "SAVED" : tab.trim();
@@ -111,7 +111,8 @@ public class MyCombinationService {
                 amount.merge(i.savedCombinationId(), p.amount(i.quantity()), Long::sum);
             }
         }
-        Set<String> bought = isSaved ? new HashSet<>(saved.findPurchased(userId, ids)) : Set.of();
+        Map<String, SavedCombinationRepository.PurchaseLink> link = isSaved
+                ? representativeLinks(saved.findPurchaseLinks(userId, ids)) : Map.of();
         // 결제한 피드·다시 담기 조합으로 만든 임시 저장은 출처가 구매 조합 ID라 S-08에서 열 AI 조합이 없다
         Set<String> fromPurchase = isSaved ? Set.of() : purchased.findExistingIds(userId, page.stream()
                 .map(SavedCombinationRepository.ListRow::sourceCombinationId).filter(Objects::nonNull).toList());
@@ -122,8 +123,9 @@ public class MyCombinationService {
             int itemCount = lineCount.getOrDefault(id, new int[1])[0];
             long totalAmount = amount.getOrDefault(id, 0L);
             if (isSaved) {
+                SavedCombinationRepository.PurchaseLink l = link.get(id);
                 out.add(new MyCombinationDto.SavedItem(id, r.title(), r.imageUrl(), itemCount, totalAmount,
-                        format(r.savedAt()), bought.contains(id)));
+                        format(r.savedAt()), l != null, l != null && l.sharedPostId() != null));
             } else {
                 String combinationId = fromPurchase.contains(r.sourceCombinationId()) ? null : r.sourceCombinationId();
                 out.add(new MyCombinationDto.DraftItem(id, combinationId, r.title(), r.imageUrl(),
@@ -150,8 +152,9 @@ public class MyCombinationService {
      * ② 구성: SAVED는 saved_combination_item, PURCHASED는 그 주문 그룹의 order_line (품절로 빠진 상품은 처음부터 없음)
      * ③ 가격은 지금 값: 팀 명세대로 product_snapshot을 먼저 쓰고, 복사본에 없는 상품만 상품 서비스(API-CAT-I01)
      *    → 장애면 저장·결제 당시 값. 합계는 품절 제외
-     * ④ saved: SAVED는 is_saved, PURCHASED는 이어진 저장 조합이 저장 상태인지 [가정]
-     * ⑤ shared·feedId: 구매 조합의 shared_post_id (ORD-I04가 기록). 저장 조합은 공유 대상이 아니라 false·null
+     * ④ saved: SAVED는 is_saved, PURCHASED는 이어진 저장 조합이 저장 상태인지 [가정]. 삭제한 저장 조합은 404
+     * ⑤ purchased·purchaseCombinationId·shared·feedId: PURCHASED는 그 구매 조합의 값(shared_post_id는 ORD-I04가 기록).
+     *    SAVED는 이어진 구매 조합에서 찾는다. 김민서 C-01 문서: 결제하고 저장한 조합은 공유하기, 공유한 조합은 작성자·좋아요 표시
      */
     public MyCombinationDto.DetailResponse detail(String userId, String myCombinationId, String type) {
         String t = checkType(type);
@@ -159,6 +162,7 @@ public class MyCombinationService {
         String imageUrl;
         String status;
         boolean isSaved;
+        String purchaseCombinationId = null;
         String purchasedAt = null;
         String feedId = null;
         List<SourceLine> lines = new ArrayList<>();
@@ -170,11 +174,20 @@ public class MyCombinationService {
             status = s.saved() ? "SAVED" : "DRAFT";
             saved.findItemsOf(List.of(s.savedCombinationId()))
                     .forEach(i -> lines.add(new SourceLine(i.productId(), i.quantity(), i.payload())));
+            SavedCombinationRepository.PurchaseLink l =
+                    representativeLinks(saved.findPurchaseLinks(userId, List.of(s.savedCombinationId())))
+                            .get(s.savedCombinationId());
+            if (l != null) {
+                purchaseCombinationId = l.purchaseCombinationId();
+                purchasedAt = format(l.purchasedAt());
+                feedId = l.sharedPostId();
+            }
         } else {
             PurchasedCombinationRepository.PurchasedRow p = ownedPurchased(userId, myCombinationId);
             title = p.title();
             imageUrl = p.imageUrl();
             status = PURCHASED;
+            purchaseCombinationId = p.purchaseCombinationId();
             purchasedAt = format(p.purchasedAt());
             feedId = p.sharedPostId();
             isSaved = linkedSaved(userId, p).map(SavedCombinationRepository.SavedRow::saved).orElse(false);
@@ -204,35 +217,37 @@ public class MyCombinationService {
                 total += amount;
             }
         }
-        return new MyCombinationDto.DetailResponse(myCombinationId, t, title, imageUrl, status, isSaved, purchasedAt,
-                feedId != null, feedId, items.size(), total, soldOut, items);
+        return new MyCombinationDto.DetailResponse(myCombinationId, t, title, imageUrl, status, isSaved,
+                purchaseCombinationId != null, purchaseCombinationId, purchasedAt, feedId != null, feedId,
+                items.size(), total, soldOut, items);
     }
 
     // ------------------------------------------------------------------ API-ORD-024
 
     /**
-     * API-ORD-024 나만의 조합 선택 해제 (저장한 조합 탭 편집 모드)
+     * API-ORD-024 나만의 조합 선택 삭제 (M-04 저장한 조합 탭 편집 모드, 김민서 C-01·M-04 문서 3-3)
      * ① 비었으면 400 EMPTY_SELECTION
-     * ② 행 잠금 → 없는 ID가 있으면 404, 남의 것이 있으면 403 (하나라도 있으면 아무것도 안 바꿈) [가정]
-     * ③ is_saved = false (이미 해제된 것은 그대로, unsavedCount에서 뺌). 구매 기록은 건드리지 않는다
+     * ② 행 잠금 (이미 삭제된 행 포함) → 없는 ID가 있으면 404, 남의 것이 있으면 403. 하나라도 있으면 아무것도 안 바꾼다
+     * ③ 삭제 상태로 (임시 저장 탭에도 안 보임). 이미 삭제된 것은 그대로 두고 unsavedCount에서 뺀다
+     *    → 같은 요청을 다시 보내도 결과가 같다. 구매 기록·커뮤니티 글은 건드리지 않는다
      */
     public MyCombinationDto.BatchUnsaveResponse batchUnsave(String userId, MyCombinationDto.BatchUnsaveRequest request) {
         List<String> ids = request == null || request.savedCombinationIds() == null ? List.of()
                 : request.savedCombinationIds().stream()
                         .filter(Objects::nonNull).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
         if (ids.isEmpty()) {
-            throw new BusinessException(OrderErrorCode.EMPTY_SELECTION, "저장 해제할 조합을 선택해 주세요.");
+            throw new BusinessException(OrderErrorCode.EMPTY_SELECTION, "삭제할 조합을 선택해 주세요.");
         }
         return tx.execute(status -> {
             saved.lockUser(userId); // EVT-005 처리와 겹치지 않게
-            List<SavedCombinationRepository.SavedRow> rows = saved.lockMany(ids);
+            List<SavedCombinationRepository.SavedRow> rows = saved.lockManyIncludingDeleted(ids);
             if (rows.size() != ids.size()) {
                 throw new BusinessException(OrderErrorCode.MY_COMBINATION_NOT_FOUND);
             }
             if (rows.stream().anyMatch(r -> !r.userId().equals(userId))) {
                 throw new BusinessException(OrderErrorCode.FORBIDDEN);
             }
-            int changed = saved.setSaved(ids, false);
+            int changed = saved.markDeleted(ids);
             int remaining = saved.countTab(userId, true, Times.now());
             return new MyCombinationDto.BatchUnsaveResponse(changed, remaining);
         });
@@ -241,30 +256,37 @@ public class MyCombinationService {
     // ------------------------------------------------------------------ API-ORD-021
 
     /**
-     * API-ORD-021 내 조합 저장 상태 반영 (C-01 헤더 버튼). 같은 요청을 다시 보내도 결과가 같다.
-     * - type=SAVED: 그 저장 조합의 is_saved를 바꾼다
+     * API-ORD-021 내 조합 저장·삭제 (C-01 헤더 버튼과 더보기 > 조합 삭제). 같은 요청을 다시 보내도 결과가 같다.
+     * - saved=false는 저장 해제가 아니라 삭제다 (김민서 C-01·M-04 문서 2-4): 임시 저장 탭에도 안 보인다.
+     *   구매 기록·커뮤니티 글은 그대로. S-08의 저장 해제(API-CMB-018 → EVT-005 UNSAVE)만 임시 저장으로 간다
+     * - type=SAVED: saved=true면 그 저장 조합을 저장, false면 삭제 (이미 삭제된 것도 같은 응답)
      * - type=PURCHASED: 구매 조합에는 저장 표시 컬럼이 없어, 이어진 저장 조합으로 표시한다 [가정]
      *   이어진 저장 조합 = 이 결제가 저장 조합을 결제한 것이면 그 조합, AI 조합이면 같은 AI 조합의 저장 조합,
      *   그 밖(피드·다시 담기)은 이 구매 조합으로 만든 저장 조합.
-     *   saved=true인데 없으면 결제한 구성(order_line)으로 새로 만든다. saved=false인데 없으면 바꿀 것이 없다
-     * 하나의 상황에는 조합 하나만 저장 (팀 명세): 저장하면 같은 situation_key로 저장돼 있던 다른 조합은 저장 해제(임시 저장 탭) [가정]
+     *   saved=true인데 없으면(삭제했던 경우 포함) 결제한 구성(order_line)으로 새로 만든다. saved=false인데 없으면 바꿀 것이 없다
+     * 하나의 상황에는 조합 하나만 저장 (12-18 명세): 저장하면 같은 situation_key로 저장돼 있던 다른 조합은 저장 해제(임시 저장 탭) [가정, 이지원 확인 대기]
      */
     public MyCombinationDto.SavedResponse setSaved(String userId, String myCombinationId, String type, boolean save) {
         String t = checkType(type);
         return tx.execute(status -> {
             saved.lockUser(userId); // EVT-005 처리와 겹치지 않게
             if (t.equals(SAVED)) {
-                SavedCombinationRepository.SavedRow s = saved.lockMany(List.of(myCombinationId)).stream().findFirst()
+                List<SavedCombinationRepository.SavedRow> found = save
+                        ? saved.lockMany(List.of(myCombinationId))
+                        : saved.lockManyIncludingDeleted(List.of(myCombinationId));
+                SavedCombinationRepository.SavedRow s = found.stream().findFirst()
                         .orElseThrow(() -> new BusinessException(OrderErrorCode.MY_COMBINATION_NOT_FOUND));
                 if (!s.userId().equals(userId)) {
                     throw new BusinessException(OrderErrorCode.FORBIDDEN);
                 }
-                saved.setSaved(List.of(myCombinationId), save);
                 if (save) {
+                    saved.setSaved(List.of(myCombinationId), true);
                     saved.unsaveOthersInSituation(userId, myCombinationId);
+                } else {
+                    saved.markDeleted(List.of(myCombinationId));
                 }
                 return new MyCombinationDto.SavedResponse(myCombinationId, SAVED, myCombinationId, save,
-                        save ? "SAVED" : "DRAFT");
+                        save ? "SAVED" : "DELETED");
             }
             PurchasedCombinationRepository.PurchasedRow p = ownedPurchased(userId, myCombinationId);
             Optional<SavedCombinationRepository.SavedRow> linked = linkedSaved(userId, p);
@@ -272,7 +294,12 @@ public class MyCombinationService {
             if (linked.isPresent()) {
                 savedId = linked.get().savedCombinationId();
                 saved.lockMany(List.of(savedId));
-                saved.setSaved(List.of(savedId), save);
+                if (save) {
+                    saved.setSaved(List.of(savedId), true);
+                } else if (linked.get().saved()) {
+                    // 이어진 것이 S-08에서 만들던 임시 저장이면 C-01 삭제 대상이 아니다 (C-01은 저장한 조합에만 더보기)
+                    saved.markDeleted(List.of(savedId));
+                }
             } else if (save) {
                 savedId = createFromPurchase(userId, p);
             } else {
@@ -325,6 +352,22 @@ public class MyCombinationService {
             throw new BusinessException(OrderErrorCode.FORBIDDEN);
         }
         return p;
+    }
+
+    /**
+     * 저장 조합마다 대표 구매 조합 1개. 공유한 것이 있으면 그것(C-01 작성자·좋아요 표시, 삭제 모달 문구),
+     * 없으면 가장 최근에 결제한 것(공유하기 버튼). links는 저장 조합별로 최근 결제 먼저 정렬돼 있다.
+     */
+    static Map<String, SavedCombinationRepository.PurchaseLink> representativeLinks(
+            List<SavedCombinationRepository.PurchaseLink> links) {
+        Map<String, SavedCombinationRepository.PurchaseLink> out = new HashMap<>();
+        for (SavedCombinationRepository.PurchaseLink l : links) {
+            SavedCombinationRepository.PurchaseLink current = out.get(l.savedCombinationId());
+            if (current == null || (current.sharedPostId() == null && l.sharedPostId() != null)) {
+                out.put(l.savedCombinationId(), l);
+            }
+        }
+        return out;
     }
 
     /** 구매 조합과 이어진 내 저장 조합 [가정]. 021 설명 참고. */
