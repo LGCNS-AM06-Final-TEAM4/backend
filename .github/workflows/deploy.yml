@@ -56,6 +56,8 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+          # 저장소가 공개라 로그도 누구나 본다. 이 스텝 뒤의 로그에서 계정 번호를 ***로 가린다 (v4 기본값은 가리지 않음)
+          mask-aws-account-id: true
 
       - name: Login to Amazon ECR
         id: login-ecr
