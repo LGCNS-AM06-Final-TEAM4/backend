@@ -91,6 +91,22 @@ class ApiDocsTests {
         }
 
         @Test
+        void hidesHeadersFilledByServers() {
+            for (String service : List.of("order-service", "combination-service")) {
+                client.get().uri("/v3/api-docs/" + service).exchange().expectStatus().isOk()
+                        .expectBody()
+                        .jsonPath("$.paths['/api/v1/x'].parameters.length()").isEqualTo(1)
+                        .jsonPath("$.paths['/api/v1/x'].parameters[0].name").isEqualTo("Accept-Language")
+                        .jsonPath("$.paths['/api/v1/x'].get.parameters.length()").isEqualTo(2)
+                        .jsonPath("$.paths['/api/v1/x'].get.parameters[0].name").isEqualTo("Idempotency-Key")
+                        .jsonPath("$.paths['/api/v1/x'].get.parameters[1].in").isEqualTo("query")
+                        .jsonPath("$.components.securitySchemes.internalKey").doesNotExist()
+                        .jsonPath("$.components.securitySchemes.refreshToken.name").isEqualTo("refresh_token")
+                        .jsonPath("$.components.securitySchemes.accessToken").exists();
+            }
+        }
+
+        @Test
         void doesNotKeepTokenInBrowser() {
             client.get().uri("/v3/api-docs/swagger-config").exchange().expectStatus().isOk()
                     .expectBody().jsonPath("$.persistAuthorization").doesNotExist();
@@ -153,10 +169,17 @@ class ApiDocsTests {
         byte[] body = """
                 {"openapi":"3.1.0","info":{"title":"%s"},"servers":[{"url":"http://10.0.0.1:8086"}],
                  "paths":{
-                  "/api/v1/x":{"parameters":[],"get":{},"delete":{"security":[{"other":[]}]}},
+                  "/api/v1/x":{
+                   "parameters":[{"name":"x-user-id","in":"header"},{"name":"Accept-Language","in":"header"}],
+                   "get":{"parameters":[{"name":"X-User-Id","in":"header"},{"name":"Idempotency-Key","in":"header"},
+                                        {"name":"X-User-Id","in":"query"}]},
+                   "delete":{"security":[{"other":[]}]}},
                   "/api/v1/auth/oauth/{provider}/login":{"post":{},"get":{}},
                   "/api/v1/auth/token/refresh":{"post":{"security":[{"refreshToken":[]}]}},
-                  "/internal/v1/x":{},"/actuator/health":{}}}""".formatted(title)
+                  "/internal/v1/x":{"post":{"security":[{"internalKey":[]}]}},"/actuator/health":{}},
+                 "components":{"securitySchemes":{
+                  "internalKey":{"type":"apiKey","in":"header","name":"X-Internal-Key"},
+                  "refreshToken":{"type":"apiKey","in":"cookie","name":"refresh_token"}}}}""".formatted(title)
                 .getBytes(StandardCharsets.UTF_8);
         server.createContext(path, exchange -> {
             exchange.getResponseHeaders().add("Content-Type", "application/json");
