@@ -283,3 +283,148 @@ def test_preference_rejected_or_missing_ack(shopping, monkeypatch, status, expec
     with pytest.raises(Problem) as exc:
         household.update_default(cfg, "owner", str(uuid4()), 2, "7")
     assert exc.value.status == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("우유와아몬드 알레르기", ["우유", "아몬드"]),
+        ("우유와 아몬드 알레르기", ["우유", "아몬드"]),
+        ("땅콩과우유랑아몬드 알러기", ["땅콩", "우유", "아몬드"]),
+        ("알레르기: 사과와우유", ["사과", "우유"]),
+        ("사과 알레르기", ["사과"]),
+        ("사과즙 알레르기", ["사과즙"]),
+        ("밀과자 알레르기", ["밀과자"]),
+        ("우유 알레르기 없고, 사과와 아몬드 알레르기 있어", ["사과", "아몬드"]),
+        ("땅콩 알레르기 없어", []),
+        ("우유 알레르기 없어요", []),
+        ("알레르기 없어", []),
+        ("알레르기는 없어요", []),
+        ("우유 알레르기가 없고, 땅콩 알레르기 있어", ["땅콩"]),
+        ("땅콩 알레르기 있고 우유 알레르기 없어요", ["땅콩"]),
+        ("우유와아몬드 알레르기 없고 사과 알레르기 있어", ["사과"]),
+    ],
+)
+def test_allergy_rules(text, expected):
+    assert shopping_extract.extract_rules(text, date(2026, 12, 24)).allergens == expected
+
+
+def test_allergy_live_merge(shopping, monkeypatch):
+    create = live(shopping, monkeypatch)
+    create.return_value.choices[
+        0
+    ].message.content = '{"allergens":["우유와아몬드","땅콩","없어요"]}'
+    client, _ = shopping
+    text = "집들이 4명 파스타 3만원, 우유와아몬드 알레르기 있고 땅콩 알레르기 없어요. 땅콩 제외"
+    response = client.post(URL, json={"inputType": "TEXT", "utterance": text})
+    assert response.status_code == 201
+    data = response.json()["data"]
+    assert data["utterance"] == text
+    c = data["conditions"]
+    assert c["allergens"] == ["우유", "아몬드"]
+    assert c["excludes"] == ["땅콩"]
+    assert c["situation"] == "집들이" and c["headcount"] == 4
+    assert c["budget"]["amountKrw"] == 30000 and c["dishes"] == ["파스타"]
+
+
+@pytest.mark.parametrize(
+    ("text", "allergens", "excludes"),
+    [
+        ("알레르기는 없어요 집들이 4명", [], []),
+        ("땅콩이랑 우유 알레르기 있어요", ["땅콩", "우유"], []),
+        ("두부 알레르기 있고 매운 건 못 먹어요", ["두부"], ["매운 음식"]),
+        ("땅콩 알러지 있어요", ["땅콩"], []),
+        ("우유 계란 알레르기 있어요", ["우유", "계란"], []),
+        ("땅콩은 안 먹어요", [], ["땅콩"]),
+        ("땅콩이 들어간 건 빼줘", [], ["땅콩"]),
+        ("땅콩 알레르기 없어요", [], []),
+        ("오이랑 우유 알레르기 있어요", ["오이", "우유"], []),
+    ],
+)
+@pytest.mark.parametrize("source", ["TEXT", "VOICE"])
+def test_review_allergy_storage(shopping, monkeypatch, text, allergens, excludes, source):
+    create = live(shopping, monkeypatch)
+    create.return_value.choices[0].message.content = '{"allergens":[]}'
+    client, _ = shopping
+    response = client.post(URL, json={"inputType": source, "utterance": text})
+    assert response.status_code == 201
+    data = response.json()["data"]
+    saved = client.get(f"{URL}/{data['requestId']}")
+    assert saved.status_code == 200
+    assert saved.json()["data"]["utterance"] == text
+    create.assert_awaited_once()
+    rules = shopping_extract.extract_rules(text, date(2026, 12, 24))
+    for c in (saved.json()["data"]["conditions"], data["conditions"], rules.model_dump()):
+        assert c["allergens"] == allergens
+        assert c["excludes"] == excludes
+        if "집들이" in text:
+            assert c["situation"] == "집들이" and c["headcount"] == 4
+
+
+@pytest.mark.parametrize("source", ["TEXT", "VOICE"])
+@pytest.mark.parametrize(
+    "text, count, amount",
+    [
+        ("4명이 아니라 6명", 6, None),
+        ("3만원이 아니라 5만원", None, 50000),
+        ("어른 2명 아이 3명", 5, None),
+        ("어른 2명 아이 3명 총 5명", 5, None),
+        ("집들이 여섯이서", 6, None),
+    ],
+)
+def test_review_quantities(shopping, monkeypatch, source, text, count, amount):
+    rules = shopping_extract.extract_rules(text, date(2026, 12, 24))
+    assert rules.headcount == count
+    assert rules.budget.amountKrw == amount
+    create = live(shopping, monkeypatch)
+    result = {"headcount": count} if count else {"budget": {"type": "UNDER_50000"}}
+    create.return_value.choices[0].message.content = json.dumps(result)
+    client, _ = shopping
+    response = client.post(URL, json={"inputType": source, "utterance": text})
+    assert response.status_code == 201
+    create.assert_awaited_once()
+    data = response.json()["data"]
+    saved = client.get(f"{URL}/{data['requestId']}").json()["data"]
+    for item in (data, saved):
+        assert item["utterance"] == text
+        assert item["conditions"]["headcount"] == count
+        assert item["conditions"]["budget"]["amountKrw"] == amount
+
+
+def test_live_context_disambiguates_candidates():
+    text = "지난번 2명 3만원 월요일, 이번 6명 5만원 수요일"
+    rules = shopping_extract.extract_rules(text, date(2026, 12, 21))
+    result = shopping_extract.merge_conditions(
+        text,
+        rules,
+        '{"headcount":6,"budget":{"type":"UNDER_50000"},"date":"2026-12-23"}',
+        today=date(2026, 12, 21),
+    )
+    assert result.headcount == 6
+    assert result.budget.amountKrw == 50000
+    assert result.date == date(2026, 12, 23)
+
+
+@pytest.mark.parametrize(
+    "text", ["땅콩 알레르기 전혀 없어", "알레르기는 전혀 없어요", "우유 알레르기 아니고"]
+)
+def test_negated_allergies(text):
+    rules = shopping_extract.extract_rules(text, date(2026, 12, 24))
+    assert rules.allergens == []
+    assert shopping_extract.merge_conditions(text, rules, '{"allergens":[]}').allergens == []
+
+
+def test_model_cannot_choose_an_unmentioned_week():
+    today = date(2026, 12, 21)
+    text = "지난번 월요일 이번 수요일"
+    rules = shopping_extract.extract_rules(text, today)
+    result = shopping_extract.merge_conditions(text, rules, '{"date":"2030-01-02"}', today=today)
+    assert result.date is None
+
+
+def test_explicit_no_allergy_keeps_exclusion():
+    text = "알레르기는 없어요 땅콩은 안 먹어요"
+    rules = shopping_extract.extract_rules(text, date(2026, 12, 24))
+    result = shopping_extract.merge_conditions(text, rules, '{"allergens":["땅콩"]}')
+    assert result.allergens == []
+    assert result.excludes == ["땅콩"]
