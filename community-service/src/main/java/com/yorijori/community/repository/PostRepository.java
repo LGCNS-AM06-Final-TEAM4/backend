@@ -29,7 +29,7 @@ public class PostRepository {
     @Transactional(readOnly = true)
     public Optional<FeedComposition> findPublishedComposition(String feedId) {
         return jdbc.sql("""
-                        SELECT p.post_id, p.title, p.author_nickname_snapshot,
+                        SELECT p.post_id, p.title, p.author_nickname_snapshot, p.servings,
                                (SELECT ph.image_url FROM post_photo ph
                                  WHERE ph.post_id = p.post_id ORDER BY ph.position LIMIT 1) AS image_url
                           FROM post p
@@ -41,6 +41,7 @@ public class PostRepository {
                         rs.getString("title"),
                         rs.getString("image_url"),
                         rs.getString("author_nickname_snapshot"),
+                        rs.getObject("servings", Integer.class),
                         findCompositionItems(feedId)))
                 .optional();
     }
