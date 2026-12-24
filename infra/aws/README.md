@@ -70,7 +70,7 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 
 - eureka와 config는 한 태스크에서 같이 돌아서 이름(`platform`) 하나를 포트만 다르게 써요.
 - preference 주소는 catalog의 상품 검색이 써요(`SEARCH_PREFERENCE_URL`). combination도 Eureka와 Config Server에 연동하고, Catalog 현재가와 Order 저장 상태는 Cloud Map 주소로 불러요(`CATALOG_SERVICE_URL`, `ORDER_SERVICE_URL`). Gateway는 Eureka의 `lb://combination-service`로 찾아요.
-- AWS Config Server는 Git 모드에서 `combination-service/prod` 설정을 조회해요. 원격 모델 설정을 바꾸려면 Config 저장소의 `combination-service-prod.yml`을 사용해요. 해당 키가 없으면 combination의 기본값을 사용해요.
+- AWS Config Server는 Git 모드에서 `combination-service/prod` 설정을 조회해요. 조회에 성공하고 원격 모델 설정 키가 없으면 combination의 기본값을 사용해요. 원격 값을 지정하려면 Config 저장소의 `combination-service-prod.yml`에 추가해요. ECS에서는 `CONFIG_SERVER_FAIL_FAST=true`라 Config Server에 연결하지 못하거나 조회가 실패하면 combination 기동이 중단돼요.
 - combination에도 기존 공유 금고의 `INTERNAL_API_KEY`를 주입해요. 실행 역할의 금고 읽기 권한은 태스크의 secrets 참조에서 자동으로 계산해요.
 - Terraform 적용과 다음 배포 전에는 새 주소·환경변수가 실행 중인 태스크에 반영되지 않아요. 실제 리소스 적용은 인프라 담당자가 확인해요.
 - 나머지 업무 서비스는 Eureka로 찾아서 여기에 넣지 않아요. preference·catalog·order도 Eureka에는 그대로 등록돼요.
@@ -196,8 +196,8 @@ aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK"
 aws logs tail /ecs/yorijori-dev/db-init --log-stream-names "db-init/db-init/${TASK##*/}" --since 15m --format short
 ```
 
-- 성공: `GATEWAY 10.0.10.25 UP`처럼 Java 서비스 6개가 한 줄씩 나오고 주소가 모두 `10.0.`으로 시작해요. combination은 Eureka를 쓰지 않아 안 나와요.
-- 6줄보다 적으면 1분 뒤 다시 해요. 막 켜진 서비스는 목록에 늦게 나와요.
+- 서비스마다 태스크 1개를 띄운 환경에서는 Java 서비스 6개와 `COMBINATION-SERVICE`가 표시돼요. `GATEWAY 10.0.10.25 UP`처럼 각 태스크가 VPC 주소(`10.0.`으로 시작)와 `UP` 상태로 나오는지 확인해요.
+- 필요한 서비스가 빠져 있으면 1분 뒤 다시 확인해요. Gateway를 `lb://combination-service`로 전환하기 전에 Eureka 등록 코드를 포함한 combination 이미지를 배포하고 `COMBINATION-SERVICE`가 `UP`인지 확인해요.
 - `169.254.`로 시작하는 주소가 있으면 멈추고, 실행 중인 태스크 정의에 설정이 있는지 봐요. 그 서비스 이름으로 바꿔 실행해요.
 
 ```bash

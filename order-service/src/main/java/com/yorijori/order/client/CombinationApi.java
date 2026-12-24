@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import java.util.List;
 
 /**
- * 조합 서비스 내부 API. Python 서비스라 Eureka에 등록되지 않아 주소(COMBINATION_SERVICE_URI)로 부른다.
+ * 조합 서비스 내부 API. Order는 COMBINATION_SERVICE_URI에 설정된 내부 HTTP 주소로 직접 호출한다.
  * 내부 API라 X-Internal-Key 헤더에 INTERNAL_API_KEY 값을 넣어 보낸다.
  */
 @FeignClient(name = "combination-service", url = "${clients.combination.url}")
