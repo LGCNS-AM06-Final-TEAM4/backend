@@ -70,6 +70,7 @@ catalog:
     dictionary-version: ${SEARCH_DICTIONARY_VERSION:}
     allergen-codes: ${SEARCH_ALLERGEN_CODES:}
     preference-url: ${SEARCH_PREFERENCE_URL:}
+    popular-schedule-enabled: ${SEARCH_POPULAR_SCHEDULE_ENABLED:true}
     ingredient-data-ready: ${SEARCH_INGREDIENT_DATA_READY:false}
     ingredient-dictionary-version: ${SEARCH_INGREDIENT_DICTIONARY_VERSION:}
 
