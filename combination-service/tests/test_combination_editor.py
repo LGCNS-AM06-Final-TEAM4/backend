@@ -103,7 +103,7 @@ def test_concurrent_stale_snapshot_cannot_overwrite(engine, completed):
         edit_combination(first, row1, CombinationUpdate(title="먼저 저장"), completed[2], 1)
         with pytest.raises(CombinationError, match="VERSION_CONFLICT"):
             edit_combination(second, row2, CombinationUpdate(sliderLevel=0), completed[2], 1)
-        second.rollback()
+        assert not second.in_transaction()
     with Session(engine) as db:
         row = owned_combination(db, completed[1].combinationId, "user-1")
         assert row.context["title"] == "먼저 저장"

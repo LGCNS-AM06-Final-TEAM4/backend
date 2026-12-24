@@ -198,6 +198,7 @@ def edit_combination(db: Session, row: Combination, change, products: list[Curre
         .execution_options(synchronize_session=False)
     )
     if changed.rowcount != 1:
+        db.rollback()
         raise CombinationError(409, "VERSION_CONFLICT")
     append_draft_outbox(db, row.owner, context, row.calculation)
     db.commit()
