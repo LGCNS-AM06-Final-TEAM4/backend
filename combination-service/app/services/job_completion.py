@@ -11,10 +11,8 @@ from app.services.card_jobs import Jobs
 
 def cancel(db: Session, backend: Jobs, job_id: UUID, owner: str):
     job = backend.read(db, job_id)
-    if not job or job.job_id != job_id:
+    if not job or job.job_id != job_id or job.snapshot.owner != owner:
         raise Problem(404, "JOB_NOT_FOUND")
-    if job.snapshot.owner != owner:
-        raise Problem(403, "FORBIDDEN")
     if job.status != "RUNNING" or not backend.transition(db, job_id, owner, "CANCELED"):
         raise Problem(409, "JOB_ALREADY_FINISHED")
 

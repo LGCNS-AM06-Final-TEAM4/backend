@@ -12,6 +12,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from app.core.database import Base
 from app.models.shopping import Shopping
 from app.services.card_jobs import TYPES, Card, Job, Snapshot
+from app.services.job_completion import publish_if_running
 
 
 class CardRun(Base):
@@ -128,8 +129,12 @@ class EventRuntime:
                 ):
                     self.transition(db, job_id, snapshot.owner, "FAILED")
                     return
-                if self.transition(db, job_id, snapshot.owner, "SUCCEEDED"):
-                    db.get(CardRun, str(job_id)).cards = [c.model_dump(mode="json") for c in cards]
+
+                def save_cards(session):
+                    run = session.get(CardRun, str(job_id))
+                    run.cards = [c.model_dump(mode="json") for c in cards]
+
+                publish_if_running(db, self, job_id, snapshot.owner, save_cards)
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).error("Event card generation failed for %s", job_id)
             with Session(engine) as db, db.begin():

@@ -32,7 +32,14 @@ def generate(tasks: BackgroundTasks, requestId: UUID, request: Request, user: Us
         user, row.id, row.revision, deepcopy(p["conditions"]), p["utterance"], p["cookMode"]
     )
     result = {"jobId": str(backend.start_cards(db, snapshot, key)), "status": "RUNNING"}
-    row.payload = {**p, "_cardJob": result["jobId"]}
+    # Remember the last successful run under the request lock. Cancel never rewrites the request.
+    payload = {**p, "_cardJob": result["jobId"]}
+    if previous and previous.snapshot.revision == row.revision:
+        if previous.status == "SUCCEEDED":
+            payload["_lastSuccessfulCardJob"] = str(previous.job_id)
+    else:
+        payload.pop("_lastSuccessfulCardJob", None)
+    row.payload = payload
     db.add(Command(owner=user, key=key, request_id=row.id, body=body, response=result))
     engine = db.get_bind()
     commit(db)

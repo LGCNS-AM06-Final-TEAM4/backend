@@ -76,11 +76,22 @@ def test_cancel(setup, kind):
     c, sessions, store = setup
     store.kind = kind
     url = URL + str(store.id)
-    assert c.delete(URL + str(uuid4())).status_code == 404
-    assert c.delete(url, headers={"X-User-Id": "other"}).status_code == 403
+    missing = c.delete(URL + str(uuid4()))
+    foreign = c.delete(url, headers={"X-User-Id": "other"})
+    assert missing.status_code == foreign.status_code == 404
+    assert (
+        foreign.json()["error"]
+        == missing.json()["error"]
+        == {"code": "JOB_NOT_FOUND", "message": "작업을 찾을 수 없습니다."}
+    )
     response = c.delete(url)
     assert response.status_code == 204 and response.content == b""
-    assert c.delete(url).json()["error"]["code"] == "JOB_ALREADY_FINISHED"
+    retry = c.delete(url)
+    assert retry.status_code == 409
+    assert retry.json()["error"] == {
+        "code": "JOB_ALREADY_FINISHED",
+        "message": "이미 종료된 작업입니다.",
+    }
     with sessions.begin() as db:
         assert not publish_if_running(db, store, store.id, "user-a", store.save)
         assert store.read(db, store.id).status == "CANCELED"
