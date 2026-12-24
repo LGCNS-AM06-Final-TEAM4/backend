@@ -80,6 +80,16 @@ async def order_saved_status(request: Request, owner: str, combination_id: str,
                             return value
                     last_error = "invalid response"
                     break
+                if response.status_code == 404:
+                    body = response.json()
+                    error = body.get("error") if isinstance(body, dict) else None
+                    if (
+                        isinstance(error, dict)
+                        and error.get("code") == "MY_COMBINATION_NOT_FOUND"
+                    ):
+                        return False
+                    last_error = "HTTP 404"
+                    break
                 if response.status_code < 500:
                     return fallback
                 last_error = f"HTTP {response.status_code}"
