@@ -116,7 +116,7 @@ async def test_ownership_checked_before_catalog(api, method):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [
     {}, {"title": " "}, {"title": "x" * 101}, {"title": None}, {"sliderLevel": None},
-    {"sliderLevel": True}, {"sliderLevel": -1}, {"sliderLevel": "0"}, {"sliderLevel": 99},
+    {"sliderLevel": True}, {"sliderLevel": "0"},
     {"title": "ok", "mainItems": []}, {"version": 1, "title": "구버전 본문"},
 ])
 async def test_invalid_change_does_not_mutate(api, body):
@@ -124,8 +124,30 @@ async def test_invalid_change_does_not_mutate(api, body):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
                                  headers={"X-User-Id": "user-1"}) as c:
         before = (await c.get(path)).json()
-        assert (await c.patch(path, headers={"If-Match": "1"}, json=body)).status_code == 400
+        response = await c.patch(path, headers={"If-Match": "1"}, json=body)
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] in {"VALIDATION_ERROR", "INVALID_SLIDER_LEVEL"}
         assert (await c.get(path)).json() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("slider_level", [-1, 99])
+async def test_slider_out_of_range_has_consistent_code(api, slider_level):
+    app, _, path = api
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"X-User-Id": "user-1"},
+    ) as client:
+        before = await client.get(path)
+        response = await client.patch(
+            path,
+            headers={"If-Match": "1"},
+            json={"sliderLevel": slider_level},
+        )
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "INVALID_SLIDER_LEVEL"
+        assert (await client.get(path)).json() == before.json()
 
 
 @pytest.mark.asyncio
@@ -250,6 +272,35 @@ async def test_saved_status_malformed_200_uses_fallback(monkeypatch):
                 status_code=200,
                 json=lambda: (_ for _ in ()).throw(ValueError("invalid JSON")),
             )
+
+    monkeypatch.setattr("app.api.combination_details.httpx.AsyncClient", FakeAsyncClient)
+    settings = Settings(
+        _env_file=None,
+        db_password="test-only",
+        order_service_url="http://order-service:8086",
+        internal_api_key="test-only",
+    )
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(combination_settings=settings))
+    )
+    assert await order_saved_status(request, "user-1", "cmb-1", True) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [None, [], {}])
+async def test_saved_status_non_object_or_empty_200_uses_fallback(monkeypatch, body):
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            return SimpleNamespace(status_code=200, json=lambda: body)
 
     monkeypatch.setattr("app.api.combination_details.httpx.AsyncClient", FakeAsyncClient)
     settings = Settings(

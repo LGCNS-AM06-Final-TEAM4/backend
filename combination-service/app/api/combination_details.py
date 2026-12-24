@@ -61,7 +61,11 @@ async def order_saved_status(request: Request, owner: str, combination_id: str,
                 )
                 if response.status_code == 200:
                     body = response.json()
-                    if body.get("success") is True and isinstance(body.get("data"), dict):
+                    if (
+                        isinstance(body, dict)
+                        and body.get("success") is True
+                        and isinstance(body.get("data"), dict)
+                    ):
                         value = body["data"].get("saved")
                         if type(value) is bool:
                             return value

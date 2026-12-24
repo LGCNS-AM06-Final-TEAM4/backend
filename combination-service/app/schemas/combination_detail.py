@@ -134,7 +134,7 @@ class CombinationDetail(DetailModel):
 class CombinationUpdate(DetailModel):
     title: Annotated[str, Field(strict=True, min_length=1, max_length=100),
                      AfterValidator(nonblank)] | None = None
-    sliderLevel: Money | None = None
+    sliderLevel: Annotated[int, Field(strict=True)] | None = None
 
     @model_validator(mode="after")
     def require_change(self):
