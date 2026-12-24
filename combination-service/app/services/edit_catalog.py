@@ -46,7 +46,7 @@ ALLERGEN_TERM_TO_CODES: dict[str, tuple[str, ...]] = {
     "아몬드": ("ALMOND",),
     "캐슈너트": ("CASHEW",),
     "캐슈넛": ("CASHEW",),
-    "견과류": ("PEANUT", "WALNUT", "PINE_NUT", "ALMOND", "CASHEW"),
+    "견과류": ("NUTS", "PEANUT", "WALNUT", "PINE_NUT", "ALMOND", "CASHEW"),
     "닭고기": ("CHICKEN",),
     "닭": ("CHICKEN",),
     "돼지고기": ("PORK",),

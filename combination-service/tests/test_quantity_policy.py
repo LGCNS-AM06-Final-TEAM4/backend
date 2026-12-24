@@ -234,3 +234,28 @@ def test_other_semantic_ids_must_be_an_array_of_ids(value):
     request["packageSpecs"]["0000101"]["otherSemanticIds"] = value
     with pytest.raises(CalculationInputError):
         parse_calculation_input(request)
+
+
+def buy_labeled_only(term, code):
+    """Buy a product whose name has no nut in it and whose only label is the code."""
+    def label(row):
+        return {**row, "allergens": [{"allergenCode": code}]}
+
+    codes = sorted(normalize_allergy_codes([term]))
+    return calculate(SOY_SAUCE, avoid={"allergenCodes": codes, "terms": [term]}, change=label)
+
+
+@pytest.mark.parametrize("code", [
+    "NUTS", "ALMOND", "WALNUT", "CASHEW", "PINE_NUT", "PISTACHIO", "HAZELNUT", "MACADAMIA", "PEANUT",
+])
+def test_nuts_condition_blocks_every_nut_label(code):
+    result = buy_labeled_only("견과류", code)
+    assert result["items"] == []
+    assert "ALLERGEN_CONFLICT" in result["candidateExclusions"][0]["codes"]
+
+
+def test_a_single_nut_condition_does_not_block_other_nuts():
+    assert normalize_allergy_codes(["아몬드"]) == {"ALMOND", "NUTS"}
+    assert buy_labeled_only("아몬드", "ALMOND")["items"] == []
+    for code in ("WALNUT", "PISTACHIO", "PEANUT"):
+        assert len(buy_labeled_only("아몬드", code)["items"]) == 1
