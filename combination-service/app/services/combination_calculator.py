@@ -87,6 +87,11 @@ def package_count(required, package):
     return (ratio.numerator + ratio.denominator - 1) // ratio.denominator
 
 
+def cheapest(rows):
+    """(candidate, packages) with the lowest cost, then the lowest product ID."""
+    return min(rows, key=lambda value: value[:2])[2:]
+
+
 def quantity_basis(bases):
     """The least certain description when one product covers several ingredients."""
     bases = set(bases)
@@ -208,53 +213,51 @@ async def calculate_combination(request: CalculationInput, provider: CandidatePr
             continue
         # One unit replaces an amount that cannot be converted, never a missing package size.
         # Grams and pieces are separate needs: the cheapest product is chosen for each unit.
-        calculated, single, size_missing = defaultdict(list), [], False
+        calculated, selectable, size_missing = defaultdict(list), [], False
         for candidate in sorted(candidates, key=lambda value: value.product_id):
             reasons = candidate_exclusions(candidate, semantic_id) + avoid_exclusions(candidate, request)
             package = request.package_specs.get(candidate.product_id)
             package_reasons = package_exclusions(package, semantic_id, amounts) if amounts else []
-            if not reasons:
+            if not reasons and package_reasons in ([], ['PACKAGE_UNIT_MISMATCH']):
                 price, key = candidate.selling_price_krw, candidate.product_id
-                if not amounts or package_reasons == ['PACKAGE_UNIT_MISMATCH']:
-                    single.append((price, key, candidate, 1))
-                elif package_reasons:
-                    size_missing = True
-                else:
+                selectable.append((price, key, candidate, 1))
+                if amounts and not package_reasons:
                     unit = UNITS[package.unit][0]
                     packages = package_count(amounts[unit], package)
                     calculated[unit].append((price * packages, key, candidate, packages))
+            elif not reasons:
+                size_missing = True
             if reasons or package_reasons and (not one_unit or package_reasons != ['PACKAGE_UNIT_MISMATCH']):
                 result['candidateExclusions'].append({'semanticId': semantic_id,
                     'productId': candidate.product_id, 'codes': sorted(reasons + package_reasons)})
         uncompared = sorted(amounts.keys() - calculated.keys())
-        if not calculated and not (one_unit and single):
+        if not calculated and not (one_unit and selectable):
             unresolved(lines, semantic_id, 'PACKAGE_SIZE_MISSING' if size_missing else 'NO_SELECTABLE_CANDIDATES')
             continue
         if calculated and uncompared and not one_unit:
             unresolved(lines, semantic_id, 'INGREDIENT_UNIT_MISMATCH')
             continue
-        choices = [(unit, *min(rows, key=lambda value: value[:2])[2:]) for unit, rows in sorted(calculated.items())]
-        if not choices:
-            choices = [(None, *min(single, key=lambda value: value[:2])[2:])]
-        # Lines that could not be computed go to the product with the lowest price.
-        rest = min(choices, key=lambda value: (value[1].selling_price_krw, value[1].product_id))[1]
-        for unit, candidate, packages in choices:
-            own = list(measured.get(unit, ()))
-            left = [*others, *(line for key in uncompared for line in measured[key])] if candidate is rest else []
+        choices = [(unit, *cheapest(rows), measured[unit]) for unit, rows in sorted(calculated.items())]
+        if uncompared or not calculated:
+            # Bought on its own as one sales unit, whatever was chosen for the other units.
+            choices.append((None, *cheapest(selectable), [line for key in uncompared for line in measured[key]]))
+        # Lines without an amount need no package of their own; they mark one of the products.
+        rest = min(choices, key=lambda value: (value[0] is not None, value[1].selling_price_krw, value[1].product_id))
+        for choice in choices:
+            unit, candidate, packages, own = choice
+            left = others if choice is rest else []
             basis = ('ONE_SALES_UNIT_CONTAINER' if container else 'ONE_SALES_UNIT_UNCONVERTED' if unit is None
                      else 'KNOWN_AMOUNT_ONLY' if left
                      else 'ESTIMATED_WEIGHT' if any(ESTIMATED in line.tags for line in own) else 'CALCULATED')
-            extra = bool(left and uncompared)
-            quantity = packages + (extra and unit is not None)
-            covered = {line.line_id for line in own + left}
+            covered = {line.line_id for line in [*own, *left]}
             item_row = {'productId': candidate.product_id, 'semanticId': semantic_id,
                 'recipeLineIds': [line.line_id for line in lines if line.line_id in covered],
                 'requiredQuantity': None if unit is None else exact_amount(amounts[unit]),
-                'requiredUnit': unit, 'quantity': quantity,
+                'requiredUnit': unit, 'quantity': packages,
                 'quantityBasis': basis, 'doseVerified': basis == 'CALCULATED',
-                'unitPrice': candidate.selling_price_krw, 'amount': candidate.selling_price_krw * quantity,
+                'unitPrice': candidate.selling_price_krw, 'amount': candidate.selling_price_krw * packages,
                 'catalogVersion': candidate.catalog_version, 'sourceRevision': candidate.source_revision,
-                'extraPackage': extra}
+                'extraPackage': unit is None and bool(uncompared)}
             if candidate.category_id is not None:
                 item_row['categoryId'] = candidate.category_id
             result['items'].append(item_row)
