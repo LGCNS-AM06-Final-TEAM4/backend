@@ -23,7 +23,7 @@
   null, 빈 변경, 문자열 단계, 임의 상품·수량 변경 필드는 400 `VALIDATION_ERROR`다.
 - 범위 밖 단계는 400 `INVALID_SLIDER_LEVEL`, 오래된 version은 409
   `VERSION_CONFLICT`다. 충돌 시 상세를 다시 조회한 뒤 수정한다.
-- 변경 성공 시 version이 1 증가하고 draftSavedAt이 UTC 시각으로 갱신된다.
+- 변경 성공 시 version이 1 증가하고 draftSavedAt이 ISO-8601 UTC 초 단위(`...Z`)로 갱신된다.
   응답에는 CMB-012 명세의 조합명·단계·금액·includedItemIds·version·draftSavedAt가 담긴다.
   독립 DB 세션의 CMB-011 재조회에서도 같은 값이 반환된다.
   성공한 초기 생성과 편집은 `outbox_event`에 EVT-005 `DRAFT`를 같은 DB 트랜잭션으로 기록하고,

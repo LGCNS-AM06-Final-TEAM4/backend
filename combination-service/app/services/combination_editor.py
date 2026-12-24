@@ -95,7 +95,7 @@ def append_draft_outbox(
         for item in context.items
         if not item.excluded
     ]
-    occurred_at = datetime.now(UTC)
+    occurred_at = datetime.now(UTC).replace(microsecond=0)
     event_id = str(uuid4())
     payload = {
         "eventId": event_id,
@@ -172,7 +172,7 @@ def edit_combination(db: Session, row: Combination, change, products: list[Curre
     context = context.model_copy(update={
         "title": change.title if change.title is not None else context.title,
         "version": row.version + 1,
-        "draftSavedAt": datetime.now(UTC).isoformat(),
+        "draftSavedAt": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     })
     response = render(row.calculation, context, products)
     context = context.model_copy(update={"sliderLevels": response.sliderLevels})

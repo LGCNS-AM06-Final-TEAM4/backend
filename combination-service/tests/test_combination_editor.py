@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from sqlalchemy.orm import Session
 
@@ -18,6 +20,12 @@ def test_slider_save_and_reload_with_main_fixed(engine, completed):
     with Session(engine) as db:
         row = store_completed_combination(db, "user-1", calculation, context, products)
         db.commit()
+        outbox = db.query(CombinationOutbox).one()
+        assert outbox.occurred_at.microsecond == 0
+        assert re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",
+            outbox.payload["occurredAt"],
+        )
         detail = render(row.calculation, context.model_validate(row.context), products)
         assert detail.sliderLevel == 1
         assert [level.totalAmount for level in detail.sliderLevels] == [7500, 8500]

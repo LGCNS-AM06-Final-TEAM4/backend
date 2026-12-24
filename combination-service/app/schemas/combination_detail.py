@@ -1,5 +1,6 @@
 """Pure CMB-011 input/output models. No persistence, authentication or HTTP dependencies."""
 
+import re
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -73,6 +74,8 @@ class DetailContext(DetailModel):
     def timezone_required(cls, value):
         if datetime.fromisoformat(value).utcoffset() is None:
             raise ValueError("draftSavedAt requires an ISO-8601 timezone")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", value):
+            raise ValueError("draftSavedAt requires UTC seconds")
         return value
 
 

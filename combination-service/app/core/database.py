@@ -1,10 +1,11 @@
 from collections.abc import Generator
 from functools import lru_cache
 
+from fastapi import Request
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 
 
 class Base(DeclarativeBase):
@@ -30,8 +31,23 @@ def get_session_local() -> sessionmaker[Session]:
     )
 
 
-def get_db() -> Generator[Session, None, None]:
-    db = get_session_local()()
+@lru_cache
+def _cached_engine(database_url: str, db_schema: str) -> Engine:
+    return create_engine(
+        database_url,
+        pool_pre_ping=True,
+        connect_args={"options": f"-csearch_path={db_schema}"},
+    )
+
+
+def make_session_local(settings: Settings) -> sessionmaker[Session]:
+    engine = _cached_engine(settings.database_url, settings.db_schema)
+    return sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+def get_db(request: Request) -> Generator[Session, None, None]:
+    settings = request.app.state.combination_settings or get_settings()
+    db = make_session_local(settings)()
     try:
         yield db
     finally:

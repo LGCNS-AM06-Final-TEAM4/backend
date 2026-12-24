@@ -1,3 +1,4 @@
+import logging
 import re
 from collections.abc import AsyncIterator
 from typing import Annotated
@@ -48,22 +49,38 @@ async def order_saved_status(request: Request, owner: str, combination_id: str,
     settings = request.app.state.combination_settings or get_settings()
     if not settings.order_service_url.strip():
         return fallback
-    try:
-        async with httpx.AsyncClient(
-            base_url=settings.order_service_url, timeout=2.0, trust_env=False,
-        ) as client:
-            response = await client.get(
-                f"/internal/v1/users/{owner}/my-combinations/by-combination/{combination_id}",
-                headers={"X-Internal-Key": settings.internal_api_key},
-            )
-            if response.status_code == 200:
-                body = response.json()
-                if body.get("success") is True and isinstance(body.get("data"), dict):
-                    value = body["data"].get("saved")
-                    if type(value) is bool:
-                        return value
-    except (httpx.HTTPError, ValueError, TypeError):
-        pass
+    last_error = None
+    async with httpx.AsyncClient(
+        base_url=settings.order_service_url, timeout=2.0, trust_env=False,
+    ) as client:
+        for attempt in range(2):
+            try:
+                response = await client.get(
+                    f"/internal/v1/users/{owner}/my-combinations/by-combination/{combination_id}",
+                    headers={"X-Internal-Key": settings.internal_api_key},
+                )
+                if response.status_code == 200:
+                    body = response.json()
+                    if body.get("success") is True and isinstance(body.get("data"), dict):
+                        value = body["data"].get("saved")
+                        if type(value) is bool:
+                            return value
+                    last_error = "invalid response"
+                    break
+                if response.status_code < 500:
+                    return fallback
+                last_error = f"HTTP {response.status_code}"
+            except httpx.TimeoutException as error:
+                last_error = type(error).__name__
+            except httpx.HTTPError as error:
+                last_error = type(error).__name__
+                break
+            if attempt == 0:
+                continue
+    logging.getLogger(__name__).warning(
+        "Order saved status lookup failed; using fallback combination=%s owner=%s error=%s",
+        combination_id, owner, last_error,
+    )
     return fallback
 
 

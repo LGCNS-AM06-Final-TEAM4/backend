@@ -1,3 +1,5 @@
+import re
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
@@ -5,7 +7,7 @@ import pytest
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.combination_details import current_products
+from app.api.combination_details import current_products, order_saved_status
 from app.core.config import Settings
 from app.core.database import get_db
 from app.main import create_app
@@ -60,6 +62,7 @@ async def test_get_patch_and_fresh_get_match(api):
         assert data["totalAmount"] == 7500 and data["version"] == 2
         assert data["itemCount"] == 2
         assert data["draftSavedAt"] != before["draftSavedAt"]
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", data["draftSavedAt"])
         fresh = await client.get(path)
         assert fresh.status_code == 200
         stale = await client.patch(path, headers={"If-Match": "1"}, json={"title": "오래된 변경"})
@@ -180,3 +183,51 @@ async def test_unknown_price_is_not_zero_or_saved(api, completed):
         assert failed.json()["error"]["code"] == "CURRENT_PRICE_UNKNOWN"
         completed[2][0] = original
         assert (await c.get(path)).json() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_status, second_status, expected_calls", [
+    (503, 200, 2),
+    (404, 200, 1),
+])
+async def test_saved_status_retries_only_transient_failures(
+    monkeypatch, first_status, second_status, expected_calls,
+):
+    calls = 0
+
+    class FakeResponse:
+        def __init__(self, status_code):
+            self.status_code = status_code
+
+        def json(self):
+            return {"success": True, "data": {"saved": True}}
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            nonlocal calls
+            calls += 1
+            status = first_status if calls == 1 else second_status
+            return FakeResponse(status)
+
+    monkeypatch.setattr("app.api.combination_details.httpx.AsyncClient", FakeAsyncClient)
+    settings = Settings(
+        _env_file=None,
+        db_password="test-only",
+        order_service_url="http://order-service:8086",
+        internal_api_key="test-only",
+    )
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(combination_settings=settings))
+    )
+    result = await order_saved_status(request, "user-1", "cmb-1", False)
+    assert calls == expected_calls
+    assert result is (first_status == 503)
