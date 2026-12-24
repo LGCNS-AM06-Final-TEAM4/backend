@@ -125,6 +125,7 @@ python -m app.workers.generation --candidate-factory your_adapter:create_candida
 
 `your_adapter`는 실제 공급자 연결 후 정할 경로다. 가상 공급자를 운영 기본값으로 배포하지 않는다.
 로컬 Compose의 `combination-worker`는 `app.services.generation_samples:create_candidates`로 실행한다.
+`GENERATION_SAMPLE_DATA=false`면 이 워커는 작업을 가져가지 않고 오류를 남긴 뒤 바로 종료한다.
 생성 worker는 `--once`를 지원한다.
 기존 공용 Dockerfile 및 ECR 배포 설정은 변경하지 않았다. worker 태스크 배포와 운영 공급자 연결은 별도 연동이 필요하다.
 

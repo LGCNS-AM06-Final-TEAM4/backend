@@ -7,8 +7,10 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
+from app.core.config import Settings, get_settings
 from app.schemas.combination_detail import CurrentProduct
 from app.services.combination_catalog import SampleCandidateProvider
+from app.services.combination_editor import CombinationError
 
 SAMPLE_PATH = Path(__file__).parents[1] / "sample_data/generation.json"
 
@@ -134,8 +136,13 @@ def sample_data() -> SampleGenerationData:
     return SampleGenerationData(json.loads(SAMPLE_PATH.read_text(encoding="utf-8")))
 
 
-def create_candidates():
-    """--candidate-factory target for the local generation worker."""
+def create_candidates(settings: Settings | None = None):
+    """--candidate-factory target for the local generation worker.
+
+    Refuses to start when sample data is off, so it cannot claim and fail real jobs.
+    """
+    if not (settings or get_settings()).generation_sample_data:
+        raise RuntimeError("Sample generation worker requires GENERATION_SAMPLE_DATA=true")
     return SampleCandidateProvider(sample_data().responses())
 
 
@@ -147,6 +154,9 @@ class SampleProducts:
 
     async def current(self, context, owner, reviews):
         samples = sample_data().products
+        reviewed = {(row["productId"], row["skuId"]): row for row in reviews}
+        if any((item.productId, item.skuId) not in reviewed for item in context.items):
+            raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
         real = [item for item in context.items if item.productId not in samples]
         found = {}
         if real:
@@ -161,7 +171,9 @@ class SampleProducts:
                 name=samples[item.productId]["name"], imageUrl=None,
                 price=samples[item.productId]["price"],
                 discountPrice=samples[item.productId]["price"],
-                saleStatus="ON_SALE", soldOut=False, warnings=[], allergyChecked=False,
+                saleStatus="ON_SALE", soldOut=False,
+                warnings=reviewed[(item.productId, item.skuId)]["warnings"],
+                allergyChecked=reviewed[(item.productId, item.skuId)]["allergyChecked"],
             )
             for item in context.items
         ]

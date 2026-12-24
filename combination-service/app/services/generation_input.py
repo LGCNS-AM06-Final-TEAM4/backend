@@ -42,7 +42,9 @@ class CardSnapshots:
         built = self.inputs.build(card, conditions, mode)
         if built is None:
             raise JobError(503, "GENERATION_INPUT_NOT_READY")
-        situation = conditions.get("situationCode") or conditions["situation"]
+        situation = (
+            (conditions.get("situationCode") or "").strip() or conditions["situation"].strip()
+        )
         return {
             "ownerId": row.owner,
             "requestId": request_id,

@@ -12,12 +12,17 @@ from app.core.config import Settings
 from app.models.generation_job import GenerationJob
 from app.models.shopping import Shopping
 from app.schemas.combination_detail import CurrentProduct
+from app.services.combination_editor import CombinationError
 from app.services.generation_samples import SampleProducts, create_candidates, sample_data
 from app.services.job_repository import JobRepository
 from app.services.job_worker import run_one
 from tests.test_confirmation import create
 
 CARDS = ("DUDU_PICK", "SEASON", "PERSONAL", "DEFAULT")
+
+
+def sample_settings(enabled=True):
+    return Settings(_env_file=None, db_password="test", generation_sample_data=enabled)
 
 
 def key():
@@ -67,7 +72,7 @@ def test_selected_card_becomes_a_readable_combination(flow, card_type):
     path, cards = cards_for(client, "집들이 4명")
     accepted = accept(client, path, cards[card_type])
     assert accepted.status_code == 202, accepted.text
-    assert asyncio.run(run_one(repo, create_candidates()))
+    assert asyncio.run(run_one(repo, create_candidates(client.app.state.settings)))
     status = client.get(
         "/api/v1/ai-shopping/jobs/" + accepted.json()["data"]["jobId"]
     ).json()["data"]
@@ -195,7 +200,7 @@ def test_every_sample_recipe_can_be_calculated():
                 **{name: built[name] for name in ("catalogVersion", "recipe", "packageSpecs")},
             }))
             result = asyncio.run(
-                calculate_combination(parse_calculation_input(data), create_candidates())
+                calculate_combination(parse_calculation_input(data), create_candidates(sample_settings()))
             )
             assert result["status"] == "SUCCEEDED" and result["totalAmount"] > 0, (dish, mode)
 
@@ -224,5 +229,56 @@ def test_non_sample_products_still_come_from_catalog():
         draftSavedAt="2026-12-24T00:00:00Z", sliderLevel=0, sliderLevels=[], pantryLabels={},
         items=[item("0001"), item("SAMPLE-TOFU")],
     )
-    rows = asyncio.run(SampleProducts(Catalog()).current(context, "user", []))
+    reviews = [
+        {"productId": "0001", "skuId": None, "warnings": [], "allergyChecked": False},
+        {
+            "productId": "SAMPLE-TOFU", "skuId": None,
+            "warnings": ["ALLERGY"], "allergyChecked": True,
+        },
+    ]
+    products = SampleProducts(Catalog())
+    rows = asyncio.run(products.current(context, "user", reviews))
     assert [row.name for row in rows] == ["실제 상품", "[샘플] 두부"]
+    # Stored warnings survive the sample lookup, as they do for Catalog products.
+    assert rows[1].warnings == ["ALLERGY"] and rows[1].allergyChecked is True
+    with pytest.raises(CombinationError, match="CURRENT_PRODUCT_UNAVAILABLE"):
+        asyncio.run(products.current(context, "user", reviews[:1]))
+
+
+def test_sample_worker_does_not_start_when_sample_data_is_off():
+    with pytest.raises(RuntimeError, match="GENERATION_SAMPLE_DATA"):
+        create_candidates(sample_settings(enabled=False))
+
+
+@pytest.mark.parametrize("field", ["excludes", "allergens"])
+@pytest.mark.parametrize(
+    "dish,term,blocked",
+    [
+        ("파스타", "토마토", "토마토소스"),
+        ("피자", "토마토", "토마토소스"),
+        ("크림파스타", "크림", "생크림"),
+        ("떡볶이", "떡", None),
+        ("떡볶이", "쌀", None),
+        ("카레", "카레", None),
+        ("샌드위치", "빵", None),
+        ("파스타", "면", None),
+        ("라면", "면", None),
+    ],
+)
+def test_sample_terms_cover_processed_ingredients(field, dish, term, blocked):
+    result = build(dishes=[dish], **{field: [term]})
+    # None: the ingredient that defines the dish is excluded, so the dish is not offered.
+    assert result is None if blocked is None else blocked not in names(result)
+
+
+@pytest.mark.parametrize("code,expected", [("  ", "집들이"), (" PARTY ", "PARTY"), (None, "집들이")])
+def test_blank_situation_code_falls_back_to_the_situation(flow, code, expected):
+    client, sessions, _ = flow
+    path, cards = cards_for(client, "집들이 4명")
+    with sessions.begin() as db:
+        row = db.get(Shopping, path.rsplit("/", 1)[1])
+        conditions = {**row.payload["conditions"], "situationCode": code}
+        row.payload = {**row.payload, "conditions": conditions}
+    response = accept(client, path, cards["DEFAULT"])
+    assert response.status_code == 202, response.text
+    assert snapshot_of(sessions, response)["eventContext"]["situationKey"] == expected
