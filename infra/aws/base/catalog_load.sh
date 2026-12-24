@@ -44,6 +44,12 @@ count_source() {
       s = substr($0, RSTART, RLENGTH); sub(/^"[^"]*"[ \t]*:[ \t]*./, "", s)
       s = substr(s, 1, length(s) - 1); gsub(/[ \t]/, "", s); return s
     }
+    function scalar(key,   s) { # "key": 뒤의 숫자나 문자열 하나. 없거나 null이면 빈 값
+      if (!match($0, "\"" key "\"[ \t]*:[ \t]*(\"[^\"]*\"|[^\",} \t\r]+)")) return ""
+      s = substr($0, RSTART, RLENGTH); sub(/^"[^"]*"[ \t]*:[ \t]*/, "", s)
+      if (s == "null") return ""
+      gsub(/"/, "", s); return s
+    }
     /[^ \t\r]/ {
       products++
       candidate += has("project_candidate_eligible", "true"); excluded += has("project_candidate_eligible", "false")
@@ -51,12 +57,13 @@ count_source() {
       c = split(part("allergen_codes_contained", "\\[[^]]*\\]"), x, ","); m = split(part("allergen_codes_may_contain", "\\[[^]]*\\]"), x, ",")
       contains += c; may_contain += m; if (c + m) labeled++
       if (has("allergen_verification_status", "\"VERIFIED\"")) { verified += c + m; verified_all++; if (c + m) verified_products++ }
-      # 한 상품에 같은 속성 번호가 두 번 있으면 한 번만 센다
+      # 한 상품에 같은 속성 번호가 두 번 있으면 한 번만 센다. 상품 종류(product_type_id)도 함께 센다
       s = part("attribute_ids", "[{][^}]*[}]"); split("", seen)
       while (match(s, /\[[^]]*\]/)) {
         n = split(substr(s, RSTART + 1, RLENGTH - 2), x, ","); s = substr(s, RSTART + RLENGTH)
         for (i = 1; i <= n; i++) { gsub(/"/, "", x[i]); if (!(x[i] in seen)) { seen[x[i]] = 1; links++ } }
       }
+      s = scalar("product_type_id"); if (s != "" && !(s in seen)) links++
     }
     END {
       printf "e_products=%d\ne_candidate=%d\ne_excluded=%d\ne_sold_out=%d\ne_not_recommendable=%d\n", products, candidate, excluded, sold_out, not_recommendable

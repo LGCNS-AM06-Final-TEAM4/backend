@@ -17,6 +17,8 @@
 SET client_min_messages = warning;
 BEGIN;
 SELECT pg_advisory_xact_lock(hashtext('catalog.initial-load')) \g /dev/null
+-- catalog_release에는 추천용 발행판(rec-)도 있어서 아래 대조와 상태 변경은 이 배치의 버전만 본다
+SELECT set_config('catalog_load.version', :'manifest'::jsonb->>'catalogVersion', true) \g /dev/null
 DO $$ BEGIN IF EXISTS (SELECT 1 FROM catalog.product) THEN RAISE EXCEPTION '이미 상품이 있어요. 첫 적재에서만 써요'; END IF;
   IF EXISTS (SELECT 1 FROM catalog.category) THEN RAISE EXCEPTION '카테고리가 이미 있어요. 누가 넣었는지 먼저 확인해요'; END IF; END $$;
 
@@ -67,9 +69,13 @@ SELECT d->>'product_id', d->>'name', d->>'brand', d->>'department', h->>'homeCat
   FROM (SELECT doc d FROM catalog.load_product) x
   LEFT JOIN jsonb_array_elements(:'homecat'::jsonb) h ON h->>'department' = d->>'department' AND h->'path' = d->'category_path';
 
+-- 상품 종류(product_type_id)도 속성이다. 한 상품에 같은 번호가 여러 번 있으면 한 번만 넣고, 사전에 없는 번호가 있으면 외래 키 오류로 전부 취소된다
 INSERT INTO catalog.product_attribute (product_id, dictionary_version, attribute_id)
-SELECT DISTINCT doc->>'product_id', :'attribute_version', i.id
-  FROM catalog.load_product, jsonb_each(doc->'attribute_ids') k, jsonb_array_elements_text(k.value) i(id);
+SELECT doc->>'product_id', :'attribute_version', i.id
+  FROM catalog.load_product, jsonb_each(doc->'attribute_ids') k, jsonb_array_elements_text(k.value) i(id)
+UNION
+SELECT doc->>'product_id', :'attribute_version', doc->>'product_type_id'
+  FROM catalog.load_product WHERE doc->>'product_type_id' IS NOT NULL;
 
 -- 확인 상태는 데이터를 따른다. VERIFIED만 VERIFIED이고 나머지(원문 없음, 보류 등)는 모두 UNVERIFIED다
 INSERT INTO catalog.product_allergen (allergen_code, relation_type, product_id, verification_status, evidence)
@@ -103,12 +109,13 @@ DO $$ DECLARE src int; db int; diff int; nocat int; BEGIN
    WHERE p.product_id IS NULL OR l.doc IS NULL OR p.name IS DISTINCT FROM l.doc->>'name'
       OR p.price_krw IS DISTINCT FROM (l.doc->>'price_krw')::numeric OR p.is_sold_out IS DISTINCT FROM (l.doc->>'is_sold_out')::boolean
       OR p.recommendable IS DISTINCT FROM (l.doc->>'recommendable')::boolean;
-  IF src <> db OR diff <> 0 OR src IS DISTINCT FROM (SELECT (manifest->>'loadableRows')::int FROM catalog.catalog_release) THEN
+  IF src <> db OR diff <> 0 OR src IS DISTINCT FROM (SELECT (manifest->>'loadableRows')::int FROM catalog.catalog_release
+       WHERE catalog_version = current_setting('catalog_load.version')) THEN
     RAISE EXCEPTION '대조 실패: 원본 % / DB % / 다른 상품 %', src, db, diff; END IF;
   SELECT count(*) INTO nocat FROM catalog.product WHERE category_id IS NULL;
   IF nocat > 0 THEN RAISE EXCEPTION 'home-categories.json에 없는 분류의 상품이 %개 있어요', nocat; END IF;
 END $$;
-UPDATE catalog.catalog_release SET status = 'VALIDATED';
+UPDATE catalog.catalog_release SET status = 'VALIDATED' WHERE catalog_version = current_setting('catalog_load.version');
 DROP TABLE catalog.load_product, catalog.load_evidence;
 -- 몇 분 걸릴 수 있다. 여기서 실패해도 전부 취소되게 COMMIT 앞에서 한다
 ANALYZE catalog.category, catalog.product, catalog.product_attribute, catalog.product_allergen, catalog.product_option, catalog.inventory;
