@@ -129,7 +129,8 @@ python -m app.workers.generation --candidate-factory app.services.generation_sou
 ```
 
 로컬 Compose의 `combination-worker`도 같은 명령을 쓴다. 가상 공급자를 운영 기본값으로 배포하지 않는다.
-실제 데이터 파일이 없고 `GENERATION_SAMPLE_DATA=false`면 이 워커는 작업을 가져가지 않고 오류를 남긴 뒤 바로 종료한다.
+`GENERATION_DATA_PATH`가 비어 있고 `GENERATION_SAMPLE_DATA=false`면 이 워커는 작업을 가져가지 않고 오류를 남긴 뒤 바로 종료한다.
+경로만 확인하고 파일은 읽지 않는다. 계산에 필요한 값은 접수할 때 작업에 고정되어 있고, 파일을 읽지 못하면 API가 접수를 503으로 막는다.
 생성 worker는 `--once`를 지원한다.
 기존 공용 Dockerfile 및 ECR 배포 설정은 변경하지 않았다. worker 태스크 배포와 운영 공급자 연결은 별도 연동이 필요하다.
 
