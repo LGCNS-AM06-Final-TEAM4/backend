@@ -7,5 +7,5 @@ import java.util.UUID;
 public record AutocompleteResponse(List<String> keywords, List<Product> products,
         @JsonInclude(JsonInclude.Include.NON_NULL) UUID queryId,
         @JsonInclude(JsonInclude.Include.NON_NULL) String selectionToken) {
-    public record Product(String productId, String name, Long price, Long discountPrice) {}
+    public record Product(String productId, String name, String imageUrl, Long price, Long discountPrice) {}
 }

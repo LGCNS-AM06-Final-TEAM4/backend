@@ -1,8 +1,8 @@
 """Local pre-load validation only. No S3, database, or source data rewriting."""
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -14,6 +14,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--products', type=Path, required=True)
     parser.add_argument('--allergen-dictionary', type=Path, required=True)
+    parser.add_argument('--attribute-dictionary', type=Path)
     parser.add_argument('--allergen-evidence', type=Path)
     parser.add_argument('--recipes', type=Path)
     parser.add_argument('--ingredient-links', type=Path)
@@ -24,12 +25,13 @@ def main(argv=None):
         if args.output.is_symlink():
             raise ValueError('Report output cannot be a symbolic link')
         output = args.output.resolve()
-        for value in (args.products, args.allergen_dictionary, args.allergen_evidence,
+        for value in (args.products, args.allergen_dictionary, args.attribute_dictionary, args.allergen_evidence,
                       args.recipes, args.ingredient_links, args.ingredient_dictionary):
             if value is not None and value.resolve().is_relative_to(output):
                 raise ValueError('Report output must not contain an input file')
         run = run_validation(args.products, args.allergen_dictionary, args.allergen_evidence,
-                             args.recipes, args.ingredient_links, args.ingredient_dictionary)
+                             args.recipes, args.ingredient_links, args.ingredient_dictionary,
+                             attribute_dictionary_path=args.attribute_dictionary)
         publish_reports(run, args.output)
     except (OSError, ValueError, RuntimeError) as error:
         # Never print parsed product rows or raw JSON decoder fragments.

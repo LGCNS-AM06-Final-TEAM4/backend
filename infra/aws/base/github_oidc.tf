@@ -41,7 +41,7 @@ resource "aws_iam_role" "github_deploy" {
   tags                 = { Service = "cicd" }
 }
 
-# ①단계 권한: ECR에 이미지 올리기만. ECS 배포 · 켜고 끄기 권한은 ③단계에서 더한다
+# ①단계 권한: ECR에 이미지 올리기. ③단계 권한(ECS 배포 · 켜고 끄기)은 아래 github_ecs_deploy
 data "aws_iam_policy_document" "github_ecr_push" {
   statement {
     sid       = "EcrLogin"
@@ -70,4 +70,93 @@ resource "aws_iam_role_policy" "github_ecr_push" {
   name   = "ecr-push"
   role   = aws_iam_role.github_deploy.id
   policy = data.aws_iam_policy_document.github_ecr_push.json
+}
+
+# ③단계 권한: ECS 배포(deploy.yml) · 아침 저녁 켜고 끄기. 같은 역할(backend main 브랜치만)에 최소로 더한다
+#   deploy.yml: describe-task-definition → register-task-definition → update-service --task-definition
+#   켜고 끄기  : update-service --desired-count (morning-up.yml · night-down.yml. 조회 권한은 아래 github_ecs_on_off)
+data "aws_iam_policy_document" "github_ecs_deploy" {
+  count = var.run_stage_enabled ? 1 : 0
+
+  # 이 두 API는 리소스를 지정할 수 없다 (태스크 정의 패밀리 단위 제한 없음)
+  statement {
+    sid       = "EcsTaskDefinitions"
+    actions   = ["ecs:DescribeTaskDefinition", "ecs:RegisterTaskDefinition"]
+    resources = ["*"]
+  }
+
+  # 우리 클러스터의 서비스만
+  statement {
+    sid       = "EcsServices"
+    actions   = ["ecs:DescribeServices", "ecs:UpdateService"]
+    resources = [for s in aws_ecs_service.service : s.id]
+  }
+
+  # 새 태스크 정의에 기존 실행 역할을 그대로 넘기려면 필요. ECS 태스크에만 넘길 수 있다
+  statement {
+    sid       = "PassEcsExecutionRoles"
+    actions   = ["iam:PassRole"]
+    resources = [for r in aws_iam_role.ecs_execution : r.arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "github_ecs_deploy" {
+  count = var.run_stage_enabled ? 1 : 0
+
+  name   = "ecs-deploy"
+  role   = aws_iam_role.github_deploy.id
+  policy = data.aws_iam_policy_document.github_ecs_deploy[0].json
+}
+
+# ③단계 권한: 아침 저녁 켜고 끄기(.github/scripts/ecs-on-off.sh)에 더 필요한 조회 4개. 바꾸는 권한은 없다
+data "aws_iam_policy_document" "github_ecs_on_off" {
+  count = var.run_stage_enabled ? 1 : 0
+
+  # 태스크가 HEALTHY인지, 끈 뒤 남은 태스크가 없는지. 우리 클러스터만
+  # ListTasks는 태스크 단위로 제한할 수 없어 클러스터 조건으로 막는다
+  statement {
+    sid       = "EcsReadTasks"
+    actions   = ["ecs:ListTasks", "ecs:DescribeTasks"]
+    resources = ["*"]
+
+    condition {
+      test     = "ArnEquals"
+      variable = "ecs:cluster"
+      values   = [aws_ecs_cluster.main[0].arn]
+    }
+  }
+
+  # RDS가 available인지
+  statement {
+    sid       = "RdsReadStatus"
+    actions   = ["rds:DescribeDBInstances"]
+    resources = [aws_db_instance.main[0].arn]
+  }
+
+  # NAT 인스턴스가 running인지. 이 API는 리소스를 지정할 수 없어 리전만 제한한다
+  statement {
+    sid       = "Ec2ReadStatus"
+    actions   = ["ec2:DescribeInstances"]
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [var.region]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "github_ecs_on_off" {
+  count = var.run_stage_enabled ? 1 : 0
+
+  name   = "ecs-on-off"
+  role   = aws_iam_role.github_deploy.id
+  policy = data.aws_iam_policy_document.github_ecs_on_off[0].json
 }

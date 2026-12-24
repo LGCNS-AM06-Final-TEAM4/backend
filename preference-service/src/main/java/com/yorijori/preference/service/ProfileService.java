@@ -129,9 +129,9 @@ public class ProfileService {
         return next;
     }
 
-    private record Safety(boolean ready, Set<String> codes, Set<String> ingredients, Set<String> products) {}
+    record Safety(boolean ready, Set<String> codes, Set<String> ingredients, Set<String> products) {}
 
-    private Safety safety(Profile profile, List<Row> rows) {
+    Safety safety(Profile profile, List<Row> rows) {
         var codes = new TreeSet<String>();
         var ingredients = new TreeSet<String>();
         var products = new TreeSet<String>();

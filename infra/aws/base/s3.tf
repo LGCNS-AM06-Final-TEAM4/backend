@@ -1,7 +1,7 @@
 # 앱 S3 버킷 하나 (사용신청서 v2.11: S3 × 1 · 5GB / AWS 구성도 v41: 앱 화면 · 이미지 · 사진 · 적재 CSV)
 #
-# 밖에서 직접 열 수 없는 비공개 버킷이다. CloudFront(OAC)만 읽게 하는 정책은 ③단계에서 CloudFront와 함께 더한다.
-# TODO(③단계): 적재 CSV도 같은 버킷에 있으니, CloudFront에는 앱 화면 · 이미지 경로만 열어 준다
+# 밖에서 직접 열 수 없는 비공개 버킷이다. ③단계에서 CloudFront(OAC)가 앱 화면 · 공개 이미지 경로만 읽게 한다.
+# 적재 CSV도 같은 버킷에 있어서, CloudFront에 버킷 전체가 아니라 경로를 골라 열어 준다 (var.cdn_*_prefix*).
 # 사진 업로드는 presigned URL로 결정 (2026-12-22). CORS · 권한은 별도 PR
 
 resource "aws_s3_bucket" "app" {
@@ -51,6 +51,46 @@ data "aws_iam_policy_document" "app_bucket" {
       test     = "Bool"
       variable = "aws:SecureTransport"
       values   = ["false"]
+    }
+  }
+
+  # ③단계: 우리 CloudFront 배포만, 앱 화면 · 공개 이미지 경로만 읽는다. 적재 CSV 경로는 열지 않는다
+  dynamic "statement" {
+    for_each = var.run_stage_enabled ? [1] : []
+    content {
+      sid     = "AllowCloudFrontReadPublicPaths"
+      effect  = "Allow"
+      actions = ["s3:GetObject"]
+      resources = [
+        for prefix in concat([var.cdn_web_prefix], var.cdn_public_prefixes) : "${aws_s3_bucket.app.arn}/${prefix}/*"
+      ]
+
+      principals {
+        type        = "Service"
+        identifiers = ["cloudfront.amazonaws.com"]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "AWS:SourceArn"
+        values   = [aws_cloudfront_distribution.main[0].arn]
+      }
+    }
+  }
+
+  # 공개 경로 안의 업로드 임시 폴더(community/tmp)는 CloudFront로도 열지 않는다
+  dynamic "statement" {
+    for_each = var.run_stage_enabled && length(var.cdn_blocked_prefixes) > 0 ? [1] : []
+    content {
+      sid       = "DenyCloudFrontBlockedPaths"
+      effect    = "Deny"
+      actions   = ["s3:GetObject"]
+      resources = [for prefix in var.cdn_blocked_prefixes : "${aws_s3_bucket.app.arn}/${prefix}/*"]
+
+      principals {
+        type        = "Service"
+        identifiers = ["cloudfront.amazonaws.com"]
+      }
     }
   }
 }

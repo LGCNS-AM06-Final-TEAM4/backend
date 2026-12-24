@@ -4,6 +4,7 @@ import com.yorijori.common.exception.BusinessException;
 import com.yorijori.order.client.CatalogClient;
 import com.yorijori.order.client.CombinationClient;
 import com.yorijori.order.client.CommunityClient;
+import com.yorijori.order.client.InventoryClient;
 import com.yorijori.order.client.ProductInfo;
 import com.yorijori.order.domain.Ids;
 import com.yorijori.order.domain.OrderErrorCode;
@@ -80,7 +81,7 @@ class CheckoutServiceTest {
         });
         service = new CheckoutService(carts, selection, orders, mock(SavedCombinationRepository.class), receipts,
                 outbox, catalog, mock(CombinationClient.class), mock(CommunityClient.class), tx,
-                JsonMapper.builder().build());
+                JsonMapper.builder().build(), Optional.empty());
 
         when(receipts.find(USER, KEY)).thenReturn(Optional.empty());
         when(orders.findByCommand(USER, KEY)).thenReturn(Optional.empty());
@@ -237,5 +238,201 @@ class CheckoutServiceTest {
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(OrderErrorCode.NOTHING_PAYABLE);
         verify(orders, never()).insertStockRequest(anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    void 공개_결제는_재고를_바꾸지_않고_NOT_APPLIED로_남긴다() {
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pA", product("pA", 1000, false),
+                "pB", product("pB", 5000, false)));
+
+        OrderDto.CheckoutResponse res = service.checkoutCart(USER, KEY, request());
+
+        verify(orders).updateStockStatus(res.orderId(), "NOT_APPLIED", null);
+        verify(orders, never()).updateStockStep(anyString(), anyString(), anyString(), any());
+    }
+
+    // ------------------------------------------------------------------ 재고 검증 모드 (inventory-test, WBS 2.6.6.3)
+
+    private InventoryClient stock;
+    private CheckoutService stockService;
+
+    /** 재고 검증 모드: SKU pA 2개만 고른 장바구니. */
+    private void stockMode() {
+        stock = mock(InventoryClient.class);
+        stockService = new CheckoutService(carts, selection, orders, mock(SavedCombinationRepository.class), receipts,
+                outbox, catalog, mock(CombinationClient.class), mock(CommunityClient.class), tx,
+                JsonMapper.builder().build(), Optional.of(stock));
+        when(selection.resolve(eq(CART), any(), any()))
+                .thenReturn(new CartSelection.Selected(List.of("e1"), List.of(itemA), List.of(entry)));
+        when(carts.findItems(CART)).thenReturn(List.of(itemA));
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of("pA", product("pA", 1000, false)));
+    }
+
+    private static CartDto.SelectionRequest onlyA() {
+        return new CartDto.SelectionRequest(List.of("ci1"), List.of());
+    }
+
+    private void reserveReturns(String status, int available, long version) {
+        when(stock.send(anyString(), anyString(), eq(InventoryClient.Operation.RESERVE), eq("pA"), eq(2)))
+                .thenReturn(new InventoryClient.Result(status, available, version));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearRequest() {
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
+
+    @Test
+    void 재고모드_예약_확정을_확인한_뒤에만_주문을_PAID로_기록한다() {
+        stockMode();
+        reserveReturns("RESERVED", 3, 1);
+        when(stock.send(anyString(), anyString(), eq(InventoryClient.Operation.COMMIT), eq("pA"), eq(2)))
+                .thenReturn(new InventoryClient.Result("COMMITTED", 3, 2));
+
+        OrderDto.CheckoutResponse res = stockService.checkoutCart(USER, KEY, onlyA());
+
+        String orderId = res.orderId();
+        ArgumentCaptor<String> commandIds = ArgumentCaptor.forClass(String.class);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(orders, stock);
+        order.verify(orders).insertPendingOrder(eq(orderId), eq(USER), eq(KEY), anyString(), eq("CART"), any());
+        order.verify(orders).insertStockRequest(eq("pA"), eq(orderId), commandIds.capture(), eq(2));
+        String reserveId = commandIds.getValue();
+        order.verify(orders).updateStockStep(orderId, reserveId, "RESERVE_REQUESTED", null); // 호출 전에 저장
+        order.verify(stock).send(reserveId, orderId, InventoryClient.Operation.RESERVE, "pA", 2);
+        order.verify(orders).updateStockStep(orderId, reserveId, "RESERVED", 1L);
+        order.verify(orders).updateStockStep(eq(orderId), commandIds.capture(), eq("COMMIT_REQUESTED"), eq(null));
+        String commitId = commandIds.getValue();
+        order.verify(stock).send(commitId, orderId, InventoryClient.Operation.COMMIT, "pA", 2);
+        order.verify(orders).updateStockStep(orderId, commitId, "COMMITTED", 2L);
+        order.verify(orders).markPaid(eq(orderId), eq(2000L), any());
+
+        assertThat(commitId).isNotEqualTo(reserveId); // 단계마다 새 명령 ID
+        verify(orders, never()).updateStockStatus(anyString(), eq("NOT_APPLIED"), any());
+        verify(orders, never()).markFailed(anyString());
+        verify(stock, never()).send(anyString(), anyString(), eq(InventoryClient.Operation.RELEASE), anyString(), anyInt());
+        verify(receipts).insert(eq(USER), eq(KEY), eq(CheckoutService.COMMAND_CHECKOUT_CART), anyString(), anyString());
+        verify(outbox).orderPaid(eq(orderId), eq(USER), any(), eq(List.of()));
+    }
+
+    @Test
+    void 재고모드_재고가_부족하면_409이고_해제_없이_주문을_실패로_남긴다() {
+        stockMode();
+        reserveReturns("INSUFFICIENT", 1, 7);
+
+        assertThatThrownBy(() -> stockService.checkoutCart(USER, KEY, onlyA()))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.INSUFFICIENT_STOCK);
+
+        verify(orders).updateStockStatus(anyString(), eq("INSUFFICIENT"), eq(7L));
+        verify(orders).markFailed(anyString());
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(receipts).insert(eq(USER), eq(KEY), eq(CheckoutService.COMMAND_CHECKOUT_CART), anyString(), body.capture());
+        assertThat(body.getValue()).contains("\"code\":\"INSUFFICIENT_STOCK\""); // 같은 키 재요청에 같은 오류
+        verify(stock, times(1)).send(anyString(), anyString(), any(), anyString(), anyInt()); // 확정·해제 없음
+        verify(orders, never()).markPaid(anyString(), anyLong(), any());
+        verify(outbox, never()).orderPaid(anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    void 재고모드_모의_결제가_실패하면_예약한_수량을_전부_해제하고_402() {
+        stockMode();
+        reserveReturns("RESERVED", 3, 1);
+        when(stock.send(anyString(), anyString(), eq(InventoryClient.Operation.RELEASE), eq("pA"), eq(2)))
+                .thenReturn(new InventoryClient.Result("RELEASED", 5, 2));
+        org.springframework.mock.web.MockHttpServletRequest http = new org.springframework.mock.web.MockHttpServletRequest();
+        http.addHeader(CheckoutService.MOCK_PAYMENT_HEADER, "FAIL");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(http));
+
+        assertThatThrownBy(() -> stockService.checkoutCart(USER, KEY, onlyA()))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.PAYMENT_FAILED);
+
+        ArgumentCaptor<String> releaseId = ArgumentCaptor.forClass(String.class);
+        verify(orders).updateStockStep(anyString(), releaseId.capture(), eq("RELEASE_REQUESTED"), eq(null));
+        verify(stock).send(eq(releaseId.getValue()), anyString(), eq(InventoryClient.Operation.RELEASE), eq("pA"), eq(2));
+        verify(orders).updateStockStatus(anyString(), eq("RELEASED"), eq(2L));
+        verify(orders).markFailed(anyString());
+        verify(stock, never()).send(anyString(), anyString(), eq(InventoryClient.Operation.COMMIT), anyString(), anyInt());
+        verify(orders, never()).markPaid(anyString(), anyLong(), any());
+    }
+
+    @Test
+    void 재고모드_확정_결과를_모르면_해제하지_않고_PENDING으로_두고_503() {
+        stockMode();
+        reserveReturns("RESERVED", 3, 1);
+        when(stock.send(anyString(), anyString(), eq(InventoryClient.Operation.COMMIT), eq("pA"), eq(2)))
+                .thenThrow(new InventoryClient.Unknown("timeout", null));
+
+        assertThatThrownBy(() -> stockService.checkoutCart(USER, KEY, onlyA()))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.CHECKOUT_NOT_READY);
+
+        verify(stock, never()).send(anyString(), anyString(), eq(InventoryClient.Operation.RELEASE), anyString(), anyInt());
+        verify(orders, never()).markFailed(anyString());
+        verify(orders, never()).markPaid(anyString(), anyLong(), any());
+        verify(receipts, never()).insert(anyString(), anyString(), anyString(), anyString(), anyString());
+        verify(orders, never()).updateStockStep(anyString(), anyString(), eq("COMMITTED"), any());
+    }
+
+    @Test
+    void 재고모드_예약이_거절되면_재고는_그대로라_주문만_실패로_남긴다() {
+        stockMode();
+        when(stock.send(anyString(), anyString(), eq(InventoryClient.Operation.RESERVE), eq("pA"), eq(2)))
+                .thenThrow(new InventoryClient.Rejected(404, "SKU_NOT_FOUND"));
+
+        assertThatThrownBy(() -> stockService.checkoutCart(USER, KEY, onlyA()))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.PRODUCT_NOT_FOUND);
+
+        verify(orders).updateStockStatus(anyString(), eq("FAILED"), eq(null));
+        verify(orders).markFailed(anyString());
+        verify(stock, times(1)).send(anyString(), anyString(), any(), anyString(), anyInt());
+    }
+
+    @Test
+    void 재고모드는_SKU_2종_주문을_400으로_막고_아무것도_남기지_않는다() {
+        stockMode();
+        when(selection.resolve(eq(CART), any(), any()))
+                .thenReturn(new CartSelection.Selected(List.of("e1"), List.of(itemA, itemB), List.of(entry)));
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pA", product("pA", 1000, false),
+                "pB", product("pB", 5000, false)));
+
+        assertThatThrownBy(() -> stockService.checkoutCart(USER, KEY, request()))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.VALIDATION_ERROR);
+
+        verify(stock, never()).send(anyString(), anyString(), any(), anyString(), anyInt());
+        verify(orders, never()).insertPendingOrder(anyString(), anyString(), anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void 재고모드_계산하는_사이_같은_키가_끝났으면_SKU_수와_상관없이_처음_응답을_준다() {
+        // 처음 요청(같은 본문)이 남긴 영수증을 만든다
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pA", product("pA", 1000, false),
+                "pB", product("pB", 5000, false)));
+        OrderDto.CheckoutResponse first = service.checkoutCart(USER, KEY, request());
+        ArgumentCaptor<String> hash = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(receipts).insert(eq(USER), eq(KEY), eq(CheckoutService.COMMAND_CHECKOUT_CART), hash.capture(), body.capture());
+
+        // 재고 모드: 준비 단계에서는 영수증이 없고(아직 처리 중), 계산하는 사이 끝나 payWithStock 잠금 안에서 보인다
+        stockMode();
+        when(selection.resolve(eq(CART), any(), any()))
+                .thenReturn(new CartSelection.Selected(List.of("e1"), List.of(itemA, itemB), List.of(entry)));
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pA", product("pA", 1000, false),
+                "pB", product("pB", 5000, false)));
+        when(receipts.find(USER, KEY)).thenReturn(Optional.empty(), Optional.of(
+                new CommandReceiptRepository.Receipt(CheckoutService.COMMAND_CHECKOUT_CART, hash.getValue(), body.getValue())));
+
+        OrderDto.CheckoutResponse again = stockService.checkoutCart(USER, KEY, request());
+
+        assertThat(again).isEqualTo(first); // SKU 2종이어도 400이 아니라 처음 응답
+        verify(stock, never()).send(anyString(), anyString(), any(), anyString(), anyInt());
+        verify(orders, times(1)).insertPendingOrder(anyString(), anyString(), anyString(), anyString(), anyString(), any());
     }
 }

@@ -25,4 +25,22 @@ public interface CatalogApi {
     @PostMapping("/internal/v1/products/batch")
     ApiResponse<BatchResponse> findProducts(@RequestHeader(INTERNAL_KEY_HEADER) String internalKey,
                                             @RequestBody BatchRequest request);
+
+    record InventoryItem(String skuId, int quantity) {}
+
+    /** operationType: RESERVE | COMMIT | RELEASE. items는 정확히 1건 (catalog 제약). */
+    record InventoryRequest(String commandId, String orderId, String operationType, List<InventoryItem> items) {}
+
+    /** status: RESERVED | COMMITTED | RELEASED | INSUFFICIENT | SOLD_OUT. inventoryVersion은 10진 문자열. */
+    record InventoryResult(String skuId, String status, Integer availableQuantity, String inventoryVersion) {}
+
+    record InventoryResponse(String orderId, String operationType, List<InventoryResult> results) {}
+
+    /**
+     * API-CAT-I04 재고 예약·확정·해제 [백엔드 검증 전용]. catalog가 inventory-test 프로필일 때만 열린다.
+     * order도 inventory-test 프로필에서만 부른다 (InventoryClient). 공개 결제에서는 부르지 않는다.
+     */
+    @PostMapping("/internal/v1/inventory/operations")
+    ApiResponse<InventoryResponse> operateInventory(@RequestHeader(INTERNAL_KEY_HEADER) String internalKey,
+                                                    @RequestBody InventoryRequest request);
 }

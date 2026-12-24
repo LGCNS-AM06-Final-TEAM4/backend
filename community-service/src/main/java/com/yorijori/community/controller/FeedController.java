@@ -3,15 +3,29 @@ package com.yorijori.community.controller;
 import com.yorijori.common.response.ApiResponse;
 import com.yorijori.community.config.ApiPaths;
 import com.yorijori.community.config.LoginInterceptor;
+import com.yorijori.community.dto.BookmarkResponse;
 import com.yorijori.community.dto.FeedDetailResponse;
 import com.yorijori.community.service.FeedService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "피드", description = "피드 상세 조회, 저장·해제")
+@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "성공")
+@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "UNAUTHORIZED (로그인 필요)",
+        content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404",
+        description = "FEED_NOT_FOUND (없거나 게시 상태가 아닌 피드)",
+        content = @Content(schema = @Schema(implementation = ApiResponse.class)))
 @RestController
 @RequestMapping(ApiPaths.FEEDS)
 @RequiredArgsConstructor
@@ -19,10 +33,32 @@ public class FeedController {
 
     private final FeedService feedService;
 
-    /** API-COM-002 피드 상세 조회 */
+    @Operation(summary = "API-COM-002 피드 상세 조회",
+            description = "price는 정가, discountPrice는 판매가입니다. totalAmount는 품절 상품을 뺀 판매가 × 수량 합계이고, "
+                    + "soldOutCount는 품절된 상품 종류 수입니다. 작성자 사진 조회에 실패하면 profileImageUrl은 null입니다.")
     @GetMapping("/{feedId}")
     public ApiResponse<FeedDetailResponse> getDetail(@PathVariable String feedId,
                                                      @RequestHeader(LoginInterceptor.USER_ID_HEADER) String userId) {
         return ApiResponse.ok(feedService.getDetail(feedId, userId));
+    }
+
+    @Operation(summary = "API-COM-005 피드 저장",
+            description = "다른 사람의 피드를 저장합니다. 이미 저장한 피드여도 200입니다.")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403",
+            description = "CANNOT_BOOKMARK_OWN_FEED (본인 피드)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @PutMapping("/{feedId}/bookmark")
+    public ApiResponse<BookmarkResponse> bookmark(@PathVariable String feedId,
+                                                  @RequestHeader(LoginInterceptor.USER_ID_HEADER) String userId) {
+        feedService.bookmark(feedId, userId);
+        return ApiResponse.ok(new BookmarkResponse(feedId, true));
+    }
+
+    @Operation(summary = "API-COM-006 피드 저장 해제", description = "저장하지 않은 피드여도 200입니다.")
+    @DeleteMapping("/{feedId}/bookmark")
+    public ApiResponse<BookmarkResponse> cancelBookmark(@PathVariable String feedId,
+                                                        @RequestHeader(LoginInterceptor.USER_ID_HEADER) String userId) {
+        feedService.cancelBookmark(feedId, userId);
+        return ApiResponse.ok(new BookmarkResponse(feedId, false));
     }
 }
