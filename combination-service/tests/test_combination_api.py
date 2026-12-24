@@ -125,6 +125,8 @@ async def test_get_patch_and_fresh_get_match(api):
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", data["draftSavedAt"])
         fresh = await client.get(path)
         assert fresh.status_code == 200
+        for field in ("title", "sliderLevel", "version"):
+            assert fresh.json()["data"][field] == data[field]
         stale = await client.patch(path, headers={"If-Match": "1"}, json={"title": "오래된 변경"})
         assert stale.status_code == 409
         assert stale.json()["error"]["code"] == "VERSION_CONFLICT"
@@ -175,7 +177,7 @@ async def test_ownership_checked_before_catalog(api, method):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [
-    {}, {"title": " "}, {"title": "x" * 101}, {"title": None}, {"sliderLevel": None},
+    {}, {"title": " "}, {"title": "x" * 256}, {"title": None}, {"sliderLevel": None},
     {"sliderLevel": True}, {"sliderLevel": "0"},
     {"title": "ok", "mainItems": []}, {"version": 1, "title": "구버전 본문"},
 ])
@@ -186,7 +188,9 @@ async def test_invalid_change_does_not_mutate(api, body):
         before = (await c.get(path)).json()
         response = await c.patch(path, headers={"If-Match": "1"}, json=body)
         assert response.status_code == 400
-        assert response.json()["error"]["code"] in {"VALIDATION_ERROR", "INVALID_SLIDER_LEVEL"}
+        assert response.json()["error"] == {
+            "code": "VALIDATION_ERROR", "message": "입력값을 확인해 주세요.",
+        }
         assert (await c.get(path)).json() == before
 
 
@@ -248,6 +252,10 @@ async def test_commit_failure_rolls_back_change(api, monkeypatch):
         monkeypatch.setattr(Session, "commit", Mock(side_effect=SQLAlchemyError("private SQL")))
         failed = await c.patch(path, headers={"If-Match": "1"}, json={"title": "저장 실패"})
         assert failed.status_code == 503
+        assert failed.json()["error"] == {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+        }
         assert "private SQL" not in failed.text
         assert (await c.get(path)).json() == before
 
@@ -305,7 +313,7 @@ async def test_saved_status_retries_only_transient_failures(
         _env_file=None,
         db_password="test-only",
         order_service_url="http://order-service:8086",
-        internal_api_key="test-only",
+        internal_key="test-only",
     )
     request = SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(combination_settings=settings))
@@ -338,7 +346,7 @@ async def test_saved_status_malformed_200_uses_fallback(monkeypatch):
         _env_file=None,
         db_password="test-only",
         order_service_url="http://order-service:8086",
-        internal_api_key="test-only",
+        internal_key="test-only",
     )
     request = SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(combination_settings=settings))
@@ -367,7 +375,7 @@ async def test_saved_status_non_object_or_empty_200_uses_fallback(monkeypatch, b
         _env_file=None,
         db_password="test-only",
         order_service_url="http://order-service:8086",
-        internal_api_key="test-only",
+        internal_key="test-only",
     )
     request = SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(combination_settings=settings))

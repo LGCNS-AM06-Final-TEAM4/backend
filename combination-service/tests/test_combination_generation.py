@@ -8,6 +8,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from openai import AsyncOpenAI
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -27,6 +28,24 @@ from app.services.side_recommendations import select_sides
 def generation_request():
     path = Path(__file__).parent / "fixtures/combination/generation_input.json"
     return CombinationGenerationInput.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(("path", "limit"), [
+    (("owner",), 64),
+    (("context", "combinationId"), 64),
+    (("context", "title"), 255),
+    (("context", "situationKey"), 100),
+    (("profile", "situation"), 100),
+])
+def test_generation_enforces_order_event_lengths(generation_request, path, limit):
+    body = generation_request.model_dump()
+    target = body if len(path) == 1 else body[path[0]]
+    target[path[-1]] = "x" * limit
+    CombinationGenerationInput.model_validate(body)
+    target[path[-1]] += "x"
+    with pytest.raises(ValidationError) as error:
+        CombinationGenerationInput.model_validate(body)
+    assert error.value.errors()[0]["loc"] == path
 
 
 @pytest.fixture
@@ -82,7 +101,7 @@ async def live_generation(engine, generation_request, monkeypatch):
 
     monkeypatch.setattr(llm_client, "AsyncOpenAI", new_client)
     settings = Settings(_env_file=None, db_password="test-only", llm_mode="live", trust_gateway=True,
-                        openai_api_key="test-only", internal_api_key="internal-test",
+                        openai_api_key="test-only", internal_key="internal-test",
                         openai_recommendation_model="gpt-5.4-mini")
     app = create_app(settings)
 
@@ -118,7 +137,9 @@ async def test_public_result_rejects_headers_without_gateway_trust(live_generati
         detail = await c.get(path, headers=headers)
         changed = await c.patch(path, headers=headers, json={"sliderLevel": 1})
         assert detail.status_code == changed.status_code == 401
-        assert detail.json()["error"]["code"] == "UNAUTHORIZED"
+        assert detail.json()["error"] == {
+            "code": "UNAUTHORIZED", "message": "로그인이 필요합니다.",
+        }
         assert changed.json()["error"]["code"] == "UNAUTHORIZED"
     assert len(calls) == 1
 

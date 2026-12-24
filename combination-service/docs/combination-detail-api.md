@@ -22,7 +22,7 @@
   version을 보내야 한다. 두 항목을 함께 바꿀 수도 있다.
 - 본문에 `version`을 넣는 구버전 형식은 `VALIDATION_ERROR`다.
 - `If-Match`가 없거나 정수가 아니면 428 `PRECONDITION_REQUIRED`다.
-- 제목은 앞뒤 공백 없이 1~100자, 단계는 사전 계산된 0 이상의 정수다.
+- 제목은 앞뒤 공백 없이 1~255자, 단계는 사전 계산된 0 이상의 정수다.
   null, 빈 변경, 문자열 단계, 임의 상품·수량 변경 필드는 400 `VALIDATION_ERROR`다.
 - 범위 밖 단계는 400 `INVALID_SLIDER_LEVEL`, 오래된 version은 409
   `VERSION_CONFLICT`다. 충돌 시 상세를 다시 조회한 뒤 수정한다.
@@ -175,9 +175,9 @@ store_completed_combination(db, owner, calculation, context, current_products)
   `COMBINATION_GENERATION_CONFLICT`로 거절한다.
 
 배포 전 combination 스키마에 서비스 마이그레이션
-`migrations/001_combination_detail.sql`,
-`migrations/002_combination_generation_command.sql`,
-`migrations/003_combination_outbox.sql`을 적용한다.
+`migrations/004_combination_detail.sql`,
+`migrations/005_combination_generation_command.sql`,
+`migrations/006_combination_outbox.sql`을 적용한다.
 Python 서비스는 기동 시 마이그레이션을 자동 실행하지 않는다.
 `apply.psql`은 테이블 존재 여부를 확인해 shopping과 조합 상세 SQL을 각각 필요한 경우에만 실행한다.
 파일 번호만으로 전체 SQL을 매 기동마다 재실행하는 미사용 헬퍼는 제거했다.

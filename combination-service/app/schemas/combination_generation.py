@@ -14,7 +14,7 @@ from app.schemas.combination_detail import (
 
 
 class RecommendationProfile(DetailModel):
-    situation: Identifier
+    situation: Annotated[Identifier, Field(max_length=100)]
     recipeNames: Annotated[list[Identifier], Field(min_length=1, max_length=10)]
     shortLikes: list[Identifier] = Field(default_factory=list, max_length=30)
     longLikes: list[Identifier] = Field(default_factory=list, max_length=30)

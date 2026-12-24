@@ -127,7 +127,7 @@ LLM 오류는 502 `RECOMMENDATION_GENERATION_FAILED`, 필요한 후보 부족은
 잘못된 내부 공유 키는 401이다. API 키·프롬프트·API 오류 본문은 오류 응답에 노출하지 않는다.
 
 배포 전 combination 스키마에 V1 상세 테이블과
-`migrations/002_combination_generation_command.sql`을 적용한다.
+`migrations/005_combination_generation_command.sql`을 적용한다.
 Python 서비스가 이 SQL을 자동 실행하지는 않는다. 가상 프리뷰만 별도 메모리 DB를 만든다.
 
 ## 직접 확인

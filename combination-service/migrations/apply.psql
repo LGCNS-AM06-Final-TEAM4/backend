@@ -18,17 +18,17 @@ SELECT to_regclass('combination.ai_call_log') IS NULL AS needs_ai_call_log \gset
 
 SELECT to_regclass('combination.combination_detail') IS NULL AS needs_detail \gset
 \if :needs_detail
-\ir 001_combination_detail.sql
+\ir 004_combination_detail.sql
 \endif
 
 SELECT to_regclass('combination.combination_generation_command') IS NULL AS needs_generation_command \gset
 \if :needs_generation_command
-\ir 002_combination_generation_command.sql
+\ir 005_combination_generation_command.sql
 \endif
 
 SELECT to_regclass('combination.outbox_event') IS NULL AS needs_outbox \gset
 \if :needs_outbox
-\ir 003_combination_outbox.sql
+\ir 006_combination_outbox.sql
 \endif
 
 SELECT pg_advisory_unlock(hashtext('combination.migrations'));

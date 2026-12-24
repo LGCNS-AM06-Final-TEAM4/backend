@@ -4,14 +4,11 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import shopping, voice
 from app.api.combination_details import router as combination_details_router
 from app.api.combination_generation import router as combination_generation_router
-from app.api.common import install
+from app.api.common import failure, install
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
@@ -22,22 +19,6 @@ from app.services.combination_editor import CombinationError
 from app.services.event_publisher import publish_combination_outbox
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
-
-ERROR_MESSAGES = {
-    "UNAUTHORIZED": "로그인이 필요합니다.",
-    "FORBIDDEN": "다른 사용자의 조합에는 접근할 수 없습니다.",
-    "PRECONDITION_REQUIRED": "현재 조합 버전을 확인한 뒤 다시 시도해 주세요.",
-    "VERSION_CONFLICT": "다른 기기에서 조합이 변경되었습니다. 최신 내용을 불러왔어요.",
-    "INVALID_SLIDER_LEVEL": "슬라이더 범위를 벗어난 단계입니다.",
-    "VALIDATION_ERROR": "입력값을 확인해 주세요.",
-    "COMBINATION_NOT_FOUND": "조합을 찾을 수 없습니다.",
-    "COMBINATION_GENERATION_CONFLICT": "같은 생성 요청이 다른 내용으로 이미 접수되었습니다.",
-    "RECOMMENDATION_GENERATION_FAILED": "추천 이유를 생성하지 못했어요. 다시 시도해 주세요.",
-    "CURRENT_PRODUCT_UNAVAILABLE": "현재 상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
-    "SERVICE_UNAVAILABLE": "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
-    "MAIN_COMPOSITION_INVALID": "메인 조합이 올바르지 않습니다.",
-    "SIDE_CANDIDATES_INSUFFICIENT": "추천할 수 있는 간식 또는 음료가 부족합니다.",
-}
 
 
 def create_app(app_settings: Settings | None = None) -> FastAPI:
@@ -70,18 +51,6 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app.state.settings = app_settings
     app.state.combination_settings = app_settings
 
-    def failure(status: int, code: str):
-        return JSONResponse(status_code=status, content={
-            "success": False,
-            "data": None,
-            "error": {
-                "code": code,
-                "message": ERROR_MESSAGES.get(
-                    code, "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요."
-                ),
-            },
-        })
-
     @app.exception_handler(CombinationError)
     async def combination_error(_: Request, exc: CombinationError):
         return failure(exc.status, exc.code)
@@ -89,14 +58,6 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(DetailAssemblyError)
     async def detail_error(_: Request, exc: DetailAssemblyError):
         return failure(409, exc.code)
-
-    @app.exception_handler(RequestValidationError)
-    async def validation_error(_: Request, exc: RequestValidationError):
-        return failure(400, "VALIDATION_ERROR")
-
-    @app.exception_handler(SQLAlchemyError)
-    async def database_error(_: Request, exc: SQLAlchemyError):
-        return failure(503, "SERVICE_UNAVAILABLE")
 
     @app.middleware("http")
     async def prometheus_metrics_middleware(

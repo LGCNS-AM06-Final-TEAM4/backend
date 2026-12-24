@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS outbox_event (
+CREATE TABLE IF NOT EXISTS combination.outbox_event (
     event_id VARCHAR(64) PRIMARY KEY,
     event_type VARCHAR(100) NOT NULL,
     aggregate_type VARCHAR(60) NOT NULL,
@@ -11,5 +11,5 @@ CREATE TABLE IF NOT EXISTS outbox_event (
     attempt_count INT NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_combination_outbox_unpublished
-    ON outbox_event (occurred_at)
+    ON combination.outbox_event (occurred_at)
     WHERE published_at IS NULL;

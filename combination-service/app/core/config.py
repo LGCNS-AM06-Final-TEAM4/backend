@@ -54,7 +54,6 @@ class Settings(BaseSettings):
     openai_recommendation_model: str | None = None
     openai_timeout_seconds: float = Field(default=60.0, gt=0, le=180)
     openai_max_output_tokens: int = Field(default=4000, ge=256, le=16000)
-    internal_api_key: str = ""
 
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""

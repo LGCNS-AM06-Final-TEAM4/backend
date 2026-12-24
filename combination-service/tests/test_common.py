@@ -176,7 +176,7 @@ def test_readiness_returns_503_when_db_unavailable(monkeypatch):
     assert response.json() == {
         "success": False,
         "data": None,
-        "error": {"code": "SERVICE_UNAVAILABLE", "message": "service unavailable"},
+        "error": {"code": "SERVICE_UNAVAILABLE", "message": "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."},
     }
 
 
@@ -216,5 +216,5 @@ def test_readiness_returns_503_when_valkey_unavailable(monkeypatch, mode):
     assert response.json() == {
         "success": False,
         "data": None,
-        "error": {"code": "SERVICE_UNAVAILABLE", "message": "service unavailable"},
+        "error": {"code": "SERVICE_UNAVAILABLE", "message": "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."},
     }

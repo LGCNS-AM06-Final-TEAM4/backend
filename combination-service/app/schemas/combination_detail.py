@@ -53,8 +53,8 @@ class RecommendationGeneration(DetailModel):
 
 
 class DetailContext(DetailModel):
-    combinationId: Identifier
-    title: Identifier
+    combinationId: Annotated[Identifier, Field(max_length=64)]
+    title: Annotated[Identifier, Field(max_length=255)]
     imageUrl: str | None
     saved: bool
     version: Quantity
@@ -65,7 +65,7 @@ class DetailContext(DetailModel):
     pantryLabels: dict[Identifier, Identifier]
     sideRecommendations: list[SideReason] = Field(default_factory=list)
     recommendationGeneration: RecommendationGeneration | None = None
-    situationKey: Identifier = "GENERAL"
+    situationKey: Annotated[Identifier, Field(max_length=100)] = "GENERAL"
     mode: Literal["COOK", "PREPARED"] = "COOK"
     servings: Quantity = 1
 
@@ -112,8 +112,8 @@ class RecommendedSide(SideReason):
 
 
 class CombinationDetail(DetailModel):
-    combinationId: Identifier
-    title: Identifier
+    combinationId: Annotated[Identifier, Field(max_length=64)]
+    title: Annotated[Identifier, Field(max_length=255)]
     imageUrl: str | None
     saved: bool
     version: Quantity
@@ -132,7 +132,7 @@ class CombinationDetail(DetailModel):
 
 
 class CombinationUpdate(DetailModel):
-    title: Annotated[str, Field(strict=True, min_length=1, max_length=100),
+    title: Annotated[str, Field(strict=True, min_length=1, max_length=255),
                      AfterValidator(nonblank)] | None = None
     sliderLevel: Annotated[int, Field(strict=True)] | None = None
 
@@ -146,8 +146,8 @@ class CombinationUpdate(DetailModel):
 
 
 class CombinationUpdateResult(DetailModel):
-    combinationId: Identifier
-    title: Identifier
+    combinationId: Annotated[Identifier, Field(max_length=64)]
+    title: Annotated[Identifier, Field(max_length=255)]
     sliderLevel: Money
     itemCount: Money
     totalAmount: Money

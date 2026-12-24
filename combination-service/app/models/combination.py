@@ -11,8 +11,8 @@ from app.core.database import Base
 class Combination(Base):
     __tablename__ = "combination_detail"
 
-    id: Mapped[str] = mapped_column(String(128), primary_key=True)
-    owner: Mapped[str] = mapped_column(String(128), index=True)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(64), index=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     calculation: Mapped[dict] = mapped_column(JSON, nullable=False)
     context: Mapped[dict] = mapped_column(JSON, nullable=False)
@@ -24,7 +24,7 @@ class CombinationGenerationCommand(Base):
 
     __tablename__ = "combination_generation_command"
 
-    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 

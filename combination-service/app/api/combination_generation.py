@@ -22,7 +22,7 @@ def internal_settings(request: Request) -> Settings:
         or get_settings()
     )
     keys = request.headers.getlist("X-Internal-Key")
-    configured = (settings.internal_key or settings.internal_api_key).strip()
+    configured = (settings.internal_key).strip()
     if (not configured or configured.startswith("replace-with-") or len(keys) != 1
             or not compare_digest(keys[0].encode(), configured.encode())):
         raise CombinationError(401, "UNAUTHORIZED")
