@@ -74,6 +74,10 @@ catalog:
     ingredient-data-ready: ${SEARCH_INGREDIENT_DATA_READY:false}
     ingredient-dictionary-version: ${SEARCH_INGREDIENT_DICTIONARY_VERSION:}
 
+  recommendation:
+    # 상품이 바뀌었는지 확인해 추천용 발행판(API-CAT-I05)을 만드는 예약 작업
+    publish-schedule-enabled: ${RECOMMENDATION_PUBLISH_SCHEDULE_ENABLED:true}
+
 management:
   endpoints:
     web:

@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 
-from app.api import shopping, voice
+from app.api import event_cards, shopping, voice
 from app.api.combination_details import router as combination_details_router
 from app.api.combination_generation import router as combination_generation_router
 from app.api.common import failure, install
@@ -18,6 +18,7 @@ from app.schemas import HealthResponse
 from app.services.combination_detail import DetailAssemblyError
 from app.services.combination_editor import CombinationError
 from app.services.event_publisher import publish_combination_outbox
+from app.services.event_runtime import EventRuntime
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
 
@@ -51,6 +52,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = app_settings
     app.state.combination_settings = app_settings
+    app.state.shopping_jobs = EventRuntime()
 
     @app.exception_handler(CombinationError)
     async def combination_error(_: Request, exc: CombinationError):
@@ -89,6 +91,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
 
     install(app)
     app.include_router(shopping.router)
+    app.include_router(event_cards.router)
     app.include_router(voice.router)
     app.include_router(combinations_router)
     app.include_router(combination_details_router)

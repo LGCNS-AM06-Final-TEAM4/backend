@@ -216,6 +216,27 @@ class MyCombinationServiceTest {
         verify(saved, never()).markDeleted(any());
     }
 
+    @Test
+    void 인원을_모르는_결제_조합을_저장하면_인원을_1명으로_지어내지_않고_비워_둔다() {
+        when(purchased.find("pc1")).thenReturn(Optional.of(new PurchasedCombinationRepository.PurchasedRow(
+                "pc1", USER, "피드 조합", null, null, null, T1, "g1", "FEED", "feed_1", null)));
+
+        service.setSaved(USER, "pc1", "PURCHASED", true);
+
+        verify(saved).insertHead(anyString(), eq(USER), eq("pc1"), eq(SavedCombinationRepository.NO_SITUATION),
+                eq("피드 조합"), eq("COOK"), org.mockito.ArgumentMatchers.isNull(), any(), eq(true));
+    }
+
+    @Test
+    void 인원이_있는_결제_조합은_그_인원으로_저장한다() {
+        when(purchased.find("pc1")).thenReturn(Optional.of(new PurchasedCombinationRepository.PurchasedRow(
+                "pc1", USER, "피드 조합", null, 4, null, T1, "g1", "FEED", "feed_1", null)));
+
+        service.setSaved(USER, "pc1", "PURCHASED", true);
+
+        verify(saved).insertHead(anyString(), eq(USER), eq("pc1"), any(), any(), any(), eq(4), any(), eq(true));
+    }
+
     // ---------------------------------------------------------------- ORD-025·023 결제·공유 여부
 
     @Test

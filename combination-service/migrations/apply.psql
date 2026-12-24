@@ -31,6 +31,11 @@ SELECT to_regclass('combination.outbox_event') IS NULL AS needs_outbox \gset
 \ir 006_combination_outbox.sql
 \endif
 
+SELECT to_regclass('combination.ai_event_card_run') IS NULL AS needs_cards \gset
+\if :needs_cards
+\ir 007_event_cards.sql
+\endif
+
 BEGIN;
 \ir 008_generation_jobs.sql
 COMMIT;

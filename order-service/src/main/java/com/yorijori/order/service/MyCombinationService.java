@@ -308,7 +308,10 @@ public class MyCombinationService {
         });
     }
 
-    /** 결제한 구성으로 저장 조합을 새로 만든다. NOT NULL 컬럼 중 구매 기록에 없는 값은 [가정] 기본값. */
+    /**
+     * 결제한 구성으로 저장 조합을 새로 만든다. NOT NULL 컬럼 중 구매 기록에 없는 값은 [가정] 기본값.
+     * 인원은 모르면 비워 둔다 (V4에서 NULL 허용. 1명으로 지어내면 다시 결제·공유할 때 1명으로 퍼진다).
+     */
     private String createFromPurchase(String userId, PurchasedCombinationRepository.PurchasedRow p) {
         String id = Ids.newId();
         // AI 조합이면 그 AI 조합 ID를 출처로 → 나중에 EVT-005가 같은 행을 갱신한다
@@ -316,7 +319,7 @@ public class MyCombinationService {
                 ? p.groupSource() : p.purchaseCombinationId();
         saved.insertHead(id, userId, source,
                 p.situationCode() != null ? p.situationCode() : SavedCombinationRepository.NO_SITUATION, p.title(),
-                "COOK", p.servings() != null ? p.servings() : 1, p.imageUrl(), true);
+                "COOK", p.servings(), p.imageUrl(), true);
         for (PurchasedCombinationRepository.LineRow l : purchased.findLines(p.orderGroupId())) {
             saved.insertItem(Ids.newId(), id, l.productId(), l.skuId(), l.role() != null ? l.role() : "MAIN",
                     l.quantity(), payloadOf(l));

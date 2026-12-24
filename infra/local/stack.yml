@@ -22,7 +22,7 @@ x-service-env: &service-env
   # 서비스 application.yml이 읽는 이름 CONFIG_SERVER_URI · EUREKA_URI
   CONFIG_SERVER_URI: http://config-server:8888
   SPRING_CLOUD_CONFIG_FAIL_FAST: "true"
-  # 아래는 서비스 application.yml(과 config 레포 application-dev.yml)의 ${...} 빈칸을 채우는 값
+  # 아래는 서비스 application.yml의 ${...} 빈칸을 채우는 값
   EUREKA_URI: http://eureka-server:8761/eureka/
   DB_HOST: postgres
   REDIS_HOST: valkey
@@ -86,7 +86,7 @@ services:
       start_period: 20s
 
   # ---------- Gateway: 모든 외부 요청이 들어오는 하나뿐인 입구 ----------
-  # PR #50 경로 차단 적용 시 /internal/**와 허용된 Gateway health 이외의 /actuator/** 요청은 400을 반환한다.
+  # /internal/**와 허용된 Gateway health 이외의 /actuator/** 요청은 400을 반환한다.
   gateway:
     build:
       context: ../..
@@ -100,17 +100,17 @@ services:
       eureka-server:
         condition: service_healthy
     environment:
-      # dev 프로필 → Config Server에서 application-dev.yml(접속 정보)을 받는다
+      # 로컬은 dev 프로필. 접속 정보는 아래 환경변수로 넘긴다
       SPRING_PROFILES_ACTIVE: dev
       # 팀 표준 이름 (gateway/application.yml이 읽는 이름)
       CONFIG_SERVER_URI: http://config-server:8888
       # gateway는 optional:configserver 라서 config가 없으면 로컬 기본값으로 조용히 뜬다.
       # fail-fast를 켜면 optional이어도 config를 못 받을 때 시작을 멈춘다.
       SPRING_CLOUD_CONFIG_FAIL_FAST: "true"
-      # gateway/application.yml과 config 레포 application-dev.yml의 ${EUREKA_URI} 를 채운다
+      # gateway/application.yml의 ${EUREKA_URI} 를 채운다
       EUREKA_URI: http://eureka-server:8761/eureka/
       # combination(Python)은 Eureka에 등록하지 않아서 주소를 직접 넘긴다 (gateway/application.yml의 COMBINATION_SERVICE_URI)
-      # JWT 인증 적용 후 Gateway는 기동 시 키가 UTF-8 기준 32바이트 이상인지 검증한다.
+      # Gateway는 기동 시 키가 UTF-8 기준 32바이트 이상인지 검증한다.
       # DB · 캐시만 띄울 때는 JWT 키가 필요 없다.
       JWT_SECRET: ${JWT_SECRET:-}
       COMBINATION_SERVICE_URI: ${COMBINATION_SERVICE_URI:-http://combination-service:8085}
@@ -145,7 +145,7 @@ services:
       <<: *service-env
       # 자기 스키마 계정(identity_svc)의 비밀번호를 표준 이름 DB_PASSWORD로 넘긴다
       DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?.env에 IDENTITY_DB_PASSWORD 필요}
-      # 인증 변경 적용 후 Identity 기동에는 JWT 키(UTF-8 기준 32바이트 이상)와 Google 값 두 개가 모두 필요하다.
+      # Identity 기동에는 JWT 키(UTF-8 기준 32바이트 이상)와 Google 값 두 개가 모두 필요하다.
       JWT_SECRET: ${JWT_SECRET:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
@@ -204,7 +204,7 @@ services:
     environment:
       <<: *service-env
       DB_PASSWORD: ${ORDERS_DB_PASSWORD:?.env에 ORDERS_DB_PASSWORD 필요}
-      # Order의 주소 소비는 향후 combination 연동 범위다.
+      # 이 주소가 없으면 order-service가 뜨지 않는다 (order-service/application.yml에 기본값이 없음)
       COMBINATION_SERVICE_URI: ${COMBINATION_SERVICE_URI:-http://combination-service:8085}
     healthcheck:
       <<: *service-health
@@ -249,7 +249,7 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?.env에 REDIS_PASSWORD 필요}
       CATALOG_SERVICE_URL: http://catalog-service:8082
       ORDER_SERVICE_URL: http://order-service:8086
-      # 업무 서비스 공통 내부 API 공유 키 (x-service-env와 같은 값). 아직 읽는 코드는 없다
+      # 업무 서비스 공통 내부 API 공유 키 (x-service-env와 같은 값). 내부 API를 부르거나 받을 때 쓴다
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
       # gateway가 넣은 X-User-Id를 믿는다. 밖에서 온 X-User-Id는 gateway가 지우고 이 서비스의 포트는 열지 않아서 안전하다
       TRUST_GATEWAY: "true"

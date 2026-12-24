@@ -68,14 +68,14 @@ EVT-005 소비 DTO에 맞춰 사용자 ID는 64자 이하를 사용한다(#107�
 `FOR UPDATE SKIP LOCKED`로 하나의 실행자만 선점하고 60초 임대와 시도별 UUID 토큰을 사용한다.
 임대가 만료되면 다른 worker가 재선점할 수 있다. 오래된 토큰으로 성공·실패를 기록할 수 없다.
 최대 3회 선점 후에도 끝나지 않으면 EXECUTION_RETRY_EXHAUSTED로 실패 처리한다.
-The worker renews its claim every 20 seconds while active.
+실행 중인 worker는 20초마다 선점 토큰을 확인하고 임대를 갱신한다.
 
 SUCCEEDED 계산이며 구성 항목이 있을 때만 결과·EVT-005 DRAFT outbox·작업 성공 상태를
 하나의 DB 트랜잭션에 커밋한다. 결과 또는 outbox 저장 실패 시 모두 롤백한다.
 별도 트랜잭션으로 실패를 기록하고, 그 기록도 실패하면 임대 만료 후 복구한다.
 작업당 결과 및 논리 이벤트는 DB UNIQUE 제약으로 각 1개다.
 
-The application publishes pending events from the shared outbox outside the database transaction.
+앱의 공용 outbox 발행기는 DB 트랜잭션 밖에서 XADD를 수행하고 발행 완료를 기록한다.
 전달 후 DB 커밋 전에 종료되면 동일 eventId로 재전송한다. 소비자의 eventId 중복 제거가 필요하며
 정확히 한 번 전달을 보장하지 않는다. order-service 소비 완료는 SUCCEEDED 조건이 아니다.
 스트림 이름·eventType은 팀 합의 설정을 명시적으로 전달하며 새 값을 하드코딩하지 않는다.
@@ -98,12 +98,11 @@ PARTIAL/FAILED 계산의 상세 unresolved·제외 이유는 비공개 diagnosti
 
 ## DB와 실행
 
-`migrations/008_generation_jobs.sql`은 Python 서비스 전용 PostgreSQL 마이그레이션이다.
-
-생성 작업 마이그레이션과 충돌을 피하기 위해서다.
+`apply.psql`은 #195의 `007_event_cards.sql` 다음에 `008_generation_jobs.sql`을 실행한다.
 기존 Java 서비스의 Flyway 버전과 섞지 않는다. 앱 startup에서 create_all하지 않는다.
 배포 전 combination 스키마에 적용하고 성공 이력을 배포 절차에서 관리해야 한다.
-새 테이블은 ai_generation_job, calculated_combination다. 초기 DRAFT는 기존 combination.outbox_event에 기록한다.
+새 테이블은 `ai_generation_job`과 `calculated_combination`이다. 초기 DRAFT는 기존 `combination.outbox_event`에 기록한다.
+이전 PR 브랜치의 `combination_draft_outbox`가 있으면 008 적용 시 이벤트 ID와 발행 상태를 그대로 복사한다.
 기존 DB 정본의 레거시 조합 테이블과 통합/이름 변경은 인프라·ERD 담당자 확인 후 별도 마이그레이션으로 한다.
 스키마와 연결 사용자 설정은 기존 Settings를 그대로 사용한다. 개발/운영 DB에 테스트 DDL을 실행하지 않는다.
 
@@ -111,11 +110,10 @@ PARTIAL/FAILED 계산의 상세 unresolved·제외 이유는 비공개 diagnosti
 
 ```bash
 python -m app.workers.generation --candidate-factory your_adapter:create_candidates
-
 ```
 
 `your_adapter`는 실제 공급자 연결 후 정할 경로다. 가상 공급자를 운영 기본값으로 배포하지 않는다.
-두 명령 모두 `--once`를 지원한다. API 프로세스의 메모리 BackgroundTasks에 실행을 맡기지 않는다.
+생성 worker는 `--once`를 지원한다.
 기존 공용 Dockerfile 및 ECR 배포 설정은 변경하지 않았다. worker 태스크 배포와 운영 공급자 연결은 별도 연동이 필요하다.
 
 ## 검증

@@ -16,7 +16,7 @@
 |---|---|---|
 | ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 9개(빈 금고: 공통 1 + JWT 1 + 내부 공유 키 1 + 서비스별 6) · GitHub OIDC 역할 · 앱 S3 버킷 · Cloud Map(이름공간 1개 · 이름 5개) | ✅ 코드 · plan |
 | ② 데이터 | RDS PostgreSQL (db.t4g.small, 관리자 비밀번호는 RDS가 Secrets Manager에 직접 보관 → 10번째 비밀) · ElastiCache Valkey 8 (cache.t4g.micro, TLS + AUTH) · 비밀값 생성 · EventBridge RDS 시작·정지 (휴강일 제외 기간 3개). `data_stage_enabled = true`일 때만 생김 | ✅ 코드 · plan |
-| ③ 실행 | NAT 인스턴스(t4g.micro, 평일 시작·정지) · 비공개 ALB · ECS 클러스터 · 서비스 8개(태스크 0개로 시작) · CloudFront(VPC Origin + S3 OAC). `run_stage_enabled = true`일 때만 생기고 ②단계가 켜져 있어야 함. 모니터링(1월)과 적재 Batch는 아직 안 만듦 | ✅ 코드 · plan |
+| ③ 실행 | NAT 인스턴스(t4g.micro, 평일 시작·정지) · 비공개 ALB · ECS 클러스터 · 서비스 8개(태스크 0개로 시작) · CloudFront(VPC Origin + S3 OAC). `run_stage_enabled = true`일 때만 생기고 ②단계가 켜져 있어야 함. 상품 적재 작업은 정의만 만들고 사람이 돌림. 모니터링(1월)은 아직 안 만듦 | ✅ 코드 · plan |
 
 ## 준비
 
@@ -83,7 +83,7 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - 켜는 순간부터 요금: 비공개 ALB와 NAT 인스턴스(+ 디스크 8GiB · 공인 IPv4). **태스크가 0개여도 나가요.** ALB는 끄는 기능이 없어서 밤 · 주말에도 나가고, NAT는 만들자마자 켜진 채라 다음 평일 18:10까지 나가요. ECS는 태스크를 늘릴 때부터예요.
 - 태스크를 늘리기 전에 `yorijori/dev/identity-service` 금고에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 사람이 넣어야 해요. 이미 있는 `DB_PASSWORD`는 그대로 두고 두 값을 한 번에 저장해요. 없으면 identity 태스크가 시작하지 못해요.
 - 태스크를 늘리기 전에 아래 "DB 계정 만들기"를 한 번 돌려요. 안 하면 Java 서비스 5개가 DB에 접속하지 못해 종료돼요.
-- 상품 검색은 DB의 `catalog.dictionary_release`에 `SEARCH_DICTIONARY_VERSION`과 같은 버전이 `PUBLISHED`로 있어야 돼요. 이 행은 아직 없어서, 넣기 전에는 검색이 503이에요.
+- 상품 검색은 DB의 `catalog.dictionary_release`에 `SEARCH_DICTIONARY_VERSION`과 같은 버전이 `PUBLISHED`로 있어야 돼요. 아래 "상품 데이터 넣기"가 상품과 함께 넣어요. 그 전에는 검색이 503이에요.
 - 값이 정해지지 않은 환경변수(재료 사전 `SEARCH_INGREDIENT_*`, 홈 추천 안전 기준)는 `service_extra_env`(`base/variables.tf`)에 이름만 적어 뒀어요. 비어 있는 동안 해당 기능은 닫혀 있어요.
 - combination은 전용 보안 그룹을 써서 gateway와 order만 부를 수 있어요 (`TRUST_GATEWAY=true`라 `X-User-Id`를 그대로 믿기 때문).
 - CloudFront VPC Origin은 배포 완료까지 최대 15분 걸려요. ALB 보안 그룹은 VPC Origin이 만든 보안 그룹(`CloudFront-VPCOrigins-Service-SG`)에서만 받는데, 이 그룹은 VPC Origin이 생긴 뒤에 있어요. 처음 `apply`가 이 그룹을 못 찾아 멈추면 `apply`를 한 번 더 해요.
@@ -120,6 +120,54 @@ aws logs tail /ecs/yorijori-dev/db-init --since 15m
 - 성공: `exitCode`가 `0`이고 로그 마지막 줄이 `완료: 스키마 6개와 서비스 계정이 준비됐어요`예요.
 - `exitCode`가 `0`이 아니면 로그에서 이유를 보고, 고친 뒤 같은 명령을 다시 돌려요.
 - `exitCode`가 `null`이면 작업이 시작하지 못한 거예요. `reason`에서 이미지 받기(NAT)나 금고 읽기 오류를 확인해요.
+
+### 상품 데이터 넣기 (catalog-service가 뜬 뒤 한 번)
+
+S3의 상품 배치를 catalog DB에 넣고 건수를 대조해요. `apply`로는 실행되지 않아서 사람이 직접 돌려요.
+상품이 이미 있으면 아무것도 바꾸지 않고 멈춰요. 받은 파일의 해시가 다르거나 중간에 실패해도 DB는 그대로예요.
+
+"DB 계정 만들기"가 끝나고 catalog-service가 정상으로 떠 있을 때 실행해요. 테이블을 catalog-service가 만들기 때문이에요.
+
+어느 배치를 넣을지는 코드에 적지 않고 실행할 때 넘겨요. 세 값 모두 기본값이 없어서, 빠지거나 모양이 틀리면 S3를 읽기 전에 멈춰요.
+
+| 값 | 어디서 보나요 |
+|---|---|
+| `BATCH_ID` | S3 `catalog/dev/batches/` 아래 폴더 이름 |
+| `MANIFEST_SHA256` | 업로드 결과 파일의 `manifestSha256` (그 폴더 `manifest.json`의 SHA-256) |
+| `ATTRIBUTE_DICTIONARY_VERSION` | 원본 데이터 `manifest.json`의 `dictionary_version`. 배치 안에는 없는 값이라 틀리게 적어도 작업이 알아채지 못해요. 한 번 더 확인해요 |
+
+```bash
+export AWS_PROFILE=yorijori AWS_REGION=ap-northeast-2
+cd infra/aws/base
+ACTION=load
+BATCH_ID=여기에_배치_번호
+MANIFEST_SHA256=여기에_해시
+ATTRIBUTE_DICTIONARY_VERSION=여기에_속성_사전_버전
+# 두 컨테이너에 같은 값을 넘긴다. 서로 다르면 작업이 멈춘다
+OVERRIDES=$(jq -nc --arg a "$ACTION" --arg b "$BATCH_ID" --arg m "$MANIFEST_SHA256" --arg v "$ATTRIBUTE_DICTIONARY_VERSION" \
+  '[{name: "BATCH_ID", value: $b}, {name: "MANIFEST_SHA256", value: $m}, {name: "ATTRIBUTE_DICTIONARY_VERSION", value: $v}] as $batch
+   | {containerOverrides: [{name: "fetch", environment: $batch}, {name: "load", environment: ($batch + [{name: "ACTION", value: $a}])}]}')
+CLUSTER=$(terraform output -raw ecs_cluster_name)
+SUBNET=$(terraform output -json subnet_ids | jq -r '.app[0]')
+SG=$(terraform output -json security_group_ids | jq -r '.ecs')
+TASK=$(aws ecs run-task --cluster "$CLUSTER" --task-definition yorijori-dev-catalog-load --launch-type FARGATE \
+  --network-configuration "awsvpcConfiguration={subnets=[$SUBNET],securityGroups=[$SG],assignPublicIp=DISABLED}" \
+  --overrides "$OVERRIDES" \
+  --query 'tasks[0].taskArn' --output text)
+aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK"
+aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" \
+  --query 'tasks[0].{containers:containers[].{name:name,exitCode:exitCode,reason:reason},reason:stoppedReason}'
+aws logs tail /ecs/yorijori-dev/catalog-load --since 15m --format short
+```
+
+- 성공: `fetch`와 `load`의 `exitCode`가 모두 `0`이고 로그 마지막 줄이 `완료: 대조표가 모두 일치해요`예요.
+- `상품을 넣고 있어요` 뒤로 몇 분 동안 로그가 없을 수 있어요. 적재와 마지막 통계 정리(`ANALYZE`)가 오래 걸리는 것이니 끄지 말고 기다려요.
+- 예상 건수는 받은 파일에서 따로 세요. 로그의 `파일에서 VERIFIED인 상품` 수가 데이터의 `validation-report.json`에 있는 `verified_true`와 같은지 눈으로 한 번 비교해요.
+- `중단: 건수가 예상과 다른 항목이 있어요`가 나오면 데이터는 들어간 상태예요. 다시 넣지 말고 어떤 줄이 `다름`인지 먼저 봐요.
+- `ACTION=check`로 바꾸면 대조표만 다시 찍어요. 넣을 때와 같은 배치 값을 넘겨요.
+- `ACTION=undo`는 넣은 상품을 재고, 옵션, 카테고리까지 모두 지워요. **서비스가 상품을 쓰기 시작한 뒤에는 쓰지 않아요.**
+- 로그는 7일 뒤 지워져요. 대조표와 JSON은 그 전에 따로 저장해요.
+- 데이터가 새 버전으로 바뀌면 새 배치를 S3에 올리고 세 값만 바꿔 실행해요. 그래도 코드를 고쳐야 하는 경우는 `base/catalog_load.tf` 맨 위에 있어요.
 
 ### Eureka에 등록된 주소 확인 (처음 켠 날)
 

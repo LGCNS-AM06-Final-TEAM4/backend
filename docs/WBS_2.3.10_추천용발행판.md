@@ -1,0 +1,66 @@
+# WBS 2.3.10 추천용 상품 발행판
+
+공유 [API 명세서](https://docs.google.com/spreadsheets/d/1PzDCuFHrJMQ6IqohCPUP1nCrcR9A770H-FD7hA2IAOo/edit#gid=103)의 API-CAT-I05를 따른다. **`manifest`와 `items`의 필드, 해시 계산 방법, 커서 유지 시간은 preference 담당자 확인 전 초안이라 바뀔 수 있다.** V2 스키마의 `catalog_release`, `catalog_release_item`, `recommendation_publication`을 그대로 쓴다.
+
+## GET /internal/v2/catalog/recommendation-snapshot
+
+- 첫 요청은 `size`(1~500, 기본 500)와 `knownVersion`+`knownManifestHash`를, 다음 요청은 `cursor`만 보낸다.
+- 끝까지 받을 때까지 처음 받던 발행판을 준다. 이미 같은 발행판이 있으면 `UNCHANGED`로 응답한다.
+- 커서는 첫 페이지를 받은 때부터 24시간 동안 쓸 수 있고, 페이지를 넘겨도 늘어나지 않는다. 다음 발행판이 나온 뒤에도 이전 발행판을 24시간 보관한다.
+
+| HTTP | code | 조건 |
+| --- | --- | --- |
+| 400 | VALIDATION_ERROR | 값 형식 오류, `cursor`와 다른 값을 함께 보냄, `knownVersion`과 `knownManifestHash` 중 하나만 보냄 |
+| 401 | UNAUTHORIZED | `X-Internal-Key`가 없거나 틀림 |
+| 409 | SNAPSHOT_REVOKED | 받고 있던 발행판이 철회됨 |
+| 409 | SNAPSHOT_CURSOR_EXPIRED | 커서가 만료됐거나 발행판을 지움 |
+| 503 | SNAPSHOT_NOT_READY | 제공할 발행판이 없음 |
+
+## 해시 확인
+
+`items`를 받은 순서(상품 ID의 바이트 순서)대로 배열 하나로 합쳐 [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) JSON으로 바꾼 뒤 SHA-256을 계산하면 `manifest.manifestHash`와 같다. null인 필드도 포함한다. 예를 들어 `popularityScore`가 100.0이면 RFC 8785 표기는 `100`이다. 테스트가 API 응답만으로 이 계산을 다시 해 확인한다.
+
+## 값의 출처
+
+| 필드 | 값 |
+| --- | --- |
+| `recommendable` | 원천이 추천 불가로 정하지 않았고, 판매 중이고, 판매가가 있으면 true. 상품 데이터의 `project_candidate_eligible` 규칙을 현재 값으로 다시 계산한다 |
+| `departmentId` | `product.department`. 부문 ID가 따로 없어 `34-한우_육우` 같은 원천 값을 준다 |
+| `categoryId`, `homeCategoryId`, `categoryName` | 홈 카테고리 ID와 `category.name` |
+| `subcategoryId` | 항상 null. 소분류 데이터가 없다 |
+| `attributeIds` | 적재 배치 기록의 `preferenceMatchCandidateIds` 중 사전에서 `match_eligible`인 속성. 기록이 없으면 `product_attribute`에서 고른다 |
+| `productTypeId` | 상품 속성과 배치 기록에서 종류가 `product_type`인 속성. 원본의 `product_type_id`에만 종류가 있는 상품(v2.0.3에서 698개)은 PR 216의 적재 SQL이 그 값을 넣지 않아 null이고, 원본에도 종류가 없는 상품이 10개 있다. preference는 이 값이 없으면 '비싸요'를 받지 못한다 |
+| `safetyInfoStatus` | 상품 검색과 같은 규칙으로 알레르기 정보가 모두 검수됐으면 `COMPLETE`, 아니면 `INCOMPLETE`. 재료는 판단하지 않는다 |
+| `ingredientInfoStatus` | 재료 연결을 검수했으면(`SEARCH_INGREDIENT_DATA_READY=true`) `COMPLETE`, 아니면 `INCOMPLETE`. **지금은 모두 `INCOMPLETE`라 못 먹는 재료로 상품을 거를 수 없다** |
+| `ingredientIds` | 검수된 상품과 재료의 연결. `ingredientInfoStatus`가 `INCOMPLETE`면 빈 배열이고, 재료가 없다는 뜻이 아니다 |
+| `allergenIds` | 들어 있음과 들어 있을 수 있음을 합친 코드 |
+| `allergens` | 알레르기 코드마다 `relationType`(`CONTAINS`, `MAY_CONTAIN`)과 `verificationStatus` |
+
+적재 배치 기록은 PR 216의 적재 SQL이 `catalog_release_item.payload`에 남기는 값이다.
+
+## 발행과 철회
+
+서버가 켜지고 1분 뒤부터 10분마다 상품을 읽어, 내용이 바뀌었으면 새 버전(`rec-`로 시작)을 발행한다. 버전은 내용으로 정하므로 같은 내용은 같은 버전이다. 끄려면 `RECOMMENDATION_PUBLISH_SCHEDULE_ENABLED=false`를 넣는다.
+
+다음 중 하나라도 맞지 않으면 발행하지 않고 이유를 로그에 남긴다. 이미 발행한 판은 계속 제공한다.
+
+- `SEARCH_DICTIONARY_VERSION`의 알레르기 사전이 `PUBLISHED`다. 이 값이 비어 있으면 발행 작업을 하지 않는다.
+- 상품이 있고, 모든 상품의 데이터 버전(`catalog_version`)이 같고, 카테고리가 있다.
+- 상품이 쓰는 속성·재료 사전이 하나뿐이고 `PUBLISHED`다.
+
+잘못 발행했으면 아래처럼 철회한다. 그때부터 503이고 자동 발행도 멈춘다.
+
+```sql
+UPDATE catalog.catalog_release SET status = 'REVOKED'
+ WHERE catalog_version = (SELECT catalog_version FROM catalog.recommendation_publication);
+```
+
+상품 데이터를 고친 뒤 아래를 실행하면 다음 예약 시각에 새로 발행한다. 철회한 것과 똑같은 내용은 다시 발행하지 않는다.
+
+```sql
+DELETE FROM catalog.recommendation_publication;
+```
+
+## 확인
+
+`./gradlew :catalog-service:test --tests "*RecommendationSnapshotPostgresTest"` (Docker 필요)
