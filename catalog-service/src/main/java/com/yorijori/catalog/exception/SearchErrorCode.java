@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public enum SearchErrorCode implements ErrorCode {
     SAFETY_CONTEXT_NOT_READY(503, "알레르기 판정을 준비하지 못했어요"),
+    POPULAR_SEARCH_NOT_READY(503, "지금 많이 찾는 상품을 아직 준비하지 못했어요"),
     SEARCH_HISTORY_NOT_READY(503, "검색 계정 또는 이력 상태를 확인하지 못했어요"),
     INGREDIENT_DATA_NOT_READY(503, "검수된 재료 사전과 연결을 확인하지 못했어요"),
     ACCOUNT_BLOCKED(403, "탈퇴한 계정은 검색할 수 없어요"),

@@ -21,6 +21,11 @@ eureka:
   client:
     enabled: false
 
+catalog:
+  search:
+    # H2에는 테이블이 없어 정각 집계를 돌리지 않는다.
+    popular-schedule-enabled: false
+
 management:
   health:
     redis:

@@ -45,6 +45,7 @@ import tools.jackson.databind.json.JsonMapper;
         "spring.data.redis.password=test-only-not-used", "management.health.redis.enabled=false",
         "catalog.search.token-key=dGVzdC1vbmx5LXJhbmRvbS1rZXktMzItYnl0ZXMtbG9uZyEh",
         "catalog.search.dictionary-version=d1", "catalog.search.allergen-codes=MILK,SOY,EGG",
+        "catalog.search.popular-schedule-enabled=false",
         "catalog.search.ingredient-data-ready=true", "catalog.search.ingredient-dictionary-version=d1"
 })
 @AutoConfigureMockMvc
