@@ -128,28 +128,38 @@ public class SavedCombinationRepository {
                 .list();
     }
 
+    /** 저장 조합과 이어진 구매 조합 1건. sharedPostId가 있으면 커뮤니티에 공유한 것. */
+    public record PurchaseLink(String savedCombinationId, String purchaseCombinationId, OffsetDateTime purchasedAt,
+                               String sharedPostId) {}
+
     /**
-     * 결제한 적이 있는 저장 조합 ID [가정]. 이 사용자의 PAID 주문 그룹 중
-     * ① 이 저장 조합을 장바구니로 담아 결제(group_kind SAVED_COMBINATION, source = sc_…) 또는
+     * 저장 조합마다 이어진 구매 조합 (최근 결제 먼저) [가정]. 이 사용자의 PAID 주문 그룹 중
+     * ① 이 저장 조합을 장바구니로 담아 결제(group_kind SAVED_COMBINATION, source = 저장 조합 ID)
      * ② 같은 AI 조합을 결제(group_kind AI_COMBINATION, source = 저장 조합의 source_combination_id)
+     * ③ 결제한 조합을 C-01에서 저장해 만든 저장 조합(source_combination_id = 구매 조합 ID)
+     * 김민서 C-01·M-04 문서: 저장 조합도 결제·공유 여부에 따라 공유하기 버튼과 삭제 모달 문구가 달라진다.
      */
-    public List<String> findPurchased(String userId, Collection<String> savedCombinationIds) {
+    public List<PurchaseLink> findPurchaseLinks(String userId, Collection<String> savedCombinationIds) {
         if (savedCombinationIds.isEmpty()) {
             return List.of();
         }
         return jdbc.sql("""
-                        SELECT s.saved_combination_id
+                        SELECT s.saved_combination_id, pc.purchase_combination_id, pc.purchased_at, pc.shared_post_id
                           FROM saved_combination s
+                          JOIN purchased_combination pc ON pc.user_id = :userId
+                          JOIN order_group g ON g.order_group_id = pc.order_group_id
+                          JOIN purchase_order o ON o.order_id = g.order_id AND o.user_id = :userId AND o.status = 'PAID'
                          WHERE s.saved_combination_id IN (:ids)
-                           AND EXISTS (SELECT 1
-                                         FROM order_group g
-                                         JOIN purchase_order o ON o.order_id = g.order_id
-                                        WHERE o.user_id = :userId AND o.status = 'PAID'
-                                          AND ((g.group_kind = 'SAVED_COMBINATION' AND g.source_combination_id = s.saved_combination_id)
-                                            OR (g.group_kind = 'AI_COMBINATION' AND g.source_combination_id = s.source_combination_id)))
+                           AND ((g.group_kind = 'SAVED_COMBINATION' AND g.source_combination_id = s.saved_combination_id)
+                             OR (g.group_kind = 'AI_COMBINATION' AND g.source_combination_id = s.source_combination_id)
+                             OR pc.purchase_combination_id = s.source_combination_id)
+                         ORDER BY s.saved_combination_id, pc.purchased_at DESC, pc.purchase_combination_id DESC
                         """)
                 .param("ids", savedCombinationIds).param("userId", userId)
-                .query(String.class).list();
+                .query((rs, i) -> new PurchaseLink(rs.getString("saved_combination_id"),
+                        rs.getString("purchase_combination_id"), rs.getObject("purchased_at", OffsetDateTime.class),
+                        rs.getString("shared_post_id")))
+                .list();
     }
 
     // ------------------------------------------------------------------ 상세·저장 변경 (ORD-025·024·021)
@@ -174,6 +184,36 @@ public class SavedCombinationRepository {
         return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination WHERE saved_combination_id IN (:ids) AND deleted_at IS NULL "
                         + "ORDER BY saved_combination_id FOR UPDATE")
                 .param("ids", ids).query((rs, i) -> savedRow(rs)).list();
+    }
+
+    /** 삭제(ORD-021 saved=false, ORD-024)용: 이미 삭제된 행도 잠근다. 같은 삭제를 다시 보내도 404가 아니라 같은 결과를 주려고. */
+    public List<SavedRow> lockManyIncludingDeleted(Collection<String> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination WHERE saved_combination_id IN (:ids) "
+                        + "ORDER BY saved_combination_id FOR UPDATE")
+                .param("ids", ids).query((rs, i) -> savedRow(rs)).list();
+    }
+
+    /**
+     * 나만의 조합에서 삭제한다 (C-01 조합 삭제, M-04 선택 삭제). 임시 저장으로 돌리지 않고 어느 탭에도 안 보이게 한다.
+     * 행은 지우지 않는다: 늦게 온 EVT-005 DRAFT가 같은 조합을 새 임시 저장으로 다시 만들지 않게 하려고
+     * (CombinationSavedHandler가 삭제 상태 행도 찾아 숨긴 채 구성만 갱신). 구매 기록·커뮤니티 글은 그대로.
+     * 이미 삭제된 행은 그대로 두고, 실제로 삭제한 행 수를 돌려준다.
+     */
+    public int markDeleted(Collection<String> ids) {
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        return jdbc.sql("""
+                        UPDATE saved_combination
+                           SET is_saved = false,
+                               deleted_at = CURRENT_TIMESTAMP,
+                               updated_at = CURRENT_TIMESTAMP
+                         WHERE saved_combination_id IN (:ids) AND deleted_at IS NULL
+                        """)
+                .param("ids", ids).update();
     }
 
     public Optional<SavedRow> find(String id) {
@@ -207,7 +247,6 @@ public class SavedCombinationRepository {
      * 저장 여부를 바꾼다. 실제로 바뀐 행만 updated_at·saved_at을 지금으로. 바뀐 행 수를 돌려준다.
      * saved_at = 지금 상태가 시작된 시각 [가정]: SAVED면 저장한 시각(저장한 조합 탭 정렬),
      * DRAFT면 임시 저장이 시작된 시각(만료 = saved_at + 7일, 수정해도 안 바뀜 — 팀 명세 ORD-023 비고).
-     * 저장 해제된 조합은 그때부터 새 임시 저장처럼 7일 (FN-CMB-002 미정).
      * 저장하면 삭제 상태였던 임시 저장도 되살린다 (EVT-005 SAVE).
      */
     public int setSaved(Collection<String> ids, boolean saved) {
@@ -226,19 +265,29 @@ public class SavedCombinationRepository {
     }
 
     /**
+     * 상황 값이 없는 조합의 situation_key (NOT NULL 컬럼이라 넣는 값). 결제·피드에서 온 조합을 저장할 때 쓴다.
+     * 이 값끼리는 같은 상황으로 보지 않는다 (unsaveOthersInSituation).
+     */
+    public static final String NO_SITUATION = "GENERAL";
+
+    /**
      * 하나의 상황에는 조합 하나만 저장한다 (팀 명세 ORD-021). keepId와 같은 situation_key로 저장돼 있던
      * 이 사용자의 다른 조합을 저장 해제(임시 저장 탭으로)한다 [가정]. 해제한 ID를 돌려준다.
+     * 상황 값이 없는 조합(NO_SITUATION)은 이 규칙에서 뺀다: 서로 밀어내지 않는다
+     * (커뮤니티 담당 요청, C-01 "결제함, 저장 전 → 내 조합에 저장". [가정, 이지원 확인 대기])
      */
     public List<String> unsaveOthersInSituation(String userId, String keepId) {
         return jdbc.sql("""
                         UPDATE saved_combination
                            SET is_saved = false, updated_at = CURRENT_TIMESTAMP, saved_at = CURRENT_TIMESTAMP
                          WHERE user_id = :userId AND is_saved AND saved_combination_id <> :keep
+                           AND situation_key <> :noSituation
                            AND situation_key = (SELECT situation_key FROM saved_combination
                                                  WHERE saved_combination_id = :keep)
                         RETURNING saved_combination_id
                         """)
-                .param("userId", userId).param("keep", keepId).query(String.class).list();
+                .param("userId", userId).param("keep", keepId).param("noSituation", NO_SITUATION)
+                .query(String.class).list();
     }
 
     public void insertHead(String id, String userId, String sourceCombinationId, String situationKey, String title,

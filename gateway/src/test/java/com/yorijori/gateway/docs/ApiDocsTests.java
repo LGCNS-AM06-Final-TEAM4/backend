@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Nested;
@@ -62,11 +63,60 @@ class ApiDocsTests {
                 client.get().uri("/v3/api-docs/" + service.getKey()).exchange().expectStatus().isOk()
                         .expectBody()
                         .jsonPath("$.info.title").isEqualTo(service.getValue())
-                        .jsonPath("$.paths.length()").isEqualTo(1)
+                        .jsonPath("$.paths.length()").isEqualTo(3)
                         .jsonPath("$.paths['/api/v1/x']").exists()
+                        .jsonPath("$.paths['/internal/v1/x']").doesNotExist()
+                        .jsonPath("$.paths['/actuator/health']").doesNotExist()
                         .jsonPath("$.servers.length()").isEqualTo(1)
                         .jsonPath("$.servers[0].url").isEqualTo("/");
             }
+        }
+
+        @Test
+        void asksAccessTokenExceptForLoginAndRefresh() {
+            for (String service : List.of("order-service", "combination-service")) {
+                client.get().uri("/v3/api-docs/" + service).exchange().expectStatus().isOk()
+                        .expectBody()
+                        .jsonPath("$.components.securitySchemes.accessToken.type").isEqualTo("http")
+                        .jsonPath("$.components.securitySchemes.accessToken.scheme").isEqualTo("bearer")
+                        .jsonPath("$.paths['/api/v1/x'].get.security[0].accessToken").isArray()
+                        .jsonPath("$.paths['/api/v1/x'].delete.security.length()").isEqualTo(1)
+                        .jsonPath("$.paths['/api/v1/x'].delete.security[0].other").isArray()
+                        .jsonPath("$.paths['/api/v1/x'].delete.security[0].accessToken").isArray()
+                        .jsonPath("$.paths['/api/v1/auth/oauth/{provider}/login'].post.security").doesNotExist()
+                        .jsonPath("$.paths['/api/v1/auth/oauth/{provider}/login'].get.security").exists()
+                        .jsonPath("$.paths['/api/v1/auth/token/refresh'].post.security[0].refreshToken").isArray()
+                        .jsonPath("$.paths['/api/v1/auth/token/refresh'].post.security[0].accessToken").doesNotExist();
+            }
+        }
+
+        @Test
+        void hidesHeadersFilledByServers() {
+            for (String service : List.of("order-service", "combination-service")) {
+                client.get().uri("/v3/api-docs/" + service).exchange().expectStatus().isOk()
+                        .expectBody()
+                        .jsonPath("$.paths['/api/v1/x'].parameters.length()").isEqualTo(1)
+                        .jsonPath("$.paths['/api/v1/x'].parameters[0].name").isEqualTo("Accept-Language")
+                        .jsonPath("$.paths['/api/v1/x'].get.parameters.length()").isEqualTo(2)
+                        .jsonPath("$.paths['/api/v1/x'].get.parameters[0].name").isEqualTo("Idempotency-Key")
+                        .jsonPath("$.paths['/api/v1/x'].get.parameters[1].in").isEqualTo("query")
+                        .jsonPath("$.components.securitySchemes.internalKey").doesNotExist()
+                        .jsonPath("$.components.securitySchemes.refreshToken.name").isEqualTo("refresh_token")
+                        .jsonPath("$.components.securitySchemes.accessToken").exists();
+            }
+        }
+
+        @Test
+        void doesNotKeepTokenInBrowser() {
+            client.get().uri("/v3/api-docs/swagger-config").exchange().expectStatus().isOk()
+                    .expectBody().jsonPath("$.persistAuthorization").doesNotExist();
+        }
+
+        @Test
+        void keepsTokenWhenSwitchingService() {
+            client.get().uri("/swagger-ui/swagger-initializer.js").exchange().expectStatus().isOk()
+                    .expectBody(String.class).value(script -> assertThat(script)
+                            .contains("SwaggerUIBundle.plugins.DownloadUrl,", "restoreAuthorization", "/v3/api-docs/swagger-config"));
         }
 
         @Test
@@ -118,7 +168,18 @@ class ApiDocsTests {
     private static void serve(HttpServer server, String path, String title) {
         byte[] body = """
                 {"openapi":"3.1.0","info":{"title":"%s"},"servers":[{"url":"http://10.0.0.1:8086"}],
-                 "paths":{"/api/v1/x":{},"/internal/v1/x":{},"/actuator/health":{}}}""".formatted(title)
+                 "paths":{
+                  "/api/v1/x":{
+                   "parameters":[{"name":"x-user-id","in":"header"},{"name":"Accept-Language","in":"header"}],
+                   "get":{"parameters":[{"name":"X-User-Id","in":"header"},{"name":"Idempotency-Key","in":"header"},
+                                        {"name":"X-User-Id","in":"query"}]},
+                   "delete":{"security":[{"other":[]}]}},
+                  "/api/v1/auth/oauth/{provider}/login":{"post":{},"get":{}},
+                  "/api/v1/auth/token/refresh":{"post":{"security":[{"refreshToken":[]}]}},
+                  "/internal/v1/x":{"post":{"security":[{"internalKey":[]}]}},"/actuator/health":{}},
+                 "components":{"securitySchemes":{
+                  "internalKey":{"type":"apiKey","in":"header","name":"X-Internal-Key"},
+                  "refreshToken":{"type":"apiKey","in":"cookie","name":"refresh_token"}}}}""".formatted(title)
                 .getBytes(StandardCharsets.UTF_8);
         server.createContext(path, exchange -> {
             exchange.getResponseHeaders().add("Content-Type", "application/json");

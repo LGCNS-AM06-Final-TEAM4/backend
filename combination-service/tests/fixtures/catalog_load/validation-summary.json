@@ -1,0 +1,12 @@
+{
+  "validator_version": "catalog-validation-v1.1",
+  "coverage": {"ingredient_mapping": "CHECKED"},
+  "sources": {"products": {"records": 6, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+  "products": {"input": 6, "loadable": 3, "invalid": 3, "recommendable": 1, "recommendation_excluded": 2},
+  "finding_counts": {"errors": 3, "recommendation_exclusions": 2, "review_required": 1},
+  "reasons": {
+    "errors": {"product:DUPLICATE_PRODUCT_ID": 2, "product:INVALID_PRICE": 1},
+    "recommendation_exclusions": {"product:SALE_STATUS_UNKNOWN": 1, "product:NOT_RECOMMENDATION_CANDIDATE": 1},
+    "review_required": {"ingredient_link:INGREDIENT_UNMAPPED": 1}
+  }
+}

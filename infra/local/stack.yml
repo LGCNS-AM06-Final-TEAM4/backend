@@ -27,6 +27,9 @@ x-service-env: &service-env
   DB_HOST: postgres
   REDIS_HOST: valkey
   REDIS_PASSWORD: ${REDIS_PASSWORD:?.env에 REDIS_PASSWORD 필요}
+  # 서비스 간 내부 API(/internal/**)의 공유 키. 업무 서비스 6개가 같은 값을 쓴다 (combination은 아래에 따로 적음).
+  # 비어 있어도 뜨지만 내부 호출이 401이 된다. gateway에는 넘기지 않는다
+  INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
   # true면 API 설명(/v3/api-docs)을 만든다. 화면은 gateway에서 본다
   SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
 
@@ -162,6 +165,13 @@ services:
     environment:
       <<: *service-env
       DB_PASSWORD: ${CATALOG_DB_PASSWORD:?.env에 CATALOG_DB_PASSWORD 필요}
+      # 최근 검색어 ETag와 검색 토큰의 서명 키. 비어 있어도 뜨지만 최근 검색어가 503이 된다
+      SEARCH_TOKEN_KEY: ${SEARCH_TOKEN_KEY:-}
+      # 상품 검색은 회원의 알레르기를 preference-service에 물어본다. 아래 셋 중 하나라도 비면 검색이 503이 될 수 있다.
+      # 사전 버전은 preference-service의 OnboardingCatalog.ALLERGEN_VERSION과 같아야 하고, 코드 목록은 그 사전의 코드 45개다
+      SEARCH_PREFERENCE_URL: http://preference-service:8084
+      SEARCH_DICTIONARY_VERSION: ADR-0001-2026-12-18-FINAL
+      SEARCH_ALLERGEN_CODES: ALMOND,BEEF,BUCKWHEAT,CASHEW,CELERY,CHICKEN,CINNAMON,COCONUT,CORN,CORN_FLOUR,CRAB,CRUSTACEAN,EGG,FISH,GOAT_MILK,GOAT_MILK_POWDER,HAZELNUT,LUPIN,MACADAMIA,MACKEREL,MILK,MOLLUSC,MUSTARD,NUTS,PEACH,PEANUT,PINE_NUT,PISTACHIO,PORK,RAW_MILK_UNSPECIFIED,SESAME,SHEEP_MILK,SHELLFISH,SHRIMP,SKIM_MILK_POWDER,SOY,SOY_MILK,SQUID,STEVIA,SULFITE,TARO_STEM,TOMATO,WALNUT,WHEAT,WHITE_RICE
     healthcheck:
       <<: *service-health
       test: ["CMD", "curl", "-fsS", "http://localhost:8082/actuator/health"]
@@ -237,11 +247,24 @@ services:
       DB_PASSWORD: ${COMBINATION_DB_PASSWORD:?.env에 COMBINATION_DB_PASSWORD 필요}
       REDIS_HOST: valkey
       REDIS_PASSWORD: ${REDIS_PASSWORD:?.env에 REDIS_PASSWORD 필요}
+      CATALOG_SERVICE_URL: http://catalog-service:8082
+      ORDER_SERVICE_URL: http://order-service:8086
+      # 업무 서비스 공통 내부 API 공유 키 (x-service-env와 같은 값). 아직 읽는 코드는 없다
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      # gateway가 넣은 X-User-Id를 믿는다. 밖에서 온 X-User-Id는 gateway가 지우고 이 서비스의 포트는 열지 않아서 안전하다
+      TRUST_GATEWAY: "true"
       # 기본은 mock(외부 호출 없음). live로 바꾸면 OPENAI_API_KEY가 없을 때 서비스가 바로 실패한다
       LLM_MODE: ${LLM_MODE:-mock}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.4-mini}
+      OPENAI_RECOMMENDATION_MODEL: ${OPENAI_RECOMMENDATION_MODEL:-gpt-5.4-mini}
+      OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-60}
+      OPENAI_MAX_OUTPUT_TOKENS: ${OPENAI_MAX_OUTPUT_TOKENS:-4000}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      STT_ENABLED: ${STT_ENABLED:-false}
+      HOUSEHOLD_READ_URL: ${HOUSEHOLD_READ_URL:-}
+      HOUSEHOLD_WRITE_URL: ${HOUSEHOLD_WRITE_URL:-}
     healthcheck:
       <<: *service-health
       # slim 이미지에는 curl이 없어서 Python으로 health 주소를 확인한다

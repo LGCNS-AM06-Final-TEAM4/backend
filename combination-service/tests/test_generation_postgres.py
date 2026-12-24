@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
+from app.models.combination import Combination
 from app.models.generation_job import DraftOutbox
 from app.services.job_repository import JobRepository
 from app.services.job_worker import draft_payload, run_one
@@ -31,14 +32,21 @@ def pg_repo():
     with admin.begin() as db:
         db.execute(text(f"CREATE SCHEMA {schema}"))
     engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
-    ddl = (Path(__file__).parents[1] / "db/migration/V1__generation_jobs.sql").read_text(
-        encoding="utf-8"
-    )
-    ddl = ddl.replace("SET search_path TO combination;", f"SET search_path TO {schema};")
-    ddl = "\n".join(line for line in ddl.splitlines() if not line.lstrip().startswith("--"))
+    migration_names = [
+        "004_combination_detail.sql",
+        "005_combination_generation_command.sql",
+        "006_combination_outbox.sql",
+        "007_generation_jobs.sql",
+    ]
+    statements = []
+    for name in migration_names:
+        ddl = (Path(__file__).parents[1] / "migrations" / name).read_text(encoding="utf-8")
+        ddl = ddl.replace("combination.", f"{schema}.")
+        ddl = "\n".join(line for line in ddl.splitlines() if not line.lstrip().startswith("--"))
+        statements.extend(ddl.split(";"))
     try:
         with engine.begin() as db:
-            for statement in ddl.split(";"):
+            for statement in statements:
                 if statement.strip():
                     db.exec_driver_sql(statement)
         yield JobRepository(sessionmaker(bind=engine, expire_on_commit=False), clock=lambda: 1000)
@@ -75,6 +83,8 @@ def test_concurrent_workers_save_one_result_and_event(pg_repo):
         results = list(pool.map(execute, range(6)))
     assert sum(results) == 1
     assert pg_repo.status("test-user", job["jobId"])["status"] == "SUCCEEDED"
+    with pg_repo.sessions() as db:
+        assert db.get(Combination, pg_repo.status("test-user", job["jobId"])["resultId"]) is not None
     assert counts(pg_repo) == (1, 1, 1)
 
 

@@ -16,7 +16,7 @@ dependencies {
     implementation libs.spring.cloud.starter.openfeign
     implementation libs.spring.cloud.starter.circuitbreaker.resilience4j
 
-    implementation libs.springdoc.openapi.starter.webmvc.ui
+    implementation libs.springdoc.openapi.starter.webmvc.api
 
     compileOnly libs.lombok
     annotationProcessor libs.lombok

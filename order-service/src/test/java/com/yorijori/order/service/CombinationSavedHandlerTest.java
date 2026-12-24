@@ -76,12 +76,13 @@ class CombinationSavedHandlerTest {
     }
 
     @Test
-    void 늦게_온_UNSAVE도_저장_해제는_반영한다() {
+    void UNSAVE는_임시_저장으로_돌리지_않고_삭제한다() {
         existingRow(9);
 
-        handler.handle(event("e-unsave", "UNSAVE", 8, false));
+        handler.handle(event("e-unsave", "UNSAVE", 8, false)); // 늦게 와도 반영
 
-        verify(saved).setSaved(List.of(ROW), false);
+        verify(saved).markDeleted(List.of(ROW));
+        verify(saved, never()).setSaved(any(), anyBoolean());
     }
 
     @Test

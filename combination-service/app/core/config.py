@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,10 +13,22 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    stt_timeout_seconds: float = Field(default=30, gt=0, le=120)
+    stt_enabled: bool = False
+    internal_key: str = Field(
+        default="", repr=False, validation_alias=AliasChoices("INTERNAL_API_KEY", "internal_key")
+    )
+    extract_input_usd_per_million: float | None = Field(None, ge=0, allow_inf_nan=False)
+    extract_output_usd_per_million: float | None = Field(None, ge=0, allow_inf_nan=False)
+    household_write_url: str | None = None
+    household_read_url: str | None = None
+    trust_gateway: bool = False
     app_name: str = "combination-service"
     app_version: str = "0.1.0"
     app_env: str = "local"
     server_port: int = 8085
+    catalog_service_url: str = "http://catalog-service:8082"
+    order_service_url: str = ""
 
     db_host: str = "localhost"
     db_port: int = 5432
@@ -30,12 +42,18 @@ class Settings(BaseSettings):
     redis_ssl: bool = False
     redis_password: str | None = None
     redis_url: str | None = None
+    event_outbox_stream: str = "combination-events"
+    event_outbox_event_type: str = "CombinationSaveRequested"
+    event_outbox_poll_seconds: float = 1.0
 
     llm_mode: Literal["mock", "live"] = "mock"
     openai_api_key: str = ""
     openai_model: str = "gpt-5.4-mini"
     openai_extract_model: str | None = None
     openai_concept_model: str | None = None
+    openai_recommendation_model: str | None = None
+    openai_timeout_seconds: float = Field(default=60.0, gt=0, le=180)
+    openai_max_output_tokens: int = Field(default=4000, ge=256, le=16000)
 
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
@@ -64,10 +82,16 @@ class Settings(BaseSettings):
         return (self.openai_concept_model or "").strip() or self.openai_model
 
     @property
+    def resolved_recommendation_model(self) -> str:
+        return (self.openai_recommendation_model or "").strip() or self.openai_model
+
+    @property
     def database_url(self) -> str:
         user = quote(self.db_username, safe="")
         password = quote(self.db_password, safe="")
-        return f"postgresql+psycopg://{user}:{password}@{self.db_host}:{self.db_port}/{self.db_name}"
+        return (
+            f"postgresql+psycopg://{user}:{password}@{self.db_host}:{self.db_port}/{self.db_name}"
+        )
 
     @property
     def resolved_redis_url(self) -> str:

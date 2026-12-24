@@ -3,6 +3,8 @@ package com.yorijori.preference.exception;
 import com.yorijori.common.exception.ErrorCode;
 
 public enum OnboardingErrorCode implements ErrorCode {
+    NO_CHANGES(400, "변경된 항목이 없습니다."),
+    SAFETY_CONTEXT_NOT_READY(503, "알레르기 정보를 확인할 수 없습니다."),
     ALREADY_ONBOARDED(409, "이미 온보딩을 완료했습니다."),
     USER_NOT_FOUND(404, "사용자를 찾을 수 없습니다."),
     PROFILE_READ_UNAVAILABLE(503, "온보딩 완료 여부를 확인할 수 없습니다."),

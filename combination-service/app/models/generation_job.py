@@ -1,4 +1,4 @@
-"""Durable generation jobs. DDL is managed by db/migration, never create_all at startup."""
+"""Durable generation jobs. DDL is managed by migrations/apply.psql, never create_all at startup."""
 
 from sqlalchemy import JSON, CheckConstraint, Float, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column

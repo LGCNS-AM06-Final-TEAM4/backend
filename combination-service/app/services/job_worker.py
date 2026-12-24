@@ -40,7 +40,7 @@ def draft_payload(claim, result):
         "title": context["title"],
         "imageUrl": context.get("imageUrl"),
         "items": items,
-        "occurredAt": datetime.now(UTC).isoformat(),
+        "occurredAt": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     }
 
 

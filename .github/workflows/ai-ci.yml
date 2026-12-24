@@ -5,11 +5,13 @@ on:
     branches: [develop, main]
     paths:
       - "combination-service/**"
+      - "docker/python/**"
       - ".github/workflows/ai-ci.yml"
   push:
     branches: [develop]
     paths:
       - "combination-service/**"
+      - "docker/python/**"
       - ".github/workflows/ai-ci.yml"
 
 # 같은 PR의 이전 CI 실행은 취소하고, push 실행은 각각 유지한다.
@@ -53,3 +55,26 @@ jobs:
 
       - name: Run pytest
         run: pytest -v
+
+  # 배포(deploy.yml)와 같은 Dockerfile로 빌드만 해 본다. ECR에 올리지 않고 AWS 권한도 쓰지 않는다.
+  # 이미지 안은 폴더 구조가 저장소와 달라서 ai-test만으로는 못 잡는 실패가 있다
+  image-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build combination image (no push)
+        run: |
+          set -euo pipefail
+          # 버전은 deploy.yml, 로컬 compose와 같은 versions.env에서 읽는다
+          set -a
+          . infra/local/versions.env
+          set +a
+          docker build \
+            -f docker/python/Dockerfile \
+            --build-arg "PYTHON_VERSION=${PYTHON_VERSION}" \
+            --build-arg "MODULE=combination-service" \
+            -t yorijori/combination-service:ci \
+            .

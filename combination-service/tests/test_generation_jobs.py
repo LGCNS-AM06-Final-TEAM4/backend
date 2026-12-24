@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from copy import deepcopy
 from pathlib import Path
 from uuid import uuid4
@@ -12,10 +13,12 @@ from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.api.generation_jobs import authenticated_owner, command_key
+from app.api.common import command
+from app.api.generation_jobs import authenticated_owner
 from app.core.config import Settings
 from app.core.database import Base
 from app.main import create_app
+from app.models.combination import Combination
 from app.models.generation_job import CalculatedCombination, DraftOutbox, GenerationJob
 from app.services.combination_catalog import SampleCandidateProvider
 from app.services.job_contracts import JobError, validate_snapshot
@@ -96,9 +99,19 @@ def test_accept_calculate_save_and_status(repo):
         assert result.calculation["allergyAssessment"] == "NOT_PERFORMED"
         payload = db.scalar(select(DraftOutbox)).payload
         assert payload["combinationId"] == status["resultId"]
+        assert re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",
+            payload["occurredAt"],
+        )
         assert payload["action"] == "DRAFT" and payload["servings"] == 3
         assert payload["items"][0]["productId"] == "0001002"
         assert payload["items"][0]["skuId"] is None
+        detail_row = db.get(Combination, status["resultId"])
+        assert detail_row is not None
+        assert detail_row.owner == "test-user"
+        assert detail_row.version == 1
+        assert detail_row.context["combinationId"] == status["resultId"]
+        assert detail_row.context["sliderLevel"] == 0
     assert not asyncio.run(run_one(repo, provider()))
     assert counts(repo) == (1, 1, 1)
 
@@ -280,7 +293,7 @@ def test_api_202_replay_status_and_private_query(repo):
     app.state.generation_snapshots = source
     app.dependency_overrides[authenticated_owner] = lambda: "test-user"
     key = str(uuid4())
-    app.dependency_overrides[command_key] = lambda: key
+    app.dependency_overrides[command] = lambda: key
     with TestClient(app) as client:
         body = body_for(sample_snapshot())
         accepted = client.post("/api/v1/combinations", json=body)
@@ -314,7 +327,7 @@ def test_unavailable_card_provider_does_not_accept_job(repo):
     app = create_app(Settings(_env_file=None, db_password="test-only"))
     app.state.generation_repository = repo
     app.dependency_overrides[authenticated_owner] = lambda: "test-user"
-    app.dependency_overrides[command_key] = lambda: str(uuid4())
+    app.dependency_overrides[command] = lambda: str(uuid4())
     with TestClient(app) as client:
         response = client.post("/api/v1/combinations", json=body_for(sample_snapshot()))
         assert response.status_code == 503

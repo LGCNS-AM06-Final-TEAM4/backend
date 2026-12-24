@@ -18,8 +18,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.stream.Consumer;
@@ -39,7 +41,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  * EVT-006을 실제 Valkey 스트림에 넣어 PostgreSQL의 product_snapshot까지 반영되는지 확인한다.
  * catalog-service의 발행(WBS 3.2.1)이 아직 없어 테스트가 직접 발행한다.
  */
-@SpringBootTest(properties = {"events.enabled=true", "events.retry-delay=100ms"})
+@SpringBootTest(properties = {"events.enabled=true", "events.retry-delay=100ms", "events.unknown-hold=1s"})
 @ActiveProfiles("pgtest")
 @Testcontainers(disabledWithoutDocker = true)
 @Tag("postgres")
@@ -65,7 +67,8 @@ class ProductChangedEventTest {
     private JdbcTemplate jdbc;
 
     @Autowired
-    private EventStreamSubscriber subscriber;
+    @Qualifier("eventWorkers")
+    private SmartLifecycle subscriber;
 
     @MockitoSpyBean
     private ProductSnapshotRepository productSnapshots;
@@ -203,11 +206,12 @@ class ProductChangedEventTest {
     }
 
     @Test
-    void ignoresOtherEventTypes() {
+    void unknownEventIsSetAsideAfterHold() {
         publishRaw(Map.of("eventType", "SomethingElse", "payload", "x"));
+        await().atMost(Duration.ofSeconds(10)).ignoreExceptions().until(() -> pendingCount() == 1);
         awaitAcknowledged();
 
-        assertThat(redis.hasKey(DEAD_STREAM)).isFalse();
+        assertThat(redis.opsForStream().size(DEAD_STREAM)).isEqualTo(1);
         assertThat(inboxCount()).isZero();
     }
 

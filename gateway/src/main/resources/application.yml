@@ -30,6 +30,13 @@ spring:
                   - OPTIONS
                 allowedHeaders:
                   - "*"
+                # 브라우저가 응답에서 읽는 헤더
+                # ETag: 최근 검색어 삭제의 If-Match로, Preference-Profile-Version: 취향 수정의 If-Preference-Profile-Version으로 보낸다
+                # Preference-Epoch: 취향이 초기화됐는지 확인할 때 쓴다
+                exposedHeaders:
+                  - ETag
+                  - Preference-Profile-Version
+                  - Preference-Epoch
                 allowCredentials: true
           routes:
             - id: identity-service
@@ -86,3 +93,10 @@ management:
   endpoint:
     health:
       show-details: when_authorized
+
+# 아래 로거는 오류가 나면 요청 주소(쿼리 포함)나 내부 주소를 그대로 남긴다. 같은 오류를 GatewayErrorHandler가 요청 ID와 종류만 남긴다
+logging:
+  level:
+    org.springframework.web.server.adapter.HttpWebHandlerAdapter: "off"
+    reactor.netty.http.client.HttpClientConnect: "off"
+    reactor.netty.http.server.HttpServerOperations: "off"

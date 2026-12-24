@@ -31,7 +31,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 @SpringBootTest(properties = {
-        "spring.cloud.config.enabled=false", "eureka.client.enabled=false",
+        "INTERNAL_API_KEY=test-only", "spring.cloud.config.enabled=false", "eureka.client.enabled=false",
         "spring.datasource.password=test-only", "spring.data.redis.password=test-only",
         "management.health.redis.enabled=false",
         "preference.onboarding.ingredients[0].semantic-id=TEST-CUCUMBER",
@@ -61,16 +61,13 @@ class OnboardingPostgresTest {
     private final String key = UUID.randomUUID().toString();
 
     private MockHttpServletRequestBuilder submit(String id, String body) {
-        return put("/api/v1/onboarding").principal(() -> user).contentType(MediaType.APPLICATION_JSON)
+        return put("/api/v1/onboarding").header("X-User-Id", user).contentType(MediaType.APPLICATION_JSON)
                 .header("Idempotency-Key", id).content(body);
     }
 
     private MockHttpServletRequestBuilder lookup() {
         return get("/internal/v1/users/{id}/onboarding-status", user)
-                .with(req -> {
-                    req.addUserRole("IDENTITY_SERVICE");
-                    return req;
-                });
+                .header("X-Internal-Key", "test-only");
     }
 
     private int count(String table) {
@@ -81,7 +78,7 @@ class OnboardingPostgresTest {
 
     @Test
     void optionsAndSearchFollowScreenOrder() throws Exception {
-        mvc.perform(get("/api/v1/onboarding/options").principal(() -> user))
+        mvc.perform(get("/api/v1/onboarding/options").header("X-User-Id", user))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.shoppingTypes.length()").value(5))
                 .andExpect(jsonPath("$.data.shoppingSituations.length()").value(7))
@@ -92,7 +89,7 @@ class OnboardingPostgresTest {
                 .andExpect(jsonPath("$.data.foodCards[0].foodId").value("KOREAN"))
                 .andExpect(jsonPath("$.data.foodCards[0].name").value("한식"))
                 .andExpect(jsonPath("$.data.foodCards[*].imageUrl").doesNotHaveJsonPath());
-        mvc.perform(get("/api/v1/allergens").principal(() -> user))
+        mvc.perform(get("/api/v1/allergens").header("X-User-Id", user))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalCount").value(22))
                 .andExpect(jsonPath("$.data.items[8].isMajor").value(true))
                 .andExpect(jsonPath("$.data.items[9].isMajor").value(false));
@@ -103,13 +100,15 @@ class OnboardingPostgresTest {
     }
 
     @Test
-    void unverifiedHeadersCannotAuthorizeRequests() throws Exception {
-        mvc.perform(get("/api/v1/onboarding/options").header("X-User-Id", user)).andExpect(status().isUnauthorized());
+    void missingOrAmbiguousIdentityAndInvalidInternalKeyAreRejected() throws Exception {
+        mvc.perform(get("/api/v1/onboarding/options").header("X-User-Id", user, "other")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/allergens")).andExpect(status().isUnauthorized());
-        mvc.perform(put("/api/v1/onboarding").header("X-User-Id", user).header("Idempotency-Key", key)
+        mvc.perform(put("/api/v1/onboarding").header("X-User-Id", " ").header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON).content(BODY)).andExpect(status().isUnauthorized());
         mvc.perform(get("/internal/v1/users/{id}/onboarding-status", user).principal(() -> user))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/internal/v1/users/{id}/onboarding-status", user).header("X-Internal-Key", "wrong"))
+                .andExpect(status().isUnauthorized());
         assertThat(count("user_preference")).isZero();
     }
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { CHUNK_TARGET_CHARS } from './core.mjs';
 import {
   GITHUB_API_BASE,
   MAX_DIFF_CHARS,
@@ -17,7 +18,7 @@ export const MAX_FULL_FILE_CHARS = 10_000;
 export const TOTAL_FILE_CONTEXT_BUDGET = 32_000;
 export const ONE_HOP_BUDGET = 12_000;
 export const HUNK_WINDOW_LINES = 40;
-export const CHUNK_TARGET_CHARS = 28_000;
+export { CHUNK_TARGET_CHARS };
 export const MAX_CHUNKS = 3;
 const MAX_LINKED_ISSUES = 3;
 const MAX_ISSUE_BODY_CHARS = 1_200;
@@ -94,6 +95,7 @@ export function buildDiffContext(files, maxChars = MAX_DIFF_CHARS) {
   const validLinesByPath = new Map();
   const rightLinesByPath = new Map();
   const sections = [];
+  const omittedPaths = [];
   let totalLength = 0;
   let truncated = false;
   const truncationNotice = makeDiffTruncationNotice(maxChars);
@@ -104,7 +106,11 @@ export function buildDiffContext(files, maxChars = MAX_DIFF_CHARS) {
     const { validLines, rightLines, annotated } = parsePatch(file.patch);
     validLinesByPath.set(file.filename, validLines);
     rightLinesByPath.set(file.filename, rightLines);
-    if (truncated || !annotated.trim()) continue;
+    if (!annotated.trim()) continue;
+    if (truncated) {
+      omittedPaths.push(file.filename);
+      continue;
+    }
 
     const header = `### File: ${file.filename} (${file.status ?? 'modified'})\n`;
     const section = `${header}${annotated}\n`;
@@ -114,6 +120,7 @@ export function buildDiffContext(files, maxChars = MAX_DIFF_CHARS) {
       const clipped = truncatePatchSectionSafely(header, annotated, remaining);
       if (clipped) sections.push(clipped);
       if (sections.length > 0) sections.push(truncationNotice.trimStart());
+      omittedPaths.push(file.filename);
       truncated = true;
     } else {
       sections.push(section);
@@ -127,6 +134,7 @@ export function buildDiffContext(files, maxChars = MAX_DIFF_CHARS) {
     rightLinesByPath,
     reviewableCount: validLinesByPath.size,
     truncated,
+    omittedPaths,
   };
 }
 
@@ -842,7 +850,7 @@ export function buildUserPrompt({
   memoryContext = '',
   localFilesText = '',
   oneHopText = '',
-  chunkInfo = null,
+  scopeNote = '',
 }) {
   const sections = [
     '아래 <untrusted_pr_data>의 변경 사항과 컨텍스트를 검토하고 지정된 JSON 스키마로 응답하세요.',
@@ -852,9 +860,7 @@ export function buildUserPrompt({
     escapeUntrustedTag(body || '(본문 없음)'),
   ];
 
-  if (chunkInfo) {
-    sections.push('', `검토 청크: ${chunkInfo.index}/${chunkInfo.total}`);
-  }
+  if (scopeNote) sections.push('', scopeNote);
   if (dependencySummary) {
     sections.push('', '실제 프로젝트 의존성 및 런타임 버전:', escapeUntrustedTag(dependencySummary));
   }

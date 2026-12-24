@@ -261,6 +261,22 @@ class GatewayApplicationTests extends TestJwtProperties {
                 .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin);
     }
 
+    // 최근 검색어와 취향의 버전 헤더를 브라우저가 읽을 수 있어야 한다
+    @Test
+    void exposesVersionHeadersToAllowedOrigin() {
+        String origin = "http://localhost:5173";
+        String token = token(TEST_JWT_SECRET, SUBJECT, Instant.now().plusSeconds(60));
+        HttpHeaders responseHeaders = client().get().uri("http://localhost:8080/api/v1/preferences/me")
+                .headers(headers -> headers.setBearerAuth(token))
+                .header(HttpHeaders.ORIGIN, origin)
+                .exchange()
+                .expectStatus().isNoContent()
+                .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+                .returnResult(Void.class).getResponseHeaders();
+        assertThat(responseHeaders.getAccessControlExposeHeaders())
+                .contains(HttpHeaders.ETAG, "Preference-Profile-Version", "Preference-Epoch");
+    }
+
     private WebTestClient client() {
         return WebTestClient.bindToApplicationContext(context).build();
     }

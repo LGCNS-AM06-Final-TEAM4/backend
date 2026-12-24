@@ -6,7 +6,13 @@ from uuid import uuid4
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
+from app.models.combination import Combination
 from app.models.generation_job import CalculatedCombination, DraftOutbox, GenerationJob
+from app.schemas.combination_detail import (
+    DetailContext,
+    ItemAssignment,
+    SliderLevel,
+)
 from app.services.job_contracts import JobClaim, JobError
 
 
@@ -141,6 +147,72 @@ class JobRepository:
                 created_at=self.clock(),
             )
             db.add(result)
+            db.flush()
+            context = claim.snapshot["eventContext"]
+            roles = context["lineRoles"]
+            pantry_labels = {
+                line["lineId"]: line["lineId"]
+                for line in calculation.get("pantryExcludedIngredients", [])
+                if isinstance(line, dict) and isinstance(line.get("lineId"), str)
+            }
+            item_assignments = []
+            item_ids = []
+            for index, item in enumerate(calculation["items"]):
+                item_id = f"item-{index + 1}-{item['productId']}"
+                item_ids.append(item_id)
+                line_roles = [
+                    roles[line_id]
+                    for line_id in item["recipeLineIds"]
+                    if line_id in roles
+                ]
+                if not line_roles or len(set(line_roles)) != 1:
+                    raise ValueError("ambiguous item role")
+                item_assignments.append(ItemAssignment(
+                    itemId=item_id,
+                    productId=item["productId"],
+                    skuId=context.get("skuByProductId", {}).get(item["productId"]),
+                    role=line_roles[0],
+                    excluded=False,
+                ))
+            detail_context = DetailContext(
+                combinationId=payload["combinationId"],
+                title=context["title"],
+                imageUrl=context.get("imageUrl"),
+                saved=False,
+                version=1,
+                draftSavedAt=payload["occurredAt"],
+                sliderLevel=0,
+                sliderLevels=[SliderLevel(
+                    level=0,
+                    includedItemIds=item_ids,
+                    totalAmount=calculation["knownSubtotal"],
+                    reasonMessage="메인 상품을 유지한 기본 구성입니다.",
+                )],
+                items=item_assignments,
+                pantryLabels=pantry_labels,
+                situationKey=context["situationKey"],
+                mode=context["mode"],
+                servings=calculation["headcount"],
+            )
+            db.add(Combination(
+                id=detail_context.combinationId,
+                owner=job.owner_id,
+                version=1,
+                calculation=calculation,
+                context=detail_context.model_dump(mode="json"),
+                product_reviews=[{
+                    "productId": item["productId"],
+                    "skuId": context.get("skuByProductId", {}).get(item["productId"]),
+                    "warnings": [],
+                    "allergyChecked": False,
+                    "name": item["productId"],
+                    "imageUrl": None,
+                    "price": item["unitPrice"],
+                    "discountPrice": item["unitPrice"],
+                    "saleStatus": "ON_SALE",
+                    "soldOut": False,
+                } for item in calculation["items"]],
+            ))
             db.flush()
             db.add(
                 DraftOutbox(

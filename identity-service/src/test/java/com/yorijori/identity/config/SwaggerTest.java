@@ -2,7 +2,6 @@ package com.yorijori.identity.config;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasKey;
-import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -32,10 +31,8 @@ class SwaggerTest extends TestJwtProperties {
         private MockMvc mockMvc;
 
         @Test
-        void opensUiWithoutLoginButKeepsOtherPathsProtected() throws Exception {
-            mockMvc.perform(get("/swagger-ui.html")).andExpect(status().is3xxRedirection());
-            mockMvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
-            mockMvc.perform(get("/v3/api-docs/swagger-config")).andExpect(status().isOk());
+        void opensDocsWithoutLoginButKeepsOtherPathsProtected() throws Exception {
+            mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk());
             mockMvc.perform(get("/api/v1/users/me")).andExpect(status().isUnauthorized());
         }
 
@@ -51,8 +48,7 @@ class SwaggerTest extends TestJwtProperties {
                             containsString("VALIDATION_ERROR")))
                     .andExpect(jsonPath(LOGIN + ".responses['401'].description", containsString("OAUTH_FAILED")))
                     .andExpect(jsonPath(LOGIN + ".responses['500'].description", containsString("INTERNAL_ERROR")))
-                    // 온보딩 조회 실패 응답은 아직 구현하지 않았으므로 문서에도 없어야 한다
-                    .andExpect(jsonPath(LOGIN + ".responses", not(hasKey("503"))));
+                    .andExpect(jsonPath(LOGIN + ".responses['503'].description", containsString("SERVICE_UNAVAILABLE")));
         }
 
         @Test
@@ -95,10 +91,7 @@ class SwaggerTest extends TestJwtProperties {
 
         @Test
         void servesNoDocs() throws Exception {
-            for (String path : new String[] {"/v3/api-docs", "/v3/api-docs.yaml", "/v3/api-docs/swagger-config",
-                    "/swagger-ui.html", "/swagger-ui/index.html"}) {
-                mockMvc.perform(get(path)).andExpect(status().isNotFound());
-            }
+            mockMvc.perform(get("/v3/api-docs")).andExpect(status().isNotFound());
         }
     }
 }

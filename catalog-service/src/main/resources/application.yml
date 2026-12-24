@@ -63,6 +63,16 @@ resilience4j:
       default:
         timeout-duration: 3s
 
+catalog:
+  search:
+    # 검증되지 않은 내부 공급·계정 수명·안전 사전을 기본값으로 만들어 쓰지 않는다.
+    token-key: ${SEARCH_TOKEN_KEY:}
+    dictionary-version: ${SEARCH_DICTIONARY_VERSION:}
+    allergen-codes: ${SEARCH_ALLERGEN_CODES:}
+    preference-url: ${SEARCH_PREFERENCE_URL:}
+    ingredient-data-ready: ${SEARCH_INGREDIENT_DATA_READY:false}
+    ingredient-dictionary-version: ${SEARCH_INGREDIENT_DICTIONARY_VERSION:}
+
 management:
   endpoints:
     web:

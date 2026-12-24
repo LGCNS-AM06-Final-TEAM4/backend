@@ -98,7 +98,7 @@ PARTIAL/FAILED 계산의 상세 unresolved·제외 이유는 비공개 diagnosti
 
 ## DB와 실행
 
-`db/migration/V1__generation_jobs.sql`은 Python 서비스 전용 PostgreSQL 마이그레이션이다.
+`migrations/007_generation_jobs.sql`은 Python 서비스 전용 PostgreSQL 마이그레이션이다.
 기존 Java 서비스의 Flyway 버전과 섞지 않는다. 앱 startup에서 create_all하지 않는다.
 배포 전 combination 스키마에 적용하고 성공 이력을 배포 절차에서 관리해야 한다.
 새 테이블은 ai_generation_job, calculated_combination, combination_draft_outbox다.

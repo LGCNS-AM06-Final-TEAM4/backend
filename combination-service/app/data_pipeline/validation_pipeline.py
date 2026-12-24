@@ -1,13 +1,19 @@
 """Read local inputs without rewriting them; retain every nonblank source row."""
-from collections import Counter
-from decimal import Decimal
 import hashlib
 import json
+from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 
 from app.data_pipeline.allergen_validation import allergen_codes, evidence_index, validate_allergens
 from app.data_pipeline.ingredient_aliases import dictionary_path, load_entries
-from app.data_pipeline.product_validation import assess_recommendation, duplicate_product_ids, id_error, valid_id, validate_product
+from app.data_pipeline.product_validation import (
+    assess_recommendation,
+    duplicate_product_ids,
+    id_error,
+    valid_id,
+    validate_product,
+)
 from app.data_pipeline.validation_models import Finding, SourceRow, ValidationRun
 
 VERSION = 'catalog-validation-v1.1'
@@ -78,8 +84,8 @@ def validate_ingredient_links(rows, semantic_ids, recipe_ids, product_ids, loada
         recipe_id = entry.get('recipe_id') if entry else None
         identifier = recipe_id if isinstance(recipe_id, str) else None
 
-        def finding(code, field=None, product_id=None):
-            return Finding('ingredient_link', row.line, code, field, product_id, identifier)
+        def finding(code, field=None, product_id=None, *, line=row.line, recipe_id=identifier):
+            return Finding('ingredient_link', line, code, field, product_id, recipe_id)
 
         if row.error or entry is None:
             errors.append(finding(row.error or 'INVALID_RECORD'))
@@ -106,7 +112,8 @@ def validate_ingredient_links(rows, semantic_ids, recipe_ids, product_ids, loada
 
 
 def run_validation(products_path, allergen_dictionary_path, evidence_path=None,
-                   recipes_path=None, ingredient_links_path=None, ingredient_dictionary_path=None):
+                   recipes_path=None, ingredient_links_path=None, ingredient_dictionary_path=None,
+                   attribute_dictionary_path=None):
     products, product_source = read_rows(products_path)
     if not products:
         raise ValueError('Empty product input is not allowed')
@@ -115,6 +122,17 @@ def run_validation(products_path, allergen_dictionary_path, evidence_path=None,
     duplicate_ids = duplicate_product_ids(products)
     product_ids = {row.value['product_id'] for row in products if row.value and valid_id(row.value.get('product_id'))}
     sources = {'products': product_source, 'allergen_dictionary': dictionary_source}
+    if attribute_dictionary_path is not None:
+        attributes, sources['attribute_dictionary'] = read_reference(attribute_dictionary_path)
+        if not isinstance(attributes, list) or not attributes:
+            raise ValueError('Attribute dictionary must be a nonempty JSON array')
+        ids = set()
+        for entry in attributes:
+            if (not isinstance(entry, dict) or type(entry.get('id')) is not int
+                    or entry['id'] <= 0 or entry['id'] in ids):
+                raise ValueError('Attribute dictionary contains an invalid or duplicate ID')
+            ids.add(entry['id'])
+        sources['attribute_dictionary']['records'] = len(attributes)
     extra_errors, extra_reviews = [], []
     evidence_rows = []
     if evidence_path is not None:

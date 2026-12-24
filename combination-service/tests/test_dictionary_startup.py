@@ -4,8 +4,8 @@ from unittest.mock import patch
 
 import pytest
 
-from app.main import create_app
 from app.data_pipeline import ingredient_aliases
+from app.main import create_app
 
 
 def run_startup():
@@ -24,9 +24,10 @@ def test_dictionary_is_loaded_before_startup_completes():
         load.assert_called_once_with()
 
 
-@pytest.mark.parametrize('contents', [None, '{invalid-json', '{"entries":[{"canonical_name":"재료","aliases":[]}]}',
-    '{"entries":[{"canonical_name":"재료1","aliases":["공통"],"semantic_id":"SEM-1"},'
-    '{"canonical_name":"재료2","aliases":["공통"],"semantic_id":"SEM-2"}]}'])
+@pytest.mark.parametrize('contents', [None, '{invalid-json',
+    '{"entries":[{"canonical_name":"재료","aliases":[]}]}',
+    ('{"entries":[{"canonical_name":"재료1","aliases":["공통"],"semantic_id":"SEM-1"},'
+     '{"canonical_name":"재료2","aliases":["공통"],"semantic_id":"SEM-2"}]}')])
 def test_bad_dictionary_prevents_startup(tmp_path, monkeypatch, contents):
     monkeypatch.delenv('INGREDIENT_SYNONYMS_PATH', raising=False)
     monkeypatch.delenv('COMBINATION_DATA_ROOT', raising=False)
