@@ -62,15 +62,18 @@ public class CartController {
 
     // ---------------------------------------------------------------- API-ORD-002
     @Operation(summary = "API-ORD-002 조합 단위 담기",
-            description = "AI 조합(조합 서비스 API-CMB-I01), 피드(커뮤니티 API-COM-I01), 저장 조합(우리 saved_combination)의 구성을 "
+            description = "AI 조합(조합 서비스 API-CMB-I01), 피드(커뮤니티 API-COM-I01), 저장 조합(우리 saved_combination), "
+                    + "구매 조합(PURCHASED_COMBINATION: 결제만 하고 저장하지 않은 조합의 결제한 구성, C-01)을 "
                     + "entry 하나로 담는다. 품절 상품도 함께 담는다. 같은 조합을 또 담으면 entry가 하나 더 생긴다. "
-                    + "테스트: cmb_9c10(AI, 품절 1), cmb_a3001(알레르기 경고), cmb_o7001(남의 조합), 피드 551, 저장 조합 sc_s2001(내 것)·sc_o7001(남의 것)")
+                    + "구매 조합은 장바구니에서 주문 다시 담기와 같이 sourceType REORDER로 보인다. "
+                    + "테스트: cmb_9c10(AI, 품절 1), cmb_a3001(알레르기 경고), cmb_o7001(남의 조합), 피드 551, 저장 조합 sc_s2001(내 것)·sc_o7001(남의 것), "
+                    + "구매 조합은 ORD-012 바로 구매 응답의 purchaseCombinationId")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "담기 성공")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (sourceType 값 오류, sourceId 없음)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "FORBIDDEN (남의 조합·저장 조합)",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "FORBIDDEN (남의 조합·저장 조합·구매 조합)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
-    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "SOURCE_NOT_FOUND (없는 조합·피드, 저장 해제된 조합)",
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "SOURCE_NOT_FOUND (없는 조합·피드·구매 조합, 저장 해제된 조합)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "ALLERGY_CONFIRM_REQUIRED (AI 조합에 알레르기 경고. allergyWarningConfirmed=true로 다시 보내면 담김)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))

@@ -232,8 +232,8 @@ public class MyCombinationService {
      *    → 같은 요청을 다시 보내도 결과가 같다. 구매 기록·커뮤니티 글은 건드리지 않는다
      */
     public MyCombinationDto.BatchUnsaveResponse batchUnsave(String userId, MyCombinationDto.BatchUnsaveRequest request) {
-        List<String> ids = request == null || request.savedCombinationIds() == null ? List.of()
-                : request.savedCombinationIds().stream()
+        List<String> ids = request == null || request.myCombinationIds() == null ? List.of()
+                : request.myCombinationIds().stream()
                         .filter(Objects::nonNull).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
         if (ids.isEmpty()) {
             throw new BusinessException(OrderErrorCode.EMPTY_SELECTION, "삭제할 조합을 선택해 주세요.");
@@ -265,6 +265,7 @@ public class MyCombinationService {
      *   그 밖(피드·다시 담기)은 이 구매 조합으로 만든 저장 조합.
      *   saved=true인데 없으면(삭제했던 경우 포함) 결제한 구성(order_line)으로 새로 만든다. saved=false인데 없으면 바꿀 것이 없다
      * 하나의 상황에는 조합 하나만 저장 (12-18 명세): 저장하면 같은 situation_key로 저장돼 있던 다른 조합은 저장 해제(임시 저장 탭) [가정, 이지원 확인 대기]
+     * 단 상황 값이 없는 조합(결제·피드에서 온 GENERAL)끼리는 밀어내지 않는다
      */
     public MyCombinationDto.SavedResponse setSaved(String userId, String myCombinationId, String type, boolean save) {
         String t = checkType(type);
@@ -318,7 +319,8 @@ public class MyCombinationService {
         // AI 조합이면 그 AI 조합 ID를 출처로 → 나중에 EVT-005가 같은 행을 갱신한다
         String source = "AI_COMBINATION".equals(p.groupKind()) && p.groupSource() != null
                 ? p.groupSource() : p.purchaseCombinationId();
-        saved.insertHead(id, userId, source, p.situationCode() != null ? p.situationCode() : "GENERAL", p.title(),
+        saved.insertHead(id, userId, source,
+                p.situationCode() != null ? p.situationCode() : SavedCombinationRepository.NO_SITUATION, p.title(),
                 "COOK", p.servings() != null ? p.servings() : 1, p.imageUrl(), true);
         for (PurchasedCombinationRepository.LineRow l : purchased.findLines(p.orderGroupId())) {
             saved.insertItem(Ids.newId(), id, l.productId(), l.skuId(), l.role() != null ? l.role() : "MAIN",
