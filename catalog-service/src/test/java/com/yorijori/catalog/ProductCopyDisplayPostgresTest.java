@@ -122,6 +122,7 @@ class ProductCopyDisplayPostgresTest {
 
     @ParameterizedTest
     @CsvSource({"size,0", "size,501", "size,x", "updatedSince,2026-12-22", "updatedSince,+999999999-01-01T00:00:00Z",
+            "updatedSince,0001-01-01T00:00:00+09:00",
             "cursor,!!", "cursor,''", "cursor,YWJj", "cursor,eApi"})
     void invalidCopyRequests(String name, String value) throws Exception {
         mvc.perform(copy().param(name, value)).andExpect(status().isBadRequest())

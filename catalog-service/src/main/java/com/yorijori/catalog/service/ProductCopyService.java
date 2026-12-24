@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -68,8 +69,8 @@ public class ProductCopyService {
 
     private static Instant time(String value) {
         try {
-            var time = OffsetDateTime.parse(value);
-            // PostgreSQL이 저장할 수 없는 연도는 DB 오류 대신 입력 오류로 응답한다.
+            // 커서에는 UTC로 넣으므로 연도도 UTC로 확인한다. PostgreSQL이 저장할 수 없는 연도는 입력 오류로 응답한다.
+            var time = OffsetDateTime.parse(value).withOffsetSameInstant(ZoneOffset.UTC);
             if (time.getYear() >= 1 && time.getYear() <= 9999) {
                 return time.toInstant();
             }
