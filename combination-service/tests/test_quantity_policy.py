@@ -159,3 +159,11 @@ def test_allergens_and_exclusions_remove_products():
 def test_invalid_policy_inputs_are_rejected(change):
     with pytest.raises(CalculationInputError):
         parse_calculation_input({**data(PORK), **change})
+
+
+@pytest.mark.parametrize("value", ["ab", None, 1, {}, [""]])
+def test_other_semantic_ids_must_be_an_array_of_ids(value):
+    request = data(PORK)
+    request["packageSpecs"]["0000101"]["otherSemanticIds"] = value
+    with pytest.raises(CalculationInputError):
+        parse_calculation_input(request)

@@ -162,6 +162,8 @@ def test_experiment_policies_only_offer_recipes_they_can_calculate():
         lambda d: d["recipes"][0]["lines"][0].update(quantity="0"),
         lambda d: d["recipes"][0]["lines"][0].update(unit=None),
         lambda d: d["products"].pop("0000101"),
+        lambda d: d["products"]["0000101"].update(quantity="0"),
+        lambda d: d["ingredients"]["SEM-PORK"].update(productIds=["0000101"] * 101),
         lambda d: d["ingredients"]["SEM-PORK"].update(productIds=[]),
         lambda d: d["situations"][0]["recipeIds"].append("R-NONE"),
     ],

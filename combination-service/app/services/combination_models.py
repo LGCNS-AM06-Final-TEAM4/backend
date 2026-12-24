@@ -121,7 +121,8 @@ def parse_calculation_input(data):
         object_fields(row, (*fields, 'otherSemanticIds'), fields, 'package spec')
         if not isinstance(row['verified'], bool):
             raise CalculationInputError('package verified must be boolean')
-        packages[product_id] = PackageSpec(identifiers([row['semanticId'], *row.get('otherSemanticIds', [])], 'package semanticId'),
+        packages[product_id] = PackageSpec(identifiers([row['semanticId']], 'package semanticId')
+            | identifiers(row.get('otherSemanticIds', []), 'package otherSemanticIds'),
             decimal_quantity(row['quantity'], 'package quantity'), unit_value(row['unit'], 'package unit'), row['verified'])
     return CalculationInput(identifier(data['requestId'], 'requestId'), identifier(data['eventCardId'], 'eventCardId'),
         identifier(recipe['recipeId'], 'recipeId'), identifier(data['catalogVersion'], 'catalogVersion'),

@@ -15,6 +15,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.services.card_jobs import TYPES
+from app.services.combination_catalog import CatalogCandidateProvider
 from app.services.edit_catalog import ALLERGEN_TERM_TO_CODES, normalize_allergy_codes
 from app.services.quantity_policy import CONTAINER, DEFAULT_POLICY, one_unit_allowed
 
@@ -90,7 +91,8 @@ class Recipe(Strict):
 class Ingredient(Strict):
     name: str = ID
     words: list[str]
-    productIds: list[str] = Field(min_length=1)
+    # CAT-I02 returns at most 100 products and has no next page: more could hide the best package.
+    productIds: list[str] = Field(min_length=1, max_length=CatalogCandidateProvider.PAGE_SIZE)
 
 
 class Product(Strict):
@@ -98,6 +100,12 @@ class Product(Strict):
     quantity: str | None = Field(pattern=AMOUNT)
     unit: Literal["g", "ml", "ea"] | None
     allergenCodes: list[str]
+
+    @model_validator(mode="after")
+    def package_is_positive(self):
+        if self.quantity and not Decimal(self.quantity):
+            raise ValueError("package quantity must be positive")
+        return self
 
 
 class Situation(Strict):

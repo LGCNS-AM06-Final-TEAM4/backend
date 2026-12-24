@@ -124,7 +124,7 @@ class SampleCandidateProvider:
 
 class CatalogCandidateProvider:
     """CAT-I02 over HTTP for the generation worker. Errors are codes only: no key, URL or body."""
-    PAGE_SIZE = 100  # CAT-I02 maximum; cheapest first, so a longer list only loses expensive ones
+    PAGE_SIZE = 100  # CAT-I02 maximum, and it has no next page
 
     def __init__(self, client: httpx.AsyncClient, internal_key: str):
         self.client, self.internal_key = client, internal_key
