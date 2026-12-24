@@ -41,7 +41,7 @@ async def current_products(request: Request) -> AsyncIterator[CatalogProducts]:
     async with httpx.AsyncClient(
         base_url=settings.catalog_service_url, timeout=5.0, trust_env=False,
     ) as client:
-        yield CatalogProducts(client)
+        yield CatalogProducts(client, settings.internal_api_key)
 
 
 async def order_saved_status(request: Request, owner: str, combination_id: str,

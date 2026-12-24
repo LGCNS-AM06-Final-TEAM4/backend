@@ -1,0 +1,3 @@
+\ir 001_combination_detail.sql
+\ir 002_combination_generation_command.sql
+\ir 003_combination_outbox.sql

@@ -1,6 +1,4 @@
-"""Read current product/SKU prices using the existing Catalog product-detail contract."""
-
-from urllib.parse import quote
+"""Read current product/SKU prices using the Catalog batch and detail contracts."""
 
 import httpx
 from pydantic import ValidationError
@@ -10,45 +8,131 @@ from app.services.combination_editor import CombinationError
 
 
 class CatalogProducts:
-    def __init__(self, client: httpx.AsyncClient):
+    def __init__(self, client: httpx.AsyncClient, internal_key: str = ""):
         self.client = client
+        self.internal_key = internal_key
 
     async def current(self, context: DetailContext, owner: str, reviews: list[dict]):
         reviewed = {(row["productId"], row["skuId"]): row for row in reviews}
+        unique_ids = list(dict.fromkeys(item.productId for item in context.items))
+        try:
+            response = await self.client.post(
+                "/internal/v1/products/batch",
+                headers={"X-Internal-Key": self.internal_key},
+                json={"productIds": unique_ids},
+            )
+            if response.status_code != 200:
+                raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
+            body = response.json()
+            if body.get("success") is not True or body.get("error") is not None:
+                raise ValueError("invalid envelope")
+            data = body.get("data")
+            if not isinstance(data, dict):
+                raise TypeError("invalid batch data")
+            rows = data.get("items")
+            not_found = data.get("notFoundIds")
+            if not isinstance(rows, list) or not isinstance(not_found, list):
+                raise TypeError("invalid batch lists")
+        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+            raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
+
+        found = {}
+        try:
+            for row in rows:
+                product_id = row["productId"]
+                if product_id in found:
+                    raise ValueError("duplicate batch product")
+                sold_out = row["soldOut"]
+                status = row["saleStatus"]
+                if sold_out is not None:
+                    status = "SOLD_OUT" if sold_out else status
+                found[product_id] = {
+                    "name": row["name"],
+                    "imageUrl": row["imageUrls"][0] if row["imageUrls"] else None,
+                    "price": row["price"],
+                    "discountPrice": row["discountPrice"],
+                    "saleStatus": status,
+                    "soldOut": sold_out,
+                }
+        except (ValueError, TypeError, KeyError, IndexError, ValidationError):
+            raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
+
+        if set(found) | set(not_found) != set(unique_ids):
+            raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
+        if len(set(not_found)) != len(not_found):
+            raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
+
         products = []
         for item in context.items:
             try:
-                response = await self.client.get(
-                    f"/api/v1/products/{quote(item.productId, safe='')}",
-                    headers={"X-User-Id": owner},
-                )
-                if response.status_code != 200:
-                    raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
-                body = response.json()
-                if body["success"] is not True or body["error"] is not None:
-                    raise ValueError("invalid envelope")
-                data = body["data"]
-                if data["productId"] != item.productId:
-                    raise ValueError("wrong product")
-                status, sold_out = data["saleStatus"], data["soldOut"]
-                price, discount = data["price"], data["discountPrice"]
-                if item.skuId is not None:
-                    matches = [option for option in data["options"]
-                               if option["skuId"] == item.skuId]
-                    if len(matches) != 1:
-                        raise ValueError("missing or duplicate SKU")
-                    option = matches[0]
-                    # Option.price is the SKU's selling price in ProductQueryService.
-                    price = discount = option["price"]
-                    status = option["saleStatus"]
-                    sold_out = {"ON_SALE": False, "SOLD_OUT": True}.get(status)
                 review = reviewed[(item.productId, item.skuId)]
-                products.append(CurrentProduct(
-                    productId=item.productId, skuId=item.skuId, name=data["name"],
-                    imageUrl=data["imageUrls"][0] if data["imageUrls"] else None,
-                    price=price, discountPrice=discount, saleStatus=status, soldOut=sold_out,
-                    warnings=review["warnings"], allergyChecked=review["allergyChecked"],
-                ))
-            except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, ValidationError):
+            except KeyError:
                 raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
+            if item.productId in not_found:
+                snapshot = {
+                    "name": review.get("name") or item.productId,
+                    "imageUrl": review.get("imageUrl"),
+                    "price": review.get("price"),
+                    "discountPrice": review.get("discountPrice"),
+                    "saleStatus": "SOLD_OUT",
+                    "soldOut": True,
+                }
+                if snapshot["discountPrice"] is None:
+                    snapshot["discountPrice"] = 0
+                if snapshot["price"] is None:
+                    snapshot["price"] = snapshot["discountPrice"]
+                data = snapshot
+            else:
+                data = found[item.productId]
+                if item.skuId is not None:
+                    try:
+                        response = await self.client.get(
+                            f"/api/v1/products/{item.productId}",
+                            headers={"X-User-Id": owner},
+                        )
+                        if response.status_code == 404:
+                            data = {
+                                "name": review.get("name") or item.productId,
+                                "imageUrl": review.get("imageUrl"),
+                                "price": review.get("price"),
+                                "discountPrice": review.get("discountPrice") or 0,
+                                "saleStatus": "SOLD_OUT",
+                                "soldOut": True,
+                            }
+                        elif response.status_code != 200:
+                            raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
+                        else:
+                            detail = response.json()
+                            if detail.get("success") is not True or detail.get("error") is not None:
+                                raise ValueError("invalid detail envelope")
+                            row = detail["data"]
+                            matches = [option for option in row["options"]
+                                       if option["skuId"] == item.skuId]
+                            if len(matches) != 1:
+                                raise ValueError("missing or duplicate SKU")
+                            option = matches[0]
+                            data = {
+                                "name": row["name"],
+                                "imageUrl": row["imageUrls"][0] if row["imageUrls"] else None,
+                                "price": option["price"],
+                                "discountPrice": option["price"],
+                                "saleStatus": option["saleStatus"],
+                                "soldOut": {"ON_SALE": False, "SOLD_OUT": True}.get(
+                                    option["saleStatus"]
+                                ),
+                            }
+                    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, ValidationError):
+                        raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
+            products.append(CurrentProduct(
+                productId=item.productId,
+                skuId=item.skuId,
+                name=data["name"],
+                imageUrl=data["imageUrl"],
+                price=data["price"],
+                discountPrice=data["discountPrice"],
+                saleStatus=data["saleStatus"],
+                soldOut=data["soldOut"],
+                warnings=review["warnings"],
+                allergyChecked=review["allergyChecked"],
+            ))
         return products

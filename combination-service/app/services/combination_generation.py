@@ -44,11 +44,14 @@ async def generate_completed_combination(
     insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
     statement = insert(CombinationGenerationCommand).values(
         id=context.combinationId, payload=payload,
-    ).on_conflict_do_nothing(index_elements=["id"])
+    ).on_conflict_do_nothing(index_elements=["id"]).returning(
+        CombinationGenerationCommand.id
+    )
     # A concurrent retry may wait on this reservation while the first request awaits OpenAI.
     # Keep the event loop free so the first request can finish and release its transaction.
     inserted = await run_in_threadpool(db.execute, statement)
-    if inserted.rowcount == 0:
+    inserted_id = inserted.scalar_one_or_none()
+    if inserted_id is None:
         command = db.get(CombinationGenerationCommand, context.combinationId)
         row = db.get(Combination, context.combinationId)
         if command.payload != payload:

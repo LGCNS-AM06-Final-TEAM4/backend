@@ -14,6 +14,21 @@ def product_payload(item):
     }}
 
 
+def batch_payload(items, not_found=None):
+    return {"success": True, "error": None, "data": {
+        "items": [{
+            "productId": item.productId,
+            "name": item.name,
+            "imageUrls": [],
+            "price": item.price,
+            "discountPrice": item.discountPrice,
+            "saleStatus": item.saleStatus,
+            "soldOut": item.soldOut,
+        } for item in items],
+        "notFoundIds": not_found or [],
+    }}
+
+
 @pytest.mark.asyncio
 async def test_catalog_contract_preserves_ids_and_sku_prices(completed):
     _, context, products = completed
@@ -24,20 +39,24 @@ async def test_catalog_contract_preserves_ids_and_sku_prices(completed):
                 "allergyChecked": False} for item in products]
 
     def respond(request):
+        if request.method == "POST":
+            assert request.url.path == "/internal/v1/products/batch"
+            assert request.headers["X-Internal-Key"] == "test-key"
+            return httpx.Response(200, json=batch_payload(products))
         assert request.headers["X-User-Id"] == "user-1"
         item = next(item for item in products if request.url.path.endswith(item.productId))
         return httpx.Response(200, json=product_payload(item))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond),
                                  base_url="http://catalog") as client:
-        result = await CatalogProducts(client).current(context, "user-1", reviews)
+        result = await CatalogProducts(client, "test-key").current(context, "user-1", reviews)
     assert result[0].productId == "0001002"
     assert result[0].skuId == "sku-001" and result[0].discountPrice == 321
     assert result[0].warnings == ["ALLERGY"] and not result[0].allergyChecked
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["missing", "wrong-id", "malformed", "timeout", "bad-sku"])
+@pytest.mark.parametrize("case", ["wrong-id", "malformed", "timeout", "bad-sku"])
 async def test_catalog_failures_never_fall_back_to_generation_price(completed, case):
     _, context, products = completed
     reviews = [p.model_dump() for p in products]
@@ -45,8 +64,13 @@ async def test_catalog_failures_never_fall_back_to_generation_price(completed, c
     def respond(request):
         if case == "timeout":
             raise httpx.ReadTimeout("timeout")
-        if case == "missing":
-            return httpx.Response(404)
+        if request.method == "POST":
+            payload = batch_payload([products[0]])
+            if case == "wrong-id":
+                payload["data"]["items"][0]["productId"] = "wrong"
+            if case == "malformed":
+                payload = {"success": True}
+            return httpx.Response(200, json=payload)
         payload = product_payload(products[0])
         if case == "wrong-id":
             payload["data"]["productId"] = "wrong"
@@ -61,4 +85,25 @@ async def test_catalog_failures_never_fall_back_to_generation_price(completed, c
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond),
                                  base_url="http://catalog") as client:
         with pytest.raises(CombinationError, match="CURRENT_PRODUCT_UNAVAILABLE"):
-            await CatalogProducts(client).current(context, "user-1", reviews)
+            await CatalogProducts(client, "test-key").current(context, "user-1", reviews)
+
+
+@pytest.mark.asyncio
+async def test_deleted_product_does_not_block_the_whole_combination(completed):
+    _, context, products = completed
+    deleted_id = context.items[-1].productId
+    reviews = [dict(p.model_dump(), name=p.name) for p in products]
+
+    def respond(request):
+        assert request.method == "POST"
+        return httpx.Response(200, json=batch_payload(
+            [p for p in products if p.productId != deleted_id],
+            not_found=[deleted_id],
+        ))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond),
+                                 base_url="http://catalog") as client:
+        result = await CatalogProducts(client, "test-key").current(context, "user-1", reviews)
+    deleted = next(p for p in result if p.productId == deleted_id)
+    assert deleted.soldOut is True
+    assert deleted.saleStatus == "SOLD_OUT"

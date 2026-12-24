@@ -14,6 +14,7 @@
 
 - CMB-011: `GET /api/v1/combinations/{combinationId}`
 - CMB-012: `PATCH /api/v1/combinations/{combinationId}`
+- CMB-010 worker 호출 경계: `POST /internal/v1/combinations`
 - 성공 응답은 `{"success": true, "data": <CombinationDetail>, "error": null}`이다.
 - 변경 요청은 본문에 `title` 또는 `sliderLevel`을 포함하고, `If-Match` 헤더에 현재 조합
   version을 보내야 한다. 두 항목을 함께 바꿀 수도 있다.
@@ -53,7 +54,8 @@ Content-Type: application/json
 
 위 예시는 data 중 주요 필드만 발췌했다. 전체 필드는 OpenAPI의 `DetailEnvelope`와
 기존 `CombinationDetail`을 따른다. `saved`는 생성/저장 흐름이 전달한 마지막 저장 상태를
-유지한다. 이번 변경은 Order 저장·EVT-005 발행을 수행하지 않는다.
+유지한다. 이 API는 Order 저장 요청 상태를 조회하고, 조합 편집·생성으로 확정된 구성은
+EVT-005(action=DRAFT)를 outbox에 기록한다.
 
 ## 단계 구성과 현재가
 
@@ -74,8 +76,12 @@ SKU는 응답 options의 정확히 일치하는 skuId와 해당 price·saleStatu
 재조회 금액도 같다. 이후 판매가나 품절 상태가 바뀌면 현재가로 다시 계산한다.
 품절은 표시를 유지하되 합계에서 제외한다. 상품 ID 앞자리 0은 보존한다.
 
-Catalog 장애·누락·잘못된 응답은 503 `CURRENT_PRODUCT_UNAVAILABLE`이며 생성 시점
-가격으로 대체하지 않는다. 가격/판매 상태 미확인이나 미완료 계산 등 조립 오류는
+Catalog의 일괄 조회에서 찾지 못한 상품은 삭제·미공개로 간주해 품절로 표시한다.
+생성 시 저장한 상품명·이미지·가격 스냅샷이 있으면 이름과 이미지를 유지하고, 현재가를
+알 수 없는 경우 표시용 판매가를 0원으로 사용하며 합계와 단계 금액에는 제외한다.
+Catalog 장애·누락·잘못된 일괄 응답은 503 `CURRENT_PRODUCT_UNAVAILABLE`이며 생성 시점
+가격으로 대체하지 않는다. SKU가 필요한 항목은 일괄 조회 후 상품 상세를 한 번 더 조회해
+정확한 SKU 판매가와 판매 상태를 확인한다. 가격/판매 상태 미확인이나 미완료 계산 등 조립 오류는
 409와 기존 상세 조립 오류 코드를 반환한다. 실패한 변경은 저장하지 않는다.
 알레르기 경고는 생성 흐름이 제공한 판정을 보존한다. allergyChecked=false이면
 `ALLERGY_NOT_VERIFIED`를 내부 로그에 남기며 안전 판정이나 가짜 ALLERGY 경고를 만들지 않는다.
@@ -102,9 +108,14 @@ store_completed_combination(db, owner, calculation, context, current_products)
   같은 combinationId의 중복 저장은 PK로 거절하며 실행 재시도 조정은 #129 책임이다.
 
 배포 전 combination 스키마에 서비스 마이그레이션
-`src/main/resources/db/migration/V1__combination_detail.sql`을 적용한다.
-Python 서비스에는 Flyway 자동 실행기가 아직 없으므로 SQL 파일 추가만으로 테이블이
-생기지는 않는다. 애플리케이션의 create_all로 운영 DB를 변경하지 않는다.
+`migrations/001_combination_detail.sql`,
+`migrations/002_combination_generation_command.sql`,
+`migrations/003_combination_outbox.sql`을 적용한다.
+Python 서비스는 기동 시 combination_svc 권한으로 PostgreSQL 마이그레이션을 1회 실행한다.
+테스트와 로컬에서는 SQLite나 PostgreSQL 연결이 없으면 마이그레이션을 건너뛰지 않고
+설정된 PostgreSQL 엔진에만 적용한다.
+운영 배포와 기동 전 apply.sql 위치는 `migrations/apply.psql`이며, 이를 실행하는 담당자와
+롤백 기준은 배포 담당자가 별도 명시한다. 애플리케이션의 create_all로 운영 DB를 변경하지 않는다.
 마이그레이션 적용과 #129 worker 연결 전에는 실제 생성 조합을 이 API에서 조회할 수 없다.
 다른 서비스 스키마는 읽거나 쓰지 않는다.
 

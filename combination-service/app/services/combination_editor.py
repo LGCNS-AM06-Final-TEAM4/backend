@@ -145,6 +145,9 @@ def store_completed_combination(
         product_reviews=[{
             "productId": product.productId, "skuId": product.skuId,
             "warnings": product.warnings, "allergyChecked": product.allergyChecked,
+            "name": product.name, "imageUrl": product.imageUrl,
+            "price": product.price, "discountPrice": product.discountPrice,
+            "saleStatus": product.saleStatus, "soldOut": product.soldOut,
         } for product in products],
     )
     db.add(row)

@@ -1,16 +1,19 @@
 import asyncio
 import json
+import os
 from copy import deepcopy
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
 from openai import AsyncOpenAI
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.api.combination_details import current_products
 from app.core.config import Settings
-from app.core.database import get_db
+from app.core.database import Base, get_db
 from app.main import create_app
 from app.models.combination import Combination, CombinationGenerationCommand
 from app.schemas.combination_generation import CombinationGenerationInput
@@ -289,3 +292,37 @@ async def test_main_only_does_not_claim_llm_generation(engine, generation_reques
         assert row.context["sideRecommendations"] == []
         assert row.context["recommendationGeneration"] is None
         db.rollback()
+
+
+@pytest.mark.asyncio
+async def test_postgresql_generation_retries_return_existing_result(generation_request):
+    url = os.getenv("COMBINATION_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("COMBINATION_TEST_POSTGRES_URL not configured")
+    pg_engine = create_engine(
+        url,
+        connect_args={"options": "-csearch_path=combination"},
+        pool_pre_ping=True,
+    )
+    Base.metadata.create_all(pg_engine)
+    settings = Settings(
+        _env_file=None,
+        db_password="test-only",
+        llm_mode="mock",
+    )
+    request = generation_request.model_copy(update={
+        "context": generation_request.context.model_copy(
+            update={"combinationId": "pg-" + str(uuid4())}
+        )
+    })
+    try:
+        with Session(pg_engine) as db:
+            first = await generate_completed_combination(db, request, settings)
+            db.commit()
+            first_id = first.id
+        with Session(pg_engine) as db:
+            repeated = await generate_completed_combination(db, request, settings)
+            db.rollback()
+            assert repeated.id == first_id
+    finally:
+        pg_engine.dispose()

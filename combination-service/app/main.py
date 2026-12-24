@@ -12,7 +12,9 @@ from app.api.combination_details import router as combination_details_router
 from app.api.combination_generation import router as combination_generation_router
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
+from app.core.database import make_session_local
 from app.core.metrics import metrics_response, record_http_request
+from app.core.migrations import apply_postgres_migrations
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
 from app.services.combination_detail import DetailAssemblyError
@@ -21,12 +23,27 @@ from app.services.event_publisher import publish_combination_outbox
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
 
+ERROR_MESSAGES = {
+    "UNAUTHORIZED": "로그인이 필요합니다.",
+    "FORBIDDEN": "다른 사용자의 조합에는 접근할 수 없습니다.",
+    "PRECONDITION_REQUIRED": "현재 조합 버전을 확인한 뒤 다시 시도해 주세요.",
+    "VERSION_CONFLICT": "다른 기기에서 조합이 변경되었습니다. 최신 내용을 불러왔어요.",
+    "INVALID_SLIDER_LEVEL": "슬라이더 범위를 벗어난 단계입니다.",
+    "VALIDATION_ERROR": "입력값을 확인해 주세요.",
+    "COMBINATION_NOT_FOUND": "조합을 찾을 수 없습니다.",
+    "COMBINATION_GENERATION_CONFLICT": "같은 생성 요청이 다른 내용으로 이미 접수되었습니다.",
+    "RECOMMENDATION_GENERATION_FAILED": "추천 이유를 생성하지 못했어요. 다시 시도해 주세요.",
+    "CURRENT_PRODUCT_UNAVAILABLE": "현재 상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
+    "SERVICE_UNAVAILABLE": "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+    "MAIN_COMPOSITION_INVALID": "메인 조합이 올바르지 않습니다.",
+    "SIDE_CANDIDATES_INSUFFICIENT": "추천할 수 있는 간식 또는 음료가 부족합니다.",
+}
+
 
 def create_app(app_settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        if app_settings is None:
-            get_settings()
+        settings = app_settings or get_settings()
         try:
             entries()
         except (OSError, ValueError) as error:
@@ -34,9 +51,11 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 f'Ingredient dictionary load failed at {dictionary_path()}: {error}. '
                 'Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT.'
             ) from error
-        publisher_task = asyncio.create_task(
-            publish_combination_outbox(app_settings or get_settings())
-        )
+        try:
+            apply_postgres_migrations(make_session_local(settings).bind)
+        except SQLAlchemyError as error:
+            raise RuntimeError("Combination database migration failed") from error
+        publisher_task = asyncio.create_task(publish_combination_outbox(settings))
         try:
             yield
         finally:
@@ -54,7 +73,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     def failure(status: int, code: str):
         return JSONResponse(status_code=status, content={
             "success": False, "data": None,
-            "error": {"code": code, "message": code.replace("_", " ").lower()},
+            "error": {"code": code, "message": ERROR_MESSAGES.get(
+                code, "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요."
+            )},
         })
 
     @app.exception_handler(CombinationError)

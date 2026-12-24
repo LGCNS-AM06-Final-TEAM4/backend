@@ -24,6 +24,7 @@ COPY ${MODULE}/pyproject.toml .
 COPY ${MODULE}/app ./app
 COPY ${MODULE}/tests ./tests
 COPY ${MODULE}/scripts ./scripts
+COPY ${MODULE}/migrations ./migrations
 COPY ${MODULE}/data/curated/ingredient_synonyms.json \
      ${MODULE}/data/curated/recipe_review_policy.json \
      ${MODULE}/data/curated/recipe_manual_classification_decisions.json ./data/curated/

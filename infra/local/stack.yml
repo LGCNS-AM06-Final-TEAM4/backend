@@ -247,6 +247,8 @@ services:
       DB_PASSWORD: ${COMBINATION_DB_PASSWORD:?.env에 COMBINATION_DB_PASSWORD 필요}
       REDIS_HOST: valkey
       REDIS_PASSWORD: ${REDIS_PASSWORD:?.env에 REDIS_PASSWORD 필요}
+      CATALOG_SERVICE_URL: http://catalog-service:8082
+      ORDER_SERVICE_URL: http://order-service:8086
       # 업무 서비스 공통 내부 API 공유 키 (x-service-env와 같은 값). 아직 읽는 코드는 없다
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
       # gateway가 넣은 X-User-Id를 믿는다. 밖에서 온 X-User-Id는 gateway가 지우고 이 서비스의 포트는 열지 않아서 안전하다
