@@ -147,11 +147,19 @@ gateway 응답 코드 읽는 법:
 |---|---|
 | 400 | gateway가 막은 경로(`/internal`, `/actuator/health` 외의 `/actuator` 등)이거나, 서비스가 입력값을 거절함 |
 | 401 | 로그인 토큰이 없거나 만료됨. 토큰 없이 되는 요청은 `POST /api/v1/auth/oauth/{provider}/login`과 `POST /api/v1/auth/token/refresh`뿐이에요 |
-| 503 | gateway가 그 서비스를 Eureka에서 못 찾음 (안 띄웠거나, 막 띄워서 아직 목록에 없음) |
+| 503 | gateway가 그 서비스를 Eureka에서 못 찾음 (안 띄웠거나, 막 띄워서 아직 목록에 없음), 또는 서비스에 연결하지 못함 (막 죽어서 Eureka 목록에만 남아 있음 등) |
 | 404 | 서비스까지 갔지만 그 API가 없음, 또는 gateway에 그 경로 라우트가 없음 |
-| 500 | Eureka 목록에는 있는데 서비스가 막 죽음 (목록이 갱신되면 503으로 바뀜) |
+| 500 | 원인을 모르는 오류. gateway와 그 서비스의 로그를 확인해요 |
 
 > Java 서비스를 막 띄우면 **30~60초 동안 503**이 나와요. Eureka와 gateway가 목록을 30초마다 새로 받기 때문이에요. 고장이 아니에요.
+
+연결에 실패한 서버 주소를 봐야 하면 gateway 로그를 잠깐 자세히 켜고, 확인한 뒤 꺼요.
+
+1. `stack.yml`의 `gateway` → `environment`에 `LOGGING_LEVEL_REACTOR_NETTY_TRANSPORT: DEBUG`를 넣고 `docker compose up -d gateway`로 다시 띄워요.
+2. 같은 요청을 다시 보내고 `docker compose logs gateway | grep "Connect attempt"`로 주소를 봐요.
+3. 넣은 줄을 지우고 `docker compose up -d gateway`를 한 번 더 실행해요.
+
+호스트 이름을 못 찾은 경우(gateway 로그에 `UnknownHostException`)에는 주소가 나오지 않아요. combination이 그렇다면 컨테이너가 떠 있는지와 `COMBINATION_SERVICE_URI`를 확인해요.
 
 ## 5. 구성
 
@@ -206,7 +214,7 @@ Spring Boot · Spring Cloud 버전은 `gradle/libs.versions.toml`, Gradle 버전
 | 서비스가 `exited (1)`, 로그에 `password authentication failed` | `.env` 비밀번호를 DB를 만든 **뒤에** 바꿨어요. DB 계정은 처음 만들 때만 생겨요 → `docker compose --profile all down -v` 후 다시 띄우기 (로컬 데이터 지워짐) |
 | 서비스가 `exited (1)`, 로그에 `ConfigClientFailFastException` | config-server가 안 떠 있거나 `CONFIG_REPO_DIR` 경로가 틀렸어요 |
 | `port is already allocated` 또는 `address already in use` | 5432 · 6379 · 8080 · 8761 · 8888 중 하나를 이미 쓰고 있어요. 앞의 문구는 다른 Docker 컨테이너, 뒤의 문구는 내 컴퓨터의 프로그램이에요. 그쪽을 끄세요 |
-| 계속 503 | 1분 기다려도 503이면 http://localhost:8761 에 그 서비스가 있는지 확인 |
+| 계속 503 | 1분 기다려도 503이면 http://localhost:8761 에 그 서비스가 있는지 확인. 있는데도 503이거나 combination(Eureka에 안 나옴)이면 `docker compose --profile all ps -a`로 서비스가 떠 있는지 확인 |
 | 빌드가 느림 | 처음만 느려요. Gradle · pip 캐시가 남아서 다음부터는 빨라요 |
 
 ## 8. AWS에서는
