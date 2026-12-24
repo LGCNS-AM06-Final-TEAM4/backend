@@ -126,16 +126,20 @@ async def combination_detail(
     return DetailEnvelope(data=detail)
 
 
+def expected_version(request: Request) -> int:
+    values = request.headers.getlist("If-Match")
+    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]{0,17}", values[0].strip()):
+        raise CombinationError(428, "PRECONDITION_REQUIRED")
+    return int(values[0].strip())
+
+
 @router.patch("/{combination_id}", response_model=UpdateEnvelope,
               summary="CMB-012 슬라이더 단계·조합 이름 변경")
 async def update_combination(
     combination_id: str, request: Request, change: CombinationUpdate,
     owner: Owner, db: Database, catalog: Products,
 ):
-    values = request.headers.getlist("If-Match")
-    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]*", values[0].strip()):
-        raise CombinationError(428, "PRECONDITION_REQUIRED")
-    version = int(values[0].strip())
+    version = expected_version(request)
     row = await run_in_threadpool(owned_combination_snapshot, db, combination_id, owner)
     if row.version != version:
         raise CombinationError(409, "VERSION_CONFLICT")

@@ -35,7 +35,7 @@ class SliderLevel(DetailModel):
     level: Money
     includedItemIds: list[Identifier]
     totalAmount: Money
-    reasonMessage: str
+    reasonMessage: str | None = None
 
 
 class SideReason(DetailModel):

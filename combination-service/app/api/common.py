@@ -11,6 +11,9 @@ from starlette.exceptions import HTTPException
 from app.core.config import get_settings
 
 ERROR_MESSAGES = {
+    "ITEM_NOT_FOUND": "조합 상품을 찾을 수 없습니다.",
+    "PRODUCT_SOLD_OUT": "선택한 상품은 품절되었습니다.",
+    "ALREADY_IN_COMBINATION": "이미 조합에 포함된 상품입니다.",
     "UNAUTHORIZED": "로그인이 필요합니다.",
     "JOB_NOT_FOUND": "작업을 찾을 수 없습니다.",
     "JOB_ALREADY_FINISHED": "이미 종료된 작업입니다.",
