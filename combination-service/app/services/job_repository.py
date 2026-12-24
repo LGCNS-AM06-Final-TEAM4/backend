@@ -117,6 +117,26 @@ class JobRepository:
                     }
         raise JobError(404, "JOB_NOT_FOUND")
 
+    def cancel(self, owner_id, job_id):
+        """Cancel a RUNNING combination job. False means it is not this owner's combination job."""
+        with self.sessions.begin() as db:
+            # Same row lock as claim/complete/fail: whoever commits first decides the outcome.
+            job = db.scalar(
+                select(GenerationJob)
+                .where(
+                    GenerationJob.id == job_id,
+                    GenerationJob.owner_id == owner_id,
+                    GenerationJob.kind == "COMBINATION",
+                )
+                .with_for_update()
+            )
+            if job is None:
+                return False
+            if job.status != "RUNNING":
+                raise JobError(409, "JOB_ALREADY_FINISHED")
+            job.status, job.token, job.lease_until = "CANCELED", None, None
+            return True
+
     def claim(self):
         now = self.clock()
         with self.sessions.begin() as db:

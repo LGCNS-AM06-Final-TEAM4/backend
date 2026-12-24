@@ -1,17 +1,20 @@
-"""CMB-010 acceptance and shared CMB-006 status for both job types."""
+"""CMB-010 acceptance, plus CMB-006 status and CMB-007 cancel shared by both job types."""
 
 import time
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import sessionmaker
 
 from app.api.common import command, failure, ok, owner, settings
+from app.api.shopping import DB, User, commit
 from app.core.database import get_app_engine
 from app.services.card_jobs import Jobs, jobs
 from app.services.generation_input import CardSnapshots
 from app.services.generation_samples import sample_data
+from app.services.job_completion import cancel
 from app.services.job_contracts import (
     JobError,
     SnapshotProvider,
@@ -90,6 +93,26 @@ def status(
     card_jobs: Annotated[Jobs, Depends(jobs)],
 ):
     return ok(repo.status(owner_id, job_id, card_jobs))
+
+
+@router.delete(
+    "/api/v1/ai-shopping/jobs/{jobId}",
+    status_code=204,
+    response_class=Response,
+    tags=["generation-jobs"],
+)
+def cancel_job(
+    jobId: UUID,
+    user: User,
+    db: DB,
+    repo: Annotated[JobRepository, Depends(repository)],
+    card_jobs: Annotated[Jobs, Depends(jobs)],
+):
+    # Same lookup order as the status query: combination jobs first, then event-card jobs.
+    if not repo.cancel(user, str(jobId)):
+        cancel(db, card_jobs, jobId, user)
+        commit(db)
+    return Response(status_code=204)
 
 
 def install_generation_jobs(app):

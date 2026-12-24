@@ -19,6 +19,7 @@ from app.services.card_jobs import Snapshot
 from app.services.event_runtime import EventRuntime
 from app.services.generation_input import CardSnapshots
 from app.services.generation_samples import sample_data
+from app.services.job_contracts import JobError
 from app.services.job_repository import JobRepository
 from app.services.job_worker import draft_payload, run_one
 from tests.test_generation_jobs import accept_sample, counts, provider
@@ -106,6 +107,91 @@ def test_stale_worker_cannot_commit_after_reclaim(pg_repo):
     assert pg_repo.complete(second, result, draft_payload(second, result))
     assert not pg_repo.complete(second, result, draft_payload(second, result))
     assert counts(pg_repo) == (1, 1, 1)
+
+
+def calculated(claim):
+    from app.services.combination_calculator import calculate_combination
+    from app.services.combination_models import parse_calculation_input
+
+    calculation = parse_calculation_input(claim.snapshot["calculationInput"])
+    result = asyncio.run(calculate_combination(calculation, provider()))
+    return result, draft_payload(claim, result)
+
+
+def try_cancel(repo, job_id):
+    try:
+        return repo.cancel("test-user", job_id)
+    except JobError as error:
+        return error.code
+
+
+@pytest.mark.parametrize("first", ["cancel", "complete"])
+def test_first_commit_decides_between_cancel_and_complete(pg_repo, first):
+    job_id = accept_sample(pg_repo)["jobId"]
+    claim = pg_repo.claim()
+    result, payload = calculated(claim)
+    actions = {
+        "cancel": lambda: try_cancel(pg_repo, job_id),
+        "complete": lambda: pg_repo.complete(claim, result, payload),
+    }
+    locked, release = Event(), Event()
+
+    def hold(session, _context):
+        # Pause the first writer after its UPDATE, while it still owns the row lock.
+        if not locked.is_set():
+            locked.set()
+            assert release.wait(10)
+
+    second = "complete" if first == "cancel" else "cancel"
+    event.listen(pg_repo.sessions, "after_flush", hold)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            winner = pool.submit(actions[first])
+            assert locked.wait(10)
+            loser = pool.submit(actions[second])
+            with pytest.raises(TimeoutError):
+                loser.result(timeout=0.5)
+            release.set()
+            assert winner.result(10) is True
+            assert loser.result(10) == (False if second == "complete" else "JOB_ALREADY_FINISHED")
+    finally:
+        release.set()
+        event.remove(pg_repo.sessions, "after_flush", hold)
+    status = pg_repo.status("test-user", job_id)["status"]
+    assert status == ("CANCELED" if first == "cancel" else "SUCCEEDED")
+    assert counts(pg_repo) == ((1, 0, 0) if first == "cancel" else (1, 1, 1))
+
+
+def test_concurrent_cancel_and_complete_leave_one_outcome(pg_repo):
+    for _ in range(10):
+        before = counts(pg_repo)
+        job_id = accept_sample(pg_repo)["jobId"]
+        claim = pg_repo.claim()
+        result, payload = calculated(claim)
+        barrier = Barrier(3)
+
+        def run(action, *args, barrier=barrier):
+            barrier.wait()
+            return action(*args)
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            completed = pool.submit(run, pg_repo.complete, claim, result, payload)
+            cancels = [pool.submit(run, try_cancel, pg_repo, job_id) for _ in range(2)]
+            outcomes = [completed.result(10), *(c.result(10) for c in cancels)]
+        assert outcomes.count(True) == 1, outcomes
+        saved = int(outcomes[0] is True)
+        assert pg_repo.status("test-user", job_id)["status"] == (
+            "SUCCEEDED" if saved else "CANCELED"
+        )
+        assert counts(pg_repo) == (before[0] + 1, before[1] + saved, before[2] + saved)
+
+
+def test_canceled_waiting_job_is_never_claimed(pg_repo):
+    job_id = accept_sample(pg_repo)["jobId"]
+    assert pg_repo.cancel("test-user", job_id)
+    assert pg_repo.claim() is None
+    assert not asyncio.run(run_one(pg_repo, provider()))
+    assert counts(pg_repo) == (1, 0, 0)
 
 
 def test_outbox_insert_failure_is_atomic_on_postgres(pg_repo):
