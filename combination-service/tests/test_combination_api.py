@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.api.combination_details import current_products, order_saved_status
 from app.core.config import Settings
-from app.core.database import Base, get_db
+from app.core.database import DB_POOL_TIMEOUT_SECONDS, Base, get_db
 from app.main import create_app
 from app.services.combination_editor import CombinationError, store_completed_combination
 
@@ -51,7 +51,7 @@ def api(engine, completed, monkeypatch):
 @pytest.mark.parametrize("method", ["GET", "PATCH"])
 async def test_external_calls_release_the_only_database_connection(tmp_path, completed, method, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'single-connection.sqlite'}",
-                           pool_size=1, max_overflow=0, pool_timeout=0.1)
+                           pool_size=1, max_overflow=0, pool_timeout=DB_POOL_TIMEOUT_SECONDS)
     Base.metadata.create_all(engine)
     try:
         with Session(engine) as db:

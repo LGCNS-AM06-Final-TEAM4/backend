@@ -26,6 +26,11 @@ ERROR_MESSAGES = {
     "SERVICE_UNAVAILABLE": "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
     "MAIN_COMPOSITION_INVALID": "메인 조합이 올바르지 않습니다.",
     "SIDE_CANDIDATES_INSUFFICIENT": "추천할 수 있는 간식 또는 음료가 부족합니다.",
+    "COMMAND_PAYLOAD_MISMATCH": "멱등성 요청 내용이 기존 요청과 다릅니다.",
+    "EVENT_CARD_NOT_FOUND": "선택한 카드나 확정 조건을 찾을 수 없습니다.",
+    "CONDITIONS_NOT_CONFIRMED": "카드의 확정 조건이 변경되었거나 아직 확정되지 않았습니다.",
+    "GENERATION_INPUT_NOT_READY": "조합 생성 준비가 완료되지 않았습니다.",
+    "GENERATION_INPUT_INVALID": "조합 생성 입력 스냅샷이 올바르지 않습니다.",
 }
 
 
@@ -72,7 +77,7 @@ def owner(request: Request):
     return headers[0]
 
 
-def command(request):
+def command(request: Request):
     try:
         keys = request.headers.getlist("Idempotency-Key")
         if len(keys) == 1:
