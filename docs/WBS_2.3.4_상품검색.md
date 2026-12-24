@@ -54,13 +54,13 @@ PREF-I03은 아직 공급 구현과 인증 연동 검증이 필요하다. 이 �
 | SEARCH_DICTIONARY_VERSION / SEARCH_ALLERGEN_CODES | 승인한 알레르기 사전 판과 정규 코드 목록. DB dictionary_release의 PUBLISHED 판과 일치해야 함 |
 | SEARCH_INGREDIENT_DICTIONARY_VERSION / SEARCH_INGREDIENT_DATA_READY | 검수된 재료 사전 판과 연결 공급 범위 확인. 기본 false |
 
-알레르기를 가진 사용자에게 노출할 상품은 `catalog.search.safety-approvals` 설정으로 상품 ID·catalogVersion·sourceRevision·dictionaryVersion을 함께 제공해야 한다. 이 설정은 공개 상품 목록이 아니라 **빈 알레르기 목록까지 검수됐다는 근거**다. 해당 판과 일치하고 product_allergen의 코드·관계·VERIFIED 상태가 확인된 상품만 통과한다. 근거 없는 상품은 제외한다. PREF-I03의 명시적 NONE은 정상 빈 코드 배열로 공급되므로 이런 상품 단위 알레르기 검수를 안전 확인으로 꾸며내지 않고도 일반 검색을 제공할 수 있다. 사용자 미응답·미매핑·알 수 없는 코드·사전 불일치·공급 실패는 503이다.
+알레르기를 가진 사용자에게는 `product_allergen`에 알레르기 정보가 하나 이상 있고, 그 정보가 모두 `VERIFIED`이며 코드와 관계(`CONTAINS`·`MAY_CONTAIN`)를 확인할 수 있는 상품만 보여 준다. 알레르기 정보가 없는 상품은 알레르기가 없다고 추정하지 않고 제외한다. 상품별 승인 목록 설정(`catalog.search.safety-approvals`)은 없앴다. 그래서 적재 작업은 상품 내용이 바뀌면 알레르기 정보와 검수 상태도 같은 트랜잭션에서 갱신하고, 원천의 `CONTAINED`를 `CONTAINS`로 바꿔 넣어야 한다. PREF-I03의 명시적 NONE은 정상 빈 코드 배열로 공급되므로 이런 상품 단위 알레르기 검수를 안전 확인으로 꾸며내지 않고도 일반 검색을 제공할 수 있다. 사용자 미응답·미매핑·알 수 없는 코드·사전 불일치·공급 실패는 503이다.
 
 Gateway가 외부의 `X-User-Id`를 제거하고 JWT 검증 후 사용자 ID를 넣는다. Catalog의 상세·검색·자동완성과 Preference의 온보딩은 이 헤더를 읽는다. 회원 헤더가 중복되거나 서버 Principal과 다르면 401로 거절한다. 서비스 포트는 외부에서 직접 접근할 수 없도록 유지한다.
 
 조합용 후보 조회와 온보딩 완료 조회는 회원 인증과 별개로 내부 키를 확인한다. 공유 키는 호출 서비스별 역할을 구별하지 못한다. 로컬 Compose의 키 전달은 [PR #122](https://github.com/LGCNS-AM06-Final-TEAM4/backend/pull/122)에서 관리한다. PREF-I03의 실제 공급과 계정·검수 자료 적재는 별도 연동 항목이다.
 
-알레르기가 등록된 사용자는 현재 사전과 상품 수정판에 유효한 검수 근거가 하나도 없으면 검색과 자동완성 모두 `503 SAFETY_CONTEXT_NOT_READY`를 받는다. 이때 실행·이력·토큰을 만들지 않는다. 검수된 상품이 모두 필터링되면 정상 0건을 반환한다. 알레르기 없음이 확인된 사용자는 검수 목록이 비어 있어도 검색할 수 있다.
+알레르기가 등록된 사용자는 위 조건을 만족하는 상품이 하나도 없으면 검색과 자동완성 모두 `503 SAFETY_CONTEXT_NOT_READY`를 받는다. 이때 실행·이력·토큰을 만들지 않는다. 검수된 상품이 모두 필터링되면 정상 0건을 반환한다. 알레르기 없음이 확인된 사용자는 검수된 상품이 없어도 검색할 수 있다.
 
 ## [최초 검색 상태 생성](https://github.com/LGCNS-AM06-Final-TEAM4/backend/pull/120#pullrequestreview-6471068384)
 
