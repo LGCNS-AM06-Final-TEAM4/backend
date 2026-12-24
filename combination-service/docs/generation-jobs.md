@@ -1,7 +1,6 @@
 # 2.5.5 조합 생성 작업 접수·상태 조회
 
-이슈 #129의 CMB-010 접수와 CMB-006 상태 조회 범위다. CMB-007 취소와 CMB-011 상세 조회는 후속 작업이다.
-계산은 develop에 병합된 #128의 실제 계산기를 사용한다. WBS 2.5.5 전체 완료를 뜻하지 않는다.
+이슈 #129의 CMB-010 접수와 CMB-006 상태 조회를 다룬다. 계산은 #128의 계산기를 사용한다.
 
 ## 요청과 상태 조회
 
@@ -29,19 +28,18 @@ GET /api/v1/ai-shopping/jobs/작업-UUID
 {"success":true,"data":{"jobId":"작업 UUID","type":"COMBINATION","status":"SUCCEEDED","stage":"SETTING_CARDS","requestId":"request-sample-001","eventCardId":"card-sample-001","resultId":"조합 UUID","errorCode":null},"error":null}
 ```
 
-`resultId = calculated_combination.id = 후속 CMB-011의 combinationId`다. jobId와는 다르다.
-CMB-006 저장소는 EVENT_CARDS 종류도 구분하지만, 카드 생성 기능은 이번 변경에 포함하지 않는다.
+`resultId = calculated_combination.id = CMB-011의 combinationId`다.
+#195의 카드 생성 API가 반환한 jobId도 같은 경로로 조회한다. 카드 작업은 `EVENT_CARDS` 유형과 `SETTING_CARDS` 단계를 반환하며 `eventCardId`와 `resultId`는 null이다. 카드는 요청별 카드 조회 API에서 읽는다.
+카드 실행이 실패했거나 실행 기한이 지나면 `FAILED / EVENT_CARD_GENERATION_FAILED`로 조회된다. 장보기 요청이 만료된 카드 작업은 404를 반환한다.
 처음 접수·대기 시에도 공개 상태는 명세에 맞춰 RUNNING이다. 내부 선점 여부는 토큰으로 구분한다.
 
 ## 인증과 준비되지 않은 공급자
 
-공통 API PR #107의 `owner(request)`, `command(request)`를 재사용한다. 현재 #107이 미병합이면
-운영 요청은 503 COMMON_API_NOT_READY다. 헤더를 읽는 별도 인증 구현이나 운영용 가상 사용자는 없다.
-#107의 install/create_app 변경이 병합되면 해당 공통 예외 처리와 게이트웨이 신뢰 설정을 함께 사용한다.
+공통 API의 `owner(request)`, `command(request)`와 게이트웨이 신뢰 설정을 사용한다.
 
 카드/확정 조건 공급자는 `SnapshotProvider.resolve(owner_id, request_id, event_card_id)` 경계로 분리했다.
-운영 공급자는 아직 없으므로 기본값은 503 GENERATION_INPUT_NOT_READY다. 테스트 공급자는 tests에서만 주입한다.
-API 앱에 `app.state.generation_snapshots`로 실제 공급자를 연결해야 운영 접수가 가능하다.
+기본 앱의 CMB-010 접수는 공급자 연결 전까지 503 GENERATION_INPUT_NOT_READY를 반환한다.
+후속 연동에서 #195의 `selected_card`와 계산 입력 공급을 `app.state.generation_snapshots`에 연결하고, 운영 후보 어댑터와 생성 워커를 배포한다.
 클라이언트는 사용자, 가격, 포장 용량, 레시피 입력, 역할을 보내지 않는다. 본문에는 두 ID만 허용한다.
 
 공급자 스냅샷에는 소유자, 요청/카드 ID, 확정 여부, 양수 conditionRevision,
@@ -49,7 +47,7 @@ API 앱에 `app.state.generation_snapshots`로 실제 공급자를 연결해야 
 eventContext는 검증된 title, situationKey, mode(COOK/PREPARED), lineRoles(MAIN/SIDE),
 선택 imageUrl 및 skuByProductId를 제공한다. 역할을 임의로 MAIN으로 채우거나 상품 ID를 SKU로 복사하지 않는다.
 소유권 불일치는 EVENT_CARD_NOT_FOUND로 숨기고, 미확정/카드 버전 불일치는 CONDITIONS_NOT_CONFIRMED다.
-EVT-005 소비 DTO에 맞춰 사용자 ID는 64자 이하를 사용한다(#107의 128자 허용과 연결 시 확인 필요).
+조합 생성 접수는 EVT-005 소비 계약에 따라 사용자 ID를 64자로 제한한다. 공용 상태 조회는 게이트웨이의 128자 사용자 ID를 지원한다.
 
 ## 영속성과 멱등성
 
@@ -69,6 +67,7 @@ EVT-005 소비 DTO에 맞춰 사용자 ID는 64자 이하를 사용한다(#107�
 임대가 만료되면 다른 worker가 재선점할 수 있다. 오래된 토큰으로 성공·실패를 기록할 수 없다.
 최대 3회 선점 후에도 끝나지 않으면 EXECUTION_RETRY_EXHAUSTED로 실패 처리한다.
 실행 중인 worker는 20초마다 선점 토큰을 확인하고 임대를 갱신한다.
+후보 조회를 포함한 계산에 120초 상한을 적용한다. 계산 시간을 초과하면 임대 갱신을 마치고 작업을 실패로 기록한다.
 
 SUCCEEDED 계산이며 구성 항목이 있을 때만 결과·EVT-005 DRAFT outbox·작업 성공 상태를
 하나의 DB 트랜잭션에 커밋한다. 결과 또는 outbox 저장 실패 시 모두 롤백한다.
@@ -90,6 +89,7 @@ SUCCEEDED 계산이며 구성 항목이 있을 때만 결과·EVT-005 DRAFT outb
 | 카탈로그 미준비·버전 불일치 등 FAILED | FAILED / 계산 error.code 보존 |
 | 모든 재료가 보유 조미료로 제외 | FAILED / COMBINATION_EMPTY |
 | 필수 역할·이벤트 한도 문제 | FAILED / DRAFT_CONTEXT_INVALID |
+| 후보 조회를 포함한 계산 시간 초과 | FAILED / COMBINATION_EXECUTION_TIMEOUT |
 | 계산 예외·결과/outbox 저장 실패 | FAILED / COMBINATION_EXECUTION_FAILED |
 
 PARTIAL/FAILED 계산의 상세 unresolved·제외 이유는 비공개 diagnostics에 보존한다.
@@ -102,7 +102,7 @@ PARTIAL/FAILED 계산의 상세 unresolved·제외 이유는 비공개 diagnosti
 기존 Java 서비스의 Flyway 버전과 섞지 않는다. 앱 startup에서 create_all하지 않는다.
 배포 전 combination 스키마에 적용하고 성공 이력을 배포 절차에서 관리해야 한다.
 새 테이블은 `ai_generation_job`과 `calculated_combination`이다. 초기 DRAFT는 기존 `combination.outbox_event`에 기록한다.
-이전 PR 브랜치의 `combination_draft_outbox`가 있으면 008 적용 시 이벤트 ID와 발행 상태를 그대로 복사한다.
+008은 이전 브랜치에서 저장한 DRAFT가 있으면 이벤트 ID와 발행 상태를 그대로 보존해 공용 outbox로 옮긴다.
 기존 DB 정본의 레거시 조합 테이블과 통합/이름 변경은 인프라·ERD 담당자 확인 후 별도 마이그레이션으로 한다.
 스키마와 연결 사용자 설정은 기존 Settings를 그대로 사용한다. 개발/운영 DB에 테스트 DDL을 실행하지 않는다.
 

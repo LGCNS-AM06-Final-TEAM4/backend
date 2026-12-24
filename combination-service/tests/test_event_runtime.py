@@ -31,10 +31,29 @@ def confirmed(shopping):
 
 def test_default_runtime(confirmed):
     c, sessions, path = confirmed
+    c.app.state.engine = sessions.kw["bind"]
     h = key()
     result = c.post(path, headers=h)
     assert result.status_code == 202
     assert result.json()["data"]["status"] == "RUNNING"
+    job_id = result.json()["data"]["jobId"]
+    status_path = f"/api/v1/ai-shopping/jobs/{job_id}"
+    status = c.get(status_path)
+    assert status.status_code == 200
+    assert status.json()["data"] == {
+        "jobId": job_id,
+        "type": "EVENT_CARDS",
+        "status": "SUCCEEDED",
+        "stage": "SETTING_CARDS",
+        "requestId": path.split("/")[-2],
+        "eventCardId": None,
+        "resultId": None,
+        "errorCode": None,
+    }
+    foreign = c.get(status_path, headers={"X-User-Id": "other"})
+    missing = c.get("/api/v1/ai-shopping/jobs/missing")
+    assert foreign.status_code == missing.status_code == 404
+    assert foreign.json() == missing.json()
     assert c.post(path, headers=h).json() == result.json()
     data = c.get(path).json()["data"]
     assert [card["type"] for card in data["cards"]] == list(TYPES)
@@ -60,6 +79,7 @@ def test_default_runtime(confirmed):
 
 def test_failure_retry(confirmed, monkeypatch):
     c, sessions, path = confirmed
+    c.app.state.engine = sessions.kw["bind"]
 
     def fail(snapshot):
         raise ValueError("generation")
@@ -69,6 +89,10 @@ def test_failure_retry(confirmed, monkeypatch):
         job_id = c.post(path, headers=key()).json()["data"]["jobId"]
     with sessions() as db:
         assert db.get(CardRun, job_id).status == "FAILED"
+    response = c.get(f"/api/v1/ai-shopping/jobs/{job_id}")
+    assert response.status_code == 200
+    assert response.json()["data"]["status"] == "FAILED"
+    assert response.json()["data"]["errorCode"] == "EVENT_CARD_GENERATION_FAILED"
     assert c.get(path).status_code == 404
     assert c.post(path, headers=key()).status_code == 202
     assert c.get(path).status_code == 200
@@ -99,6 +123,10 @@ def running(confirmed, monkeypatch):
 
 def test_reconfirmed_while_running(running):
     c, sessions, path, job_id, release, request = running
+    c.app.state.engine = sessions.kw["bind"]
+    status = c.get(f"/api/v1/ai-shopping/jobs/{job_id}")
+    assert status.status_code == 200
+    assert status.json()["data"]["status"] == "RUNNING"
     assert c.post(path, headers=key()).json()["error"]["code"] == "JOB_ALREADY_RUNNING"
     assert (
         c.patch(

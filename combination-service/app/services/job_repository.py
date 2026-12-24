@@ -2,7 +2,7 @@
 
 import time
 from datetime import datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
@@ -13,6 +13,7 @@ from app.schemas.combination_detail import (
     DetailContext,
     ItemAssignment,
 )
+from app.services.card_jobs import Jobs
 from app.services.combination_editor import slider_context
 from app.services.job_contracts import JobClaim, JobError
 
@@ -79,12 +80,35 @@ class JobRepository:
                 raise
             return existing
 
-    def status(self, owner_id, job_id):
+    def status(self, owner_id, job_id, card_jobs: Jobs | None = None):
+        try:
+            card_job_id = UUID(job_id) if card_jobs is not None else None
+        except ValueError:
+            card_job_id = None
         with self.sessions() as db:
             job = db.get(GenerationJob, job_id)
-            if job is None or job.owner_id != owner_id:
-                raise JobError(404, "JOB_NOT_FOUND")
-            return public_job(job)
+            if job is not None and job.owner_id == owner_id:
+                return public_job(job)
+            if card_jobs is not None and card_job_id is not None:
+                card_run = card_jobs.read(db, card_job_id)
+                if (
+                    card_run is not None
+                    and card_run.kind == "EVENT_CARDS"
+                    and card_run.snapshot.owner == owner_id
+                ):
+                    return {
+                        "jobId": str(card_run.job_id),
+                        "type": card_run.kind,
+                        "status": card_run.status,
+                        "stage": "SETTING_CARDS",
+                        "requestId": card_run.snapshot.request_id,
+                        "eventCardId": None,
+                        "resultId": None,
+                        "errorCode": (
+                            "EVENT_CARD_GENERATION_FAILED" if card_run.status == "FAILED" else None
+                        ),
+                    }
+        raise JobError(404, "JOB_NOT_FOUND")
 
     def claim(self):
         now = self.clock()

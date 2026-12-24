@@ -1,4 +1,4 @@
-"""CMB-010 accept and shared CMB-006 status; CMB-007/011 deliberately deferred."""
+"""CMB-010 acceptance and shared CMB-006 status for both job types."""
 
 import time
 from typing import Annotated
@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api.common import command, failure, ok, owner
 from app.core.database import get_app_engine
+from app.services.card_jobs import Jobs, jobs
 from app.services.job_contracts import (
     JobError,
     SnapshotProvider,
@@ -72,10 +73,11 @@ def accept(
 @router.get("/api/v1/ai-shopping/jobs/{job_id}", tags=["generation-jobs"])
 def status(
     job_id: str,
-    owner_id: Annotated[str, Depends(authenticated_owner)],
+    owner_id: Annotated[str, Depends(owner)],
     repo: Annotated[JobRepository, Depends(repository)],
+    card_jobs: Annotated[Jobs, Depends(jobs)],
 ):
-    return ok(repo.status(owner_id, job_id))
+    return ok(repo.status(owner_id, job_id, card_jobs))
 
 
 def install_generation_jobs(app):

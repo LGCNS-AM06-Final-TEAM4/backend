@@ -11,6 +11,7 @@ from app.services.combination_calculator import calculate_combination
 from app.services.combination_models import parse_calculation_input
 
 log = logging.getLogger(__name__)
+EXECUTION_TIMEOUT_SECONDS = 120
 
 
 def draft_payload(claim, result):
@@ -76,7 +77,12 @@ async def run_one(repository, candidates):
     heartbeat = asyncio.create_task(renew_while_running(repository, claim))
     try:
         calculation = parse_calculation_input(claim.snapshot["calculationInput"])
-        result = await calculate_combination(calculation, candidates)
+        try:
+            async with asyncio.timeout(EXECUTION_TIMEOUT_SECONDS):
+                result = await calculate_combination(calculation, candidates)
+        except TimeoutError:
+            await asyncio.to_thread(repository.fail, claim, "COMBINATION_EXECUTION_TIMEOUT")
+            return True
         if result["status"] != "SUCCEEDED":
             code = (result.get("error") or {}).get("code") or "COMBINATION_INCOMPLETE"
             await asyncio.to_thread(repository.fail, claim, code, result)

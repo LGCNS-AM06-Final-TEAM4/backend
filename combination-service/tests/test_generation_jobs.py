@@ -168,6 +168,20 @@ def test_snapshot_rejects_padded_detail_values(context):
         validate_snapshot(snapshot, "test-user", body_for(snapshot), 1000)
 
 
+def test_stalled_candidate_lookup_times_out_without_saving(repo, monkeypatch):
+    class StalledCandidates:
+        async def candidates(self, semantic_id, name):
+            await asyncio.Future()
+
+    monkeypatch.setattr("app.services.job_worker.EXECUTION_TIMEOUT_SECONDS", 0.01)
+    job = accept_sample(repo)
+    asyncio.run(run_one(repo, StalledCandidates()))
+    status = repo.status("test-user", job["jobId"])
+    assert status["status"] == "FAILED"
+    assert status["errorCode"] == "COMBINATION_EXECUTION_TIMEOUT"
+    assert counts(repo) == (1, 0, 0)
+
+
 def test_worker_rejects_results_without_main_items(repo):
     snapshot = sample_snapshot()
     snapshot["eventContext"]["lineRoles"] = dict.fromkeys(
@@ -371,7 +385,7 @@ def test_actual_headers_accept_then_status_and_detail(repo):
 
 
 def test_api_202_replay_status_and_private_query(repo):
-    app = create_app(Settings(_env_file=None, db_password="test-only"))
+    app = create_app(Settings(_env_file=None, db_password="test-only", trust_gateway=True))
     app.state.generation_repository = repo
 
     class Source:
@@ -394,7 +408,9 @@ def test_api_202_replay_status_and_private_query(repo):
         assert client.post("/api/v1/combinations", json=body).json()["data"]["jobId"] == job_id
         assert source.calls == 1
         asyncio.run(run_one(repo, provider()))
-        status = client.get("/api/v1/ai-shopping/jobs/" + job_id)
+        status = client.get(
+            "/api/v1/ai-shopping/jobs/" + job_id, headers={"X-User-Id": "test-user"}
+        )
         assert status.json()["data"]["status"] == "SUCCEEDED"
         assert (
             client.post("/api/v1/combinations", json=body | {"eventCardId": "other"}).status_code
@@ -402,8 +418,9 @@ def test_api_202_replay_status_and_private_query(repo):
         )
         for invalid in ({}, body | {"userId": "spoofed"}, body | {"requestId": " padded "}):
             assert client.post("/api/v1/combinations", json=invalid).status_code == 400
-        app.dependency_overrides[authenticated_owner] = lambda: "stranger"
-        assert client.get("/api/v1/ai-shopping/jobs/" + job_id).status_code == 404
+        assert client.get(
+            "/api/v1/ai-shopping/jobs/" + job_id, headers={"X-User-Id": "stranger"}
+        ).status_code == 404
 
 
 def test_failed_job_replay_returns_same_terminal_job(repo):
