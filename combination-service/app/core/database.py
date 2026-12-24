@@ -17,7 +17,7 @@ _app_engine_lock = Lock()
 
 
 class Base(DeclarativeBase):
-    """Base ORM declarative model for the combination schema."""
+    """Application ORM declarative base."""
 
 
 def create_db_engine(
