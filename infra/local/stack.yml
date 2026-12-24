@@ -167,6 +167,11 @@ services:
       DB_PASSWORD: ${CATALOG_DB_PASSWORD:?.env에 CATALOG_DB_PASSWORD 필요}
       # 최근 검색어 ETag와 검색 토큰의 서명 키. 비어 있어도 뜨지만 최근 검색어가 503이 된다
       SEARCH_TOKEN_KEY: ${SEARCH_TOKEN_KEY:-}
+      # 상품 검색은 회원의 알레르기를 preference-service에 물어본다. 아래 셋 중 하나라도 비면 검색이 503이 될 수 있다.
+      # 사전 버전은 preference-service의 OnboardingCatalog.ALLERGEN_VERSION과 같아야 하고, 코드 목록은 그 사전의 코드 45개다
+      SEARCH_PREFERENCE_URL: http://preference-service:8084
+      SEARCH_DICTIONARY_VERSION: ADR-0001-2026-12-18-FINAL
+      SEARCH_ALLERGEN_CODES: ALMOND,BEEF,BUCKWHEAT,CASHEW,CELERY,CHICKEN,CINNAMON,COCONUT,CORN,CORN_FLOUR,CRAB,CRUSTACEAN,EGG,FISH,GOAT_MILK,GOAT_MILK_POWDER,HAZELNUT,LUPIN,MACADAMIA,MACKEREL,MILK,MOLLUSC,MUSTARD,NUTS,PEACH,PEANUT,PINE_NUT,PISTACHIO,PORK,RAW_MILK_UNSPECIFIED,SESAME,SHEEP_MILK,SHELLFISH,SHRIMP,SKIM_MILK_POWDER,SOY,SOY_MILK,SQUID,STEVIA,SULFITE,TARO_STEM,TOMATO,WALNUT,WHEAT,WHITE_RICE
     healthcheck:
       <<: *service-health
       test: ["CMD", "curl", "-fsS", "http://localhost:8082/actuator/health"]

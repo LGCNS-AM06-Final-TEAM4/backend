@@ -255,8 +255,7 @@ variable "service_extra_env" {
   description = <<-EOT
     Java 업무 서비스에 더 넣을 환경변수 { 서비스 = { 이름 = 값 } }. 비밀값은 적지 않는다 (금고에 둔다).
     아래는 코드가 읽지만 값을 아직 정하지 못해 비워 둔 것이다. 비어 있으면 코드 기본값(기능 닫힘)으로 뜬다. TODO(team)
-      catalog-service    SEARCH_PREFERENCE_URL (preference의 고정 주소가 아직 없음), SEARCH_DICTIONARY_VERSION,
-                         SEARCH_ALLERGEN_CODES, SEARCH_INGREDIENT_DICTIONARY_VERSION, SEARCH_INGREDIENT_DATA_READY
+      catalog-service    SEARCH_INGREDIENT_DICTIONARY_VERSION, SEARCH_INGREDIENT_DATA_READY
       preference-service PREFERENCE_HOME_APPROVED_DICTIONARY (preference.home.approved-dictionary),
                          PREFERENCE_HOME_APPROVED_SAFETY_METADATA (preference.home.approved-safety-metadata)
   EOT

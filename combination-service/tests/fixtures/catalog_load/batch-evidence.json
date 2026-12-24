@@ -1,0 +1,22 @@
+{
+  "evidenceKind": "SYNTHETIC",
+  "batchId": "synthetic-load-batch-001",
+  "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "catalogVersion": "sample-catalog-v1",
+  "s3": {
+    "batchId": "synthetic-load-batch-001",
+    "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "catalogVersion": "sample-catalog-v1",
+    "scope": "BATCH_PRODUCT_ROWS",
+    "productRows": 3,
+    "differenceReasons": []
+  },
+  "catalogDb": {
+    "batchId": "synthetic-load-batch-001",
+    "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "catalogVersion": "sample-catalog-v1",
+    "scope": "BATCH_PRODUCT_ROWS",
+    "productRows": 3,
+    "differenceReasons": []
+  }
+}
