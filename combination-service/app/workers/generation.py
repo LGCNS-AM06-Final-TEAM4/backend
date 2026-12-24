@@ -17,9 +17,11 @@ async def main():
     parser.add_argument("--candidate-factory", required=True)
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     module, function = args.candidate_factory.split(":", 1)
     candidates = getattr(importlib.import_module(module), function)()
     repository = JobRepository(get_session_local())
+    log.info("Generation worker started candidates=%s", args.candidate_factory)
     while True:
         try:
             worked = await run_one(repository, candidates)

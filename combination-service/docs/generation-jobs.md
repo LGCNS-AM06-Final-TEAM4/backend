@@ -33,13 +33,24 @@ GET /api/v1/ai-shopping/jobs/작업-UUID
 카드 실행이 실패했거나 실행 기한이 지나면 `FAILED / EVENT_CARD_GENERATION_FAILED`로 조회된다. 장보기 요청이 만료된 카드 작업은 404를 반환한다.
 처음 접수·대기 시에도 공개 상태는 명세에 맞춰 RUNNING이다. 내부 선점 여부는 토큰으로 구분한다.
 
-## 인증과 준비되지 않은 공급자
+## 인증과 입력 공급자
 
 공통 API의 `owner(request)`, `command(request)`와 게이트웨이 신뢰 설정을 사용한다.
 
-카드/확정 조건 공급자는 `SnapshotProvider.resolve(owner_id, request_id, event_card_id)` 경계로 분리했다.
-기본 앱의 CMB-010 접수는 공급자 연결 전까지 503 GENERATION_INPUT_NOT_READY를 반환한다.
-후속 연동에서 #195의 `selected_card`와 계산 입력 공급을 `app.state.generation_snapshots`에 연결하고, 운영 후보 어댑터와 생성 워커를 배포한다.
+카드/확정 조건 공급자는 `SnapshotProvider.resolve(db, owner_id, request_id, event_card_id)` 경계로 분리했다.
+`CardSnapshots`(`app/services/generation_input.py`)가 접수와 같은 트랜잭션에서 `selected_card`로 요청 행을 잠그고
+소유자·확정 여부·현재 카드를 확인한 뒤 스냅샷을 만든다. 작업이 커밋될 때까지 조건을 바꿀 수 없다.
+
+레시피와 상품은 `RecipeInputs.build(card, conditions, mode)`가 공급한다. 지금은 가상 데이터만 있다.
+
+- `GENERATION_SAMPLE_DATA=true`일 때만 `app/sample_data/generation.json`을 쓴다. 로컬 Compose는 기본으로 켠다.
+- 기본값은 false이고, 이때 CMB-010은 503 GENERATION_INPUT_NOT_READY를 반환한다. 배포 환경에서는 켜지 않는다.
+- 요청한 요리가 샘플에 없거나 제외 조건 때문에 만들 수 없으면 다른 요리로 바꾸지 않고 같은 503을 반환한다.
+  요리를 말하지 않았으면 카드 유형별 기본 요리를 쓴다. 제외·알레르기와 일치하는 재료는 뺀다.
+- 예산과 조리 시간은 아직 계산에 반영하지 않는다. Preference 미연동으로 보유 조미료는 없는 것으로 본다.
+- 샘플 상품 ID는 `SAMPLE-`로 시작한다. CMB-011은 이 상품만 샘플 가격으로 보여 주고 나머지는 Catalog에서 조회한다.
+  EVT-005 DRAFT에도 이 ID가 들어가므로 order-service의 Catalog 조회에서는 없는 상품이다.
+
 클라이언트는 사용자, 가격, 포장 용량, 레시피 입력, 역할을 보내지 않는다. 본문에는 두 ID만 허용한다.
 
 공급자 스냅샷에는 소유자, 요청/카드 ID, 확정 여부, 양수 conditionRevision,
@@ -113,6 +124,7 @@ python -m app.workers.generation --candidate-factory your_adapter:create_candida
 ```
 
 `your_adapter`는 실제 공급자 연결 후 정할 경로다. 가상 공급자를 운영 기본값으로 배포하지 않는다.
+로컬 Compose의 `combination-worker`는 `app.services.generation_samples:create_candidates`로 실행한다.
 생성 worker는 `--once`를 지원한다.
 기존 공용 Dockerfile 및 ECR 배포 설정은 변경하지 않았다. worker 태스크 배포와 운영 공급자 연결은 별도 연동이 필요하다.
 

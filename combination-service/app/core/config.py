@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     server_port: int = 8085
     catalog_service_url: str = "http://catalog-service:8082"
     order_service_url: str = ""
+    # Local only: accept CMB-010 with fictional recipes and products. Keep off when deployed.
+    generation_sample_data: bool = False
 
     db_host: str = "localhost"
     db_port: int = 5432

@@ -25,6 +25,7 @@ from app.services.combination_editor import (
     render,
 )
 from app.services.combination_products import CatalogProducts
+from app.services.generation_samples import SampleProducts
 
 router = APIRouter(prefix="/api/v1/combinations", tags=["combinations"])
 
@@ -42,7 +43,8 @@ async def current_products(request: Request) -> AsyncIterator[CatalogProducts]:
     async with httpx.AsyncClient(
         base_url=settings.catalog_service_url, timeout=5.0, trust_env=False,
     ) as client:
-        yield CatalogProducts(client, settings.internal_key)
+        catalog = CatalogProducts(client, settings.internal_key)
+        yield SampleProducts(catalog) if settings.generation_sample_data else catalog
 
 
 async def order_saved_status(request: Request, owner: str, combination_id: str,

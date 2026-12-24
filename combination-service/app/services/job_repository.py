@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
+from app.api.common import Problem
 from app.models.combination import Combination, CombinationOutbox
 from app.models.generation_job import CalculatedCombination, GenerationJob
 from app.schemas.combination_detail import (
@@ -52,8 +53,13 @@ class JobRepository:
             return public_job(job)
 
     def accept(self, owner_id, key, body, snapshot):
+        return self.accept_from(owner_id, key, body, lambda db: snapshot)
+
+    def accept_from(self, owner_id, key, body, resolve):
+        """Resolve the card snapshot and insert the job in one transaction."""
         try:
             with self.sessions.begin() as db:
+                snapshot = resolve(db)
                 job = GenerationJob(
                     id=str(uuid4()),
                     owner_id=owner_id,
@@ -73,8 +79,9 @@ class JobRepository:
                 db.flush()
                 result = public_job(job)
             return result
-        except IntegrityError:
+        except (IntegrityError, JobError, Problem):
             # The unique command key is arbitrated by the DB, including concurrent accepts.
+            # A concurrent replay may also find the card gone after the first accept committed.
             existing = self.existing(owner_id, key, body)
             if existing is None:
                 raise

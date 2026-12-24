@@ -1,0 +1,228 @@
+"""Card selection -> CMB-010 -> worker -> CMB-006 -> CMB-011 with the bundled sample data."""
+
+import asyncio
+import json
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import func, select
+
+from app.core.config import Settings
+from app.models.generation_job import GenerationJob
+from app.models.shopping import Shopping
+from app.schemas.combination_detail import CurrentProduct
+from app.services.generation_samples import SampleProducts, create_candidates, sample_data
+from app.services.job_repository import JobRepository
+from app.services.job_worker import run_one
+from tests.test_confirmation import create
+
+CARDS = ("DUDU_PICK", "SEASON", "PERSONAL", "DEFAULT")
+
+
+def key():
+    return {"Idempotency-Key": str(uuid4())}
+
+
+@pytest.fixture
+def flow(shopping):
+    client, sessions = shopping
+    client.app.state.settings.generation_sample_data = True
+    repo = client.app.state.generation_repository = JobRepository(sessions)
+    return client, sessions, repo
+
+
+def cards_for(client, utterance, **conditions):
+    path = create(client, utterance)
+    response = client.patch(
+        path + "/conditions", json={"confirm": True, **conditions}, headers=key()
+    )
+    assert response.status_code == 200, response.text
+    assert client.post(path + "/event-cards", headers=key()).status_code == 202
+    cards = client.get(path + "/event-cards").json()["data"]["cards"]
+    return path, {card["type"]: card["eventCardId"] for card in cards}
+
+
+def accept(client, path, card_id, headers=None):
+    return client.post(
+        "/api/v1/combinations",
+        json={"requestId": path.rsplit("/", 1)[1], "eventCardId": card_id},
+        headers=headers or key(),
+    )
+
+
+def job_count(sessions):
+    with sessions() as db:
+        return db.scalar(select(func.count()).select_from(GenerationJob))
+
+
+def snapshot_of(sessions, response):
+    with sessions() as db:
+        return db.get(GenerationJob, response.json()["data"]["jobId"]).snapshot
+
+
+@pytest.mark.parametrize("card_type", CARDS)
+def test_selected_card_becomes_a_readable_combination(flow, card_type):
+    client, _, repo = flow
+    path, cards = cards_for(client, "집들이 4명")
+    accepted = accept(client, path, cards[card_type])
+    assert accepted.status_code == 202, accepted.text
+    assert asyncio.run(run_one(repo, create_candidates()))
+    status = client.get(
+        "/api/v1/ai-shopping/jobs/" + accepted.json()["data"]["jobId"]
+    ).json()["data"]
+    assert status["status"] == "SUCCEEDED", status
+    detail = client.get("/api/v1/combinations/" + status["resultId"])
+    assert detail.status_code == 200, detail.text
+    data = detail.json()["data"]
+    assert data["mainItems"] and data["soldOutCount"] == 0
+    assert data["totalAmount"] == sum(item["amount"] for item in data["mainItems"]) > 0
+    assert all(item["name"].startswith("[샘플] ") for item in data["mainItems"])
+
+
+def test_confirmed_conditions_are_frozen_into_the_job(flow):
+    client, sessions, _ = flow
+    path, cards = cards_for(client, "집들이 4명 김치찌개", excludes=["돼지고기"])
+    snapshot = snapshot_of(sessions, accept(client, path, cards["DEFAULT"]))
+    calculation = snapshot["calculationInput"]
+    assert calculation["headcount"] == 4
+    assert calculation["recipe"]["recipeId"] == "SAMPLE:KIMCHI-STEW"
+    names = {row["name"] for row in calculation["recipe"]["ingredients"]}
+    assert "김치" in names and "돼지고기" not in names
+    assert calculation["pantrySemanticIds"] == []
+    assert snapshot["conditionRevision"] == 2
+    assert snapshot["eventContext"]["situationKey"] == "집들이"
+    assert snapshot["eventContext"]["mode"] == "COOK"
+
+
+def test_cards_that_cannot_be_used_do_not_create_jobs(flow):
+    client, sessions, _ = flow
+    path, cards = cards_for(client, "집들이 4명")
+    card = cards["DEFAULT"]
+
+    def code(response):
+        return response.status_code, response.json()["error"]["code"]
+
+    not_found = (404, "EVENT_CARD_NOT_FOUND")
+    assert code(accept(client, path, "other-card")) == not_found
+    assert code(accept(client, "/not-a-uuid", card)) == not_found
+    assert code(accept(client, "/" + str(uuid4()), card)) == not_found
+    assert code(accept(client, path, card, {**key(), "X-User-Id": "user-b"})) == not_found
+    changed = client.patch(path + "/conditions", json={"headcount": 2})
+    assert changed.status_code == 200
+    assert code(accept(client, path, card)) == (409, "CONDITIONS_NOT_CONFIRMED")
+    # Confirming again makes a new revision, so the old card no longer belongs to it.
+    client.patch(path + "/conditions", json={"confirm": True}, headers=key())
+    assert code(accept(client, path, card)) == not_found
+    with sessions.begin() as db:
+        db.get(Shopping, path.rsplit("/", 1)[1]).expires = 0
+    assert code(accept(client, path, card)) == not_found
+    assert job_count(sessions) == 0
+
+
+def test_replay_survives_later_condition_changes(flow):
+    client, sessions, repo = flow
+    path, cards = cards_for(client, "집들이 4명")
+    headers = key()
+    first = accept(client, path, cards["DEFAULT"], headers).json()
+    client.patch(path + "/conditions", json={"headcount": 2})
+    assert accept(client, path, cards["DEFAULT"], headers).json() == first
+    # A racing replay passes the first lookup, then finds the card gone inside the transaction.
+    lookup, calls = repo.existing, []
+
+    def missed_once(*args):
+        calls.append(args)
+        return None if len(calls) == 1 else lookup(*args)
+
+    repo.existing = missed_once
+    assert accept(client, path, cards["DEFAULT"], headers).json() == first
+    assert len(calls) == 2 and job_count(sessions) == 1
+
+
+def test_disabled_by_default_and_unknown_dish_is_not_replaced(flow):
+    client, sessions, _ = flow
+    assert Settings(_env_file=None, db_password="test").generation_sample_data is False
+    path, cards = cards_for(client, "집들이 4명", dishes=["마라탕"])
+    response = accept(client, path, cards["DEFAULT"])
+    assert (response.status_code, response.json()["error"]["code"]) == (
+        503, "GENERATION_INPUT_NOT_READY",
+    )
+    path, cards = cards_for(client, "집들이 4명")
+    client.app.state.settings.generation_sample_data = False
+    assert accept(client, path, cards["DEFAULT"]).status_code == 503
+    assert job_count(sessions) == 0
+
+
+def build(card_type="DEFAULT", mode="COOK", **conditions):
+    values = {"dishes": [], "excludes": [], "allergens": [], **conditions}
+    return sample_data().build(SimpleNamespace(type=card_type), values, mode)
+
+
+def names(built):
+    return [row["name"] for row in built["recipe"]["ingredients"]]
+
+
+def test_sample_exclusions():
+    # "파" is neither onion nor pasta; "양송이버섯" is a mushroom.
+    assert names(build(dishes=["파스타"], excludes=["파"])) == names(build(dishes=["파스타"]))
+    assert "버섯" not in names(build(dishes=["불고기"], excludes=["양송이 버섯"]))
+    assert "베이컨" not in names(build(dishes=["파스타"], allergens=["돼지고기"]))
+    assert build(dishes=["치킨"], excludes=["닭고기"]) is None
+    assert build(dishes=["떡볶이"], excludes=["매운 음식"]) is None
+    # Without a requested dish, another compatible recipe is used.
+    assert build(allergens=["새우"])["recipe"]["recipeId"] != "SAMPLE:KIMCHI-STEW"
+
+
+def test_sample_modes_and_multiple_dishes():
+    both = build(dishes=["김치찌개", "볶음밥"])
+    assert both["recipe"]["recipeId"] == "SAMPLE:KIMCHI-STEW+FRIED-RICE"
+    assert names(both).count("양파") == 2 and len(both["lineRoles"]) == len(names(both))
+    assert build(dishes=["김치찌개", "마라탕"]) is None
+    assert names(build(dishes=["카레"], mode="PREPARED")) == ["카레 간편식"]
+    assert build(dishes=["카레"], mode="PREPARED", allergens=["밀"]) is None
+
+
+def test_every_sample_recipe_can_be_calculated():
+    from app.services.combination_calculator import calculate_combination
+    from app.services.combination_models import parse_calculation_input
+
+    source = sample_data()
+    for dish in source.recipes:
+        for mode in ("COOK", "PREPARED"):
+            built = build(dishes=[dish], mode=mode)
+            data = json.loads(json.dumps({
+                "requestId": "r", "eventCardId": "c", "headcount": 20, "pantrySemanticIds": [],
+                **{name: built[name] for name in ("catalogVersion", "recipe", "packageSpecs")},
+            }))
+            result = asyncio.run(
+                calculate_combination(parse_calculation_input(data), create_candidates())
+            )
+            assert result["status"] == "SUCCEEDED" and result["totalAmount"] > 0, (dish, mode)
+
+
+def test_non_sample_products_still_come_from_catalog():
+    from app.schemas.combination_detail import DetailContext, ItemAssignment
+
+    def item(product_id):
+        return ItemAssignment(
+            itemId=product_id, productId=product_id, skuId=None, role="MAIN", excluded=False
+        )
+
+    class Catalog:
+        async def current(self, context, owner, reviews):
+            return [
+                CurrentProduct(
+                    productId=row.productId, skuId=None, name="실제 상품", imageUrl=None,
+                    price=100, discountPrice=100, saleStatus="ON_SALE", soldOut=False,
+                    warnings=[], allergyChecked=False,
+                )
+                for row in context.items
+            ]
+
+    context = DetailContext(
+        combinationId="c", title="t", imageUrl=None, saved=False, version=1,
+        draftSavedAt="2026-12-24T00:00:00Z", sliderLevel=0, sliderLevels=[], pantryLabels={},
+        items=[item("0001"), item("SAMPLE-TOFU")],
+    )
+    rows = asyncio.run(SampleProducts(Catalog()).current(context, "user", []))
+    assert [row.name for row in rows] == ["실제 상품", "[샘플] 두부"]
