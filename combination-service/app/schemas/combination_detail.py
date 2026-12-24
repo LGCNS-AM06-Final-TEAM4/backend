@@ -14,6 +14,16 @@ def nonblank(value: str) -> str:
 
 
 Identifier = Annotated[str, Field(strict=True, min_length=1), AfterValidator(nonblank)]
+ProductIdentifier = Annotated[
+    str,
+    Field(strict=True, min_length=1, max_length=64),
+    AfterValidator(nonblank),
+]
+SkuIdentifier = Annotated[
+    str,
+    Field(strict=True, min_length=1, max_length=64),
+    AfterValidator(nonblank),
+]
 Money = Annotated[int, Field(strict=True, ge=0)]
 Quantity = Annotated[int, Field(strict=True, ge=1)]
 WarningCode = Literal["ALLERGY", "CANNOT_EAT"]
@@ -25,8 +35,8 @@ class DetailModel(BaseModel):
 
 class ItemAssignment(DetailModel):
     itemId: Identifier
-    productId: Identifier
-    skuId: Identifier | None
+    productId: ProductIdentifier
+    skuId: SkuIdentifier | None
     role: Literal["MAIN", "SIDE"]
     excluded: bool
 
@@ -155,3 +165,34 @@ class CombinationUpdateResult(DetailModel):
     includedItemIds: list[Identifier]
     version: Quantity
     draftSavedAt: str
+
+
+class CombinationSave(DetailModel):
+    saved: bool
+
+
+class CombinationSaveResult(DetailModel):
+    combinationId: Annotated[Identifier, Field(max_length=64)]
+    saved: bool
+    version: Quantity
+    eventId: Annotated[Identifier, Field(max_length=64)]
+
+
+class SnapshotItem(DetailModel):
+    productId: ProductIdentifier
+    skuId: SkuIdentifier | None
+    quantity: Quantity
+    role: Literal["MAIN", "SIDE"]
+
+
+class CombinationSnapshot(DetailModel):
+    combinationId: Annotated[Identifier, Field(max_length=64)]
+    title: Annotated[Identifier, Field(max_length=255)]
+    imageUrl: str | None
+    version: Quantity
+    situationKey: Annotated[Identifier, Field(max_length=100)]
+    mode: Literal["COOK", "PREPARED"]
+    servings: Quantity
+    items: list[SnapshotItem]
+    allergyWarningCount: Money
+    cannotEatWarningCount: Money

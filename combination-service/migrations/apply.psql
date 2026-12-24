@@ -40,4 +40,9 @@ BEGIN;
 \ir 008_generation_jobs.sql
 COMMIT;
 
+SELECT to_regclass('combination.combination_save_command') IS NULL AS needs_save_command \gset
+\if :needs_save_command
+\ir 009_combination_save_command.sql
+\endif
+
 SELECT pg_advisory_unlock(hashtext('combination.migrations'));
