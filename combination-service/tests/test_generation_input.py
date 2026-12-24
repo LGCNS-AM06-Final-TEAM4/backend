@@ -271,6 +271,61 @@ def test_sample_terms_cover_processed_ingredients(field, dish, term, blocked):
     assert result is None if blocked is None else blocked not in names(result)
 
 
+MEATS = {
+    "소고기": {"BEEF"},
+    "돼지고기": {"PORK", "PORK-BELLY", "BACON", "HAM"},
+    "닭고기": {"CHICKEN"},
+}
+ALL_MEATS = set().union(*MEATS.values())
+
+
+@pytest.mark.parametrize(
+    "term,expected",
+    [
+        *((term, MEATS["소고기"]) for term in ("소고기", "쇠고기", "소", "한우", "우육")),
+        *((term, MEATS["돼지고기"]) for term in ("돼지고기", "돼지", "돈육")),
+        *((term, MEATS["닭고기"]) for term in ("닭고기", "닭", "계육")),
+        *((term, ALL_MEATS) for term in ("고기", "육류")),
+        *((term, set()) for term in ("불고기", "콩고기", "물고기")),
+        ("삼겹살", {"PORK-BELLY"}),
+        ("베이컨", {"BACON"}),
+    ],
+)
+def test_each_meat_is_excluded_on_its_own(term, expected):
+    source = sample_data()
+    assert {code for code in ALL_MEATS if source._blocked(code, {term})} == expected
+
+
+@pytest.mark.parametrize("field", ["excludes", "allergens"])
+def test_meat_conditions_reach_the_selected_recipe(field):
+    assert "소고기" in names(build(dishes=["불고기"], **{field: ["돼지고기"]}))
+    assert names(build(dishes=["치킨"], **{field: ["소고기"]})) == ["닭고기", "부침가루"]
+    assert "베이컨" not in names(build(dishes=["파스타"], **{field: ["돼지"]}))
+    assert build(dishes=["파스타"], mode="PREPARED", **{field: ["돼지"]}) is None
+    assert "생크림" in names(build(dishes=["크림파스타"], **{field: ["아이스크림"]}))
+
+
+@pytest.mark.parametrize("mode", ["COOK", "PREPARED"])
+@pytest.mark.parametrize("card_type", CARDS)
+def test_excluded_dish_is_never_selected(card_type, mode):
+    recipes = sample_data().recipes
+    for dish, recipe in recipes.items():
+        built = build(card_type, mode, excludes=[dish])
+        assert built["recipe"]["recipeId"] != "SAMPLE:" + recipe["id"], dish
+    stews = {"SAMPLE:" + recipes[dish]["id"] for dish in ("김치찌개", "된장찌개")}
+    assert build(card_type, mode, excludes=["찌개"])["recipe"]["recipeId"] not in stews
+
+
+def test_excluded_dish_name_does_not_remove_other_dishes():
+    assert build(dishes=["파스타"], excludes=["크림파스타"]) is not None
+    assert build(dishes=["샐러드"], excludes=["감자샐러드"]) is not None
+    assert all(
+        build(dishes=[dish], excludes=["파스타"]) is None
+        for dish in ("파스타", "크림파스타", "스파게티")
+    )
+    assert build(excludes=list(sample_data().recipes)) is None
+
+
 @pytest.mark.parametrize("code,expected", [("  ", "집들이"), (" PARTY ", "PARTY"), (None, "집들이")])
 def test_blank_situation_code_falls_back_to_the_situation(flow, code, expected):
     client, sessions, _ = flow

@@ -46,7 +46,8 @@ GET /api/v1/ai-shopping/jobs/작업-UUID
 - `GENERATION_SAMPLE_DATA=true`일 때만 `app/sample_data/generation.json`을 쓴다. 로컬 Compose는 기본으로 켠다.
 - 기본값은 false이고, 이때 CMB-010은 503 GENERATION_INPUT_NOT_READY를 반환한다. 배포 환경에서는 켜지 않는다.
 - 요청한 요리가 샘플에 없거나 제외 조건 때문에 만들 수 없으면 다른 요리로 바꾸지 않고 같은 503을 반환한다.
-  요리를 말하지 않았으면 카드 유형별 기본 요리를 쓴다. 제외·알레르기와 일치하는 재료는 뺀다.
+  요리를 말하지 않았으면 카드 유형별 기본 요리를 쓴다. 제외·알레르기와 일치하는 재료는 빼고,
+  제외한 요리는 고르지 않는다. 고를 수 있는 요리가 없으면 같은 503이다.
 - 예산과 조리 시간은 아직 계산에 반영하지 않는다. Preference 미연동으로 보유 조미료는 없는 것으로 본다.
 - 샘플 상품 ID는 `SAMPLE-`로 시작한다. CMB-011은 이 상품만 샘플 가격으로 보여 주고 나머지는 Catalog에서 조회한다.
   EVT-005 DRAFT에도 이 ID가 들어가므로 order-service의 Catalog 조회에서는 없는 상품이다.

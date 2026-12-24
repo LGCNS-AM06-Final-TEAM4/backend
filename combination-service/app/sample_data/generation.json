@@ -3,12 +3,12 @@
   "baseServings": "2",
   "cardDefaults": {"DUDU_PICK": "불고기", "SEASON": "된장찌개", "PERSONAL": "카레", "DEFAULT": "김치찌개"},
   "ingredients": {
-    "BEEF": {"name": "소고기", "pack": "300", "unit": "g", "price": 12900, "terms": ["쇠고기", "고기", "육류"]},
-    "PORK": {"name": "돼지고기", "pack": "500", "unit": "g", "price": 9900, "terms": ["고기", "육류"]},
-    "PORK-BELLY": {"name": "삼겹살", "pack": "500", "unit": "g", "price": 14900, "terms": ["돼지고기", "고기", "육류"]},
-    "CHICKEN": {"name": "닭고기", "pack": "500", "unit": "g", "price": 7900, "terms": ["닭", "고기", "육류"]},
-    "BACON": {"name": "베이컨", "pack": "150", "unit": "g", "price": 4900, "terms": ["돼지고기", "고기", "육류"]},
-    "HAM": {"name": "햄", "pack": "200", "unit": "g", "price": 3900, "terms": ["돼지고기", "고기", "육류"]},
+    "BEEF": {"name": "소고기", "pack": "300", "unit": "g", "price": 12900, "terms": ["쇠고기", "소", "한우", "우육", "고기", "육류"]},
+    "PORK": {"name": "돼지고기", "pack": "500", "unit": "g", "price": 9900, "terms": ["돼지", "돈육", "고기", "육류"]},
+    "PORK-BELLY": {"name": "삼겹살", "pack": "500", "unit": "g", "price": 14900, "terms": ["돼지고기", "돼지", "돈육", "고기", "육류"]},
+    "CHICKEN": {"name": "닭고기", "pack": "500", "unit": "g", "price": 7900, "terms": ["닭", "계육", "고기", "육류"]},
+    "BACON": {"name": "베이컨", "pack": "150", "unit": "g", "price": 4900, "terms": ["돼지고기", "돼지", "돈육", "고기", "육류"]},
+    "HAM": {"name": "햄", "pack": "200", "unit": "g", "price": 3900, "terms": ["돼지고기", "돼지", "돈육", "고기", "육류"]},
     "FISH-CAKE": {"name": "어묵", "pack": "200", "unit": "g", "price": 2500, "terms": ["생선", "해산물", "밀", "밀가루"]},
     "EGG": {"name": "계란", "pack": "10", "unit": "ea", "price": 3900, "terms": ["달걀", "난류", "알류"]},
     "TOFU": {"name": "두부", "pack": "300", "unit": "g", "price": 1900, "terms": ["대두", "콩"]},
@@ -27,7 +27,7 @@
     "PIZZA-DOUGH": {"name": "피자도우", "pack": "1", "unit": "ea", "price": 3500, "terms": ["밀", "밀가루"]},
     "FLOUR": {"name": "부침가루", "pack": "500", "unit": "g", "price": 2300, "terms": ["밀", "밀가루"]},
     "CHEESE": {"name": "치즈", "pack": "200", "unit": "g", "price": 4900, "terms": ["우유", "유제품"]},
-    "CREAM": {"name": "생크림", "pack": "250", "unit": "ml", "price": 3500, "terms": ["크림", "우유", "유제품"]},
+    "CREAM": {"name": "생크림", "pack": "250", "unit": "ml", "price": 3500, "terms": ["크림", "휘핑크림", "우유", "유제품"]},
     "SEAWEED": {"name": "김", "pack": "10", "unit": "ea", "price": 2500, "terms": []},
     "DOENJANG": {"name": "된장", "pack": "500", "unit": "g", "price": 4500, "terms": ["대두", "콩"]},
     "GOCHUJANG": {"name": "고추장", "pack": "500", "unit": "g", "price": 5500, "terms": ["대두", "콩", "밀", "밀가루"]},
@@ -53,7 +53,7 @@
     "김치전": {"id": "KIMCHI-PANCAKE", "readyPrice": 5900, "tags": ["매운 음식"], "uses": {"KIMCHI": "200", "FLOUR": "200", "ONION": "50"}},
     "갈비찜": {"id": "BRAISED-RIBS", "readyPrice": 21900, "tags": [], "uses": {"BEEF": "600", "POTATO": "200", "CARROT": "100", "SOY-SAUCE": "80"}},
     "파스타": {"id": "PASTA", "readyPrice": 6900, "tags": [], "uses": {"PASTA-NOODLE": "200", "TOMATO-SAUCE": "300", "ONION": "80", "BACON": "80"}},
-    "스파게티": {"id": "SPAGHETTI", "readyPrice": 6900, "tags": [], "uses": {"PASTA-NOODLE": "200", "TOMATO-SAUCE": "300", "MUSHROOM": "80", "ONION": "80"}},
+    "스파게티": {"id": "SPAGHETTI", "readyPrice": 6900, "tags": ["파스타"], "uses": {"PASTA-NOODLE": "200", "TOMATO-SAUCE": "300", "MUSHROOM": "80", "ONION": "80"}},
     "크림파스타": {"id": "CREAM-PASTA", "readyPrice": 7900, "tags": [], "uses": {"PASTA-NOODLE": "200", "CREAM": "250", "BACON": "80", "MUSHROOM": "80"}}
   }
 }

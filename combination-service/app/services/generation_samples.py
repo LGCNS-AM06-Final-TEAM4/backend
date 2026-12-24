@@ -12,6 +12,8 @@ from app.schemas.combination_detail import CurrentProduct
 from app.services.combination_catalog import SampleCandidateProvider
 from app.services.combination_editor import CombinationError
 
+# Shared by unrelated foods ("돼지고기" and "소고기", "생크림" and "아이스크림"): exact match only.
+GENERIC_WORDS = frozenset({"고기", "크림"})
 SAMPLE_PATH = Path(__file__).parents[1] / "sample_data/generation.json"
 
 
@@ -58,7 +60,8 @@ class SampleGenerationData:
         words = [_compact(word) for word in (line["name"], *line["terms"])]
         # "양송이버섯" also blocks "버섯", but "파" must not block "양파" or "파스타면".
         return any(
-            term == word or (len(word) > 1 and term.endswith(word))
+            term == word
+            or (len(word) > 1 and word not in GENERIC_WORDS and term.endswith(word))
             for term in terms for word in words
         )
 
@@ -66,6 +69,9 @@ class SampleGenerationData:
         """Ingredient codes and amounts left after exclusions, or None if the dish cannot be made."""
         recipe = self.recipes.get(dish)
         if recipe is None or any(_compact(tag) in terms for tag in recipe["tags"]):
+            return None
+        # "찌개" excludes every stew, but "크림파스타" does not exclude plain "파스타".
+        if any(dish.endswith(term) for term in terms):
             return None
         if mode == "PREPARED":
             code = "READY-" + recipe["id"]
