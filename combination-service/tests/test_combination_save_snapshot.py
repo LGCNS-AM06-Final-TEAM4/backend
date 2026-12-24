@@ -2,6 +2,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from sqlalchemy import event
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -253,29 +255,37 @@ async def test_snapshot_auth_owner_and_current_included_items(save_api, engine):
     assert restored.json()["data"]["cannotEatWarningCount"] == 1
 
 
-def test_save_outbox_and_context_roll_back(engine, completed, monkeypatch):
+def test_save_outbox_insert_and_context_roll_back(engine, completed):
     with Session(engine) as db:
         store_completed_combination(db, "user-1", *completed)
         db.commit()
 
-    def fail_outbox(*args, **kwargs):
-        raise RuntimeError("rollback save")
-
-    monkeypatch.setattr(
-        "app.services.combination_editor.append_save_outbox",
-        fail_outbox,
-    )
-    with Session(engine) as db:
-        with pytest.raises(RuntimeError, match="rollback save"):
-            save_combination(
-                db,
-                completed[1].combinationId,
-                "user-1",
-                str(uuid4()),
-                1,
-                True,
+    def fail_save_outbox_insert(
+        conn, cursor, statement, parameters, context, executemany
+    ):
+        del conn, cursor, context, executemany
+        if "INSERT INTO outbox_event" in statement:
+            raise IntegrityError(
+                statement,
+                parameters,
+                RuntimeError("SAVE_OUTBOX_INSERT_FAILED"),
             )
-        db.rollback()
+
+    event.listen(engine, "before_cursor_execute", fail_save_outbox_insert)
+    try:
+        with Session(engine) as db:
+            with pytest.raises(IntegrityError, match="SAVE_OUTBOX_INSERT_FAILED"):
+                save_combination(
+                    db,
+                    completed[1].combinationId,
+                    "user-1",
+                    str(uuid4()),
+                    1,
+                    True,
+                )
+            db.rollback()
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_save_outbox_insert)
 
     with Session(engine) as db:
         row = db.get(Combination, completed[1].combinationId)
@@ -283,10 +293,12 @@ def test_save_outbox_and_context_roll_back(engine, completed, monkeypatch):
         assert row.context["saved"] is False
         assert db.query(CombinationSaveCommand).count() == 0
         assert db.query(CombinationOutbox).count() == 1
+        draft = db.query(CombinationOutbox).one()
+        assert draft.payload["action"] == "DRAFT"
 
 
 @pytest.mark.asyncio
-async def test_false_saved_is_never_an_event(save_api):
+async def test_false_saved_is_never_an_event(save_api, engine):
     app, path, _ = save_api
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
@@ -299,18 +311,33 @@ async def test_false_saved_is_never_an_event(save_api):
             json={"saved": False},
         )
         assert first.status_code == 400
+        assert first.json()["error"]["code"] == "VALIDATION_ERROR"
         saved = await client.put(
             path + "/saved",
             headers={"X-User-Id": "user-1", "Idempotency-Key": key, "If-Match": "1"},
             json={"saved": True},
         )
         assert saved.status_code == 200
+        saved_event_id = saved.json()["data"]["eventId"]
         false_again = await client.put(
             path + "/saved",
             headers={"X-User-Id": "user-1", "Idempotency-Key": key, "If-Match": "1"},
             json={"saved": False},
         )
         assert false_again.status_code == 422
+        assert false_again.json()["error"]["code"] == "COMMAND_PAYLOAD_MISMATCH"
+
+    with Session(engine) as db:
+        outbox_rows = db.query(CombinationOutbox).all()
+        draft_rows = [row for row in outbox_rows if row.payload["action"] == "DRAFT"]
+        save_rows = [row for row in outbox_rows if row.payload["action"] == "SAVE"]
+        assert len(draft_rows) == 1
+        assert len(save_rows) == 1
+        assert save_rows[0].event_id == saved_event_id
+        commands = db.query(CombinationSaveCommand).all()
+        assert len(commands) == 1
+        assert commands[0].event_id == saved_event_id
+        assert commands[0].response["eventId"] == saved_event_id
 
 
 @pytest.mark.parametrize("missing_quantity", [True, False])
@@ -438,39 +465,6 @@ def test_edit_then_save_uses_lock_version(engine, completed):
             )
         db.rollback()
     with Session(engine) as db:
-        assert db.query(CombinationSaveCommand).count() == 0
-        assert sum(row.payload["action"] == "SAVE" for row in db.query(CombinationOutbox).all()) == 0
-
-
-def test_actual_flush_failure_rolls_back_save(engine, completed, monkeypatch):
-    with Session(engine) as db:
-        store_completed_combination(db, "user-1", *completed)
-        db.commit()
-
-    original_flush = Session.flush
-
-    def fail_flush(session, *args, **kwargs):
-        raise RuntimeError("simulated flush failure")
-
-    monkeypatch.setattr(Session, "flush", fail_flush)
-    try:
-        with Session(engine) as db:
-            with pytest.raises(RuntimeError, match="simulated flush failure"):
-                save_combination(
-                    db,
-                    completed[1].combinationId,
-                    "user-1",
-                    str(uuid4()),
-                    1,
-                    True,
-                )
-            db.rollback()
-    finally:
-        monkeypatch.setattr(Session, "flush", original_flush)
-
-    with Session(engine) as db:
-        row = db.get(Combination, completed[1].combinationId)
-        assert row.context["saved"] is False
         assert db.query(CombinationSaveCommand).count() == 0
         assert sum(row.payload["action"] == "SAVE" for row in db.query(CombinationOutbox).all()) == 0
 
@@ -787,3 +781,167 @@ def test_save_edit_rolls_back_on_render_detail_assembly_error(engine, completed,
     with Session(engine) as db:
         row = db.get(Combination, cid)
         assert row.version == 1
+
+
+@pytest.mark.asyncio
+async def test_detail_reflects_order_delete_404_after_cmb018_save(engine, completed, monkeypatch):
+    from app.api.combination_details import current_products
+
+    app = create_app(Settings(
+        _env_file=None,
+        db_password="test-only",
+        trust_gateway=True,
+        internal_key="internal-test",
+        order_service_url="http://order-service:8086",
+    ))
+
+    def database():
+        with Session(engine) as db:
+            yield db
+
+    class Products:
+        async def current(self, context, owner, reviews):
+            return completed[2]
+
+    app.dependency_overrides[get_db] = database
+    app.dependency_overrides[current_products] = lambda: Products()
+    with Session(engine) as db:
+        store_completed_combination(db, "user-1", *completed)
+        db.commit()
+
+    order_state = {"exists": True, "calls": 0}
+    real_async_client = httpx.AsyncClient
+
+    def order_handler(request: httpx.Request) -> httpx.Response:
+        order_state["calls"] += 1
+        assert request.headers.get("X-Internal-Key") == "internal-test"
+        if order_state["exists"]:
+            return httpx.Response(200, json={
+                "success": True,
+                "data": {
+                    "savedCombinationId": "sc-1",
+                    "saved": True,
+                    "state": "SAVED",
+                    "version": 1,
+                },
+                "error": None,
+            })
+        return httpx.Response(404, json={
+            "success": False,
+            "data": None,
+            "error": {
+                "code": "MY_COMBINATION_NOT_FOUND",
+                "message": "내 조합을 찾을 수 없어요.",
+            },
+        })
+
+    monkeypatch.setattr(
+        "app.api.combination_details.httpx.AsyncClient",
+        lambda **kwargs: real_async_client(
+            transport=httpx.MockTransport(order_handler), **kwargs,
+        ),
+    )
+
+    path = f"/api/v1/combinations/{completed[1].combinationId}"
+    async with real_async_client(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        saved = await client.put(
+            path + "/saved",
+            headers={
+                "X-User-Id": "user-1",
+                "Idempotency-Key": str(uuid4()),
+                "If-Match": "1",
+            },
+            json={"saved": True},
+        )
+        assert saved.status_code == 200
+        assert saved.json()["data"]["saved"] is True
+
+        before_delete = await client.get(path, headers={"X-User-Id": "user-1"})
+        assert before_delete.status_code == 200
+        assert before_delete.json()["data"]["saved"] is True
+        assert order_state["calls"] == 1
+
+        order_state["exists"] = False
+        after_delete = await client.get(path, headers={"X-User-Id": "user-1"})
+        assert after_delete.status_code == 200
+        assert after_delete.json()["data"]["saved"] is False
+        assert order_state["calls"] == 2  # no retry on 404 MY_COMBINATION_NOT_FOUND
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_mode", ["503", "timeout"])
+async def test_detail_keeps_saved_fallback_on_order_transient_failure(
+    engine, completed, monkeypatch, failure_mode,
+):
+    from app.api.combination_details import current_products
+
+    app = create_app(Settings(
+        _env_file=None,
+        db_password="test-only",
+        trust_gateway=True,
+        internal_key="internal-test",
+        order_service_url="http://order-service:8086",
+    ))
+
+    def database():
+        with Session(engine) as db:
+            yield db
+
+    class Products:
+        async def current(self, context, owner, reviews):
+            return completed[2]
+
+    app.dependency_overrides[get_db] = database
+    app.dependency_overrides[current_products] = lambda: Products()
+    with Session(engine) as db:
+        store_completed_combination(db, "user-1", *completed)
+        db.commit()
+
+    calls = 0
+    real_async_client = httpx.AsyncClient
+
+    def order_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if failure_mode == "timeout":
+            raise httpx.ReadTimeout("order timeout", request=request)
+        return httpx.Response(503, json={
+            "success": False,
+            "data": None,
+            "error": {
+                "code": "SERVICE_UNAVAILABLE",
+                "message": "잠시 후 다시 시도해 주세요.",
+            },
+        })
+
+    monkeypatch.setattr(
+        "app.api.combination_details.httpx.AsyncClient",
+        lambda **kwargs: real_async_client(
+            transport=httpx.MockTransport(order_handler), **kwargs,
+        ),
+    )
+
+    path = f"/api/v1/combinations/{completed[1].combinationId}"
+    async with real_async_client(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        saved = await client.put(
+            path + "/saved",
+            headers={
+                "X-User-Id": "user-1",
+                "Idempotency-Key": str(uuid4()),
+                "If-Match": "1",
+            },
+            json={"saved": True},
+        )
+        assert saved.status_code == 200
+        assert saved.json()["data"]["saved"] is True
+
+        detail = await client.get(path, headers={"X-User-Id": "user-1"})
+        assert detail.status_code == 200
+        assert detail.json()["data"]["saved"] is True
+        assert calls == 2  # retried once before falling back to context.saved

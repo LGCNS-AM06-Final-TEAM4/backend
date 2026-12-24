@@ -1,4 +1,4 @@
-# 2.5.8 조합 상세·슬라이더·이름 변경 (#198)
+# 조합 상세·편집·저장·내부 스냅샷 API (2.5.8 / 2.5.10)
 
 간식·음료 선정과 최초 한 번의 LLM 추천 이유 생성은
 [combination-llm-recommendations.md](combination-llm-recommendations.md)를 따른다.
@@ -14,6 +14,8 @@
 
 - CMB-011: `GET /api/v1/combinations/{combinationId}`
 - CMB-012: `PATCH /api/v1/combinations/{combinationId}`
+- CMB-018: `PUT /api/v1/combinations/{combinationId}/saved`
+- CMB-I01: `GET /internal/v1/combinations/{combinationId}/snapshot`
 - CMB-010 worker 호출 경계: `POST /internal/v1/combinations`
 - 성공 응답은 `{"success": true, "data": <CombinationDetail>, "error": null}`이다.
 - 모든 오류 응답의 `message`는 사용자에게 보여 줄 한국어 문구다. `code`는 식별자이며
@@ -55,9 +57,89 @@ Content-Type: application/json
 ```
 
 위 예시는 data 중 주요 필드만 발췌했다. 전체 필드는 OpenAPI의 `DetailEnvelope`와
-기존 `CombinationDetail`을 따른다. `saved`는 생성/저장 흐름이 전달한 마지막 저장 상태를
-유지한다. 이 API는 Order 저장 요청 상태를 조회하고, 조합 편집·생성으로 확정된 구성은
-EVT-005(action=DRAFT)를 outbox에 기록한다.
+기존 `CombinationDetail`을 따른다. `saved`는 상세 조회 시 Order ORD-I05 상태를 우선 조회하고,
+Order가 `404 MY_COMBINATION_NOT_FOUND`를 반환하면 `false`로 표시하며, 일시적 장애 시에만
+조합 로컬 `context.saved`로 폴백한다. 조합 편집·생성으로 확정된 구성은 EVT-005(`action=DRAFT`)를,
+CMB-018 저장 요청은 EVT-005(`action=SAVE`)를 outbox에 기록한다.
+
+## 조합 저장 API (CMB-018)
+
+| 항목 | 계약 |
+| --- | --- |
+| API | 나만의 조합 저장 요청 (저장 전용) |
+| Method/URI | `PUT /api/v1/combinations/{combinationId}/saved` |
+| 필수 헤더 | `X-User-Id`(Gateway 주입 사용자 ID), `Idempotency-Key`(UUID), `If-Match`(현재 조합 version 양의 정수) |
+| 요청 본문 | `{"saved": true}` (`saved=true`만 허용) |
+| 성공 응답 | `200` `{"success": true, "data": {"combinationId", "saved", "version", "eventId"}, "error": null}` |
+| 멱등성 | 동일 `(owner, Idempotency-Key)` + 동일 `(combinationId, version, saved)` 재요청은 기존 `200` 응답(동일 `eventId`) 재반환 |
+| 저장 전용 정책 | 최초 요청에서 `saved=false`는 `400 VALIDATION_ERROR`(명령·outbox 미기록). 이미 `saved=true`로 처리된 키를 `saved=false`·다른 `If-Match`·다른 `combinationId`로 재사용하면 `422 COMMAND_PAYLOAD_MISMATCH` |
+| 트랜잭션 | `combination_detail.context.saved=true`, `combination_save_command` 기록, `outbox_event` EVT-005(`action="SAVE"`, `CombinationSaveRequested`) 추가를 단일 DB 트랜잭션으로 커밋 |
+| 오류 코드 | `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 COMBINATION_NOT_FOUND`, `409 VERSION_CONFLICT`, `422 COMMAND_PAYLOAD_MISMATCH`, `428 PRECONDITION_REQUIRED` |
+
+```http
+PUT /api/v1/combinations/combination-sample-001/saved
+X-User-Id: user-1
+Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000
+If-Match: 1
+Content-Type: application/json
+
+{"saved": true}
+```
+
+```json
+{
+  "success": true,
+  "data": {
+    "combinationId": "combination-sample-001",
+    "saved": true,
+    "version": 1,
+    "eventId": "0193f2a4-5b6c-7d8e-9f01-23456789abcd"
+  },
+  "error": null
+}
+```
+
+- 저장 취소(나만의 조합 삭제)는 Order 도메인(`ORD-021`/`ORD-024`)에서 수행한다. CMB-018은 저장(`saved=true`) 전용이다.
+- CMB-018은 조합 `version`을 증가시키지 않으며, `If-Match`가 DB의 최신 `version`과 다르면 `409 VERSION_CONFLICT`를 반환한다.
+
+## 내부 스냅샷 API (CMB-I01)
+
+| 항목 | 계약 |
+| --- | --- |
+| API | Order 장바구니 담기·구매 연동용 현재 조합 스냅샷 조회 |
+| Method/URI | `GET /internal/v1/combinations/{combinationId}/snapshot?userId={userId}` |
+| 인증/파라미터 | Gateway 외부 차단, `X-Internal-Key` 헤더 필수, `userId` 쿼리 필수(`[A-Za-z0-9_-]{1,128}`) |
+| 성공 응답 | `200` `{"success": true, "data": <CombinationSnapshot>, "error": null}` |
+| 응답 필드 | `combinationId`, `title`, `imageUrl`, `version`, `situationKey`, `mode`, `servings`, `items`(`productId`, `skuId`, `quantity`, `role`), `allergyWarningCount`, `cannotEatWarningCount` |
+| 포함 기준 | 현재 `excluded=false`인 항목만 `items`와 경고 집계(`allergyWarningCount`, `cannotEatWarningCount`)에 포함. 포함 항목이 없거나 상품·수량 스냅샷이 손상된 경우 `400 VALIDATION_ERROR` |
+| 오류 코드 | `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 COMBINATION_NOT_FOUND` |
+
+```http
+GET /internal/v1/combinations/combination-sample-001/snapshot?userId=user-1
+X-Internal-Key: <internal-key>
+```
+
+```json
+{
+  "success": true,
+  "data": {
+    "combinationId": "combination-sample-001",
+    "title": "가상 레시피 조합",
+    "imageUrl": null,
+    "version": 1,
+    "situationKey": "GENERAL",
+    "mode": "COOK",
+    "servings": 1,
+    "items": [
+      {"productId": "0001002", "skuId": null, "quantity": 3, "role": "MAIN"},
+      {"productId": "0002001", "skuId": null, "quantity": 1, "role": "MAIN"}
+    ],
+    "allergyWarningCount": 0,
+    "cannotEatWarningCount": 0
+  },
+  "error": null
+}
+```
 
 ## 내부 생성 API
 
@@ -120,6 +202,7 @@ EVT-005(action=DRAFT)를 outbox에 기록한다.
 | 428 | PRECONDITION_REQUIRED | 현재 조합 버전을 확인한 뒤 다시 시도해 주세요. |
 | 409 | VERSION_CONFLICT | 다른 기기에서 조합이 변경되었습니다. 최신 내용을 불러왔어요. |
 | 409 | COMBINATION_GENERATION_CONFLICT | 같은 생성 요청이 다른 내용으로 이미 접수되었습니다. |
+| 422 | COMMAND_PAYLOAD_MISMATCH | 멱등성 요청 내용이 기존 요청과 다릅니다. |
 | 502 | RECOMMENDATION_GENERATION_FAILED | 추천 이유를 생성하지 못했어요. 다시 시도해 주세요. |
 | 503 | CURRENT_PRODUCT_UNAVAILABLE | 현재 상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요. |
 | 503 | SERVICE_UNAVAILABLE | 서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요. |
@@ -177,7 +260,8 @@ store_completed_combination(db, owner, calculation, context, current_products)
 배포 전 combination 스키마에 서비스 마이그레이션
 `migrations/004_combination_detail.sql`,
 `migrations/005_combination_generation_command.sql`,
-`migrations/006_combination_outbox.sql`을 적용한다.
+`migrations/006_combination_outbox.sql`,
+`migrations/009_combination_save_command.sql`을 적용한다.
 Python 서비스는 기동 시 마이그레이션을 자동 실행하지 않는다.
 `apply.psql`은 테이블 존재 여부를 확인해 shopping과 조합 상세 SQL을 각각 필요한 경우에만 실행한다.
 파일 번호만으로 전체 SQL을 매 기동마다 재실행하는 미사용 헬퍼는 제거했다.
@@ -193,18 +277,32 @@ Catalog·Order의 Cloud Map 주소를 CATALOG_SERVICE_URL·ORDER_SERVICE_URL에 
 Order의 Cloud Map 등록도 필요하다. 실제 반영은 인프라 담당자의 Terraform 적용과 다음 배포에서
 이뤄진다. 키 값을 환경변수 평문이나 코드에 넣지 않는다.
 
-ORD-I05의 현재 응답은 saved와 마지막 조합 version만 제공한다. 같은 조합 version에서 SAVE 후
-UNSAVE를 보내면 version만으로 어느 요청까지 소비됐는지 구분할 수 없다. Redis 발행 성공
-(outbox.published_at)도 Order 소비 완료를 의미하지 않는다. 현재 CMB-018 저장·취소 경로는
-이 PR 범위 밖이며, DRAFT 발행만으로 이 문제를 해결했다고 보지 않는다.
+CMB-011 상세 조회의 `order_saved_status()`는 Order 내부 API `ORD-I05`
+(`GET /internal/v1/users/{owner}/my-combinations/by-combination/{combinationId}`)로 저장 여부를
+확인하며 다음 규칙을 따른다.
 
-WBS 2.5.10의 완료 조건에는 다음을 포함한다.
+- `200` 정상 응답(`data.saved`가 boolean): Order가 반환한 `saved` 값을 그대로 사용한다.
+- `404` + `error.code == "MY_COMBINATION_NOT_FOUND"`: 재시도 없이 즉시 `saved: false`를 반환한다.
+  나만의 조합에서 삭제된 조합이 로컬 `context.saved=true`로 남아 있어도 상세 조회에서
+  `saved: false`로 정확히 반영된다.
+- 타임아웃(`httpx.TimeoutException`), `5xx` 응답(1회 재시도 후 실패), 네트워크 오류,
+  비정상 응답, 그 외 `4xx`(예: `404 ENDPOINT_NOT_FOUND`) 등 일시적·비계약 장애:
+  로컬 `context.saved`로 폴백한다.
 
-- 마지막 저장 요청의 eventId 또는 별도의 단조 증가 요청 순번을 Combination에 기록한다.
-- Order가 반영한 요청의 같은 식별자를 ORD-I05로 확인할 수 있게 양쪽 계약을 합의한다.
-- 마지막 요청이 미반영이면 로컬 마지막 요청 상태를 유지한다. 반영 확인 후 Order 상태를 사용한다.
-- 같은 version에서 SAVE→즉시 조회, SAVE→UNSAVE→즉시 조회, 소비 지연·중복·재시도,
-  Order 404/타임아웃/잘못된 응답, 최종 반영 후 재조회 시나리오를 양쪽 통합 테스트로 검증한다.
+### 알려진 한계 및 주문팀 계약 합의 후속 이슈
+
+- ORD-I05의 현재 응답은 `saved`와 `version`만 제공하며, 반영 완료된 저장 이벤트 식별자(`eventId`)나
+  단조 증가 요청 순번을 포함하지 않는다.
+- 따라서 **CMB-018 저장 직후 Order가 EVT-005(`SAVE`)를 비동기 소비하기 전의 짧은 반영 지연 구간**에는
+  ORD-I05가 `404 MY_COMBINATION_NOT_FOUND`를 반환해 상세 조회에 일시적으로 `saved: false`가 노출될 수 있다.
+  소비 완료 이후 재조회부터는 `saved: true`로 수렴한다.
+- 이 비동기 반영 지연 구간의 정합성 해소는 주문팀과의 ORD-I05 응답 계약 합의(예: 마지막 반영 `eventId` 또는
+  단조 증가 저장 순번 노출)를 전제로 하는 **후속 이슈 대상**이다.
+  - 조합 측에 마지막 저장 요청의 `eventId` 또는 단조 증가 순번을 기록한다.
+  - Order가 반영한 동일 식별자를 ORD-I05로 확인할 수 있도록 양쪽 계약을 합의한다.
+  - 마지막 요청이 미반영이면 로컬 상태를 유지하고, 반영 확인 후(또는 삭제 이후) Order 상태를 사용한다.
+  - 저장 직후 조회, 소비 지연·중복·재시도, 삭제 후 `404 MY_COMBINATION_NOT_FOUND`, 장애 폴백 시나리오를
+    양쪽 통합 테스트로 검증한다.
 
 ## 검증
 

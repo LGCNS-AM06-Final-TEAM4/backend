@@ -10,9 +10,14 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from app.models.combination import Combination, CombinationOutbox
+from app.models.combination import (
+    Combination,
+    CombinationOutbox,
+    CombinationSaveCommand,
+)
 from app.models.generation_job import GenerationJob
 from app.models.shopping import Shopping
 from app.schemas.combination_detail import CombinationUpdate, DetailContext
@@ -115,6 +120,44 @@ def test_postgres_save_receipt_and_save_outbox(pg_repo, completed):
         ).all()
         assert len(save_rows) == 1
         assert save_rows[0].event_id == responses[0]["eventId"]
+
+
+def test_postgres_save_outbox_insert_failure_rolls_back_all(pg_repo, completed):
+    cid = completed[1].combinationId
+    with pg_repo.sessions() as db:
+        store_completed_combination(db, "test-user", *completed)
+        db.commit()
+        db.execute(text(
+            "ALTER TABLE outbox_event "
+            "ADD CONSTRAINT test_save_outbox_insert_failure "
+            "CHECK (false) NOT VALID"
+        ))
+        db.commit()
+
+    with pg_repo.sessions() as db, pytest.raises(IntegrityError) as exc_info:
+        save_combination(
+            db,
+            cid,
+            "test-user",
+            str(uuid4()),
+            1,
+            True,
+        )
+    orig = exc_info.value.orig
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    assert sqlstate == "23514"
+    assert getattr(getattr(orig, "diag", None), "constraint_name", None) == (
+        "test_save_outbox_insert_failure"
+    )
+
+    with pg_repo.sessions() as db:
+        row = db.get(Combination, cid)
+        assert row.version == 1
+        assert row.context["saved"] is False
+        assert db.query(CombinationSaveCommand).count() == 0
+        outbox = db.query(CombinationOutbox).all()
+        assert len(outbox) == 1
+        assert outbox[0].payload["action"] == "DRAFT"
 
 
 @pytest.mark.parametrize("edit_kind", ["patch", "item_edit"])

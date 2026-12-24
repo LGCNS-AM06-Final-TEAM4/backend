@@ -290,6 +290,15 @@ async def test_saved_status_retries_only_transient_failures(
             self.status_code = status_code
 
         def json(self):
+            if self.status_code == 404:
+                return {
+                    "success": False,
+                    "data": None,
+                    "error": {
+                        "code": "MY_COMBINATION_NOT_FOUND",
+                        "message": "내 조합을 찾을 수 없어요.",
+                    },
+                }
             return {"success": True, "data": {"saved": True}}
 
     class FakeAsyncClient:
@@ -381,3 +390,49 @@ async def test_saved_status_non_object_or_empty_200_uses_fallback(monkeypatch, b
         app=SimpleNamespace(state=SimpleNamespace(combination_settings=settings))
     )
     assert await order_saved_status(request, "user-1", "cmb-1", True) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_code, expected", [
+    ("MY_COMBINATION_NOT_FOUND", False),
+    ("ENDPOINT_NOT_FOUND", True),
+])
+async def test_saved_status_404_distinguishes_deleted_from_endpoint_error(
+    monkeypatch, error_code, expected,
+):
+    calls = 0
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return SimpleNamespace(
+                status_code=404,
+                json=lambda: {
+                    "success": False,
+                    "data": None,
+                    "error": {"code": error_code, "message": "not found"},
+                },
+            )
+
+    monkeypatch.setattr("app.api.combination_details.httpx.AsyncClient", FakeAsyncClient)
+    settings = Settings(
+        _env_file=None,
+        db_password="test-only",
+        order_service_url="http://order-service:8086",
+        internal_key="test-only",
+    )
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(combination_settings=settings))
+    )
+    assert await order_saved_status(request, "user-1", "cmb-1", True) is expected
+    assert calls == 1
