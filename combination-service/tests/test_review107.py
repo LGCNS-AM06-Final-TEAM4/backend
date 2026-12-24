@@ -152,6 +152,63 @@ def test_pref_command(shopping, monkeypatch, save, body):
     assert res.json()["data"]["defaultHeadcount"] == (3 if save else None)
 
 
+@pytest.mark.parametrize("still_down", [False, True])
+def test_preference_recovery(shopping, monkeypatch, still_down):
+    client, _ = shopping
+    cfg = client.app.state.settings
+    cfg.internal_key = "test"
+    cfg.household_read_url = "https://pref/{userId}"
+    cfg.household_write_url = "https://pref/{userId}/household-size"
+    reads = MagicMock(
+        side_effect=[
+            httpx.ReadTimeout("unavailable"),
+            *([httpx.ReadTimeout("still unavailable")] if still_down else []),
+            httpx.Response(
+                200,
+                json={"onboarding": {"answers": {"householdSize": "TWO"}}},
+                headers={"Preference-Profile-Version": "v7"},
+                request=httpx.Request("GET", "https://pref/"),
+            ),
+        ]
+    )
+    writes = MagicMock(
+        return_value=httpx.Response(
+            204,
+            headers={"Preference-Profile-Version": "v8"},
+            request=httpx.Request("PATCH", "https://pref/"),
+        )
+    )
+    monkeypatch.setattr(household.httpx, "get", reads)
+    monkeypatch.setattr(household.httpx, "patch", writes)
+    data = client.post(URL, json={"inputType": "TEXT", "utterance": "집들이 4명"}).json()["data"]
+    assert data["defaultHeadcount"] is None
+    path = f"{URL}/{data['requestId']}"
+    key = str(uuid4())
+
+    def confirm():
+        return client.patch(
+            path + "/conditions",
+            headers={"Idempotency-Key": key},
+            json={"confirm": True, "saveHeadcountAsDefault": True},
+        )
+
+    if still_down:
+        failed = confirm()
+        assert failed.status_code == 503
+        assert failed.json()["error"]["code"] == "SAVE_RESULT_UNKNOWN"
+        writes.assert_not_called()
+    saved = confirm()
+    assert saved.status_code == 200
+    assert saved.json()["data"]["status"] == "CONFIRMED"
+    assert client.get(path).json()["data"]["defaultHeadcount"] == 4
+    assert confirm().json() == saved.json()
+    assert reads.call_count == (3 if still_down else 2)
+    writes.assert_called_once()
+    assert writes.call_args.kwargs["headers"]["If-Preference-Profile-Version"] == "v7"
+    assert writes.call_args.kwargs["headers"]["Idempotency-Key"] == key
+    assert writes.call_args.kwargs["json"] == {"headcount": 4}
+
+
 def test_unconfigured_unchecked(shopping):
     client, _ = shopping
     data = client.post(URL, json={"inputType": "TEXT", "utterance": "집들이 3명"}).json()["data"]
