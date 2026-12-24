@@ -45,6 +45,8 @@ def test_trusted():
         "data": "user-1",
         "error": None,
     }
+    assert c.get("/check", headers={"X-User-Id": "u" * 128}).status_code == 200
+    assert c.get("/check", headers={"X-User-Id": "u" * 129}).json()["error"]["code"] == "UNAUTHORIZED"
     assert c.get("/missing").json()["error"]["code"] == "ENDPOINT_NOT_FOUND"
     not_allowed = c.post("/check")
     assert not_allowed.status_code == 405

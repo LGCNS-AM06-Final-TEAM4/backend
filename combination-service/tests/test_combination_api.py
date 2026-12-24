@@ -22,7 +22,7 @@ def api(engine, completed, monkeypatch):
     with Session(engine) as db:
         store_completed_combination(db, "user-1", *completed)
         db.commit()
-    app = create_app(Settings(_env_file=None, db_password="test-only"))
+    app = create_app(Settings(_env_file=None, db_password="test-only", trust_gateway=True))
 
     def database():
         with Session(engine) as db:

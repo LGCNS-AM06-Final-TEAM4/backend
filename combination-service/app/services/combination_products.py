@@ -24,7 +24,11 @@ class CatalogProducts:
             if response.status_code != 200:
                 raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
             body = response.json()
-            if body.get("success") is not True or body.get("error") is not None:
+            if (
+                not isinstance(body, dict)
+                or body.get("success") is not True
+                or body.get("error") is not None
+            ):
                 raise ValueError("invalid envelope")
             data = body.get("data")
             if not isinstance(data, dict):
@@ -103,7 +107,11 @@ class CatalogProducts:
                             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
                         else:
                             detail = response.json()
-                            if detail.get("success") is not True or detail.get("error") is not None:
+                            if (
+                                not isinstance(detail, dict)
+                                or detail.get("success") is not True
+                                or detail.get("error") is not None
+                            ):
                                 raise ValueError("invalid detail envelope")
                             row = detail["data"]
                             matches = [option for option in row["options"]

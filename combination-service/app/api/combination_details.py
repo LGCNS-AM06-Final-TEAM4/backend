@@ -7,6 +7,7 @@ import httpx
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
+from app.api.common import owner
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.schemas.combination_detail import (
@@ -28,12 +29,7 @@ router = APIRouter(prefix="/api/v1/combinations", tags=["combinations"])
 
 
 def combination_owner(request: Request) -> str:
-    # Gateway strips external X-User-Id and injects the authenticated member ID.
-    # Deploy on a private service port, as required by AGENTS.md.
-    values = request.headers.getlist("X-User-Id")
-    if len(values) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", values[0]):
-        raise CombinationError(401, "UNAUTHORIZED")
-    return values[0]
+    return owner(request)
 
 
 async def current_products(request: Request) -> AsyncIterator[CatalogProducts]:

@@ -89,6 +89,42 @@ async def test_catalog_failures_never_fall_back_to_generation_price(completed, c
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("batch_body", [None, [], {}])
+async def test_catalog_batch_non_object_uses_unavailable(completed, batch_body):
+    _, context, _ = completed
+    reviews = []
+
+    def respond(request):
+        return httpx.Response(200, json=batch_body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond),
+                                 base_url="http://catalog") as client:
+        with pytest.raises(CombinationError, match="CURRENT_PRODUCT_UNAVAILABLE"):
+            await CatalogProducts(client, "test-key").current(context, "user-1", reviews)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("detail_body", [None, [], {}])
+async def test_catalog_detail_non_object_uses_unavailable(completed, detail_body):
+    _, context, products = completed
+    context = context.model_copy(update={"items": [
+        item.model_copy(update={"skuId": "sku-001"}) for item in context.items
+    ]})
+    reviews = [{"productId": item.productId, "skuId": "sku-001",
+                "warnings": [], "allergyChecked": True} for item in products]
+
+    def respond(request):
+        if request.method == "POST":
+            return httpx.Response(200, json=batch_payload(products))
+        return httpx.Response(200, json=detail_body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond),
+                                 base_url="http://catalog") as client:
+        with pytest.raises(CombinationError, match="CURRENT_PRODUCT_UNAVAILABLE"):
+            await CatalogProducts(client, "test-key").current(context, "user-1", reviews)
+
+
+@pytest.mark.asyncio
 async def test_deleted_product_does_not_block_the_whole_combination(completed):
     _, context, products = completed
     deleted_id = context.items[-1].productId
