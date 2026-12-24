@@ -12,6 +12,8 @@ from app.core.config import get_settings
 
 ERROR_MESSAGES = {
     "UNAUTHORIZED": "로그인이 필요합니다.",
+    "JOB_NOT_FOUND": "작업을 찾을 수 없습니다.",
+    "JOB_ALREADY_FINISHED": "이미 종료된 작업입니다.",
     "FORBIDDEN": "다른 사용자의 조합에는 접근할 수 없습니다.",
     "PRECONDITION_REQUIRED": "현재 조합 버전을 확인한 뒤 다시 시도해 주세요.",
     "VERSION_CONFLICT": "다른 기기에서 조합이 변경되었습니다. 최신 내용을 불러왔어요.",
@@ -24,7 +26,6 @@ ERROR_MESSAGES = {
     "SERVICE_UNAVAILABLE": "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
     "MAIN_COMPOSITION_INVALID": "메인 조합이 올바르지 않습니다.",
     "SIDE_CANDIDATES_INSUFFICIENT": "추천할 수 있는 간식 또는 음료가 부족합니다.",
-    "JOB_NOT_FOUND": "작업을 찾을 수 없습니다.",
     "COMMAND_PAYLOAD_MISMATCH": "멱등성 요청 내용이 기존 요청과 다릅니다.",
     "EVENT_CARD_NOT_FOUND": "선택한 카드나 확정 조건을 찾을 수 없습니다.",
     "CONDITIONS_NOT_CONFIRMED": "카드의 확정 조건이 변경되었거나 아직 확정되지 않았습니다.",
