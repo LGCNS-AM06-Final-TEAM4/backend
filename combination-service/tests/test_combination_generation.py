@@ -81,7 +81,7 @@ async def live_generation(engine, generation_request, monkeypatch):
         return sdk
 
     monkeypatch.setattr(llm_client, "AsyncOpenAI", new_client)
-    settings = Settings(_env_file=None, db_password="test-only", llm_mode="live",
+    settings = Settings(_env_file=None, db_password="test-only", llm_mode="live", trust_gateway=True,
                         openai_api_key="test-only", internal_api_key="internal-test",
                         openai_recommendation_model="gpt-5.4-mini")
     app = create_app(settings)
@@ -101,6 +101,26 @@ async def live_generation(engine, generation_request, monkeypatch):
     yield app, calls, control, settings
     for sdk in clients:
         await sdk.close()
+
+
+@pytest.mark.asyncio
+async def test_public_result_rejects_headers_without_gateway_trust(live_generation, generation_request):
+    app, calls, _, settings = live_generation
+    app.state.settings = settings.model_copy(update={"trust_gateway": False})
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        generated = await c.post(
+            "/internal/v1/combinations", json=generation_request.model_dump(mode="json"),
+            headers={"X-Internal-Key": "internal-test"},
+        )
+        assert generated.status_code == 200
+        path = f"/api/v1/combinations/{generation_request.context.combinationId}"
+        headers = {"X-User-Id": "user-1", "If-Match": "1"}
+        detail = await c.get(path, headers=headers)
+        changed = await c.patch(path, headers=headers, json={"sliderLevel": 1})
+        assert detail.status_code == changed.status_code == 401
+        assert detail.json()["error"]["code"] == "UNAUTHORIZED"
+        assert changed.json()["error"]["code"] == "UNAUTHORIZED"
+    assert len(calls) == 1
 
 
 @pytest.mark.asyncio

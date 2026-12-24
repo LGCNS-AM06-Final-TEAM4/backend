@@ -35,9 +35,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     python -m venv /testvenv \
  && /testvenv/bin/pip install -r requirements.txt pytest pytest-asyncio \
  && node --test tests/test_publish_output.mjs \
- && /testvenv/bin/python -m pytest -q \
-     --ignore=tests/test_s3_catalog_batch.py \
-     --ignore=tests/test_catalog_release_integration.py
+ && /testvenv/bin/python -m pytest -q
 
 FROM python:${PYTHON_VERSION}-slim
 RUN useradd --system --uid 10001 app
