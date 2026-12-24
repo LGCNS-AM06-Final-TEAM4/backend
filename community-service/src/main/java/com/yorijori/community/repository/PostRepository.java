@@ -82,6 +82,7 @@ public class PostRepository {
                         rs.getString("post_id"),
                         rs.getString("author_user_id"),
                         rs.getString("author_nickname_snapshot"),
+                        rs.getString("purchase_combination_id"),
                         rs.getString("title"),
                         rs.getString("introduction"),
                         rs.getObject("published_at", OffsetDateTime.class).toInstant(),

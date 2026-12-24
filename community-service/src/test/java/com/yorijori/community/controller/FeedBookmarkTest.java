@@ -1,6 +1,7 @@
 package com.yorijori.community.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -184,6 +185,15 @@ class FeedBookmarkTest {
             executor.shutdownNow();
         }
         assertThat(rowCount()).isEqualTo(1);
+    }
+
+    @Test
+    void databaseErrorShowsConstraintWithoutUserId() throws Exception {
+        save("f1", "viewer");
+
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO post_bookmark (user_id, post_id) VALUES (?, ?)", "viewer", "f1"))
+                .hasMessageContaining("pk_post_bookmark")
+                .hasMessageNotContaining("viewer");
     }
 
     @Test

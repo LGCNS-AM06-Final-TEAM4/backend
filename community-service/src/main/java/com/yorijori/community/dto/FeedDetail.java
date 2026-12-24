@@ -10,6 +10,7 @@ public record FeedDetail(Post post, List<String> imageUrls, List<String> hashtag
             String feedId,
             String authorUserId,
             String authorNickname,
+            String purchaseCombinationId,
             String title,
             String intro,
             Instant sharedAt,
