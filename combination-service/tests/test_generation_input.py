@@ -17,6 +17,7 @@ from app.services.generation_samples import SampleProducts, create_candidates, s
 from app.services.job_repository import JobRepository
 from app.services.job_worker import run_one
 from tests.test_confirmation import create
+from tests.test_generation_jobs import counts
 
 CARDS = ("DUDU_PICK", "SEASON", "PERSONAL", "DEFAULT")
 
@@ -123,6 +124,69 @@ def test_cards_that_cannot_be_used_do_not_create_jobs(flow):
         db.get(Shopping, path.rsplit("/", 1)[1]).expires = 0
     assert code(accept(client, path, card)) == not_found
     assert job_count(sessions) == 0
+
+
+def cancel(client, job_id, user="user-a"):
+    response = client.delete("/api/v1/ai-shopping/jobs/" + job_id, headers={"X-User-Id": user})
+    return response.status_code, response.json()["error"]["code"] if response.content else None
+
+
+@pytest.mark.parametrize("claimed", [False, True])
+def test_canceled_combination_job_leaves_no_result(flow, claimed):
+    client, _, repo = flow
+    path, cards = cards_for(client, "집들이 4명")
+    headers = key()
+    job_id = accept(client, path, cards["DEFAULT"], headers).json()["data"]["jobId"]
+    claim = repo.claim() if claimed else None
+    not_found = (404, "JOB_NOT_FOUND")
+    assert cancel(client, job_id, "user-b") == cancel(client, str(uuid4())) == not_found
+    assert cancel(client, job_id) == (204, None)
+    assert cancel(client, job_id) == (409, "JOB_ALREADY_FINISHED")
+    status = client.get("/api/v1/ai-shopping/jobs/" + job_id).json()["data"]
+    assert (status["type"], status["status"]) == ("COMBINATION", "CANCELED")
+    assert status["resultId"] is None and status["errorCode"] is None
+    if claimed:
+        assert not repo.renew(claim)
+        assert not repo.fail(claim, "COMBINATION_EXECUTION_FAILED")
+    assert not asyncio.run(run_one(repo, create_candidates(client.app.state.settings)))
+    assert counts(repo) == (1, 0, 0)
+    # The same key replays the canceled job; the card is still usable with a new key.
+    replay = accept(client, path, cards["DEFAULT"], headers).json()["data"]
+    assert replay == {"jobId": job_id, "status": "CANCELED"}
+    again = accept(client, path, cards["DEFAULT"]).json()["data"]
+    assert again["jobId"] != job_id and again["status"] == "RUNNING"
+    assert asyncio.run(run_one(repo, create_candidates(client.app.state.settings)))
+    assert counts(repo) == (2, 1, 1)
+
+
+def test_cancel_while_worker_calculates_discards_the_result(flow):
+    client, _, repo = flow
+    path, cards = cards_for(client, "집들이 4명")
+    job_id = accept(client, path, cards["DEFAULT"]).json()["data"]["jobId"]
+    complete, attempts = repo.complete, []
+
+    def cancel_first(*args):
+        attempts.append(cancel(client, job_id))
+        attempts.append(complete(*args))
+        return attempts[-1]
+
+    repo.complete = cancel_first
+    assert asyncio.run(run_one(repo, create_candidates(client.app.state.settings)))
+    assert attempts == [(204, None), False]
+    assert counts(repo) == (1, 0, 0)
+
+
+@pytest.mark.parametrize("outcome", ["SUCCEEDED", "FAILED"])
+def test_finished_combination_job_cannot_be_canceled(flow, outcome):
+    client, _, repo = flow
+    path, cards = cards_for(client, "집들이 4명")
+    job_id = accept(client, path, cards["DEFAULT"]).json()["data"]["jobId"]
+    if outcome == "SUCCEEDED":
+        assert asyncio.run(run_one(repo, create_candidates(client.app.state.settings)))
+    else:
+        assert repo.fail(repo.claim(), "COMBINATION_INCOMPLETE")
+    assert cancel(client, job_id) == (409, "JOB_ALREADY_FINISHED")
+    assert client.get("/api/v1/ai-shopping/jobs/" + job_id).json()["data"]["status"] == outcome
 
 
 def test_replay_survives_later_condition_changes(flow):
