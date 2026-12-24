@@ -65,7 +65,7 @@ public class MyCombinationController {
                     + "SAVED 항목: savedCombinationId, title, imageUrl, itemCount, totalAmount, savedAt, purchased, shared(선택 삭제 모달 문구용). "
                     + "DRAFT 항목: savedCombinationId, combinationId(S-08에서 이어서 수정), title, imageUrl, itemCount, totalAmount, updatedAt, expiresAt. "
                     + "임시 저장은 시작된 시각부터 7일이 지나면 목록에서 빠진다(수정해도 만료 시각은 그대로, FN-CMB-049). 개수 제한은 없다(팀 결정). "
-                    + "S-08에서 저장 해제한 조합은 해제한 시각부터 7일. ORD-021·024로 삭제한 조합은 어느 탭에도 없다. "
+                    + "저장했던 조합은 임시 저장으로 돌아오지 않는다: ORD-021·024로 삭제한 조합은 어느 탭에도 없다(S-08에는 저장 해제가 없다). "
                     + "마이페이지 카드는 tab=SAVED&size=3, 이벤트 제안 배너(S-06a)는 tab=DRAFT&size=1.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공 (없으면 items: [], totalCount 0)")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (잘못된 tab, size가 1~50 밖, cursor 형식 오류)",
