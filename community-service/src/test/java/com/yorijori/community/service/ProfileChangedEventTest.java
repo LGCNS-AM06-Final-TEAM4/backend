@@ -20,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -36,7 +37,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(properties = {
         "events.enabled=true",
         "events.retry-delay=100ms",
+        "events.unknown-hold=1s",
         "clients.internal-key=test-key",
+        "spring.cloud.openfeign.client.config.default.read-timeout=300",
         "resilience4j.circuitbreaker.configs.default.wait-duration-in-open-state=300ms"})
 @ActiveProfiles("pgtest")
 @Testcontainers(disabledWithoutDocker = true)
@@ -68,8 +71,8 @@ class ProfileChangedEventTest {
     private CircuitBreakerRegistry circuitBreakers;
 
     @Autowired
-    @Qualifier("identityEventSubscriber")
-    private EventStreamSubscriber subscriber;
+    @Qualifier("eventWorkers")
+    private SmartLifecycle subscriber;
 
     @DynamicPropertySource
     static void identityUrl(DynamicPropertyRegistry registry) {
@@ -138,9 +141,10 @@ class ProfileChangedEventTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {401, 429, 500})
+    @ValueSource(ints = {0, 200, 401, 429, 500}) // 0은 연결 끊김, 200은 응답 지연
     void keepsRetryingUntilIdentityRecovers(int status) {
         identity.status = status;
+        identity.delayMillis = status == 200 ? 1000 : 0;
         publish("e1", "u1", 1);
 
         // 그 밖의 오류를 포기하는 횟수(5번)를 넘겨도 버리지 않는다
@@ -158,7 +162,6 @@ class ProfileChangedEventTest {
     void invalidEventIsSetAsideAndNextEventIsProcessed() {
         publishRaw("no-user", "ProfileChanged", "u1", 1, "{\"changedAt\":\"2026-12-22T05:00:00Z\"}");
         publishRaw("null-payload", "ProfileChanged", "u1", 1, "null");
-        publishRaw("other-type", "SomethingElse", "u1", 9, "x");
         awaitAcknowledged();
         assertThat(redis.opsForStream().size(DEAD_STREAM)).isEqualTo(2);
         assertThat(identity.requests).isEmpty();
@@ -177,6 +180,19 @@ class ProfileChangedEventTest {
         publish("ok", "u1", 1);
         awaitAcknowledged();
         assertThat(nickname("mine-1")).isEqualTo("정상");
+    }
+
+    /** 회원 탈퇴(EVT-001) 처리는 WBS 3.6.12에서 만든다. 그때까지 버리지 않고 격리 스트림에 남긴다. */
+    @Test
+    void userWithdrawnIsKeptInDeadStreamWithoutBlockingOthers() {
+        publishRaw("withdrawn", "UserWithdrawn", "u1", 9, "{\"userId\":\"u1\"}");
+        publish("e1", "u1", 1);
+        awaitAcknowledged();
+
+        assertThat(nickname("mine-1")).isEqualTo("새이름");
+        assertThat(redis.<String, String>opsForStream().range(DEAD_STREAM, Range.unbounded())).singleElement()
+                .satisfies(dead -> assertThat(dead.getValue()).containsEntry("eventId", "withdrawn")
+                        .containsEntry("eventType", "UserWithdrawn").containsEntry("payload", "{\"userId\":\"u1\"}"));
     }
 
     private void insertPost(String feedId, String authorUserId) {
