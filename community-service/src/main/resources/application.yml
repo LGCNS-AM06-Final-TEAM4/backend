@@ -14,6 +14,8 @@ spring:
       maximum-pool-size: 10
       minimum-idle: 2
       connection-timeout: 30000
+      data-source-properties:
+        logServerErrorDetail: false # DB 오류 메시지에 회원 ID 같은 실제 값이 붙어 로그에 남지 않게 한다
   jpa:
     open-in-view: false
     hibernate:

@@ -35,7 +35,8 @@ public class FeedController {
 
     @Operation(summary = "API-COM-002 피드 상세 조회",
             description = "price는 정가, discountPrice는 판매가입니다. totalAmount는 품절 상품을 뺀 판매가 × 수량 합계이고, "
-                    + "soldOutCount는 품절된 상품 종류 수입니다. 작성자 사진 조회에 실패하면 profileImageUrl은 null입니다.")
+                    + "soldOutCount는 품절된 상품 종류 수입니다. 작성자 사진 조회에 실패하면 profileImageUrl은 null입니다. "
+                    + "purchaseCombinationId는 본인 글일 때만 있고, 남의 글이면 null입니다.")
     @GetMapping("/{feedId}")
     public ApiResponse<FeedDetailResponse> getDetail(@PathVariable String feedId,
                                                      @RequestHeader(LoginInterceptor.USER_ID_HEADER) String userId) {
