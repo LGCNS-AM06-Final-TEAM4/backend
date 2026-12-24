@@ -7,6 +7,7 @@ import pytest
 from app.services.combination_calculator import calculate_combination
 from app.services.combination_catalog import SampleCandidateProvider
 from app.services.combination_models import CalculationInputError, parse_calculation_input
+from app.services.edit_catalog import normalize_allergy_codes
 from app.services.quantity_policy import DEFAULT_POLICY, POLICIES
 from tests.generation_data_sample import NAMES, PRODUCTS, VERSION, catalog_items, line
 
@@ -167,3 +168,22 @@ def test_other_semantic_ids_must_be_an_array_of_ids(value):
     request["packageSpecs"]["0000101"]["otherSemanticIds"] = value
     with pytest.raises(CalculationInputError):
         parse_calculation_input(request)
+
+
+@pytest.mark.parametrize("term", ["갑각류", "새우", "게", "CRUSTACEAN"])
+def test_group_only_allergen_label_is_a_conflict(term):
+    def label(row):
+        return {**row, "allergens": [{"allergenCode": "CRUSTACEAN"}]}
+
+    codes = sorted(normalize_allergy_codes([term]))
+    result = calculate(SOY_SAUCE, avoid={"allergenCodes": codes}, change=label)
+    assert result["items"] == []
+    assert "ALLERGEN_CONFLICT" in result["candidateExclusions"][0]["codes"]
+
+
+def test_allergen_groups_do_not_add_unrelated_members():
+    assert normalize_allergy_codes(["새우"]) == {"SHRIMP", "CRUSTACEAN"}
+    assert {"SHRIMP", "CRAB"} <= normalize_allergy_codes(["CRUSTACEAN"])
+    assert "GOAT_MILK_POWDER" in normalize_allergy_codes(["우유"])
+    assert "NUTS" in normalize_allergy_codes(["호두"])
+    assert "WALNUT" not in normalize_allergy_codes(["아몬드"])

@@ -17,7 +17,7 @@ from app.services.combination_catalog import CatalogCandidateProvider, CatalogEr
 from app.services.combination_products import CatalogProducts
 from app.services.generation_data import GenerationData, Source, load_generation_data, term_in
 from app.services.job_worker import run_one
-from tests.generation_data_sample import NAMES, PRODUCTS, catalog_items, source
+from tests.generation_data_sample import NAMES, PRODUCTS, catalog_items, line, recipe, source
 from tests.test_generation_input import CARDS, accept, cards_for, flow, snapshot_of  # noqa: F401
 
 KEY = "test-internal-key"
@@ -121,7 +121,18 @@ def test_exclusions_and_allergens_never_drop_an_ingredient(conditions, expected)
 
 def test_conditions_for_product_selection_are_frozen():
     avoid = build(dishes=["연어구이"], allergens=["우유"], excludes=["오이", "게"])["avoid"]
-    assert avoid == {"allergenCodes": ["MILK"], "terms": ["오이", "우유"]}
+    assert avoid["terms"] == ["오이", "우유"]
+    assert {"MILK", "GOAT_MILK"} <= set(avoid["allergenCodes"])
+
+
+@pytest.mark.parametrize("term", ["갑각류", "새우", "게"])
+def test_product_labeled_only_as_crustacean_blocks_the_recipe(term):
+    data = source()
+    data["products"]["0000301"]["allergenCodes"] = ["CRUSTACEAN"]
+    data["recipes"] = [recipe("R-TOFU", "두부구이", line(1, "두부", "TOFU", "300", "g"))]
+    data["situations"] = []
+    assert picked(data=data, dishes=["두부구이"]) == "R-TOFU"
+    assert picked(data=data, dishes=["두부구이"], allergens=[term]) is None
 
 
 def test_name_rules():

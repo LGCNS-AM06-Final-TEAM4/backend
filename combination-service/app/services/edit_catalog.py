@@ -97,6 +97,29 @@ ALLERGEN_TERM_TO_CODES: dict[str, tuple[str, ...]] = {
 }
 
 
+# Catalog may label a product with only the group ("CRUSTACEAN") or only a member ("SHRIMP").
+ALLERGEN_GROUPS: dict[str, frozenset[str]] = {
+    "CRUSTACEAN": frozenset({"SHRIMP", "CRAB"}),
+    "MOLLUSC": frozenset({"SQUID", "SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"}),
+    "FISH": frozenset({"MACKEREL"}),
+    "NUTS": frozenset(
+        {"ALMOND", "WALNUT", "CASHEW", "PISTACHIO", "HAZELNUT", "MACADAMIA", "PINE_NUT"}
+    ),
+    "MILK": frozenset({
+        "GOAT_MILK", "GOAT_MILK_POWDER", "SHEEP_MILK", "SKIM_MILK_POWDER", "RAW_MILK_UNSPECIFIED",
+    }),
+    "SOY": frozenset({"SOY_MILK"}),
+}
+
+
+def with_allergen_groups(codes: set[str]) -> set[str]:
+    """A group adds its members and a member adds its group, but never the other members."""
+    return codes.union(
+        *(members for group, members in ALLERGEN_GROUPS.items() if group in codes),
+        {group for group, members in ALLERGEN_GROUPS.items() if members & codes},
+    )
+
+
 def normalize_allergy_codes(terms) -> set[str]:
     codes: set[str] = set()
     for raw in terms:
@@ -111,7 +134,7 @@ def normalize_allergy_codes(terms) -> set[str]:
             codes.update(mapped)
         elif cleaned.isascii():
             codes.add(cleaned.upper())
-    return codes
+    return with_allergen_groups(codes)
 
 
 def stored_category_id(row, product_id: str) -> str | None:
