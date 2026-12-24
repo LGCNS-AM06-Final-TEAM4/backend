@@ -224,7 +224,7 @@ class JobRepository:
                 } for item in calculation["items"]],
             ))
             db.flush()
-            occurred_at = datetime.fromisoformat(payload["occurredAt"].replace("Z", "+00:00"))
+            occurred_at = datetime.fromisoformat(payload["occurredAt"])
             db.add(
                 CombinationOutbox(
                     event_id=payload["eventId"],

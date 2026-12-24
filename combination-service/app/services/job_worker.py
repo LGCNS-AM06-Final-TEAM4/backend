@@ -5,6 +5,8 @@ import logging
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from app.services.combination_calculator import calculate_combination
 from app.services.combination_models import parse_calculation_input
 
@@ -18,7 +20,14 @@ def draft_payload(claim, result):
         roles = {context["lineRoles"][line] for line in item["recipeLineIds"]}
         if len(roles) != 1:
             raise ValueError("ambiguous item role")
-        if len(item["productId"]) > 64 or not 1 <= item["quantity"] <= 2147483647:
+        product_id, quantity = item["productId"], item["quantity"]
+        if (
+            not isinstance(product_id, str)
+            or not 1 <= len(product_id) <= 64
+            or product_id != product_id.strip()
+            or type(quantity) is not int
+            or not 1 <= quantity <= 2147483647
+        ):
             raise ValueError("EVT-005 item exceeds consumer limits")
         if roles == {"SIDE"}:
             continue
@@ -56,7 +65,7 @@ async def renew_while_running(repository, claim):
         try:
             if not await asyncio.to_thread(repository.renew, claim):
                 return
-        except Exception as error:
+        except SQLAlchemyError as error:
             log.warning("Generation lease renewal failed: %s", type(error).__name__)
 
 
@@ -80,7 +89,7 @@ async def run_one(repository, candidates):
                 await asyncio.to_thread(repository.fail, claim, "DRAFT_CONTEXT_INVALID", result)
                 return True
             await asyncio.to_thread(repository.complete, claim, result, payload)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - persist unexpected worker failures.
         log.error("Generation execution failed: %s", type(error).__name__)
         # complete() has already rolled back if either result or outbox insertion failed.
         # If even this transaction fails, leave the durable claim for lease recovery.
