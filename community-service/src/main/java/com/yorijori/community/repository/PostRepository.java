@@ -1,5 +1,6 @@
 package com.yorijori.community.repository;
 
+import com.yorijori.community.dto.FeedComposition;
 import com.yorijori.community.dto.FeedDetail;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -22,6 +23,26 @@ public class PostRepository {
     public Optional<FeedDetail> findPublished(String feedId, String userId) {
         return findPost(feedId, userId)
                 .map(post -> new FeedDetail(post, findImageUrls(feedId), findHashtags(feedId), findItems(feedId)));
+    }
+
+    /** 게시할 때 저장한 조합 구성. 없거나 게시 상태가 아니면 비어 있다. 품절은 받는 쪽이 확인하므로 거르지 않는다. */
+    @Transactional(readOnly = true)
+    public Optional<FeedComposition> findPublishedComposition(String feedId) {
+        return jdbc.sql("""
+                        SELECT p.post_id, p.title, p.author_nickname_snapshot,
+                               (SELECT ph.image_url FROM post_photo ph
+                                 WHERE ph.post_id = p.post_id ORDER BY ph.position LIMIT 1) AS image_url
+                          FROM post p
+                         WHERE p.post_id = :feedId AND p.status = 'PUBLISHED'
+                        """)
+                .param("feedId", feedId)
+                .query((rs, rowNum) -> new FeedComposition(
+                        rs.getString("post_id"),
+                        rs.getString("title"),
+                        rs.getString("image_url"),
+                        rs.getString("author_nickname_snapshot"),
+                        findCompositionItems(feedId)))
+                .optional();
     }
 
     /** 게시 상태인 글의 작성자. 없거나 게시 상태가 아니면 비어 있다. */
@@ -70,6 +91,13 @@ public class PostRepository {
                         rs.getBoolean("liked"),
                         rs.getBoolean("bookmarked")))
                 .optional();
+    }
+
+    private List<FeedComposition.Item> findCompositionItems(String feedId) {
+        return jdbc.sql("SELECT product_id, quantity FROM post_product WHERE post_id = :feedId ORDER BY position")
+                .param("feedId", feedId)
+                .query((rs, rowNum) -> new FeedComposition.Item(rs.getString("product_id"), rs.getInt("quantity")))
+                .list();
     }
 
     private List<String> findImageUrls(String feedId) {
