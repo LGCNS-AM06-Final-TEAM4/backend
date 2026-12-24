@@ -4,7 +4,8 @@ import asyncio
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
+from time import time
 from uuid import uuid4
 
 import pytest
@@ -12,6 +13,12 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
 from app.models.combination import Combination, CombinationOutbox
+from app.models.generation_job import GenerationJob
+from app.models.shopping import Shopping
+from app.services.card_jobs import Snapshot
+from app.services.event_runtime import EventRuntime
+from app.services.generation_input import CardSnapshots
+from app.services.generation_samples import sample_data
 from app.services.job_repository import JobRepository
 from app.services.job_worker import draft_payload, run_one
 from tests.test_generation_jobs import accept_sample, counts, provider
@@ -32,9 +39,12 @@ def pg_repo():
         db.execute(text(f"CREATE SCHEMA {schema}"))
     engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
     migration_names = [
+        "001_shopping.sql",
+        "002_command.sql",
         "004_combination_detail.sql",
         "005_combination_generation_command.sql",
         "006_combination_outbox.sql",
+        "007_event_cards.sql",
         "008_generation_jobs.sql",
     ]
     migration_dir = Path(__file__).parents[1] / "migrations"
@@ -111,3 +121,49 @@ def test_outbox_insert_failure_is_atomic_on_postgres(pg_repo):
         event.remove(CombinationOutbox, "before_insert", fail)
     assert pg_repo.status("test-user", job["jobId"])["status"] == "FAILED"
     assert counts(pg_repo) == (1, 0, 0)
+
+
+def test_conditions_cannot_change_between_card_check_and_accept(pg_repo):
+    request_id, runtime = str(uuid4()), EventRuntime()
+    conditions = {
+        "situation": "집들이", "headcount": 2, "date": None, "dishes": [], "excludes": [],
+        "allergens": [], "cookingTime": "ANY", "budget": {"type": "ANY", "amountKrw": None},
+    }
+    payload = {"status": "CONFIRMED", "cookMode": "COOK", "conditions": conditions}
+    card_input = Snapshot("test-user", request_id, 1, conditions, "", "COOK")
+    with pg_repo.sessions.begin() as db:
+        db.add(Shopping(
+            id=request_id, owner="test-user", payload=payload, revision=1, expires=time() + 600
+        ))
+        db.flush()
+        card_job = runtime.start_cards(db, card_input, "")
+        db.get(Shopping, request_id).payload = {**payload, "_cardJob": str(card_job)}
+    runtime.execute(pg_repo.sessions.kw["bind"], card_job, card_input)
+    with pg_repo.sessions() as db:
+        card_id = runtime.read(db, card_job).cards[0].eventCardId
+
+    checked, release = Event(), Event()
+    source = CardSnapshots(runtime, sample_data())
+
+    def resolve(db):
+        snapshot = source.resolve(db, "test-user", request_id, card_id)
+        checked.set()
+        assert release.wait(10)
+        return snapshot
+
+    def edit():
+        with pg_repo.sessions.begin() as db:
+            row = db.get(Shopping, request_id, with_for_update=True)
+            row.revision += 1
+            return db.query(GenerationJob).count()
+
+    body = {"requestId": request_id, "eventCardId": card_id}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        accepted = pool.submit(pg_repo.accept_from, "test-user", str(uuid4()), body, resolve)
+        assert checked.wait(10)
+        edited = pool.submit(edit)
+        with pytest.raises(TimeoutError):
+            edited.result(timeout=0.5)
+        release.set()
+        assert accepted.result(10)["status"] == "RUNNING"
+        assert edited.result(10) == 1  # the edit only proceeds once the job is committed

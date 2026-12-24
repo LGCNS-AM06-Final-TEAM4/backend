@@ -7,9 +7,11 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import sessionmaker
 
-from app.api.common import command, failure, ok, owner
+from app.api.common import command, failure, ok, owner, settings
 from app.core.database import get_app_engine
 from app.services.card_jobs import Jobs, jobs
+from app.services.generation_input import CardSnapshots
+from app.services.generation_samples import sample_data
 from app.services.job_contracts import (
     JobError,
     SnapshotProvider,
@@ -40,8 +42,14 @@ def repository(request: Request):
         return injected
     return JobRepository(sessionmaker(bind=get_app_engine(request.app), expire_on_commit=False))
 
+
 def snapshots(request: Request):
-    return getattr(request.app.state, "generation_snapshots", None) or UnavailableSnapshots()
+    injected = getattr(request.app.state, "generation_snapshots", None)
+    if injected is not None:
+        return injected
+    if settings(request).generation_sample_data:
+        return CardSnapshots(jobs(request), sample_data())
+    return UnavailableSnapshots()
 
 
 @router.post("/api/v1/combinations", status_code=202, tags=["combinations"])
@@ -55,13 +63,17 @@ def accept(
     body_dict = body.model_dump()
     existing = repo.existing(owner_id, key, body_dict)
     if existing is None:
-        snapshot = validate_snapshot(
-            source.resolve(owner_id, body.requestId, body.eventCardId),
+        existing = repo.accept_from(
             owner_id,
+            key,
             body_dict,
-            time.time(),
+            lambda db: validate_snapshot(
+                source.resolve(db, owner_id, body.requestId, body.eventCardId),
+                owner_id,
+                body_dict,
+                time.time(),
+            ),
         )
-        existing = repo.accept(owner_id, key, body_dict, snapshot)
     # A replay still acknowledges the same job; CMB-006 exposes its current terminal state.
     return {
         "success": True,

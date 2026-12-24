@@ -231,7 +231,7 @@ services:
   # 환경변수만 읽는다. 그래서 gateway가 Eureka 대신 COMBINATION_SERVICE_URI로 찾아온다.
   combination-service:
     profiles: [all, combination]
-    build:
+    build: &combination-build
       context: ../..
       dockerfile: docker/python/Dockerfile
       args:
@@ -242,7 +242,7 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
-    environment:
+    environment: &combination-env
       DB_HOST: postgres
       DB_PASSWORD: ${COMBINATION_DB_PASSWORD:?.env에 COMBINATION_DB_PASSWORD 필요}
       REDIS_HOST: valkey
@@ -265,10 +265,23 @@ services:
       STT_ENABLED: ${STT_ENABLED:-false}
       HOUSEHOLD_READ_URL: ${HOUSEHOLD_READ_URL:-}
       HOUSEHOLD_WRITE_URL: ${HOUSEHOLD_WRITE_URL:-}
+      # 실제 레시피와 Catalog 상품을 연결하기 전까지 가상 데이터로 조합을 만든다. false면 조합 생성 접수가 503이다
+      GENERATION_SAMPLE_DATA: ${GENERATION_SAMPLE_DATA:-true}
     healthcheck:
       <<: *service-health
       # slim 이미지에는 curl이 없어서 Python으로 health 주소를 확인한다
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8085/actuator/health', timeout=2)"]
+
+  # 접수된 조합 생성 작업을 DB에서 꺼내 계산하는 프로세스. API와 같은 이미지를 쓰고 포트는 없다
+  combination-worker:
+    profiles: [all, combination]
+    build: *combination-build
+    command: ["python", "-m", "app.workers.generation", "--candidate-factory", "app.services.generation_samples:create_candidates"]
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *combination-env
 
   postgres:
     image: postgres:${POSTGRES_VERSION:?versions.env에 POSTGRES_VERSION 필요}
