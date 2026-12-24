@@ -125,16 +125,31 @@ S3의 상품 배치를 catalog DB에 넣고 건수를 대조해요. `apply`로�
 
 "DB 계정 만들기"가 끝나고 catalog-service가 정상으로 떠 있을 때 실행해요. 테이블을 catalog-service가 만들기 때문이에요.
 
+어느 배치를 넣을지는 코드에 적지 않고 실행할 때 넘겨요. 세 값 모두 기본값이 없어서, 빠지거나 모양이 틀리면 S3를 읽기 전에 멈춰요.
+
+| 값 | 어디서 보나요 |
+|---|---|
+| `BATCH_ID` | S3 `catalog/dev/batches/` 아래 폴더 이름 |
+| `MANIFEST_SHA256` | 업로드 결과 파일의 `manifestSha256` (그 폴더 `manifest.json`의 SHA-256) |
+| `ATTRIBUTE_DICTIONARY_VERSION` | 원본 데이터 `manifest.json`의 `dictionary_version`. 배치 안에는 없는 값이라 틀리게 적어도 작업이 알아채지 못해요. 한 번 더 확인해요 |
+
 ```bash
 export AWS_PROFILE=yorijori AWS_REGION=ap-northeast-2
 cd infra/aws/base
 ACTION=load
+BATCH_ID=여기에_배치_번호
+MANIFEST_SHA256=여기에_해시
+ATTRIBUTE_DICTIONARY_VERSION=여기에_속성_사전_버전
+# 두 컨테이너에 같은 값을 넘긴다. 서로 다르면 작업이 멈춘다
+OVERRIDES=$(jq -nc --arg a "$ACTION" --arg b "$BATCH_ID" --arg m "$MANIFEST_SHA256" --arg v "$ATTRIBUTE_DICTIONARY_VERSION" \
+  '[{name: "BATCH_ID", value: $b}, {name: "MANIFEST_SHA256", value: $m}, {name: "ATTRIBUTE_DICTIONARY_VERSION", value: $v}] as $batch
+   | {containerOverrides: [{name: "fetch", environment: $batch}, {name: "load", environment: ($batch + [{name: "ACTION", value: $a}])}]}')
 CLUSTER=$(terraform output -raw ecs_cluster_name)
 SUBNET=$(terraform output -json subnet_ids | jq -r '.app[0]')
 SG=$(terraform output -json security_group_ids | jq -r '.ecs')
 TASK=$(aws ecs run-task --cluster "$CLUSTER" --task-definition yorijori-dev-catalog-load --launch-type FARGATE \
   --network-configuration "awsvpcConfiguration={subnets=[$SUBNET],securityGroups=[$SG],assignPublicIp=DISABLED}" \
-  --overrides "$(jq -nc --arg a "$ACTION" '{containerOverrides: [{name: "load", environment: [{name: "ACTION", value: $a}]}]}')" \
+  --overrides "$OVERRIDES" \
   --query 'tasks[0].taskArn' --output text)
 aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK"
 aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" \
@@ -143,11 +158,13 @@ aws logs tail /ecs/yorijori-dev/catalog-load --since 15m --format short
 ```
 
 - 성공: `fetch`와 `load`의 `exitCode`가 모두 `0`이고 로그 마지막 줄이 `완료: 대조표가 모두 일치해요`예요.
+- `상품을 넣고 있어요` 뒤로 몇 분 동안 로그가 없을 수 있어요. 적재와 마지막 통계 정리(`ANALYZE`)가 오래 걸리는 것이니 끄지 말고 기다려요.
+- 예상 건수는 받은 파일에서 따로 세요. 로그의 `파일에서 VERIFIED인 상품` 수가 데이터의 `validation-report.json`에 있는 `verified_true`와 같은지 눈으로 한 번 비교해요.
 - `중단: 건수가 예상과 다른 항목이 있어요`가 나오면 데이터는 들어간 상태예요. 다시 넣지 말고 어떤 줄이 `다름`인지 먼저 봐요.
-- `ACTION=check`로 바꾸면 대조표만 다시 찍어요.
-- `ACTION=undo`는 넣은 상품을 재고와 옵션까지 모두 지워요. **서비스가 상품을 쓰기 시작한 뒤에는 쓰지 않아요.**
+- `ACTION=check`로 바꾸면 대조표만 다시 찍어요. 넣을 때와 같은 배치 값을 넘겨요.
+- `ACTION=undo`는 넣은 상품을 재고, 옵션, 카테고리까지 모두 지워요. **서비스가 상품을 쓰기 시작한 뒤에는 쓰지 않아요.**
 - 로그는 7일 뒤 지워져요. 대조표와 JSON은 그 전에 따로 저장해요.
-- 데이터를 바꿀 때 고치는 곳은 `base/catalog_load.tf` 맨 위에 있어요.
+- 데이터가 새 버전으로 바뀌면 새 배치를 S3에 올리고 세 값만 바꿔 실행해요. 그래도 코드를 고쳐야 하는 경우는 `base/catalog_load.tf` 맨 위에 있어요.
 
 ### Eureka에 등록된 주소 확인 (처음 켠 날)
 
