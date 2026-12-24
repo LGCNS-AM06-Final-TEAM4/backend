@@ -365,7 +365,8 @@ def test_changes(shop, engine):
         ]
         assert result["remainingWarningCount"] == int(not excluded)
         assert result["itemCount"] == 4 - int(excluded)
-        assert result["sliderLevels"][1]["totalAmount"] == result["totalAmount"]
+        selected = c.get(url).json()["data"]["sliderLevel"]
+        assert result["sliderLevels"][selected]["totalAmount"] == result["totalAmount"]
     with Session(engine) as db:
         events = list(
             db.scalars(select(CombinationOutbox).order_by(CombinationOutbox.aggregate_revision))
@@ -947,22 +948,24 @@ def test_side_exclude_and_restore_deduplicate_slider_levels(engine, completed, m
         detail = c.get(url).json()["data"]
         assert detail["sliderLevel"] == 1
 
-        # Restore item-side as well -> level 0 stays main-only, level 1 includes both sides, no duplicates
+        # Restore item-side as well -> retain the intermediate one-side level.
         restored_both = c.patch(
             url + "/items/item-side", headers={"If-Match": "4"}, json={"excluded": False}
         )
         assert restored_both.status_code == 200, restored_both.text
         both_levels = restored_both.json()["data"]["sliderLevels"]
         both_sets = [frozenset(lvl["includedItemIds"]) for lvl in both_levels]
-        assert len(both_sets) == len(set(both_sets)) == 2
-        assert [lvl["level"] for lvl in both_levels] == [0, 1]
+        assert len(both_sets) == len(set(both_sets)) == 3
+        assert [lvl["level"] for lvl in both_levels] == [0, 1, 2]
         assert both_sets == [
             frozenset({"item-rice", "item-chicken"}),
+            frozenset({"item-rice", "item-chicken", "item-side"}),
             frozenset({"item-rice", "item-chicken", "item-side-2", "item-side"}),
         ]
         assert both_levels[0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
         assert both_levels[1]["reasonMessage"] is None
-        assert c.get(url).json()["data"]["sliderLevel"] == 1
+        assert both_levels[2]["reasonMessage"] is None
+        assert c.get(url).json()["data"]["sliderLevel"] == 2
 
 
 def test_section_filtered_search_paginates_without_empty_pages_or_duplicates(
@@ -1865,7 +1868,7 @@ def test_restore_excluded_side_from_level_zero_with_other_side_keeps_all_levels_
         # Exclude S1 -> [M], [M, S2], then switch to level 0 (active = [M])
         assert c.patch(url + "/items/item-side", headers={"If-Match": "1"}, json={"excluded": True}).status_code == 200
         assert c.patch(url, headers={"If-Match": "2"}, json={"sliderLevel": 0}).status_code == 200
-        # Restore S1 while S2 is excluded -> levels [M], [M, S1], [M, S2, S1], selected level = 1
+        # Restore S1 while S2 is active -> retain the [M, S1] intermediate step.
         restored = c.patch(url + "/items/item-side", headers={"If-Match": "3"}, json={"excluded": False})
         assert restored.status_code == 200, restored.text
         levels = restored.json()["data"]["sliderLevels"]
@@ -1881,15 +1884,63 @@ def test_restore_excluded_side_from_level_zero_with_other_side_keeps_all_levels_
         assert c.patch(url, headers={"If-Match": "5"}, json={"sliderLevel": 0}).status_code == 200
 
 
+def test_restoring_side_preserves_manual_additions_in_slider_levels(shop, engine):
+    c, url = shop
+    manual_ids = set()
+    for version, product_id in ((1, "new_side"), (2, "milk")):
+        added = c.post(
+            url + "/items",
+            headers={"If-Match": str(version)},
+            json={"productId": product_id, "section": "SIDE"},
+        )
+        assert added.status_code == 201, added.text
+        manual_ids.add(added.json()["data"]["item"]["itemId"])
+
+    excluded = c.patch(
+        url + "/items/item-side", headers={"If-Match": "3"}, json={"excluded": True}
+    )
+    assert excluded.status_code == 200, excluded.text
+    preserved_ids = {"item-rice", "item-chicken"}
+
+    restored = c.patch(
+        url + "/items/item-side", headers={"If-Match": "4"}, json={"excluded": False}
+    )
+    assert restored.status_code == 200, restored.text
+    levels = restored.json()["data"]["sliderLevels"]
+    assert [frozenset(level["includedItemIds"]) for level in levels] == [
+        frozenset(preserved_ids | manual_ids),
+        frozenset(preserved_ids | manual_ids | {"item-side"}),
+    ]
+
+    selected = c.patch(url, headers={"If-Match": "5"}, json={"sliderLevel": 0})
+    assert selected.status_code == 200, selected.text
+    detail = c.get(url).json()["data"]
+    assert detail["sliderLevel"] == 0
+    active_ids = {
+        item["itemId"] for item in detail["mainItems"] + detail["sideItems"]
+    }
+    assert active_ids == preserved_ids | manual_ids
+    assert detail["totalAmount"] == detail["sliderLevels"][0]["totalAmount"]
+    with Session(engine) as db:
+        event = db.scalar(
+            select(CombinationOutbox).order_by(CombinationOutbox.aggregate_revision.desc())
+        )
+        assert event.payload["action"] == "DRAFT"
+        assert event.aggregate_revision == detail["version"]
+        assert {item["productId"] for item in event.payload["items"]} == {
+            item["productId"] for item in detail["mainItems"] + detail["sideItems"]
+        }
+
+
 @pytest.mark.parametrize(
     "status_code, error_code, expected_status, expected_code",
     [
-        (409, "STALE_CURSOR", 400, "VALIDATION_ERROR"),
-        (410, "SEARCH_QUERY_EXPIRED", 400, "VALIDATION_ERROR"),
+        (409, "STALE_CURSOR", 409, "STALE_CURSOR"),
+        (410, "SEARCH_QUERY_EXPIRED", 410, "SEARCH_QUERY_EXPIRED"),
         (409, "VERSION_CONFLICT", 503, "CURRENT_PRODUCT_UNAVAILABLE"),
     ],
 )
-def test_search_maps_stale_cursor_and_expired_query_to_400(
+def test_search_preserves_stale_cursor_and_expired_query_errors(
     engine, completed, monkeypatch, status_code, error_code, expected_status, expected_code
 ):
     def custom(rows, calls, default_handle):
@@ -2063,8 +2114,8 @@ def test_external_lookup_fails_503_after_two_consecutive_5xx_or_timeouts(
 @pytest.mark.parametrize(
     "target, status_code, error_code, expected_status, expected_code",
     [
-        ("search_catalog", 409, "STALE_CURSOR", 400, "VALIDATION_ERROR"),
-        ("search_catalog", 410, "SEARCH_QUERY_EXPIRED", 400, "VALIDATION_ERROR"),
+        ("search_catalog", 409, "STALE_CURSOR", 409, "STALE_CURSOR"),
+        ("search_catalog", 410, "SEARCH_QUERY_EXPIRED", 410, "SEARCH_QUERY_EXPIRED"),
         ("search_catalog", 404, "NOT_FOUND", 503, "CURRENT_PRODUCT_UNAVAILABLE"),
         ("alternatives_candidates", 404, "NOT_FOUND", 503, "CURRENT_PRODUCT_UNAVAILABLE"),
         ("purchases", 404, "NOT_FOUND", 503, "CURRENT_PRODUCT_UNAVAILABLE"),

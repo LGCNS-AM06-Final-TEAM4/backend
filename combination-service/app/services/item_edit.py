@@ -32,6 +32,11 @@ def change_items(context, target, *, replace=False):
         and not target.excluded
         and bool(active_main_set)
     )
+    base_ids = active_main_set
+    if is_side_restore and context.sliderLevels:
+        base_ids = frozenset(context.sliderLevels[0].includedItemIds)
+        for level in context.sliderLevels[1:]:
+            base_ids &= frozenset(level.includedItemIds)
     raw_levels = []
     prev_ids: set[str] = set()
     for level in sorted(context.sliderLevels, key=lambda row: row.level):
@@ -43,7 +48,7 @@ def change_items(context, target, *, replace=False):
             if (
                 not target.excluded
                 and target.itemId not in ids
-                and not (is_side_restore and frozenset(original_ids) == active_main_set)
+                and not (is_side_restore and frozenset(original_ids) == base_ids)
             ):
                 ids.append(target.itemId)
         reason_message = level.reasonMessage
@@ -61,24 +66,26 @@ def change_items(context, target, *, replace=False):
         )
         prev_ids = set(original_ids)
 
-    if is_side_restore and not any(
-        frozenset(level.includedItemIds) == active for level in raw_levels
-    ):
-        active_level = SliderLevel(
-            level=len(raw_levels),
-            includedItemIds=[i.itemId for i in items if not i.excluded],
-            totalAmount=0,
-            reasonMessage=None,
-        )
-        insert_at = next(
-            (
-                idx
-                for idx, level in enumerate(raw_levels)
-                if len(level.includedItemIds) > len(active)
-            ),
-            len(raw_levels),
-        )
-        raw_levels.insert(insert_at, active_level)
+    if is_side_restore:
+        restored_side = base_ids | {target.itemId}
+        for included_ids in (restored_side, active):
+            if any(frozenset(level.includedItemIds) == included_ids for level in raw_levels):
+                continue
+            level = SliderLevel(
+                level=len(raw_levels),
+                includedItemIds=[i.itemId for i in items if i.itemId in included_ids],
+                totalAmount=0,
+                reasonMessage=None,
+            )
+            insert_at = next(
+                (
+                    idx
+                    for idx, existing in enumerate(raw_levels)
+                    if len(existing.includedItemIds) > len(included_ids)
+                ),
+                len(raw_levels),
+            )
+            raw_levels.insert(insert_at, level)
 
     base_empty = bool(raw_levels) and not raw_levels[0].includedItemIds
     no_active_main = not active_main_set

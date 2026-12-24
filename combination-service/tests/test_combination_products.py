@@ -217,6 +217,44 @@ async def test_sku_detail_404_on_first_item_preserves_review_category(completed)
 
 
 @pytest.mark.asyncio
+async def test_sku_detail_404_preserves_batch_category_when_review_category_is_none(completed):
+    _, context, products = completed
+    context = context.model_copy(update={"items": [
+        item.model_copy(update={"skuId": "sku-001"}) for item in context.items
+    ]})
+    first_id = context.items[0].productId
+    reviews = [
+        {
+            **p.model_dump(),
+            "skuId": "sku-001",
+            "categoryId": None if p.productId == first_id else "cat-other",
+        }
+        for p in products
+    ]
+
+    def respond(request):
+        if request.method == "POST":
+            body = batch_payload(products)
+            for row in body["data"]["items"]:
+                row["categoryId"] = "cat-batch" if row["productId"] == first_id else "cat-other"
+            return httpx.Response(200, json=body)
+        if request.url.path.endswith(f"/{first_id}"):
+            return httpx.Response(404, json={"success": False, "error": {"code": "PRODUCT_NOT_FOUND"}})
+        item = next(p for p in products if request.url.path.endswith(f"/{p.productId}"))
+        return httpx.Response(200, json=product_payload(item))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond),
+                                 base_url="http://catalog") as client:
+        result = await CatalogProducts(client, "test-key").current(context, "user-1", reviews)
+
+    assert result[0].productId == first_id
+    assert result[0].soldOut is True
+    assert result[0].saleStatus == "SOLD_OUT"
+    assert result[0].categoryId == "cat-batch"
+    assert result[1].categoryId == "cat-other"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("second_review_category", ["cat-B", None])
 async def test_sku_detail_404_second_item_does_not_inherit_first_item_category(
     completed, second_review_category
@@ -247,7 +285,7 @@ async def test_sku_detail_404_second_item_does_not_inherit_first_item_category(
                 if row["productId"] == first_id:
                     row["categoryId"] = "cat-A"
                 elif row["productId"] == second_id:
-                    row["categoryId"] = "cat-stale-batch"
+                    row["categoryId"] = None
                 else:
                     row["categoryId"] = "cat-C"
             return httpx.Response(200, json=body)

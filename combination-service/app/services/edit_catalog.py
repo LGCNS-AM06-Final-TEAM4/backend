@@ -308,10 +308,10 @@ async def request_data(client, method, path, headers, **kwargs):
             raise CombinationError(400, "VALIDATION_ERROR")
         if response.status_code in (409, 410):
             err_code = _error_code(response)
-            if (response.status_code == 409 and err_code == "STALE_CURSOR") or (
-                response.status_code == 410 and err_code == "SEARCH_QUERY_EXPIRED"
-            ):
-                raise CombinationError(400, "VALIDATION_ERROR")
+            if response.status_code == 409 and err_code == "STALE_CURSOR":
+                raise CombinationError(409, "STALE_CURSOR")
+            if response.status_code == 410 and err_code == "SEARCH_QUERY_EXPIRED":
+                raise CombinationError(410, "SEARCH_QUERY_EXPIRED")
         response.raise_for_status()
         body = response.json()
         if body["success"] is True and isinstance(body["data"]["items"], list):

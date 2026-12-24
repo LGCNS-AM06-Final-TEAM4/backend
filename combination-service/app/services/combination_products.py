@@ -114,7 +114,7 @@ class CatalogProducts:
                                 "discountPrice": review.get("discountPrice") or 0,
                                 "saleStatus": "SOLD_OUT",
                                 "soldOut": True,
-                                "categoryId": review_category,
+                                "categoryId": batch_item.get("categoryId") or review_category,
                             }
                         elif response.status_code != 200:
                             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
