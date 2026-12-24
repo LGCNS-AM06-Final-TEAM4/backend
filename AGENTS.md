@@ -52,7 +52,7 @@ done
 **④ 쓰던 업무 서비스만 다시 띄우기.** 아래에서 필요 없는 이름은 빼요. DB와 Valkey는 다시 만들지 않아요.
 
 ```bash
-docker compose --profile all up -d --build identity-service catalog-service preference-service combination-service order-service community-service
+docker compose --profile all up -d --build identity-service catalog-service preference-service combination-service combination-worker order-service community-service
 ```
 
 `gateway`, `eureka-server`, `config-server`, `common`, `infra/local`도 바뀌었으면 서비스 이름을 빼고 `docker compose --profile all up -d --build`로 띄워요. 확인 방법과 자주 막히는 것은 [infra/local/README.md](infra/local/README.md) 4절과 7절에 있어요.

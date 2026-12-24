@@ -4,6 +4,8 @@ import json
 from dataclasses import dataclass
 from typing import Protocol
 
+from sqlalchemy.orm import Session
+
 from app.services.combination_models import parse_calculation_input
 
 
@@ -14,11 +16,13 @@ class JobError(Exception):
 
 
 class SnapshotProvider(Protocol):
-    def resolve(self, owner_id: str, request_id: str, event_card_id: str) -> dict: ...
+    def resolve(self, db: Session, owner_id: str, request_id: str, event_card_id: str) -> dict:
+        """Read with the acceptance session so locks are held until the job is committed."""
+        ...
 
 
 class UnavailableSnapshots:
-    def resolve(self, owner_id, request_id, event_card_id):
+    def resolve(self, db, owner_id, request_id, event_card_id):
         raise JobError(503, "GENERATION_INPUT_NOT_READY")
 
 
