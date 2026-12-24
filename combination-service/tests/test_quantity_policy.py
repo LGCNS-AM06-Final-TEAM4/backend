@@ -1,12 +1,18 @@
 """What each quantity policy buys, and what it must refuse to buy."""
 
 import asyncio
+from decimal import Decimal
+from itertools import permutations
 
 import pytest
 
-from app.services.combination_calculator import calculate_combination
+from app.services.combination_calculator import calculate_combination, merge_same_product
 from app.services.combination_catalog import SampleCandidateProvider
-from app.services.combination_models import CalculationInputError, parse_calculation_input
+from app.services.combination_models import (
+    CalculationInputError,
+    PackageSpec,
+    parse_calculation_input,
+)
 from app.services.edit_catalog import normalize_allergy_codes
 from app.services.quantity_policy import DEFAULT_POLICY, POLICIES
 from tests.generation_data_sample import NAMES, PRODUCTS, VERSION, catalog_items, line
@@ -125,8 +131,68 @@ def test_one_product_for_two_ingredients_is_counted_together():
     [estimated] = calculate(red, {**yellow, "tags": ["ESTIMATED"]})["items"]
     assert (estimated["quantityBasis"], estimated["doseVerified"]) == ("ESTIMATED_WEIGHT", False)
     [mixed] = calculate(red, {**yellow, "quantity": None, "unit": None})["items"]
-    assert (mixed["quantity"], mixed["requiredQuantity"], mixed["doseVerified"]) == (1, None, False)
-    assert mixed["quantityBasis"] == "ONE_SALES_UNIT_UNCONVERTED"
+    assert (mixed["quantity"], mixed["requiredQuantity"], mixed["doseVerified"]) == (1, "1", False)
+    assert mixed["quantityBasis"] == "KNOWN_AMOUNT_ONLY"
+
+
+def test_shared_product_does_not_depend_on_the_input_order():
+    results = []
+    for amounts in permutations(("2", None, "2")):
+        items = [
+            {"productId": "P", "semanticId": f"SEM-{n}", "recipeLineIds": [f"L{n}"],
+             "requiredQuantity": amount, "requiredUnit": amount and "ea",
+             "quantity": 1, "unitPrice": 3500, "amount": 3500, "doseVerified": bool(amount),
+             "quantityBasis": "CALCULATED" if amount else "ONE_SALES_UNIT_UNCONVERTED"}
+            for n, amount in enumerate(amounts)
+        ]
+        [item] = merge_same_product(items, {"P": PackageSpec(frozenset(), Decimal(2), "ea", True)})
+        results.append((item["quantity"], item["requiredQuantity"], item["amount"],
+                        item["quantityBasis"], item["doseVerified"]))
+    assert set(results) == {(2, "4", 7000, "KNOWN_AMOUNT_ONLY", False)}
+
+
+def test_an_unknown_line_keeps_the_packages_for_the_known_amount():
+    known, unknown = line(1, "김치", "KIMCHI", "300", "g"), line(2, "김치", "KIMCHI")
+    for lines in ((known, unknown), (unknown, known)):
+        [item] = calculate(*lines, headcount=4)["items"]
+        assert (item["quantity"], item["requiredQuantity"], item["requiredUnit"]) == (2, "600", "g")
+        assert (item["quantityBasis"], item["doseVerified"]) == ("KNOWN_AMOUNT_ONLY", False)
+    strict = calculate(known, unknown, policy="CALCULATED_ONLY")
+    assert strict["unresolved"][0]["code"] == "QUANTITY_UNKNOWN"
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+def test_missing_package_size_is_an_error_under_every_policy(policy):
+    result = calculate(line(1, "양파", "ONION", "200", "g", "SUPPORT"), policy=policy)
+    assert result["items"] == [] and result["totalAmount"] is None
+    assert result["unresolved"][0]["code"] == "PACKAGE_SIZE_MISSING"
+    assert result["candidateExclusions"][0]["codes"] == ["PACKAGE_SPEC_UNVERIFIED"]
+
+
+def test_an_amount_in_another_unit_than_the_package_is_one_unit():
+    # The package size is known (300 g); "one piece" cannot be converted to it.
+    [item] = calculate(line(1, "두부", "TOFU", "1", "ea"))["items"]
+    assert (item["quantity"], item["requiredQuantity"]) == (1, None)
+    assert item["quantityBasis"] == "ONE_SALES_UNIT_UNCONVERTED"
+
+
+@pytest.mark.parametrize("term", ["갑각류", "새우", "게", "CRUSTACEAN"])
+def test_group_only_allergen_label_is_a_conflict(term):
+    def label(row):
+        return {**row, "allergens": [{"allergenCode": "CRUSTACEAN"}]}
+
+    codes = sorted(normalize_allergy_codes([term]))
+    result = calculate(SOY_SAUCE, avoid={"allergenCodes": codes}, change=label)
+    assert result["items"] == []
+    assert "ALLERGEN_CONFLICT" in result["candidateExclusions"][0]["codes"]
+
+
+def test_allergen_groups_do_not_add_unrelated_members():
+    assert normalize_allergy_codes(["새우"]) == {"SHRIMP", "CRUSTACEAN"}
+    assert {"SHRIMP", "CRAB"} <= normalize_allergy_codes(["CRUSTACEAN"])
+    assert "GOAT_MILK_POWDER" in normalize_allergy_codes(["우유"])
+    assert "NUTS" in normalize_allergy_codes(["호두"])
+    assert "WALNUT" not in normalize_allergy_codes(["아몬드"])
 
 
 def test_allergens_and_exclusions_remove_products():
@@ -168,22 +234,3 @@ def test_other_semantic_ids_must_be_an_array_of_ids(value):
     request["packageSpecs"]["0000101"]["otherSemanticIds"] = value
     with pytest.raises(CalculationInputError):
         parse_calculation_input(request)
-
-
-@pytest.mark.parametrize("term", ["갑각류", "새우", "게", "CRUSTACEAN"])
-def test_group_only_allergen_label_is_a_conflict(term):
-    def label(row):
-        return {**row, "allergens": [{"allergenCode": "CRUSTACEAN"}]}
-
-    codes = sorted(normalize_allergy_codes([term]))
-    result = calculate(SOY_SAUCE, avoid={"allergenCodes": codes}, change=label)
-    assert result["items"] == []
-    assert "ALLERGEN_CONFLICT" in result["candidateExclusions"][0]["codes"]
-
-
-def test_allergen_groups_do_not_add_unrelated_members():
-    assert normalize_allergy_codes(["새우"]) == {"SHRIMP", "CRUSTACEAN"}
-    assert {"SHRIMP", "CRAB"} <= normalize_allergy_codes(["CRUSTACEAN"])
-    assert "GOAT_MILK_POWDER" in normalize_allergy_codes(["우유"])
-    assert "NUTS" in normalize_allergy_codes(["호두"])
-    assert "WALNUT" not in normalize_allergy_codes(["아몬드"])

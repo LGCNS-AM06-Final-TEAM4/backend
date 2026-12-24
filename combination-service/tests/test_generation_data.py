@@ -13,7 +13,9 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.services import generation_sources
+from app.services.combination_calculator import calculate_combination
 from app.services.combination_catalog import CatalogCandidateProvider, CatalogError
+from app.services.combination_models import parse_calculation_input
 from app.services.combination_products import CatalogProducts
 from app.services.generation_data import GenerationData, Source, load_generation_data, term_in
 from app.services.job_worker import run_one
@@ -135,6 +137,38 @@ def test_product_labeled_only_as_crustacean_blocks_the_recipe(term):
     assert picked(data=data, dishes=["두부구이"], allergens=[term]) is None
 
 
+def test_two_dishes_keep_the_known_amount_of_a_shared_ingredient(flow, data_file, monkeypatch):  # noqa: F811
+    _, _, _, candidates, _, _ = real_flow(flow, data_file, monkeypatch)
+    supplier = load_generation_data(str(data_file))
+    built = supplier.build(SimpleNamespace(type="DUDU_PICK"), {
+        "dishes": ["돼지고기김치찌개", "두부김치찌개"], "excludes": [], "allergens": [], "situation": "",
+    }, "COOK")
+    request = parse_calculation_input({
+        "requestId": "r", "eventCardId": "c", "headcount": 4, "pantrySemanticIds": [],
+        **{key: built[key] for key in (
+            "catalogVersion", "recipe", "packageSpecs", "quantityPolicy", "avoid",
+        )},
+    })
+    result = asyncio.run(calculate_combination(request, candidates))
+    kimchi = next(row for row in result["items"] if row["semanticId"] == "SEM-KIMCHI")
+    # 600 g is known from one stew; the other stew has no amount.
+    assert (kimchi["quantity"], kimchi["requiredQuantity"]) == (2, "600")
+    assert (kimchi["quantityBasis"], kimchi["doseVerified"]) == ("KNOWN_AMOUNT_ONLY", False)
+
+
+def test_recipe_with_an_amount_but_no_package_size_is_not_offered():
+    data = source()
+    data["recipes"][0]["lines"][2].update(quantity="100", unit="g")  # onion: no size is known
+    for policy in ("ONE_SALES_UNIT", "CORE_CALCULATED"):
+        names = {r.recipeId for r in GenerationData(Source.model_validate(data), policy).recipes}
+        assert "R-STEW" not in names
+    # The only pork product with a size is ruled out by the condition; the other has none.
+    data = source()
+    data["products"]["0000101"]["name"] = "시험 허브 돼지고기 300g"
+    assert picked(data=data, dishes=["돼지고기김치찌개"]) == "R-STEW"
+    assert picked(data=data, dishes=["돼지고기김치찌개"], excludes=["허브"]) is None
+
+
 def test_name_rules():
     assert term_in("버섯", {"양송이버섯"}) and term_in("무", {"무"}) and term_in("파", {"대파"})
     assert not term_in("파", {"양파"}) and not term_in("아이스크림", {"크림"})
@@ -174,6 +208,8 @@ def test_experiment_policies_only_offer_recipes_they_can_calculate():
         lambda d: d["recipes"][0]["lines"][0].update(unit=None),
         lambda d: d["products"].pop("0000101"),
         lambda d: d["products"]["0000101"].update(quantity="0"),
+        lambda d: d["products"]["0000101"].update(quantity=None),
+        lambda d: d["products"]["0000101"].update(unit=None),
         lambda d: d["ingredients"]["SEM-PORK"].update(productIds=["0000101"] * 101),
         lambda d: d["ingredients"]["SEM-PORK"].update(productIds=[]),
         lambda d: d["situations"][0]["recipeIds"].append("R-NONE"),

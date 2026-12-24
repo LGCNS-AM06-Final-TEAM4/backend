@@ -102,9 +102,9 @@ class Product(Strict):
     allergenCodes: list[str]
 
     @model_validator(mode="after")
-    def package_is_positive(self):
-        if self.quantity and not Decimal(self.quantity):
-            raise ValueError("package quantity must be positive")
+    def package_is_complete(self):
+        if (self.quantity is None) != (self.unit is None) or self.quantity and not Decimal(self.quantity):
+            raise ValueError("package quantity and unit must both be known and positive")
         return self
 
 
@@ -183,7 +183,9 @@ class GenerationData:
         }
 
     def countable(self, recipe):
-        """False when the policy needs an amount that no linked package can satisfy."""
+        """False when a package size is missing, or the policy needs an amount no package fits."""
+        if self.size_missing(recipe, frozenset()):
+            return False
         groups = defaultdict(list)
         for line in recipe.lines:
             groups[line.semanticId].append(line)
@@ -196,8 +198,18 @@ class GenerationData:
             for semantic_id, lines in groups.items()
         )
 
+    def size_missing(self, recipe, rejected):
+        """An amount is known, but no product that is left has a known package size."""
+        return any(
+            line.unit and CONTAINER not in line.tags and not any(
+                self.source.products[key].unit and key not in rejected
+                for key in self.source.ingredients[line.semanticId].productIds
+            )
+            for line in recipe.lines
+        )
+
     def _blocked(self, excludes, allergens):
-        """Ingredients that cannot be used, or have no product left, under the conditions."""
+        """Ingredients that cannot be used under the conditions, and the products ruled out."""
         terms, allergy_codes = excludes | allergens, normalize_allergy_codes(allergens)
         codes = allergy_codes | normalize_allergy_codes(excludes)
         words = {term for term in terms if len(term) > 1}
@@ -211,13 +223,15 @@ class GenerationData:
             if codes & self.codes[semantic_id]
             or any(term_in(term, self.names[semantic_id]) for term in terms)
             or rejected.issuperset(row.productIds)
-        }
+        }, rejected
 
     def _candidates(self, excludes, allergens):
-        terms, blocked = excludes | allergens, self._blocked(excludes, allergens)
+        terms = excludes | allergens
+        blocked, rejected = self._blocked(excludes, allergens)
         return [
             recipe for recipe in self.recipes
             if not any(line.semanticId in blocked for line in recipe.lines)
+            and not self.size_missing(recipe, rejected)
             and not any(
                 term_in(term, {compact(line.name) for line in recipe.lines}
                         | {compact(name) for name in recipe.notPurchased})

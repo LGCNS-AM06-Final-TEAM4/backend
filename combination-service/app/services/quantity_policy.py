@@ -1,7 +1,8 @@
 """How to buy an ingredient whose recipe amount cannot be compared with a package.
 
 ONE_SALES_UNIT is the service policy: compute when possible, otherwise buy one package and mark
-the item doseVerified=false. The others are the alternatives compared before that decision. They
+the item doseVerified=false. A known amount is never dropped, and a missing package size is an
+error under every policy. The others are the alternatives compared before that decision. They
 stay selectable for experiments; docs/quantity-policy.md has the results and how to switch.
 """
 
