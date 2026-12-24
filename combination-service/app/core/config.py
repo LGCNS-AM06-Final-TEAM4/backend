@@ -2,8 +2,10 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.services.quantity_policy import DEFAULT_POLICY, POLICIES
 
 
 class Settings(BaseSettings):
@@ -31,6 +33,10 @@ class Settings(BaseSettings):
     order_service_url: str = ""
     # Local only: accept CMB-010 with fictional recipes and products. Keep off when deployed.
     generation_sample_data: bool = False
+    # Private recipe file for real generation (docs/generation-data.md). Used before the samples.
+    generation_data_path: str = ""
+    # Experiments only: the service uses the default (docs/quantity-policy.md).
+    generation_quantity_policy: str = DEFAULT_POLICY
 
     db_host: str = "localhost"
     db_port: int = 5432
@@ -64,6 +70,13 @@ class Settings(BaseSettings):
     whisper_model_size: str = "medium"
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
+
+    @field_validator("generation_quantity_policy")
+    @classmethod
+    def known_quantity_policy(cls, value: str) -> str:
+        if value not in POLICIES:
+            raise ValueError("GENERATION_QUANTITY_POLICY must be one of " + ", ".join(POLICIES))
+        return value
 
     @model_validator(mode="after")
     def validate_live_llm_credentials(self) -> "Settings":
