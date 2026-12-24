@@ -172,7 +172,7 @@ def assemble_combination_detail(
     reasons = context.sideRecommendations
     if (reasons or context.recommendationGeneration is not None) and (
         len({row.itemId for row in reasons}) != len(reasons)
-        or {row.itemId for row in reasons} != side_ids
+        or not {row.itemId for row in reasons} <= side_ids
     ):
         raise DetailAssemblyError("SIDE_RECOMMENDATIONS_INVALID")
     recommendations = []

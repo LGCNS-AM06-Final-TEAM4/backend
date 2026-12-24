@@ -1,8 +1,8 @@
 """CAT-I02 boundary. Future HTTP adapters must query ingredient=name, not a new API parameter."""
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Protocol
-import re
 
 
 class CatalogError(Exception):
@@ -20,6 +20,7 @@ class CombinationCandidate:
     selling_price_krw: int | None
     catalog_version: str
     source_revision: str
+    category_id: str | None = None
 
 
 class CandidateProvider(Protocol):
@@ -85,8 +86,10 @@ def parse_cat_i02_response(http_status, body):
         revision = row['sourceRevision']
         if not isinstance(revision, str) or not re.fullmatch(r'[0-9]+', revision):
             raise CatalogError('CATALOG_RESPONSE_INVALID')
+        raw_category = row.get('categoryId')
+        category_id = _identifier(raw_category) if raw_category is not None else None
         result.append(CombinationCandidate(product_id, frozenset(semantic_ids), row['saleStatus'], sold_out,
-            price, _identifier(row['catalogVersion']), revision))
+            price, _identifier(row['catalogVersion']), revision, category_id=category_id))
     return tuple(result)
 
 

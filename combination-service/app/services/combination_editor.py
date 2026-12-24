@@ -48,8 +48,12 @@ def select_level(context: DetailContext, level: int) -> DetailContext:
     if selected is None:
         raise CombinationError(400, "INVALID_SLIDER_LEVEL")
     included = set(selected.includedItemIds)
+    if not included:
+        raise CombinationError(400, "VALIDATION_ERROR")
     main = {item.itemId for item in context.items if item.role == "MAIN"}
-    if not main or not main <= included:
+    # A main item explicitly removed by CMB-017 is absent from every level.
+    active_main = main.intersection(*(set(s.includedItemIds) for s in context.sliderLevels))
+    if not main or (main & included) != active_main:
         raise DetailAssemblyError("MAIN_ITEMS_INVALID")
     return context.model_copy(update={
         "sliderLevel": level,
@@ -95,6 +99,8 @@ def append_draft_outbox(
         for item in context.items
         if not item.excluded
     ]
+    if not items:
+        raise CombinationError(400, "VALIDATION_ERROR")
     occurred_at = datetime.now(UTC).replace(microsecond=0)
     event_id = str(uuid4())
     payload = {
@@ -139,20 +145,42 @@ def store_completed_combination(
     context = slider_context(context)
     response = render(calculation, context, products)
     context = context.model_copy(update={"sliderLevels": response.sliderLevels})
+    product_categories = {
+        product.productId: product.categoryId
+        for product in products
+        if product.categoryId is not None
+    }
+    stored_calculation = calculation
+    if product_categories and isinstance(calculation.get("items"), list):
+        stored_items = []
+        changed_calc = False
+        for item in calculation["items"]:
+            if (
+                isinstance(item, dict)
+                and not item.get("categoryId")
+                and item.get("productId") in product_categories
+            ):
+                stored_items.append({**item, "categoryId": product_categories[item["productId"]]})
+                changed_calc = True
+            else:
+                stored_items.append(item)
+        if changed_calc:
+            stored_calculation = {**calculation, "items": stored_items}
     row = Combination(
         id=context.combinationId, owner=owner, version=context.version,
-        calculation=calculation, context=context.model_dump(mode="json"),
+        calculation=stored_calculation, context=context.model_dump(mode="json"),
         product_reviews=[{
             "productId": product.productId, "skuId": product.skuId,
             "warnings": product.warnings, "allergyChecked": product.allergyChecked,
             "name": product.name, "imageUrl": product.imageUrl,
             "price": product.price, "discountPrice": product.discountPrice,
             "saleStatus": product.saleStatus, "soldOut": product.soldOut,
+            **({"categoryId": product.categoryId} if product.categoryId is not None else {}),
         } for product in products],
     )
     db.add(row)
     db.flush()
-    append_draft_outbox(db, owner, context, calculation)
+    append_draft_outbox(db, owner, context, stored_calculation)
     return row
 
 
@@ -184,22 +212,31 @@ def edit_combination(db: Session, row: Combination, change, products: list[Curre
     context = DetailContext.model_validate(row.context)
     if change.sliderLevel is not None:
         context = select_level(context, change.sliderLevel)
+    if change.title is not None:
+        context = context.model_copy(update={"title": change.title})
+    return save_edit(db, row, context, products, row.calculation)
+
+
+def save_edit(db, row, context, products, calculation):
+    if not any(not item.excluded for item in context.items):
+        raise CombinationError(400, "VALIDATION_ERROR")
     context = context.model_copy(update={
-        "title": change.title if change.title is not None else context.title,
         "version": row.version + 1,
         "draftSavedAt": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     })
-    response = render(row.calculation, context, products)
+    response = render(calculation, context, products)
     context = context.model_copy(update={"sliderLevels": response.sliderLevels})
     changed = db.execute(
         update(Combination).where(Combination.id == row.id, Combination.owner == row.owner,
                                   Combination.version == row.version)
-        .values(context=context.model_dump(mode="json"), version=context.version)
+        .values(context=context.model_dump(mode="json"), version=context.version,
+                calculation=calculation,
+                product_reviews=[p.model_dump(mode="json") for p in products])
         .execution_options(synchronize_session=False)
     )
     if changed.rowcount != 1:
         db.rollback()
         raise CombinationError(409, "VERSION_CONFLICT")
-    append_draft_outbox(db, row.owner, context, row.calculation)
+    append_draft_outbox(db, row.owner, context, calculation)
     db.commit()
     return response

@@ -63,18 +63,32 @@ async def generate_completed_combination(
         raise CombinationError(409, "COMBINATION_GENERATION_CONFLICT")
     reasons = await explain_sides(selected, request.profile, settings)
     calculation = deepcopy(request.calculation)
+    main_categories = {
+        p.productId: p.categoryId for p in request.mainProducts if p.categoryId is not None
+    }
+    for row in calculation.get("items", []):
+        if isinstance(row, dict) and not row.get("categoryId"):
+            category_id = main_categories.get(row.get("productId"))
+            if category_id is not None:
+                row["categoryId"] = category_id
     products = list(request.mainProducts)
     items = list(context.items)
     for candidate, _ in selected:
         product = candidate.product
+        side_category = product.categoryId or candidate.categoryId
+        if side_category is not None and product.categoryId is None:
+            product = product.model_copy(update={"categoryId": side_category})
         items.append(ItemAssignment(itemId="side-" + product.productId,
                                     productId=product.productId, skuId=product.skuId,
                                     role="SIDE", excluded=True))
-        calculation["items"].append({
+        side_item = {
             "productId": product.productId, "quantity": candidate.quantity,
             "unitPrice": product.discountPrice,
             "amount": product.discountPrice * candidate.quantity,
-        })
+        }
+        if side_category is not None:
+            side_item["categoryId"] = side_category
+        calculation["items"].append(side_item)
         products.append(product)
     calculation["itemCount"] = len(calculation["items"])
     calculation["totalAmount"] = sum(item["amount"] for item in calculation["items"])

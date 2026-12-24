@@ -11,6 +11,10 @@ from starlette.exceptions import HTTPException
 from app.core.config import get_settings
 
 ERROR_MESSAGES = {
+    "ITEM_NOT_FOUND": "조합 상품을 찾을 수 없습니다.",
+    "PRODUCT_NOT_FOUND": "상품을 찾을 수 없습니다.",
+    "PRODUCT_SOLD_OUT": "선택한 상품은 품절되었습니다.",
+    "ALREADY_IN_COMBINATION": "이미 조합에 포함된 상품입니다.",
     "UNAUTHORIZED": "로그인이 필요합니다.",
     "JOB_NOT_FOUND": "작업을 찾을 수 없습니다.",
     "JOB_ALREADY_FINISHED": "이미 종료된 작업입니다.",
@@ -19,6 +23,8 @@ ERROR_MESSAGES = {
     "VERSION_CONFLICT": "다른 기기에서 조합이 변경되었습니다. 최신 내용을 불러왔어요.",
     "INVALID_SLIDER_LEVEL": "슬라이더 범위를 벗어난 단계입니다.",
     "VALIDATION_ERROR": "입력값을 확인해 주세요.",
+    "STALE_CURSOR": "검색 조건이 변경되었습니다. 처음부터 다시 검색해 주세요.",
+    "SEARCH_QUERY_EXPIRED": "검색이 만료되었습니다. 다시 검색해 주세요.",
     "COMBINATION_NOT_FOUND": "조합을 찾을 수 없습니다.",
     "COMBINATION_GENERATION_CONFLICT": "같은 생성 요청이 다른 내용으로 이미 접수되었습니다.",
     "RECOMMENDATION_GENERATION_FAILED": "추천 이유를 생성하지 못했어요. 다시 시도해 주세요.",

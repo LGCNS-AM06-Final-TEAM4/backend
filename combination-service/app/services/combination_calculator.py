@@ -111,10 +111,13 @@ async def calculate_combination(request: CalculationInput, provider: CandidatePr
             unresolved(lines, semantic_id, 'NO_SELECTABLE_CANDIDATES')
             continue
         amount, _, candidate, packages = min(selectable, key=lambda value: (value[0], value[1]))
-        result['items'].append({'productId': candidate.product_id, 'semanticId': semantic_id,
+        item_row = {'productId': candidate.product_id, 'semanticId': semantic_id,
             'recipeLineIds': [line.line_id for line in lines], 'requiredQuantity': exact_amount(required),
             'requiredUnit': unit, 'quantity': packages, 'unitPrice': candidate.selling_price_krw,
-            'amount': amount, 'catalogVersion': candidate.catalog_version, 'sourceRevision': candidate.source_revision})
+            'amount': amount, 'catalogVersion': candidate.catalog_version, 'sourceRevision': candidate.source_revision}
+        if candidate.category_id is not None:
+            item_row['categoryId'] = candidate.category_id
+        result['items'].append(item_row)
     result['items'].sort(key=lambda value: value['productId'])
     result['itemCount'] = len(result['items'])
     result['knownSubtotal'] = sum(item['amount'] for item in result['items'])
