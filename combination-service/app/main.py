@@ -1,3 +1,4 @@
+import asyncio
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -5,12 +6,17 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 
 from app.api import event_cards, shopping, voice
-from app.api.common import install
+from app.api.combination_details import router as combination_details_router
+from app.api.combination_generation import router as combination_generation_router
+from app.api.common import failure, install
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
+from app.services.combination_detail import DetailAssemblyError
+from app.services.combination_editor import CombinationError
+from app.services.event_publisher import publish_combination_outbox
 from app.services.event_runtime import EventRuntime
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
@@ -19,8 +25,7 @@ APP_VERSION = str(Settings.model_fields["app_version"].default)
 def create_app(app_settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
-        if app_settings is None:
-            get_settings()
+        settings = app_settings or get_settings()
         try:
             entries()
         except (OSError, ValueError) as error:
@@ -28,20 +33,33 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 f"Ingredient dictionary load failed at {dictionary_path()}: {error}. "
                 "Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT."
             ) from error
+        publisher_task = asyncio.create_task(publish_combination_outbox(settings))
         try:
             yield
         finally:
+            publisher_task.cancel()
+            await asyncio.gather(publisher_task, return_exceptions=True)
             engine = getattr(app_instance.state, "engine", None)
             if engine is not None:
                 engine.dispose()
                 app_instance.state.engine = None
 
-    version = app_settings.app_version if app_settings is not None else APP_VERSION
     app = FastAPI(
         title="Yorijori Combination Service",
-        version=version,
+        version=app_settings.app_version if app_settings is not None else APP_VERSION,
         lifespan=lifespan,
     )
+    app.state.settings = app_settings
+    app.state.combination_settings = app_settings
+    app.state.shopping_jobs = EventRuntime()
+
+    @app.exception_handler(CombinationError)
+    async def combination_error(_: Request, exc: CombinationError):
+        return failure(exc.status, exc.code)
+
+    @app.exception_handler(DetailAssemblyError)
+    async def detail_error(_: Request, exc: DetailAssemblyError):
+        return failure(409, exc.code)
 
     @app.middleware("http")
     async def prometheus_metrics_middleware(
@@ -70,13 +88,13 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     async def metrics() -> Response:
         return metrics_response()
 
-    app.state.settings = app_settings
-    app.state.shopping_jobs = EventRuntime()
     install(app)
     app.include_router(shopping.router)
     app.include_router(event_cards.router)
     app.include_router(voice.router)
     app.include_router(combinations_router)
+    app.include_router(combination_details_router)
+    app.include_router(combination_generation_router)
     return app
 
 
