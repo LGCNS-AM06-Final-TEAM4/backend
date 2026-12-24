@@ -1,11 +1,14 @@
 import asyncio
 import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 
 from app.core.cloud_discovery import EurekaClient, fetch_config, settings_with_config
 from app.core.config import Settings
+from app.services.side_recommendations import explain_sides
 
 
 def test_fetch_config_merges_property_sources(monkeypatch):
@@ -73,6 +76,58 @@ def test_settings_with_config_keeps_environment_values(monkeypatch):
 
     assert merged.openai_model == "env-model"
     assert merged.openai_timeout_seconds == 30
+
+
+@pytest.mark.asyncio
+async def test_remote_openai_settings_reach_recommendation_request(monkeypatch):
+    for name in ("OPENAI_MODEL", "OPENAI_TIMEOUT_SECONDS", "OPENAI_MAX_OUTPUT_TOKENS"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setattr("app.core.cloud_discovery.dotenv_values", lambda path: {})
+    monkeypatch.setattr(httpx, "get", lambda url, **kwargs: httpx.Response(
+        200,
+        request=httpx.Request("GET", url),
+        json={"propertySources": [{"source": {
+            "openai.model": "remote-model",
+            "openai.timeout-seconds": 27,
+            "openai.max-output-tokens": 1200,
+        }}]},
+    ))
+    settings = settings_with_config(Settings(
+        _env_file=None,
+        db_password="test",
+        llm_mode="live",
+        openai_api_key="test",
+        openai_recommendation_model=None,
+        config_server_uri="http://config.internal:8888",
+    ))
+
+    sdk = Mock()
+    sdk.close = AsyncMock()
+    create = AsyncMock(return_value=SimpleNamespace(
+        status="completed",
+        output_text=json.dumps({"reasons": [{
+            "itemId": "side-p1",
+            "kind": "SNACK",
+            "reasonMessage": "Example recommendation",
+            "basis": "PREFERENCE",
+            "matchedPreferences": ["crunch"],
+        }]}),
+    ))
+    sdk.with_options.return_value.responses.create = create
+    monkeypatch.setattr("app.services.llm_client.AsyncOpenAI", lambda **kwargs: sdk)
+    candidate = SimpleNamespace(
+        product=SimpleNamespace(productId="p1", name="Snack"), kind="SNACK", categoryLeaf="Snack"
+    )
+    profile = SimpleNamespace(situation="lunch", recipeNames=["Recipe"])
+
+    result = await explain_sides([(candidate, {"matchedPreferences": ["crunch"]})], profile, settings)
+
+    assert result[0].itemId == "side-p1"
+    sdk.with_options.assert_called_once_with(max_retries=0, timeout=27)
+    create.assert_awaited_once()
+    assert create.await_args.kwargs["model"] == "remote-model"
+    assert create.await_args.kwargs["max_output_tokens"] == 1200
 
 
 def test_settings_with_config_fail_fast(monkeypatch):
