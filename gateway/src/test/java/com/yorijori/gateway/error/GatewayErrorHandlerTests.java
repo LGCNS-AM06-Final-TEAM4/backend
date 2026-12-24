@@ -7,6 +7,11 @@ import com.sun.net.httpserver.HttpServer;
 import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.common.security.AccessTokenKey;
 import com.yorijori.common.security.TestJwtProperties;
+import io.netty.resolver.AddressResolver;
+import io.netty.resolver.AddressResolverGroup;
+import io.netty.resolver.DefaultNameResolver;
+import io.netty.util.concurrent.EventExecutor;
+import io.netty.util.concurrent.Promise;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -15,11 +20,13 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -35,6 +42,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.cloud.gateway.config.HttpClientCustomizer;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.cloud.gateway.route.Route;
@@ -329,6 +337,29 @@ class GatewayErrorHandlerTests extends TestJwtProperties {
         @Bean
         GlobalFilter failingFilter() {
             return new FailingFilter();
+        }
+
+        @Bean
+        HttpClientCustomizer localResolver() {
+            return client -> client.resolver(new LocalResolverGroup());
+        }
+    }
+
+    /** 없는 호스트를 외부 DNS에 묻지 않고 바로 실패시킨다. DNS 답이 늦으면 응답 제한 시간에 먼저 걸려 504가 된다. */
+    private static class LocalResolverGroup extends AddressResolverGroup<InetSocketAddress> {
+
+        @Override
+        protected AddressResolver<InetSocketAddress> newResolver(EventExecutor executor) {
+            return new DefaultNameResolver(executor) {
+                @Override
+                protected void doResolveAll(String host, Promise<List<InetAddress>> promise) throws Exception {
+                    if (host.endsWith(".invalid")) {
+                        promise.setFailure(new UnknownHostException(host));
+                    } else {
+                        super.doResolveAll(host, promise);
+                    }
+                }
+            }.asAddressResolver();
         }
     }
 
