@@ -2,7 +2,7 @@ from copy import deepcopy
 from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi import APIRouter, BackgroundTasks, Request, Response
 
 from app.api.common import Problem, command, ok
 from app.api.shopping import DB, User, commit, owned, replay
@@ -77,8 +77,8 @@ def selected_card(db, backend, user: str, request_id: UUID, event_card_id: str):
     raise Problem(404, "EVENT_CARD_NOT_FOUND")
 
 
-@router.delete("/jobs/{jobId}")
+@router.delete("/jobs/{jobId}", status_code=204, response_class=Response)
 def cancel_job(jobId: UUID, request: Request, user: User, db: DB):
     cancel(db, jobs(request), jobId, user)
     commit(db)
-    return ok(None)
+    return Response(status_code=204)

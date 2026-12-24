@@ -8,7 +8,8 @@ def test_cancel_active_default_runtime(running):  # noqa: F811
     c, sessions, path, job_id, release, request = running
     url = URL + job_id
     assert c.delete(url, headers={"X-User-Id": "other"}).status_code == 403
-    assert c.delete(url).json() == {"success": True, "data": None, "error": None}
+    response = c.delete(url)
+    assert response.status_code == 204 and response.content == b""
     release.set()
     response = request.result()
     assert response.status_code == 202

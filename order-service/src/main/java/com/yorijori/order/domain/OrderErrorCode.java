@@ -29,6 +29,7 @@ public enum OrderErrorCode implements ErrorCode {
     COMMAND_IN_PROGRESS(HttpStatus.CONFLICT, "결제를 처리하고 있어요."), // API 공통 규격 13번
     COMMAND_PAYLOAD_MISMATCH(HttpStatus.UNPROCESSABLE_CONTENT, "이미 다른 요청에 쓴 키예요."), // API 공통 규격 13번
     INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "재고가 부족한 상품이 있어요."),
+    PAYMENT_FAILED(HttpStatus.PAYMENT_REQUIRED, "결제에 실패했어요."), // [제안] 재고 검증 모드의 모의 결제 실패에만 쓴다
     PRODUCT_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."), // ORD-001
     CHECKOUT_NOT_READY(HttpStatus.SERVICE_UNAVAILABLE, "결제할 상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."), // ORD-011·012
     SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "잠시 후 다시 시도해 주세요."), // API 공통 코드 SERVICE_UNAVAILABLE (다른 서비스 응답 없음)

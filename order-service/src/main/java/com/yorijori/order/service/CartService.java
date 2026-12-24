@@ -16,6 +16,7 @@ import com.yorijori.order.repository.CartRepository;
 import com.yorijori.order.repository.OrderRepository;
 import com.yorijori.order.repository.OutboxRepository;
 import com.yorijori.order.repository.ProductSnapshotRepository;
+import com.yorijori.order.repository.PurchasedCombinationRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -46,6 +47,8 @@ public class CartService {
 
     private static final int MAX_QUANTITY = 99;
     private static final String PRODUCT = "PRODUCT";
+    private static final String REORDER = "REORDER";
+    private static final String PURCHASED_COMBINATION = "PURCHASED_COMBINATION";
 
     private final CatalogClient catalog;
     private final CombinationClient combinations;
@@ -53,6 +56,7 @@ public class CartService {
     private final CartRepository repository;
     private final ProductSnapshotRepository snapshots;
     private final SavedCombinationRepository saved;
+    private final PurchasedCombinationRepository purchased;
     private final OrderRepository orders;
     private final OutboxRepository outbox;
     private final ProductLookup products;
@@ -63,7 +67,8 @@ public class CartService {
 
     public CartService(CatalogClient catalog, CombinationClient combinations, CommunityClient community,
                        CartRepository repository, ProductSnapshotRepository snapshots,
-                       SavedCombinationRepository saved, OrderRepository orders, OutboxRepository outbox,
+                       SavedCombinationRepository saved, PurchasedCombinationRepository purchased,
+                       OrderRepository orders, OutboxRepository outbox,
                        ProductLookup products, CartSelection selection, TransactionTemplate tx,
                        PlatformTransactionManager txManager) {
         this.catalog = catalog;
@@ -72,6 +77,7 @@ public class CartService {
         this.repository = repository;
         this.snapshots = snapshots;
         this.saved = saved;
+        this.purchased = purchased;
         this.orders = orders;
         this.outbox = outbox;
         this.products = products;
@@ -158,7 +164,10 @@ public class CartService {
     /**
      * API-ORD-002 조합 단위 담기
      * ① 출처별 구성: AI_COMBINATION → 조합 서비스(API-CMB-I01), FEED → 커뮤니티(API-COM-I01),
-     *    SAVED_COMBINATION → 우리 saved_combination(_item)
+     *    SAVED_COMBINATION → 우리 saved_combination(_item),
+     *    PURCHASED_COMBINATION → 우리 구매 조합의 결제한 구성(order_line). 결제만 하고 저장하지 않은 조합을 C-01에서 담는다
+     *    (김민서 C-01·M-04 문서 2-3 "장바구니 담기: 항상"). entry는 주문 다시 담기와 같은 REORDER로 넣어
+     *    장바구니 조회(detailRef PURCHASED)·결제(구매 당시 인원·상황·이미지)를 그대로 쓴다
      * ② AI_COMBINATION이고 알레르기 경고가 있는데 확인하지 않았으면 409
      * ③ 같은 상품은 한 줄로 합침. 상품 서비스에 없는 상품(판매 종료)은 담지 않음. 품절 상품은 담음
      * ④ 사용자 잠금 → entry 1개 + 줄 N개 → version + 1 → outbox CartItemsAdded(N)
@@ -168,10 +177,12 @@ public class CartService {
         String sourceType = request.sourceType();
         String sourceId = request.sourceId().trim();
         boolean feed = "FEED".equals(sourceType);
+        String entryKind = PURCHASED_COMBINATION.equals(sourceType) ? REORDER : sourceType;
 
         Composition composition = switch (sourceType) {
             case "FEED" -> community.getFeedComposition(sourceId);
             case "SAVED_COMBINATION" -> savedComposition(userId, sourceId);
+            case PURCHASED_COMBINATION -> purchasedComposition(userId, sourceId);
             default -> combinations.getSnapshot(sourceId, userId);
         };
         if ("AI_COMBINATION".equals(sourceType) && composition.allergyWarningCount() > 0 && !request.confirmed()) {
@@ -192,11 +203,11 @@ public class CartService {
         return tx.execute(status -> {
             repository.lockCart(cartId, userId);
             String entryId = Ids.entry();
-            repository.insertEntry(entryId, cartId, sourceType, feed ? null : sourceId, feed ? sourceId : null,
+            repository.insertEntry(entryId, cartId, entryKind, feed ? null : sourceId, feed ? sourceId : null,
                     composition.title());
             insertLines(entryId, lines, found);
             long version = repository.bumpVersion(cartId);
-            outbox.cartItemsAdded(cartId, version, userId, entryId, sourceType, lines.size());
+            outbox.cartItemsAdded(cartId, version, userId, entryId, entryKind, lines.size());
             lines.keySet().forEach(id -> snapshots.upsert(found.get(id)));
             return new CartDto.AddCombinationResponse(entryId, composition.title(), lines.size(),
                     repository.countEntries(cartId));
@@ -513,6 +524,22 @@ public class CartService {
                 .map(i -> new Composition.Item(i.productId(), i.skuId(), i.quantity(), i.role()))
                 .toList();
         return new Composition(head.title(), head.imageUrl(), null, 0, null, null, null, null, items);
+    }
+
+    /**
+     * 구매 조합(우리 purchased_combination)의 결제한 구성. 없으면 404, 남의 것은 403.
+     * 결제한 실제 구성이라 품절로 빠졌던 상품은 처음부터 없다. 주문 때의 SKU로 담는다 (다시 담기와 같음).
+     */
+    private Composition purchasedComposition(String userId, String purchaseCombinationId) {
+        PurchasedCombinationRepository.PurchasedRow p = purchased.find(purchaseCombinationId)
+                .orElseThrow(() -> new BusinessException(OrderErrorCode.SOURCE_NOT_FOUND));
+        if (!p.userId().equals(userId)) {
+            throw new BusinessException(OrderErrorCode.FORBIDDEN);
+        }
+        List<Composition.Item> items = purchased.findLines(p.orderGroupId()).stream()
+                .map(l -> new Composition.Item(l.productId(), l.skuId(), l.quantity(), l.role()))
+                .toList();
+        return new Composition(p.title(), p.imageUrl(), null, 0, null, null, null, null, items);
     }
 
     private CartRepository.ItemOwner ownedItem(String cartId, String cartItemId) {

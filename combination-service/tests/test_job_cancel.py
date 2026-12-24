@@ -79,7 +79,7 @@ def test_cancel(setup, kind):
     assert c.delete(URL + str(uuid4())).status_code == 404
     assert c.delete(url, headers={"X-User-Id": "other"}).status_code == 403
     response = c.delete(url)
-    assert response.status_code == 200 and response.json()["data"] is None
+    assert response.status_code == 204 and response.content == b""
     assert c.delete(url).json()["error"]["code"] == "JOB_ALREADY_FINISHED"
     with sessions.begin() as db:
         assert not publish_if_running(db, store, store.id, "user-a", store.save)
@@ -103,7 +103,7 @@ def test_abort_publication(setup):
 
     with pytest.raises(ValueError, match="outbox"), sessions.begin() as db:
         publish_if_running(db, store, store.id, "user-a", broken)
-    assert c.delete(URL + str(store.id)).status_code == 200
+    assert c.delete(URL + str(store.id)).status_code == 204
     with sessions() as db:
         assert not db.execute(select(store.outputs)).all()
 
@@ -122,7 +122,7 @@ def test_race(setup, monkeypatch):
         attempt = pool.submit(c.delete, URL + str(store.id))
         with sessions.begin() as db:
             won = publish_if_running(db, store, store.id, "user-a", store.save)
-        assert attempt.result().status_code == (409 if won else 200)
+        assert attempt.result().status_code == (409 if won else 204)
     with sessions() as db:
         assert store.read(db, store.id).status == ("SUCCEEDED" if won else "CANCELED")
         assert len(db.execute(select(store.outputs)).all()) == (2 if won else 0)

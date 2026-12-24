@@ -6,6 +6,9 @@ public final class ApiPaths {
     public static final String FEEDS = "/api/v1/feeds";
     public static final String HASHTAGS = "/api/v1/hashtags";
 
+    // 서비스 간 호출 전용. Gateway는 이 경로를 막는다
+    public static final String INTERNAL_FEEDS = "/internal/v1/feeds";
+
     private ApiPaths() {
     }
 }

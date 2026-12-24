@@ -18,7 +18,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  */
 class GatewayUserIdFilter extends OncePerRequestFilter {
 
-    // TODO [미정] 헤더 이름은 제안값입니다. Gateway와 같은 이름을 써야 합니다.
+    // Gateway가 토큰을 확인한 뒤 넣는 헤더입니다. 외부에서 온 값은 Gateway가 지웁니다.
     static final String USER_ID_HEADER = "X-User-Id";
 
     @Override

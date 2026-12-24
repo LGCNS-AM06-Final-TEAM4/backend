@@ -26,7 +26,12 @@ def defaults(settings, user):
 
 
 def update_default(settings, user, key, count, version):
-    if not settings.household_write_url or not settings.internal_key or version is None:
+    if not settings.household_write_url or not settings.internal_key:
+        raise Problem(503, "SAVE_RESULT_UNKNOWN")
+    # Creation may have succeeded during a Preference outage. Keep any existing token.
+    if version is None:
+        _, version = defaults(settings, user)
+    if version is None:
         raise Problem(503, "SAVE_RESULT_UNKNOWN")
     try:
         res = httpx.patch(

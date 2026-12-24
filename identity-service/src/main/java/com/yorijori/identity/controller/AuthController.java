@@ -50,6 +50,8 @@ public class AuthController {
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "500", description = "INTERNAL_ERROR (예상하지 못한 서버 오류)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "SERVICE_UNAVAILABLE (기존 회원의 온보딩 완료 여부 조회 실패)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
     @PostMapping("/oauth/{provider}/login")
     public ResponseEntity<ApiResponse<SocialLoginResponse>> login(
             @Parameter(description = "소셜 로그인 제공자. GOOGLE만 지원합니다(대문자).", example = "GOOGLE")

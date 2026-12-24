@@ -1,0 +1,155 @@
+import logging
+import re
+from collections.abc import AsyncIterator
+from typing import Annotated
+
+import httpx
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from app.api.common import owner
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.schemas.combination_detail import (
+    CombinationDetail,
+    CombinationUpdate,
+    CombinationUpdateResult,
+    DetailContext,
+    DetailModel,
+)
+from app.services.combination_editor import (
+    CombinationError,
+    edit_combination,
+    owned_combination_snapshot,
+    render,
+)
+from app.services.combination_products import CatalogProducts
+
+router = APIRouter(prefix="/api/v1/combinations", tags=["combinations"])
+
+
+def combination_owner(request: Request) -> str:
+    return owner(request)
+
+
+async def current_products(request: Request) -> AsyncIterator[CatalogProducts]:
+    settings = (
+        getattr(request.app.state, "settings", None)
+        or getattr(request.app.state, "combination_settings", None)
+        or get_settings()
+    )
+    async with httpx.AsyncClient(
+        base_url=settings.catalog_service_url, timeout=5.0, trust_env=False,
+    ) as client:
+        yield CatalogProducts(client, settings.internal_key)
+
+
+async def order_saved_status(request: Request, owner: str, combination_id: str,
+                             fallback: bool) -> bool:
+    settings = (
+        getattr(request.app.state, "settings", None)
+        or getattr(request.app.state, "combination_settings", None)
+        or get_settings()
+    )
+    if not settings.order_service_url.strip():
+        return fallback
+    last_error = None
+    async with httpx.AsyncClient(
+        base_url=settings.order_service_url, timeout=2.0, trust_env=False,
+    ) as client:
+        for attempt in range(2):
+            try:
+                response = await client.get(
+                    f"/internal/v1/users/{owner}/my-combinations/by-combination/{combination_id}",
+                    headers={"X-Internal-Key": settings.internal_key},
+                )
+                if response.status_code == 200:
+                    body = response.json()
+                    if (
+                        isinstance(body, dict)
+                        and body.get("success") is True
+                        and isinstance(body.get("data"), dict)
+                    ):
+                        value = body["data"].get("saved")
+                        if type(value) is bool:
+                            return value
+                    last_error = "invalid response"
+                    break
+                if response.status_code < 500:
+                    return fallback
+                last_error = f"HTTP {response.status_code}"
+            except httpx.TimeoutException as error:
+                last_error = type(error).__name__
+            except (httpx.HTTPError, ValueError, TypeError) as error:
+                last_error = type(error).__name__
+                break
+            if attempt == 0:
+                continue
+    logging.getLogger(__name__).warning(
+        "Order saved status lookup failed; using fallback combination=%s owner=%s error=%s",
+        combination_id, owner, last_error,
+    )
+    return fallback
+
+
+class DetailEnvelope(DetailModel):
+    success: bool = True
+    data: CombinationDetail
+    error: None = None
+
+
+class UpdateEnvelope(DetailModel):
+    success: bool = True
+    data: CombinationUpdateResult
+    error: None = None
+
+
+Owner = Annotated[str, Depends(combination_owner)]
+Database = Annotated[Session, Depends(get_db)]
+Products = Annotated[CatalogProducts, Depends(current_products)]
+
+
+@router.get("/{combination_id}", response_model=DetailEnvelope, summary="CMB-011 조합 상세 조회")
+async def combination_detail(
+    combination_id: str, request: Request, owner: Owner, db: Database, catalog: Products,
+):
+    row = await run_in_threadpool(owned_combination_snapshot, db, combination_id, owner)
+    context = DetailContext.model_validate(row.context)
+    products = await catalog.current(context, owner, row.product_reviews)
+    detail = render(row.calculation, context, products)
+    saved = await order_saved_status(
+        request, owner, combination_id, detail.saved,
+    )
+    if saved != detail.saved:
+        detail = detail.model_copy(update={"saved": saved})
+    return DetailEnvelope(data=detail)
+
+
+@router.patch("/{combination_id}", response_model=UpdateEnvelope,
+              summary="CMB-012 슬라이더 단계·조합 이름 변경")
+async def update_combination(
+    combination_id: str, request: Request, change: CombinationUpdate,
+    owner: Owner, db: Database, catalog: Products,
+):
+    values = request.headers.getlist("If-Match")
+    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]*", values[0].strip()):
+        raise CombinationError(428, "PRECONDITION_REQUIRED")
+    version = int(values[0].strip())
+    row = await run_in_threadpool(owned_combination_snapshot, db, combination_id, owner)
+    if row.version != version:
+        raise CombinationError(409, "VERSION_CONFLICT")
+    context = DetailContext.model_validate(row.context)
+    products = await catalog.current(context, owner, row.product_reviews)
+    detail = await run_in_threadpool(edit_combination, db, row, change, products, version)
+    level = next(level for level in detail.sliderLevels if level.level == detail.sliderLevel)
+    return UpdateEnvelope(data=CombinationUpdateResult(
+        combinationId=detail.combinationId,
+        title=detail.title,
+        sliderLevel=detail.sliderLevel,
+        itemCount=detail.itemCount,
+        totalAmount=detail.totalAmount,
+        includedItemIds=level.includedItemIds,
+        version=detail.version,
+        draftSavedAt=detail.draftSavedAt,
+    ))

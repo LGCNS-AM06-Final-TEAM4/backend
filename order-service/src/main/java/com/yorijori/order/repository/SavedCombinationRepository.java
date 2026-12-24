@@ -128,28 +128,38 @@ public class SavedCombinationRepository {
                 .list();
     }
 
+    /** 저장 조합과 이어진 구매 조합 1건. sharedPostId가 있으면 커뮤니티에 공유한 것. */
+    public record PurchaseLink(String savedCombinationId, String purchaseCombinationId, OffsetDateTime purchasedAt,
+                               String sharedPostId) {}
+
     /**
-     * 결제한 적이 있는 저장 조합 ID [가정]. 이 사용자의 PAID 주문 그룹 중
-     * ① 이 저장 조합을 장바구니로 담아 결제(group_kind SAVED_COMBINATION, source = sc_…) 또는
+     * 저장 조합마다 이어진 구매 조합 (최근 결제 먼저) [가정]. 이 사용자의 PAID 주문 그룹 중
+     * ① 이 저장 조합을 장바구니로 담아 결제(group_kind SAVED_COMBINATION, source = 저장 조합 ID)
      * ② 같은 AI 조합을 결제(group_kind AI_COMBINATION, source = 저장 조합의 source_combination_id)
+     * ③ 결제한 조합을 C-01에서 저장해 만든 저장 조합(source_combination_id = 구매 조합 ID)
+     * 김민서 C-01·M-04 문서: 저장 조합도 결제·공유 여부에 따라 공유하기 버튼과 삭제 모달 문구가 달라진다.
      */
-    public List<String> findPurchased(String userId, Collection<String> savedCombinationIds) {
+    public List<PurchaseLink> findPurchaseLinks(String userId, Collection<String> savedCombinationIds) {
         if (savedCombinationIds.isEmpty()) {
             return List.of();
         }
         return jdbc.sql("""
-                        SELECT s.saved_combination_id
+                        SELECT s.saved_combination_id, pc.purchase_combination_id, pc.purchased_at, pc.shared_post_id
                           FROM saved_combination s
+                          JOIN purchased_combination pc ON pc.user_id = :userId
+                          JOIN order_group g ON g.order_group_id = pc.order_group_id
+                          JOIN purchase_order o ON o.order_id = g.order_id AND o.user_id = :userId AND o.status = 'PAID'
                          WHERE s.saved_combination_id IN (:ids)
-                           AND EXISTS (SELECT 1
-                                         FROM order_group g
-                                         JOIN purchase_order o ON o.order_id = g.order_id
-                                        WHERE o.user_id = :userId AND o.status = 'PAID'
-                                          AND ((g.group_kind = 'SAVED_COMBINATION' AND g.source_combination_id = s.saved_combination_id)
-                                            OR (g.group_kind = 'AI_COMBINATION' AND g.source_combination_id = s.source_combination_id)))
+                           AND ((g.group_kind = 'SAVED_COMBINATION' AND g.source_combination_id = s.saved_combination_id)
+                             OR (g.group_kind = 'AI_COMBINATION' AND g.source_combination_id = s.source_combination_id)
+                             OR pc.purchase_combination_id = s.source_combination_id)
+                         ORDER BY s.saved_combination_id, pc.purchased_at DESC, pc.purchase_combination_id DESC
                         """)
                 .param("ids", savedCombinationIds).param("userId", userId)
-                .query(String.class).list();
+                .query((rs, i) -> new PurchaseLink(rs.getString("saved_combination_id"),
+                        rs.getString("purchase_combination_id"), rs.getObject("purchased_at", OffsetDateTime.class),
+                        rs.getString("shared_post_id")))
+                .list();
     }
 
     // ------------------------------------------------------------------ 상세·저장 변경 (ORD-025·024·021)
@@ -176,6 +186,36 @@ public class SavedCombinationRepository {
                 .param("ids", ids).query((rs, i) -> savedRow(rs)).list();
     }
 
+    /** 삭제(ORD-021 saved=false, ORD-024)용: 이미 삭제된 행도 잠근다. 같은 삭제를 다시 보내도 404가 아니라 같은 결과를 주려고. */
+    public List<SavedRow> lockManyIncludingDeleted(Collection<String> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination WHERE saved_combination_id IN (:ids) "
+                        + "ORDER BY saved_combination_id FOR UPDATE")
+                .param("ids", ids).query((rs, i) -> savedRow(rs)).list();
+    }
+
+    /**
+     * 나만의 조합에서 삭제한다 (C-01 조합 삭제, M-04 선택 삭제). 임시 저장으로 돌리지 않고 어느 탭에도 안 보이게 한다.
+     * 행은 지우지 않는다: 늦게 온 EVT-005 DRAFT가 같은 조합을 새 임시 저장으로 다시 만들지 않게 하려고
+     * (CombinationSavedHandler가 삭제 상태 행도 찾아 숨긴 채 구성만 갱신). 구매 기록·커뮤니티 글은 그대로.
+     * 이미 삭제된 행은 그대로 두고, 실제로 삭제한 행 수를 돌려준다.
+     */
+    public int markDeleted(Collection<String> ids) {
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        return jdbc.sql("""
+                        UPDATE saved_combination
+                           SET is_saved = false,
+                               deleted_at = CURRENT_TIMESTAMP,
+                               updated_at = CURRENT_TIMESTAMP
+                         WHERE saved_combination_id IN (:ids) AND deleted_at IS NULL
+                        """)
+                .param("ids", ids).update();
+    }
+
     public Optional<SavedRow> find(String id) {
         return jdbc.sql("SELECT " + SAVED_COLS + " FROM saved_combination WHERE saved_combination_id = :id AND deleted_at IS NULL")
                 .param("id", id).query((rs, i) -> savedRow(rs)).optional();
@@ -187,7 +227,7 @@ public class SavedCombinationRepository {
     }
 
     /**
-     * EVT-005용: 삭제 상태(만료·5개 초과)인 임시 저장도 찾는다. 사라진 임시 저장이 새 DRAFT로 다시 생기지 않게
+     * EVT-005용: 삭제 상태(7일 만료)인 임시 저장도 찾는다. 사라진 임시 저장이 새 DRAFT로 다시 생기지 않게
      * (7일은 처음 만든 때부터, 팀 명세 ORD-023) 같은 행을 갱신하기 위해서다. 살아 있는 행을 먼저 고른다.
      */
     public Optional<SavedRow> findBySourceIncludingDeleted(String userId, String sourceCombinationId) {
@@ -207,7 +247,6 @@ public class SavedCombinationRepository {
      * 저장 여부를 바꾼다. 실제로 바뀐 행만 updated_at·saved_at을 지금으로. 바뀐 행 수를 돌려준다.
      * saved_at = 지금 상태가 시작된 시각 [가정]: SAVED면 저장한 시각(저장한 조합 탭 정렬),
      * DRAFT면 임시 저장이 시작된 시각(만료 = saved_at + 7일, 수정해도 안 바뀜 — 팀 명세 ORD-023 비고).
-     * 저장 해제된 조합은 그때부터 새 임시 저장처럼 7일 (FN-CMB-002 미정).
      * 저장하면 삭제 상태였던 임시 저장도 되살린다 (EVT-005 SAVE).
      */
     public int setSaved(Collection<String> ids, boolean saved) {
@@ -226,20 +265,10 @@ public class SavedCombinationRepository {
     }
 
     /**
-     * 하나의 상황에는 조합 하나만 저장한다 (팀 명세 ORD-021). keepId와 같은 situation_key로 저장돼 있던
-     * 이 사용자의 다른 조합을 저장 해제(임시 저장 탭으로)한다 [가정]. 해제한 ID를 돌려준다.
+     * 상황 값이 없는 조합의 situation_key (NOT NULL 컬럼이라 넣는 값). 결제·피드에서 온 조합을 저장할 때 쓴다.
+     * 저장 개수는 상황과 관계없다: 같은 상황이라도 다른 조합은 모두 저장된다 (12/24 팀 결정, C안).
      */
-    public List<String> unsaveOthersInSituation(String userId, String keepId) {
-        return jdbc.sql("""
-                        UPDATE saved_combination
-                           SET is_saved = false, updated_at = CURRENT_TIMESTAMP, saved_at = CURRENT_TIMESTAMP
-                         WHERE user_id = :userId AND is_saved AND saved_combination_id <> :keep
-                           AND situation_key = (SELECT situation_key FROM saved_combination
-                                                 WHERE saved_combination_id = :keep)
-                        RETURNING saved_combination_id
-                        """)
-                .param("userId", userId).param("keep", keepId).query(String.class).list();
-    }
+    public static final String NO_SITUATION = "GENERAL";
 
     public void insertHead(String id, String userId, String sourceCombinationId, String situationKey, String title,
                            String mode, int servings, String imageUrl, boolean saved) {
@@ -270,7 +299,7 @@ public class SavedCombinationRepository {
 
     /**
      * 이 사용자의 저장 조합을 바꾸는 작업을 한 줄로 세운다 (트랜잭션이 끝나면 풀림). 행 잠금보다 먼저 잡는다.
-     * DDL에 (user_id, source_combination_id)·상황당 1개 유니크가 없어, 동시에 들어오면 행이 2개 생길 수 있기 때문.
+     * DDL에 (user_id, source_combination_id) 유니크가 없어, 같은 조합이 동시에 들어오면 행이 2개 생길 수 있기 때문.
      */
     public void lockUser(String userId) {
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended('saved_combination:' || :userId, 0))")
@@ -313,17 +342,15 @@ public class SavedCombinationRepository {
         jdbc.sql("DELETE FROM saved_combination_item WHERE saved_combination_id = :id").param("id", id).update();
     }
 
-    /** 이 사용자의 (삭제 상태가 아닌) 임시 저장 중 기간이 지났거나, 최근 keep개에 들지 못한 것의 ID. */
-    public List<String> findDraftsToRemove(String userId, OffsetDateTime draftSince, int keep) {
+    /** 이 사용자의 (삭제 상태가 아닌) 임시 저장 중 7일이 지난 것의 ID. 개수 제한은 없다 (팀 결정). */
+    public List<String> findExpiredDrafts(String userId, OffsetDateTime draftSince) {
         return jdbc.sql("""
                         SELECT saved_combination_id
-                          FROM (SELECT saved_combination_id, saved_at,
-                                       row_number() OVER (ORDER BY saved_at DESC, saved_combination_id DESC) AS rn
-                                  FROM saved_combination
-                                 WHERE user_id = :userId AND NOT is_saved AND deleted_at IS NULL) d
-                         WHERE saved_at < :draftSince OR rn > :keep
+                          FROM saved_combination
+                         WHERE user_id = :userId AND NOT is_saved AND deleted_at IS NULL
+                           AND saved_at < :draftSince
                         """)
-                .param("userId", userId).param("draftSince", draftSince).param("keep", keep)
+                .param("userId", userId).param("draftSince", draftSince)
                 .query(String.class).list();
     }
 
@@ -337,7 +364,7 @@ public class SavedCombinationRepository {
     }
 
     /**
-     * 임시 저장을 삭제 상태로 바꾼다. 팀 명세(ORD-023·EVT-005): 만료·5개 초과된 임시 조합의 행은 지우지 않는다.
+     * 임시 저장을 삭제 상태로 바꾼다. 팀 명세(ORD-023·EVT-005): 7일 지난 임시 조합의 행은 지우지 않는다 (개수 제한은 없음, 팀 결정).
      * 구성 줄도 그대로 둔다. lockUser를 잡은 트랜잭션 안에서만 부른다.
      */
     public int markDraftsDeleted(Collection<String> ids) {

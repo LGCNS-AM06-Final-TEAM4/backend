@@ -53,7 +53,7 @@ class CommunitySchemaPostgresTest {
                 .filter(java.util.Objects::nonNull)
                 .map(Object::toString)
                 .toList();
-        assertThat(versions).containsExactly("1", "2");
+        assertThat(versions).containsExactly("1", "2", "3");
     }
 
     @Test

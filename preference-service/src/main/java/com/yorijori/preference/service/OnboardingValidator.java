@@ -24,7 +24,6 @@ class OnboardingValidator {
 
     List<OnboardingConstraint> validate(OnboardingRequest request) {
         var options = catalog.options();
-        var allergy = request.allergy();
         var shoppingSituations = request.shoppingSituations();
         var favoriteFoodIds = request.favoriteFoodIds();
         String householdSize = request.householdSize();
@@ -37,6 +36,10 @@ class OnboardingValidator {
         require(favoriteFoodIds != null && !favoriteFoodIds.isEmpty()
                 && favoriteFoodIds.stream().allMatch(id ->
                         options.foodCards().stream().anyMatch(f -> f.foodId().equals(id))));
+        return constraints(request.allergy(), request.ingredients());
+    }
+
+    List<OnboardingConstraint> constraints(OnboardingRequest.Allergy allergy, List<String> ingredients) {
         require(allergy != null && allergy.none() != null
                 && allergy.allergenCodes() != null && allergy.customAllergens() != null);
         require(allergy.none() == (allergy.allergenCodes().isEmpty() && allergy.customAllergens().isEmpty()));
@@ -54,7 +57,7 @@ class OnboardingValidator {
             require(!name.isEmpty() && name.codePointCount(0, name.length()) <= 255);
             constraints.putIfAbsent("raw:" + name, new OnboardingConstraint("ALLERGEN", null, name, raw, "UNMAPPED", null));
         }
-        for (String id : request.ingredients()) {
+        for (String id : ingredients) {
             var item = catalog.ingredient(id);
             constraints.put("ingredient:" + id, new OnboardingConstraint("INGREDIENT", id, item.name(), null, null, null));
         }

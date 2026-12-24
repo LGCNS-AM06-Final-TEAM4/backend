@@ -11,7 +11,8 @@ spring:
     enabled: false
   jpa:
     hibernate:
-      ddl-auto: validate
+      # H2에는 테이블을 만들지 않는다. 엔티티와 실제 스키마의 일치는 PostgreSQL 테스트가 확인한다.
+      ddl-auto: none
   data:
     redis:
       password: test-only-not-used
@@ -19,6 +20,11 @@ spring:
 eureka:
   client:
     enabled: false
+
+catalog:
+  search:
+    # H2에는 테이블이 없어 정각 집계를 돌리지 않는다.
+    popular-schedule-enabled: false
 
 management:
   health:

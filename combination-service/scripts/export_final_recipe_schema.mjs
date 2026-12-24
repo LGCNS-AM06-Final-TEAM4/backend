@@ -23,6 +23,7 @@ const recipes=[],ingredients=[],ids=new Set(),concepts=new Map();let repeat=0, e
 for(const r of rows){
   assert(r && typeof r === 'object' && !Array.isArray(r), 'recipe must be an object');
   assert(typeof r.recipe_id === 'string' && r.recipe_id.trim().length > 0, 'recipe_id must be a non-empty string');
+  assert(r.recipe_id === r.recipe_id.trim(), 'recipe_id must not have surrounding whitespace');
   assert(!ids.has(r.recipe_id), `duplicate recipe_id: ${r.recipe_id}`);ids.add(r.recipe_id);
   assert(typeof r.base_servings === 'number' && Number.isFinite(r.base_servings) && r.base_servings > 0, 'base_servings must be a finite positive number');
   assert(Array.isArray(r.ingredients) && r.ingredients.length > 0, 'ingredients must be a non-empty array');

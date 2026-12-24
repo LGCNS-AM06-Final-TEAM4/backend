@@ -34,7 +34,7 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>/actuator 아래 경로 중 gateway 자신의 /actuator/health 와 그 하위(liveness · readiness)를 뺀 나머지</li>
  * </ul>
  *
- * <p>응답은 공통 에러 형식이다: {"success":false,"data":null,"error":{"code":"COMMON_400","message":...}}
+ * <p>응답은 공통 에러 형식이다: {"success":false,"data":null,"error":{"code":"VALIDATION_ERROR","message":...}}
  */
 @Component
 public class PathGuardFilter implements WebFilter, Ordered {
@@ -183,9 +183,9 @@ public class PathGuardFilter implements WebFilter, Ordered {
 
     private Mono<Void> reject(ServerWebExchange exchange) {
         ServerHttpResponse response = exchange.getResponse();
-        response.setStatusCode(HttpStatus.valueOf(CommonErrorCode.INVALID_INPUT.status()));
+        response.setStatusCode(HttpStatus.valueOf(CommonErrorCode.VALIDATION_ERROR.status()));
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        byte[] body = jsonMapper.writeValueAsBytes(ApiResponse.error(CommonErrorCode.INVALID_INPUT, REJECT_MESSAGE));
+        byte[] body = jsonMapper.writeValueAsBytes(ApiResponse.error(CommonErrorCode.VALIDATION_ERROR, REJECT_MESSAGE));
         DataBuffer buffer = response.bufferFactory().wrap(body);
         return response.writeWith(Mono.just(buffer));
     }

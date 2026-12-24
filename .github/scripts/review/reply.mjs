@@ -18,6 +18,8 @@ import {
   sanitizeReviewText,
 } from './shared.mjs';
 import { fetchRemoteFileContent } from './context.mjs';
+import { collectSecrets, createSafeLogger, describeSkip, isReviewCommand } from './core.mjs';
+import { softenText } from './text.mjs';
 import {
   addLearning,
   formatLearningId,
@@ -66,7 +68,7 @@ export function parseSlashCommand(body) {
   // Strip optional leading bot mention like "@review-bot " or "리뷰봇 "
   const cleaned = body.trim().replace(/^(?:@review-bot|리뷰봇)\s*[:,-]?\s*/i, '');
 
-  if (/^\/review(?:\s|$)/i.test(cleaned)) {
+  if (isReviewCommand(body)) {
     return { command: 'review' };
   }
 
@@ -153,7 +155,7 @@ function buildReplyUserPrompt({ prTitle, filePath, line, threadComments, fileCon
 }
 
 function formatBotReplyBody(text, models = DEFAULT_MODELS) {
-  const cleaned = sanitizeReviewText(text, models) || '확인했습니다.';
+  const cleaned = softenText(sanitizeReviewText(text, models)) || '확인했습니다.';
   return `${REPLY_MARKER}\n${cleaned}`;
 }
 
@@ -178,12 +180,13 @@ export async function handleReviewReply({
   env = process.env,
   fetchImpl = fetch,
   sleepImpl = defaultSleep,
-  logger = console,
+  logger: rawLogger = console,
   timeoutMs = REQUEST_TIMEOUT_MS,
   deadlineMs = GLOBAL_DEADLINE_MS,
   repoRoot = process.cwd(),
   runCodeReviewImpl = null,
 } = {}) {
+  const logger = createSafeLogger(rawLogger, collectSecrets(env));
   const comment = payload?.comment;
   const sender = payload?.sender ?? comment?.user;
   const commentBody = String(comment?.body ?? '');
@@ -296,6 +299,17 @@ export async function handleReviewReply({
       forceFullDiff: true,
       useLocalCheckout: false,
     });
+    if (reviewResult && reviewResult.status !== 'completed') {
+      await postReply({
+        repository,
+        prNumber,
+        rootCommentId,
+        isReviewComment,
+        body: formatBotReplyBody(describeSkip(reviewResult.reason), allModels),
+        token: githubToken,
+        fetchImpl,
+      });
+    }
     return { status: 'review_triggered', reviewResult, llmCalls: 0 };
   }
 
