@@ -8,6 +8,8 @@
 !combination-service/tests/**
 !combination-service/scripts/
 !combination-service/scripts/**
+!combination-service/migrations/
+!combination-service/migrations/**
 !combination-service/data/curated/ingredient_synonyms.json
 !combination-service/data/curated/recipe_review_policy.json
 !combination-service/data/curated/recipe_manual_classification_decisions.json

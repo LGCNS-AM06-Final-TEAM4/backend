@@ -51,10 +51,11 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 f'Ingredient dictionary load failed at {dictionary_path()}: {error}. '
                 'Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT.'
             ) from error
-        try:
-            apply_postgres_migrations(make_session_local(settings).bind)
-        except SQLAlchemyError as error:
-            raise RuntimeError("Combination database migration failed") from error
+        if isinstance(settings, Settings):
+            try:
+                apply_postgres_migrations(make_session_local(settings).bind)
+            except SQLAlchemyError as error:
+                raise RuntimeError("Combination database migration failed") from error
         publisher_task = asyncio.create_task(publish_combination_outbox(settings))
         try:
             yield

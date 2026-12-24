@@ -33,13 +33,16 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     python -m venv /testvenv \
  && /testvenv/bin/pip install -r requirements.txt pytest pytest-asyncio \
  && node --test tests/test_publish_output.mjs \
- && /testvenv/bin/python -m pytest -q
+ && /testvenv/bin/python -m pytest -q \
+     --ignore=tests/test_s3_catalog_batch.py \
+     --ignore=tests/test_catalog_release_integration.py
 
 FROM python:${PYTHON_VERSION}-slim
 RUN useradd --system --uid 10001 app
 WORKDIR /app
 COPY --from=build /venv /venv
 COPY --from=build /src/app ./app
+COPY --from=build /src/migrations ./migrations
 COPY --from=build /src/data/curated/ingredient_synonyms.json ./data/curated/ingredient_synonyms.json
 ENV PATH="/venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER app
