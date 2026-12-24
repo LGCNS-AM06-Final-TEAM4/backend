@@ -22,7 +22,7 @@ CatalogOperationsPostgresTest의 격리 데이터다. 금액 단위는 원이다
 
 - CAT-I01의 price와 discountPrice는 각각 product.list_price_krw와 product.price_krw다. 할인율은 두 값에서 계산한다. 금액·이미지 누락만으로 상품을 제외하지 않는다.
 - CAT-001의 options는 product_option.product_id로 연결한다. SKU별 단가는 product_option.price_krw이고 상품 판매가로 대체하지 않는다. 상품과 옵션 중 하나라도 품절이면 옵션은 품절이다. CAT-I01은 옵션이나 결제 확정 금액을 제공하지 않는다. 옵션 목록 확장은 주문 담당자와 응답 계약 합의 후 별도로 진행한다.
-- 대표 이미지 다음에 정렬된 GALLERY를 중복 없이 제공한다. 독립적인 이미지 판 근거가 없어 imageVersion은 null이다. 재료와 속성은 dictionary_release.status가 PUBLISHED인 판만 조회한다. 대표 재료도 활성·발행 조건을 만족해야 semanticId를 제공한다. 발행된 대표 재료의 판 또는 발행된 연결 데이터의 유일한 판만 사용한다. 판이 혼재하고 대표 판도 없으면 판은 null, 재료와 속성은 빈 목록이다. 빈 목록으로 알레르기 안전을 판정할 수 없다.
+- 대표 이미지 다음에 정렬된 GALLERY를 중복 없이 제공한다. imageVersion은 이 주소 목록의 SHA-256이고 이미지가 없으면 null이다(2.3.10에서 변경). 재료와 속성은 dictionary_release.status가 PUBLISHED인 판만 조회한다. 대표 재료도 활성·발행 조건을 만족해야 semanticId를 제공한다. 발행된 대표 재료의 판 또는 발행된 연결 데이터의 유일한 판만 사용한다. 판이 혼재하고 대표 판도 없으면 판은 null, 재료와 속성은 빈 목록이다. 빈 목록으로 알레르기 안전을 판정할 수 없다.
 
 ## CAT-I04 · POST /internal/v1/inventory/operations
 
