@@ -156,7 +156,8 @@ class GenerationData:
 
     def __init__(self, source: Source, policy: str = DEFAULT_POLICY):
         self.source, self.policy = source, policy
-        self.recipes = [recipe for recipe in source.recipes if self.countable(recipe)]
+        units = self.package_units(frozenset())
+        self.recipes = [recipe for recipe in source.recipes if self.countable(recipe.lines, units)]
         self.by_id = {recipe.recipeId: recipe for recipe in self.recipes}
         self.names, self.codes = {}, {}
         for semantic_id, row in source.ingredients.items():
@@ -182,30 +183,27 @@ class GenerationData:
             if 2 * sum(code in labels for labels in products) >= len(products)
         }
 
-    def countable(self, recipe):
-        """False when a package size is missing, or the policy needs an amount no package fits."""
-        if self.size_missing(recipe, frozenset()):
-            return False
-        groups = defaultdict(list)
-        for line in recipe.lines:
-            groups[line.semanticId].append(line)
-        return all(
-            all(one_unit_allowed(self.policy, line.tags) for line in lines)
-            or len({line.unit for line in lines}) == 1 and lines[0].unit is not None and any(
-                self.source.products[key].unit == lines[0].unit
-                for key in self.source.ingredients[semantic_id].productIds
-            )
-            for semantic_id, lines in groups.items()
-        )
+    def package_units(self, rejected):
+        """{semantic ID: units its products are sold by}, without the products ruled out."""
+        products = self.source.products
+        return {
+            semantic_id: {products[key].unit for key in row.productIds if key not in rejected} - {None}
+            for semantic_id, row in self.source.ingredients.items()
+        }
 
-    def size_missing(self, recipe, rejected):
-        """An amount is known, but no product that is left has a known package size."""
-        return any(
-            line.unit and CONTAINER not in line.tags and not any(
-                self.source.products[key].unit and key not in rejected
-                for key in self.source.ingredients[line.semanticId].productIds
-            )
-            for line in recipe.lines
+    def countable(self, lines, units):
+        """False when the calculation would fail with the products that are left.
+
+        Every known amount needs a product whose package size is known. Where the policy does not
+        allow one unit, every line also needs an amount in a unit that some product is sold by.
+        """
+        strict = {
+            line.semanticId for line in lines if not one_unit_allowed(self.policy, line.tags)
+        }
+        return all(
+            line.unit in units[line.semanticId] if line.semanticId in strict
+            else units[line.semanticId] or not line.unit or CONTAINER in line.tags
+            for line in lines
         )
 
     def _blocked(self, excludes, allergens):
@@ -225,13 +223,12 @@ class GenerationData:
             or rejected.issuperset(row.productIds)
         }, rejected
 
-    def _candidates(self, excludes, allergens):
+    def _candidates(self, excludes, allergens, blocked, units):
         terms = excludes | allergens
-        blocked, rejected = self._blocked(excludes, allergens)
         return [
             recipe for recipe in self.recipes
             if not any(line.semanticId in blocked for line in recipe.lines)
-            and not self.size_missing(recipe, rejected)
+            and self.countable(recipe.lines, units)
             and not any(
                 term_in(term, {compact(line.name) for line in recipe.lines}
                         | {compact(name) for name in recipe.notPurchased})
@@ -272,7 +269,9 @@ class GenerationData:
             return None
         excludes = {compact(term) for term in conditions["excludes"]}
         allergens = {compact(term) for term in conditions["allergens"]}
-        recipes = self._candidates(excludes, allergens)
+        blocked, rejected = self._blocked(excludes, allergens)
+        units = self.package_units(rejected)
+        recipes = self._candidates(excludes, allergens, blocked, units)
         turn = TYPES.index(card.type)
         dishes = list(dict.fromkeys(compact(dish) for dish in conditions["dishes"]))
         if dishes:
@@ -283,6 +282,9 @@ class GenerationData:
         if any(recipe is None for recipe in selected):
             return None
         selected = list({recipe.recipeId: recipe for recipe in selected}.values())
+        # Dishes that can be computed alone may not be together, except under the default policy.
+        if not self.countable([line for recipe in selected for line in recipe.lines], units):
+            return None
         servings = math.lcm(*(recipe.baseServings for recipe in selected))
         ingredients, linked = [], defaultdict(list)
         for recipe in selected:
