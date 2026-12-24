@@ -13,7 +13,7 @@ from app.api.shopping import DB, User, commit
 from app.core.database import get_app_engine
 from app.services.card_jobs import Jobs, jobs
 from app.services.generation_input import CardSnapshots
-from app.services.generation_samples import sample_data
+from app.services.generation_sources import recipe_inputs
 from app.services.job_completion import cancel
 from app.services.job_contracts import (
     JobError,
@@ -50,9 +50,8 @@ def snapshots(request: Request):
     injected = getattr(request.app.state, "generation_snapshots", None)
     if injected is not None:
         return injected
-    if settings(request).generation_sample_data:
-        return CardSnapshots(jobs(request), sample_data())
-    return UnavailableSnapshots()
+    inputs = recipe_inputs(settings(request))
+    return CardSnapshots(jobs(request), inputs) if inputs else UnavailableSnapshots()
 
 
 @router.post("/api/v1/combinations", status_code=202, tags=["combinations"])

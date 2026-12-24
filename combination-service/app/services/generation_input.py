@@ -12,7 +12,10 @@ from app.services.job_contracts import JobError
 
 class RecipeInputs(Protocol):
     def build(self, card: Card, conditions: dict, mode: str) -> dict | None:
-        """Return catalogVersion, recipe, packageSpecs and lineRoles, or None if unavailable."""
+        """Return catalogVersion, recipe, packageSpecs and lineRoles, or None if unavailable.
+
+        quantityPolicy and avoid are optional and are frozen into the job when present.
+        """
         ...
 
 
@@ -62,6 +65,7 @@ class CardSnapshots:
                 # Preference is not connected yet, so nothing is assumed to be at home.
                 "pantrySemanticIds": [],
                 "packageSpecs": built["packageSpecs"],
+                **{key: built[key] for key in ("quantityPolicy", "avoid") if key in built},
             },
             "eventContext": {
                 "title": card.title.strip()[:255].strip(),

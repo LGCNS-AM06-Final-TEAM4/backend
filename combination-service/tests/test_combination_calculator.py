@@ -105,6 +105,7 @@ class CombinationCalculatorTests(unittest.TestCase):
         self.assertEqual(self.calculate()['error']['code'], 'CATALOG_DATA_NOT_READY')
 
     def test_unknown_quantities_units_and_mapping_are_not_filled(self):
+        self.input['quantityPolicy'] = 'CALCULATED_ONLY'
         scenarios = [({'semanticId': None}, 'INGREDIENT_UNMAPPED'), ({'quantity': None}, 'QUANTITY_UNKNOWN'),
             ({'unit': None}, 'UNIT_UNKNOWN'), ({'unit': '큰술'}, 'UNIT_UNSUPPORTED')]
         original = deepcopy(self.input['recipe']['ingredients'][0])
@@ -135,6 +136,7 @@ class CombinationCalculatorTests(unittest.TestCase):
                 self.assertTrue(all(code in item['codes'] for item in result['candidateExclusions']))
 
     def test_unverified_or_incompatible_package_metadata_is_unresolved(self):
+        self.input['quantityPolicy'] = 'CALCULATED_ONLY'
         original = deepcopy(self.input['packageSpecs'])
         for changes in [{'verified': False}, {'quantity': None}, {'unit': 'ml'}, {'semanticId': 'SEM-OTHER'}]:
             with self.subTest(changes=changes):
@@ -182,6 +184,7 @@ class CombinationCalculatorTests(unittest.TestCase):
             parse_calculation_input(self.input)
 
     def test_incompatible_recipe_dimensions_do_not_produce_partial_quantity(self):
+        self.input['quantityPolicy'] = 'CALCULATED_ONLY'
         extra = {**self.input['recipe']['ingredients'][0], 'lineId': 'rice-volume', 'quantity': '1', 'unit': 'ml'}
         self.input['recipe']['ingredients'].append(extra)
         result = self.calculate()
@@ -196,7 +199,8 @@ class CombinationCalculatorTests(unittest.TestCase):
         self.assertEqual(result['items'], [])
         self.assertEqual(len(result['pantryExcludedIngredients']), 1)
 
-    def test_missing_package_metadata_is_not_one_pack_fallback(self):
+    def test_missing_package_metadata_is_unresolved_when_amounts_are_required(self):
+        self.input['quantityPolicy'] = 'CALCULATED_ONLY'
         self.input['packageSpecs'] = {}
         result = self.calculate()
         self.assertEqual(result['status'], 'PARTIAL')

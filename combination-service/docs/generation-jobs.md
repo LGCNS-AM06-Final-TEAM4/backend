@@ -43,11 +43,12 @@ GET /api/v1/ai-shopping/jobs/작업-UUID
 `CardSnapshots`(`app/services/generation_input.py`)가 접수와 같은 트랜잭션에서 `selected_card`로 요청 행을 잠그고
 소유자·확정 여부·현재 카드를 확인한 뒤 스냅샷을 만든다. 작업이 커밋될 때까지 조건을 바꿀 수 없다.
 
-레시피와 상품은 `RecipeInputs.build(card, conditions, mode)`가 공급한다. 지금은 가상 데이터만 있다.
+레시피와 상품은 `RecipeInputs.build(card, conditions, mode)`가 공급한다. API와 워커는 `app/services/generation_sources.py`에서 같은 순서로 고른다.
 
-- `GENERATION_SAMPLE_DATA=true`일 때만 `app/sample_data/generation.json`을 쓴다. 로컬 Compose는 기본으로 켠다.
-- 기본값은 false이고, 이때 CMB-010은 503 GENERATION_INPUT_NOT_READY를 반환한다. 배포 환경에서는 켜지 않는다.
-- 요청한 요리가 샘플에 없거나 제외 조건 때문에 만들 수 없으면 다른 요리로 바꾸지 않고 같은 503을 반환한다.
+- `GENERATION_DATA_PATH`가 있으면 실제 레시피와 Catalog 상품을 쓴다. 자세한 내용은 [generation-data.md](generation-data.md)에 있다.
+- 없고 `GENERATION_SAMPLE_DATA=true`일 때만 `app/sample_data/generation.json`을 쓴다. 로컬 Compose는 기본으로 켠다.
+- 둘 다 없는 것이 기본값이고, 이때 CMB-010은 503 GENERATION_INPUT_NOT_READY를 반환한다. 배포 환경에서는 샘플을 켜지 않는다.
+- 샘플에서는 요청한 요리가 없거나 제외 조건 때문에 만들 수 없으면 다른 요리로 바꾸지 않고 같은 503을 반환한다.
   요리를 말하지 않았으면 카드 유형별 기본 요리를 쓴다. 제외·알레르기와 일치하는 재료는 빼고,
   제외한 요리는 고르지 않는다. 고를 수 있는 요리가 없으면 같은 503이다.
 - 예산과 조리 시간은 아직 계산에 반영하지 않는다. Preference 미연동으로 보유 조미료는 없는 것으로 본다.
@@ -99,7 +100,7 @@ SUCCEEDED 계산이며 구성 항목이 있을 때만 결과·EVT-005 DRAFT outb
 | 계산/저장 결과 | 작업 상태와 코드 |
 | --- | --- |
 | SUCCEEDED + 비어 있지 않은 items | SUCCEEDED, resultId=combinationId |
-| PARTIAL, 후보 0건·단위/수량 미확인·미매핑 포함 | FAILED / COMBINATION_INCOMPLETE |
+| PARTIAL, 후보 0건·미매핑, [수량 정책](quantity-policy.md)이 1개 구매를 막은 재료 포함 | FAILED / COMBINATION_INCOMPLETE |
 | 카탈로그 미준비·버전 불일치 등 FAILED | FAILED / 계산 error.code 보존 |
 | 모든 재료가 보유 조미료로 제외 | FAILED / COMBINATION_EMPTY |
 | 필수 역할·이벤트 한도 문제 | FAILED / DRAFT_CONTEXT_INVALID |
@@ -108,7 +109,8 @@ SUCCEEDED 계산이며 구성 항목이 있을 때만 결과·EVT-005 DRAFT outb
 
 PARTIAL/FAILED 계산의 상세 unresolved·제외 이유는 비공개 diagnostics에 보존한다.
 공개 상태 조회에는 오류 코드만 노출한다. 내부 예외 문자열은 노출하지 않는다.
-`allergyAssessment=NOT_PERFORMED`는 저장된 계산 결과에 유지한다. 알레르기 안전성 판정은 이 범위가 아니다.
+`allergyAssessment`는 저장된 계산 결과에 유지한다. 샘플은 `NOT_PERFORMED`, 실제 데이터에서 알레르기 조건이 있으면
+`DECLARED_LABELS_ONLY`다. 어느 쪽도 알레르기 안전성 판정이 아니다.
 
 ## DB와 실행
 
@@ -123,12 +125,11 @@ PARTIAL/FAILED 계산의 상세 unresolved·제외 이유는 비공개 diagnosti
 이미지의 app 디렉터리에 worker 진입점이 있으므로 동일 이미지에서 별도 프로세스/태스크로 실행할 수 있다.
 
 ```bash
-python -m app.workers.generation --candidate-factory your_adapter:create_candidates
+python -m app.workers.generation --candidate-factory app.services.generation_sources:create_candidates
 ```
 
-`your_adapter`는 실제 공급자 연결 후 정할 경로다. 가상 공급자를 운영 기본값으로 배포하지 않는다.
-로컬 Compose의 `combination-worker`는 `app.services.generation_samples:create_candidates`로 실행한다.
-`GENERATION_SAMPLE_DATA=false`면 이 워커는 작업을 가져가지 않고 오류를 남긴 뒤 바로 종료한다.
+로컬 Compose의 `combination-worker`도 같은 명령을 쓴다. 가상 공급자를 운영 기본값으로 배포하지 않는다.
+실제 데이터 파일이 없고 `GENERATION_SAMPLE_DATA=false`면 이 워커는 작업을 가져가지 않고 오류를 남긴 뒤 바로 종료한다.
 생성 worker는 `--once`를 지원한다.
 기존 공용 Dockerfile 및 ECR 배포 설정은 변경하지 않았다. worker 태스크 배포와 운영 공급자 연결은 별도 연동이 필요하다.
 

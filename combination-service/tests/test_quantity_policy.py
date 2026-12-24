@@ -1,0 +1,161 @@
+"""What each quantity policy buys, and what it must refuse to buy."""
+
+import asyncio
+
+import pytest
+
+from app.services.combination_calculator import calculate_combination
+from app.services.combination_catalog import SampleCandidateProvider
+from app.services.combination_models import CalculationInputError, parse_calculation_input
+from app.services.quantity_policy import DEFAULT_POLICY, POLICIES
+from tests.generation_data_sample import NAMES, PRODUCTS, VERSION, catalog_items, line
+
+
+def data(*lines, policy=None, avoid=None, headcount=2):
+    value = {
+        "requestId": "r", "eventCardId": "c", "catalogVersion": VERSION, "headcount": headcount,
+        "recipe": {
+            "recipeId": "R", "baseServings": 2,
+            "ingredients": [{**row, "pantryEligible": False} for row in lines],
+        },
+        "pantrySemanticIds": [],
+        "packageSpecs": {
+            key: {
+                "semanticId": f"SEM-{codes[0]}", "quantity": quantity, "unit": unit,
+                "otherSemanticIds": [f"SEM-{code}" for code in codes[1:]], "verified": True,
+            }
+            for key, (codes, _, quantity, unit, _, _) in PRODUCTS.items() if unit
+        },
+    }
+    if policy:
+        value["quantityPolicy"] = policy
+    if avoid:
+        value["avoid"] = {"allergenCodes": [], "terms": [], **avoid}
+    return value
+
+
+def responses(change=lambda row: row):
+    return {
+        f"SEM-{code}": {"httpStatus": 200, "body": {
+            "success": True, "error": None,
+            "data": {"items": [change(row) for row in catalog_items(name)]},
+        }}
+        for code, (name, _) in NAMES.items()
+    }
+
+
+def calculate(*lines, change=lambda row: row, **options):
+    request = parse_calculation_input(data(*lines, **options))
+    return asyncio.run(calculate_combination(request, SampleCandidateProvider(responses(change))))
+
+
+PORK = line(1, "돼지고기", "PORK", "200", "g", "CORE")
+PORK_UNKNOWN = line(1, "돼지고기", "PORK", None, None, "CORE")
+ONION_MINOR = line(2, "양파", "ONION", None, None, "SUPPORT")
+ONION = line(2, "양파", "ONION")
+SOY_SAUCE = line(3, "간장", "SOYSAUCE", None, None, "CONTAINER")
+
+
+def test_default_computes_first_and_buys_one_unit_only_when_it_cannot():
+    result = calculate(PORK, ONION, SOY_SAUCE, headcount=4)
+    items = {row["semanticId"]: row for row in result["items"]}
+    assert (result["status"], result["quantityPolicy"]) == ("SUCCEEDED", DEFAULT_POLICY)
+    # 400 g needs two 300 g packages, although a cheaper product without a size exists.
+    pork = items["SEM-PORK"]
+    assert (pork["productId"], pork["quantity"], pork["amount"]) == ("0000101", 2, 10000)
+    assert (pork["quantityBasis"], pork["doseVerified"]) == ("CALCULATED", True)
+    onion = items["SEM-ONION"]
+    assert (onion["quantity"], onion["requiredQuantity"], onion["requiredUnit"]) == (1, None, None)
+    assert (onion["quantityBasis"], onion["doseVerified"]) == ("ONE_SALES_UNIT_UNCONVERTED", False)
+    assert items["SEM-SOYSAUCE"]["quantityBasis"] == "ONE_SALES_UNIT_CONTAINER"
+    assert items["SEM-SOYSAUCE"]["productId"] == "0000501"  # cheapest one
+    assert result["totalAmount"] == 10000 + 2000 + 2500
+
+
+@pytest.mark.parametrize(
+    ("policy", "lines", "code"),
+    [
+        ("ONE_SALES_UNIT", (PORK_UNKNOWN, ONION, SOY_SAUCE), None),
+        ("CALCULATED_ONLY", (PORK, SOY_SAUCE), None),
+        ("CALCULATED_ONLY", (PORK, ONION_MINOR), "QUANTITY_UNKNOWN"),
+        ("SUPPORT_LIST", (PORK, ONION_MINOR, SOY_SAUCE), None),
+        ("SUPPORT_LIST", (PORK, ONION), "QUANTITY_UNKNOWN"),
+        ("CORE_CALCULATED", (PORK, ONION, SOY_SAUCE), None),
+        ("CORE_CALCULATED", (PORK_UNKNOWN, ONION), "QUANTITY_UNKNOWN"),
+    ],
+)
+def test_policies_differ_only_in_what_may_become_one_unit(policy, lines, code):
+    result = calculate(*lines, policy=policy)
+    assert result["quantityPolicy"] == policy
+    assert [row["code"] for row in result["unresolved"]] == ([code] if code else [])
+    assert result["status"] == ("PARTIAL" if code else "SUCCEEDED")
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+def test_no_policy_fills_in_missing_links_products_or_prices(policy):
+    unmapped = calculate({**SOY_SAUCE, "semanticId": None}, policy=policy)
+    no_price = calculate(SOY_SAUCE, policy=policy, change=lambda row: {**row, "discountPrice": None})
+    sold_out = calculate(
+        SOY_SAUCE, policy=policy, change=lambda row: {**row, "saleStatus": "SOLD_OUT", "soldOut": True}
+    )
+    other = calculate(SOY_SAUCE, policy=policy, change=lambda row: {**row, "ingredients": []})
+    codes = [r["unresolved"][0]["code"] for r in (unmapped, no_price, sold_out, other)]
+    assert codes == ["INGREDIENT_UNMAPPED"] + ["NO_SELECTABLE_CANDIDATES"] * 3
+    for result in (unmapped, no_price, sold_out, other):
+        assert result["items"] == [] and result["totalAmount"] is None
+
+
+def test_amount_from_an_average_weight_is_not_reported_as_verified():
+    result = calculate(line(1, "두부", "TOFU", "355", "g", "ESTIMATED"))
+    item = result["items"][0]
+    assert (item["quantity"], item["requiredQuantity"]) == (2, "355")
+    assert (item["quantityBasis"], item["doseVerified"]) == ("ESTIMATED_WEIGHT", False)
+
+
+def test_one_product_for_two_ingredients_is_counted_together():
+    red, yellow = line(1, "빨강파프리카", "REDPEPPER", "1", "ea"), line(
+        2, "노랑파프리카", "YELLOWPEPPER", "2", "ea"
+    )
+    result = calculate(red, yellow)
+    [item] = result["items"]
+    # Three peppers need two packs of two, not one pack for each color.
+    assert (item["requiredQuantity"], item["quantity"], item["amount"]) == ("3", 2, 7000)
+    assert item["recipeLineIds"] == ["L1", "L2"] and result["itemCount"] == 1
+    [estimated] = calculate(red, {**yellow, "tags": ["ESTIMATED"]})["items"]
+    assert (estimated["quantityBasis"], estimated["doseVerified"]) == ("ESTIMATED_WEIGHT", False)
+    [mixed] = calculate(red, {**yellow, "quantity": None, "unit": None})["items"]
+    assert (mixed["quantity"], mixed["requiredQuantity"], mixed["doseVerified"]) == (1, None, False)
+    assert mixed["quantityBasis"] == "ONE_SALES_UNIT_UNCONVERTED"
+
+
+def test_allergens_and_exclusions_remove_products():
+    result = calculate(SOY_SAUCE, avoid={"allergenCodes": ["MILK"]})
+    assert result["items"][0]["productId"] == "0000502"
+    assert result["allergyAssessment"] == "DECLARED_LABELS_ONLY"
+    assert result["candidateExclusions"][0]["codes"][0] == "ALLERGEN_CONFLICT"
+    named = calculate(SOY_SAUCE, avoid={"terms": ["우유"]})
+    assert named["items"][0]["productId"] == "0000502"
+    none_left = calculate(SOY_SAUCE, avoid={"allergenCodes": ["SOY"]})
+    assert none_left["unresolved"][0]["code"] == "NO_SELECTABLE_CANDIDATES"
+
+    def unlabeled(row):
+        return {key: value for key, value in row.items() if key != "allergens"}
+
+    missing = calculate(SOY_SAUCE, avoid={"allergenCodes": ["MILK"]}, change=unlabeled)
+    assert missing["items"] == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"quantityPolicy": "ANYTHING"},
+        {"avoid": {"terms": []}},
+        {"avoid": {"allergenCodes": "MILK", "terms": []}},
+        {"recipe": {"recipeId": "R", "baseServings": 2, "ingredients": [
+            {**PORK, "pantryEligible": False, "tags": "CORE"}
+        ]}},
+    ],
+)
+def test_invalid_policy_inputs_are_rejected(change):
+    with pytest.raises(CalculationInputError):
+        parse_calculation_input({**data(PORK), **change})

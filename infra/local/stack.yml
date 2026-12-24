@@ -171,6 +171,9 @@ services:
       # 사전 버전은 preference-service의 OnboardingCatalog.ALLERGEN_VERSION과 같아야 하고, 코드 목록은 그 사전의 코드 45개다
       SEARCH_PREFERENCE_URL: http://preference-service:8084
       SEARCH_DICTIONARY_VERSION: ADR-0001-2026-12-18-FINAL
+      # 재료로 상품 찾기(조합 생성의 상품 후보). 재료 사전과 상품 연결을 DB에 넣은 뒤에만 true로 바꾼다
+      SEARCH_INGREDIENT_DATA_READY: ${SEARCH_INGREDIENT_DATA_READY:-false}
+      SEARCH_INGREDIENT_DICTIONARY_VERSION: ${SEARCH_INGREDIENT_DICTIONARY_VERSION:-}
       SEARCH_ALLERGEN_CODES: ALMOND,BEEF,BUCKWHEAT,CASHEW,CELERY,CHICKEN,CINNAMON,COCONUT,CORN,CORN_FLOUR,CRAB,CRUSTACEAN,EGG,FISH,GOAT_MILK,GOAT_MILK_POWDER,HAZELNUT,LUPIN,MACADAMIA,MACKEREL,MILK,MOLLUSC,MUSTARD,NUTS,PEACH,PEANUT,PINE_NUT,PISTACHIO,PORK,RAW_MILK_UNSPECIFIED,SESAME,SHEEP_MILK,SHELLFISH,SHRIMP,SKIM_MILK_POWDER,SOY,SOY_MILK,SQUID,STEVIA,SULFITE,TARO_STEM,TOMATO,WALNUT,WHEAT,WHITE_RICE
     healthcheck:
       <<: *service-health
@@ -265,8 +268,14 @@ services:
       STT_ENABLED: ${STT_ENABLED:-false}
       HOUSEHOLD_READ_URL: ${HOUSEHOLD_READ_URL:-}
       HOUSEHOLD_WRITE_URL: ${HOUSEHOLD_WRITE_URL:-}
-      # 실제 레시피와 Catalog 상품을 연결하기 전까지 가상 데이터로 조합을 만든다. false면 조합 생성 접수가 503이다
+      # 기본은 가상 레시피와 상품으로 조합을 만든다. false이고 아래 실제 데이터도 없으면 조합 생성 접수가 503이다
       GENERATION_SAMPLE_DATA: ${GENERATION_SAMPLE_DATA:-true}
+      # .env에 GENERATION_DATA_DIR(비공개 폴더)을 적으면 실제 레시피와 Catalog 상품을 쓴다 (샘플보다 우선)
+      GENERATION_DATA_PATH: ${GENERATION_DATA_DIR:+/generation-data/generation-data.json}
+      GENERATION_QUANTITY_POLICY: ${GENERATION_QUANTITY_POLICY:-ONE_SALES_UNIT}
+    volumes: &combination-volumes
+      # 폴더를 안 정하면 빈 볼륨이 붙는다
+      - ${GENERATION_DATA_DIR:-generation-data}:/generation-data:ro
     healthcheck:
       <<: *service-health
       # slim 이미지에는 curl이 없어서 Python으로 health 주소를 확인한다
@@ -276,12 +285,13 @@ services:
   combination-worker:
     profiles: [all, combination]
     build: *combination-build
-    command: ["python", "-m", "app.workers.generation", "--candidate-factory", "app.services.generation_samples:create_candidates"]
+    command: ["python", "-m", "app.workers.generation", "--candidate-factory", "app.services.generation_sources:create_candidates"]
     init: true
     depends_on:
       postgres:
         condition: service_healthy
     environment: *combination-env
+    volumes: *combination-volumes
 
   postgres:
     image: postgres:${POSTGRES_VERSION:?versions.env에 POSTGRES_VERSION 필요}
@@ -328,5 +338,6 @@ services:
       retries: 20
 
 volumes:
+  generation-data:
   pgdata:
   valkeydata:
