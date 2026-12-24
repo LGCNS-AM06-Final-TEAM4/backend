@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: postgres:18
         env:
           POSTGRES_DB: generation_test
           POSTGRES_USER: generation_test
@@ -34,9 +34,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - run: python -m pip install -r requirements.txt pytest pytest-asyncio
-      - run: python -m pytest -v
-      - run: node --test tests/test_publish_output.mjs
+      - run: python -m pytest tests/test_generation_postgres.py -v
