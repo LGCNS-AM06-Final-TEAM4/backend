@@ -239,6 +239,18 @@ variable "db_init_image" {
   default     = "public.ecr.aws/docker/library/postgres:18"
 }
 
+variable "catalog_load_fetch_image" {
+  description = "상품 적재 작업에서 S3 파일을 받는 이미지 (AWS 공식 CLI). 버전을 고정한다"
+  type        = string
+  default     = "public.ecr.aws/aws-cli/aws-cli:2.44.8"
+}
+
+variable "catalog_load_psql_image" {
+  description = "상품 적재 작업에서 psql을 돌리는 이미지. 버전을 고정하고, 메이저 버전은 RDS와 맞춘다"
+  type        = string
+  default     = "public.ecr.aws/docker/library/postgres:18.7"
+}
+
 variable "service_extra_env" {
   description = <<-EOT
     Java 업무 서비스에 더 넣을 환경변수 { 서비스 = { 이름 = 값 } }. 비밀값은 적지 않는다 (금고에 둔다).
