@@ -291,7 +291,7 @@ public class SavedCombinationRepository {
     }
 
     public void insertHead(String id, String userId, String sourceCombinationId, String situationKey, String title,
-                           String mode, int servings, String imageUrl, boolean saved) {
+                           String mode, Integer servings, String imageUrl, boolean saved) {
         jdbc.sql("""
                         INSERT INTO saved_combination
                                (saved_combination_id, user_id, source_combination_id, situation_key, title, mode,
