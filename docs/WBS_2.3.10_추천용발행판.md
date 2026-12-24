@@ -24,14 +24,15 @@
 
 | 필드 | 값 |
 | --- | --- |
-| `recommendable` | `product.recommendable`. null이면 적재 배치 기록의 `projectCandidateEligible` |
+| `recommendable` | 원천이 추천 불가로 정하지 않았고, 판매 중이고, 판매가가 있으면 true. 상품 데이터의 `project_candidate_eligible` 규칙을 현재 값으로 다시 계산한다 |
 | `departmentId` | `product.department`. 부문 ID가 따로 없어 `34-한우_육우` 같은 원천 값을 준다 |
 | `categoryId`, `homeCategoryId`, `categoryName` | 홈 카테고리 ID와 `category.name` |
 | `subcategoryId` | 항상 null. 소분류 데이터가 없다 |
 | `attributeIds` | 적재 배치 기록의 `preferenceMatchCandidateIds` 중 사전에서 `match_eligible`인 속성. 기록이 없으면 `product_attribute`에서 고른다 |
-| `productTypeId` | `attributeIds` 중 종류가 `product_type`인 속성. 취향 계산에 쓸 수 없는 상품 종류면 null |
-| `safetyInfoStatus` | 상품 검색과 같은 규칙으로 알레르기 정보가 모두 검수됐으면 `COMPLETE`, 아니면 `INCOMPLETE` |
-| `ingredientIds` | 검수된 상품과 재료의 연결. 지금은 연결 데이터가 없어 빈 배열이다. **재료 연결이 없어도 `safetyInfoStatus`는 `COMPLETE`일 수 있다** |
+| `productTypeId` | 상품 속성과 배치 기록에서 종류가 `product_type`인 속성. 지금 적재 SQL은 원본의 `product_type_id`를 따로 넣지 않아, 취향 계산에 쓰지 않는 종류인 상품(v2.0.3에서 698개)은 null이다. preference는 이 값이 없으면 '비싸요'를 받지 못한다 |
+| `safetyInfoStatus` | 상품 검색과 같은 규칙으로 알레르기 정보가 모두 검수됐으면 `COMPLETE`, 아니면 `INCOMPLETE`. 재료는 판단하지 않는다 |
+| `ingredientInfoStatus` | 재료 연결을 검수했으면(`SEARCH_INGREDIENT_DATA_READY=true`) `COMPLETE`, 아니면 `INCOMPLETE`. **지금은 모두 `INCOMPLETE`라 못 먹는 재료로 상품을 거를 수 없다** |
+| `ingredientIds` | 검수된 상품과 재료의 연결. `ingredientInfoStatus`가 `INCOMPLETE`면 빈 배열이고, 재료가 없다는 뜻이 아니다 |
 | `allergenIds` | 들어 있음과 들어 있을 수 있음을 합친 코드 |
 | `allergens` | 알레르기 코드마다 `relationType`(`CONTAINS`, `MAY_CONTAIN`)과 `verificationStatus` |
 
@@ -45,13 +46,19 @@
 
 - `SEARCH_DICTIONARY_VERSION`의 알레르기 사전이 `PUBLISHED`다. 이 값이 비어 있으면 발행 작업을 하지 않는다.
 - 상품이 있고, 모든 상품의 데이터 버전(`catalog_version`)이 같고, 카테고리가 있다.
-- 상품이 쓰는 속성·재료 사전이 발행된 하나뿐이다.
+- 상품이 쓰는 속성·재료 사전이 하나뿐이고 `PUBLISHED`다.
 
-잘못 발행했으면 아래처럼 철회한다. 상품 데이터를 고칠 때까지 503이고, 철회한 내용은 다시 발행되지 않는다.
+잘못 발행했으면 아래처럼 철회한다. 그때부터 503이고 자동 발행도 멈춘다.
 
 ```sql
 UPDATE catalog.catalog_release SET status = 'REVOKED'
  WHERE catalog_version = (SELECT catalog_version FROM catalog.recommendation_publication);
+```
+
+상품 데이터를 고친 뒤 아래를 실행하면 다음 예약 시각에 새로 발행한다. 철회한 것과 똑같은 내용은 다시 발행하지 않는다.
+
+```sql
+DELETE FROM catalog.recommendation_publication;
 ```
 
 ## 확인

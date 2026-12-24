@@ -17,11 +17,13 @@ import org.springframework.stereotype.Repository;
 public class RecommendationSourceRepository {
     private final JdbcClient jdbc;
 
-    public record Dictionary(String version, String contentSha256) {}
+    public record Dictionary(String version, String contentSha256, boolean published) {}
+
+    public record Attribute(String kind, boolean matchEligible) {}
 
     /** matchCandidateIds가 null이면 적재 배치가 취향용 속성을 따로 정하지 않은 상품이다. */
     public record Product(String productId, String catalogVersion, String department, String categoryId, String categoryName,
-            BigDecimal priceKrw, Boolean soldOut, Boolean recommendable, boolean batchCandidate,
+            BigDecimal priceKrw, Boolean soldOut, Boolean recommendable,
             List<String> matchCandidateIds, Double popularityScore, long sourceRevision) {}
 
     public boolean publishedDictionary(String version) {
@@ -29,27 +31,28 @@ public class RecommendationSourceRepository {
                 .param("v", version).query(Integer.class).single() == 1;
     }
 
-    /** 삭제되지 않은 상품의 속성과 재료가 쓰는 사전. 발행판 하나에는 사전도 하나여야 한다. */
-    public List<Dictionary> usedDictionaries() {
+    /** 삭제되지 않은 상품의 속성과 (쓰는 경우) 재료 연결이 가리키는 사전. 발행되지 않은 사전도 찾아 발행 전에 걸러 낸다. */
+    public List<Dictionary> usedDictionaries(boolean withIngredients) {
         return jdbc.sql("""
-                SELECT d.dictionary_version, d.content_sha256 FROM catalog.dictionary_release d
-                 WHERE d.status = 'PUBLISHED' AND d.dictionary_version IN (
+                SELECT d.dictionary_version, d.content_sha256, d.status = 'PUBLISHED' FROM catalog.dictionary_release d
+                 WHERE d.dictionary_version IN (
                        SELECT a.dictionary_version FROM catalog.product_attribute a
                          JOIN catalog.product p USING (product_id) WHERE p.deleted_at IS NULL
                        UNION
                        SELECT i.dictionary_version FROM catalog.product_ingredient l
                          JOIN catalog.ingredient i USING (semantic_id)
-                         JOIN catalog.product p USING (product_id) WHERE p.deleted_at IS NULL AND i.active)
+                         JOIN catalog.product p USING (product_id)
+                        WHERE :withIngredients AND p.deleted_at IS NULL AND i.active)
                  ORDER BY 1
-                """).query((rs, row) -> new Dictionary(rs.getString(1), rs.getString(2))).list();
+                """).param("withIngredients", withIngredients)
+                .query((rs, row) -> new Dictionary(rs.getString(1), rs.getString(2), rs.getBoolean(3))).list();
     }
 
-    // 추천 후보 여부와 취향용 속성은 product에 열이 없어 적재 배치가 남긴 기록에서 읽는다.
+    // 취향용 속성은 product_attribute에 표시가 없어 적재 배치가 남긴 기록에서 읽는다.
     public List<Product> products() {
         return jdbc.sql("""
                 SELECT p.product_id, p.catalog_version, p.department, p.category_id, c.name AS category_name, p.price_krw,
                        p.is_sold_out, p.recommendable, p.popularity_score, p.source_revision,
-                       coalesce(r.payload->'projectCandidateEligible' = 'true', false) AS batch_candidate,
                        CASE WHEN jsonb_typeof(r.payload->'preferenceMatchCandidateIds') = 'array' THEN
                            ARRAY(SELECT jsonb_array_elements_text(r.payload->'preferenceMatchCandidateIds')) END AS match_ids
                   FROM catalog.product p
@@ -61,20 +64,18 @@ public class RecommendationSourceRepository {
                 """).query((rs, row) -> new Product(rs.getString("product_id"), rs.getString("catalog_version"),
                         rs.getString("department"), rs.getString("category_id"), rs.getString("category_name"),
                         rs.getBigDecimal("price_krw"), rs.getObject("is_sold_out", Boolean.class),
-                        rs.getObject("recommendable", Boolean.class), rs.getBoolean("batch_candidate"),
+                        rs.getObject("recommendable", Boolean.class),
                         rs.getArray("match_ids") == null ? null : List.of((String[]) rs.getArray("match_ids").getArray()),
                         rs.getObject("popularity_score", Double.class), rs.getLong("source_revision"))).list();
     }
 
-    /** 사전에서 취향 계산에 써도 된다고 표시한 속성과 그 종류. */
-    public Map<String, String> matchEligibleAttributes(String dictionaryVersion) {
-        Map<String, String> kinds = new HashMap<>();
-        jdbc.sql("""
-                SELECT attribute_id, kind FROM catalog.attribute_definition
-                 WHERE dictionary_version = :v AND match_eligible
-                """).param("v", dictionaryVersion)
-                .query((RowCallbackHandler) rs -> kinds.put(rs.getString(1), rs.getString(2)));
-        return kinds;
+    public Map<String, Attribute> attributeDefinitions(String dictionaryVersion) {
+        Map<String, Attribute> result = new HashMap<>();
+        jdbc.sql("SELECT attribute_id, kind, match_eligible FROM catalog.attribute_definition WHERE dictionary_version = :v")
+                .param("v", dictionaryVersion)
+                .query((RowCallbackHandler) rs -> result.put(rs.getString(1),
+                        new Attribute(rs.getString(2), rs.getBoolean(3))));
+        return result;
     }
 
     public Map<String, List<String>> attributeIds(String dictionaryVersion) {

@@ -15,6 +15,8 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.erdtman.jcs.JsonCanonicalizer;
@@ -47,6 +49,12 @@ public class RecommendationPublisher {
         if (allergenVersion == null || allergenVersion.isBlank() || !releases.tryLock()) {
             return;
         }
+        var current = releases.current();
+        if (current.isPresent() && !"PUBLISHED".equals(current.get().status())) {
+            // 다른 상품이 바뀌었다고 철회한 내용이 새 버전으로 다시 나가지 않게 사람이 풀 때까지 멈춘다.
+            log.warn("철회한 추천용 발행판이 있어 발행을 멈췄습니다. version={}", current.get().version());
+            return;
+        }
         List<Product> products = source.products();
         Dictionary dictionary = verify(products, allergenVersion);
         String items = json.writeValueAsString(items(products, dictionary.version(), allergenVersion));
@@ -56,14 +64,14 @@ public class RecommendationPublisher {
                 .put("itemCount", products.size()).put("manifestHash", canonicalSha256(items)).toString();
         String version = RecommendationReleaseRepository.PREFIX + canonicalSha256(manifest).substring(0, 32);
 
-        if (releases.current().filter(now -> now.version().equals(version)).isEmpty()) {
+        if (current.filter(now -> now.version().equals(version)).isEmpty()) {
             var existing = releases.find(version);
             if (existing.isEmpty()) {
                 releases.insert(version, manifest, items);
             } else if ("PUBLISHED".equals(existing.get().status())) {
                 releases.touch(version);
             } else {
-                log.warn("철회한 추천용 발행판과 내용이 같아 발행하지 않습니다. version={}", version);
+                log.warn("이전에 철회한 추천용 발행판과 내용이 같아 발행하지 않습니다. version={}", version);
                 return;
             }
             releases.makeCurrent(version);
@@ -79,8 +87,9 @@ public class RecommendationPublisher {
         require(versions == 1, "상품 데이터 버전이 " + versions + "개입니다");
         long unmapped = products.stream().filter(p -> p.categoryId() == null).count();
         require(unmapped == 0, "카테고리가 없는 상품이 " + unmapped + "개입니다");
-        var dictionaries = source.usedDictionaries();
-        require(dictionaries.size() == 1, "상품이 쓰는 발행된 속성·재료 사전이 " + dictionaries.size() + "개입니다");
+        var dictionaries = source.usedDictionaries(properties.ingredientDataReady());
+        require(dictionaries.size() == 1, "상품이 쓰는 속성·재료 사전이 " + dictionaries.size() + "개입니다");
+        require(dictionaries.get(0).published(), "속성·재료 사전이 발행되지 않았습니다: " + dictionaries.get(0).version());
         return dictionaries.get(0);
     }
 
@@ -91,34 +100,47 @@ public class RecommendationPublisher {
     }
 
     private List<RecommendationItem> items(List<Product> products, String dictionaryVersion, String allergenVersion) {
-        var kinds = source.matchEligibleAttributes(dictionaryVersion);
+        var definitions = source.attributeDefinitions(dictionaryVersion);
         var attributes = source.attributeIds(dictionaryVersion);
-        var ingredients = source.ingredientIds(dictionaryVersion);
+        // 재료 연결이 검수되기 전에는 내보내지 않는다. 조합용 후보 조회(API-CAT-I02)와 같은 설정을 쓴다.
+        boolean ingredientsReady = properties.ingredientDataReady();
+        var ingredients = ingredientsReady ? source.ingredientIds(dictionaryVersion) : Map.<String, List<String>>of();
         var allergens = source.allergens();
         return products.stream().map(p -> {
-            var candidates = p.matchCandidateIds() != null ? p.matchCandidateIds()
-                    : attributes.getOrDefault(p.productId(), List.of());
-            var attributeIds = candidates.stream().filter(kinds::containsKey).distinct().sorted().toList();
-            var productTypeId = attributeIds.stream().filter(id -> "product_type".equals(kinds.get(id))).findFirst();
+            var own = attributes.getOrDefault(p.productId(), List.of());
+            var candidates = p.matchCandidateIds() != null ? p.matchCandidateIds() : own;
+            var attributeIds = candidates.stream()
+                    .filter(id -> definitions.containsKey(id) && definitions.get(id).matchEligible())
+                    .distinct().sorted().toList();
+            // 상품 종류는 취향 계산에 쓰지 않는 속성이어도 준다. preference가 가격을 비교할 묶음으로 쓴다.
+            var productTypeId = Stream.concat(candidates.stream(), own.stream())
+                    .filter(id -> definitions.containsKey(id) && "product_type".equals(definitions.get(id).kind()))
+                    .findFirst();
             var found = allergens.getOrDefault(p.productId(), List.of());
             var popularity = p.popularityScore() != null && Double.isFinite(p.popularityScore()) ? p.popularityScore() : null;
             return new RecommendationItem(p.productId(), Long.toString(p.sourceRevision()), recommendable(p),
                     SaleStatus.from(p.soldOut()), p.department(), p.categoryId(), p.categoryName(), p.categoryId(),
                     null, productTypeId.orElse(null), attributeIds, new Price(ProductPrice.won(p.priceKrw()), "KRW"),
                     popularity, reviewed(found) ? "COMPLETE" : "INCOMPLETE", allergenVersion,
+                    ingredientsReady ? "COMPLETE" : "INCOMPLETE",
                     ingredients.getOrDefault(p.productId(), List.of()),
                     found.stream().map(Allergen::allergenCode).distinct().toList(), found);
         }).toList();
     }
 
-    /** 원천이 추천 불가로 정한 상품은 제외하고, 원천 값이 없으면 적재 배치가 정한 후보 여부를 따른다. */
+    /**
+     * 상품 데이터의 후보 규칙(project_candidate_eligible)을 현재 값으로 다시 계산한다. 원천이 추천 불가로 정하지 않았고,
+     * 판매 중이고, 판매가가 있는 상품이다. 적재할 때 정한 값은 품절이나 재입고를 반영하지 못해 쓰지 않는다.
+     */
     private static boolean recommendable(Product product) {
-        return product.recommendable() != null ? product.recommendable() : product.batchCandidate();
+        Long price = ProductPrice.won(product.priceKrw());
+        return !Boolean.FALSE.equals(product.recommendable()) && Boolean.FALSE.equals(product.soldOut())
+                && price != null && price > 0;
     }
 
     /**
      * 상품 검색(ProductSearchService.reviewed)과 같은 규칙이다. 알레르기 정보가 없으면 '알레르기 없음'으로 추정하지 않는다.
-     * 재료 연결이 검수됐는지는 저장하는 곳이 없어 여기서 판단하지 않는다. ingredientIds가 비어도 COMPLETE일 수 있다.
+     * 재료 정보는 판단하지 않는다. 재료를 확인할 수 있는지는 ingredientInfoStatus로 따로 알린다.
      */
     private boolean reviewed(List<Allergen> allergens) {
         return !allergens.isEmpty() && allergens.stream().allMatch(a -> "VERIFIED".equals(a.verificationStatus())

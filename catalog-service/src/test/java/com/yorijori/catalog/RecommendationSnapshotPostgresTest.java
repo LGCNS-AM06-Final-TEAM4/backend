@@ -5,12 +5,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.yorijori.catalog.config.SearchProperties;
+import com.yorijori.catalog.repository.RecommendationReleaseRepository;
+import com.yorijori.catalog.repository.RecommendationSourceRepository;
 import com.yorijori.catalog.service.RecommendationPublisher;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import org.erdtman.jcs.JsonCanonicalizer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -24,6 +28,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -32,7 +38,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(properties = {"INTERNAL_API_KEY=test-only-key", "spring.cloud.config.enabled=false", "eureka.client.enabled=false",
         "spring.data.redis.password=test-only-not-used", "management.health.redis.enabled=false",
-        "catalog.search.dictionary-version=allergen-1", "catalog.search.allergen-codes=MILK,SOY",
+        "catalog.search.ingredient-data-ready=true", "catalog.search.dictionary-version=allergen-1", "catalog.search.allergen-codes=MILK,SOY",
         "catalog.recommendation.publish-schedule-enabled=false"})
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)
@@ -48,6 +54,9 @@ class RecommendationSnapshotPostgresTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @Autowired RecommendationPublisher publisher;
+    @Autowired RecommendationSourceRepository source;
+    @Autowired RecommendationReleaseRepository releases;
+    @Autowired PlatformTransactionManager transactions;
 
     @BeforeEach
     void seed() {
@@ -58,7 +67,7 @@ class RecommendationSnapshotPostgresTest {
                 INSERT INTO catalog.dictionary_release VALUES ('allergen-1',repeat('a',64),'PUBLISHED'),
                     ('attribute-1',repeat('b',64),'PUBLISHED');
                 INSERT INTO catalog.attribute_definition VALUES
-                    ('10','attribute-1','s','product_type','달걀','달걀',true,'product_type'),
+                    ('10','attribute-1','s','product_type','달걀','달걀',false,'product_type'),
                     ('11','attribute-1','s','taste','고소','고소',true,'taste'),
                     ('12','attribute-1','s','storage','냉장','냉장',false,'storage');
                 INSERT INTO catalog.product(product_id,name,catalog_version,department,category_id,price_krw,is_sold_out,
@@ -75,9 +84,9 @@ class RecommendationSnapshotPostgresTest {
                     ('01','attribute-1','11',null);
                 INSERT INTO catalog.catalog_release VALUES ('batch-1','{}','VALIDATED',null);
                 INSERT INTO catalog.catalog_release_item VALUES
-                    ('batch-1','001','{"projectCandidateEligible":true,"preferenceMatchCandidateIds":[10,11,12]}'),
-                    ('batch-1','1','{"projectCandidateEligible":true,"preferenceMatchCandidateIds":[]}'),
-                    ('batch-1','2','{"projectCandidateEligible":true}');
+                    ('batch-1','001','{"preferenceMatchCandidateIds":[10,11,12]}'),
+                    ('batch-1','1','{"preferenceMatchCandidateIds":[]}'),
+                    ('batch-1','2','{}');
                 """);
     }
 
@@ -116,9 +125,9 @@ class RecommendationSnapshotPostgresTest {
         assertThat(data.at("/items/0")).isEqualTo(JSON.readTree("""
                 {"productId":"001","productVersion":"3","recommendable":true,"saleStatus":"ON_SALE",
                  "departmentId":"34-한우","categoryId":"meat_egg","categoryName":"고기·달걀","homeCategoryId":"meat_egg",
-                 "subcategoryId":null,"productTypeId":"10","attributeIds":["10","11"],
+                 "subcategoryId":null,"productTypeId":"10","attributeIds":["11"],
                  "price":{"amount":8900,"currency":"KRW"},"popularityScore":82.5,
-                 "safetyInfoStatus":"COMPLETE","safetyMetadataVersion":"allergen-1","ingredientIds":[],
+                 "safetyInfoStatus":"COMPLETE","safetyMetadataVersion":"allergen-1","ingredientInfoStatus":"COMPLETE","ingredientIds":[],
                  "allergenIds":["MILK","SOY"],
                  "allergens":[{"allergenCode":"MILK","relationType":"CONTAINS","verificationStatus":"VERIFIED"},
                               {"allergenCode":"MILK","relationType":"MAY_CONTAIN","verificationStatus":"VERIFIED"},
@@ -128,9 +137,9 @@ class RecommendationSnapshotPostgresTest {
         assertThat(data.at("/items/1/attributeIds")).isEqualTo(JSON.readTree("[\"11\"]"));
         assertThat(data.get("items").findValuesAsString("saleStatus"))
                 .containsExactly("ON_SALE", "SOLD_OUT", "UNKNOWN", "ON_SALE");
-        // 원천이 추천 불가로 정한 상품(2)은 배치 후보 값과 상관없이 제외하고, 미확인 상품(1)은 배치 후보 값을 따른다.
+        // 품절(01), 판매 상태와 가격 미확인(1), 원천이 추천 불가로 정한 상품(2)은 추천하지 않는다.
         assertThat(data.get("items").findValues("recommendable").stream().map(JsonNode::asBoolean))
-                .containsExactly(true, false, true, false);
+                .containsExactly(true, false, false, false);
         // 검수되지 않았거나 알레르기 정보가 없으면 확인된 것으로 보지 않는다.
         assertThat(data.get("items").findValuesAsString("safetyInfoStatus"))
                 .containsExactly("COMPLETE", "INCOMPLETE", "INCOMPLETE", "INCOMPLETE");
@@ -195,8 +204,15 @@ class RecommendationSnapshotPostgresTest {
         error(call(), 503, "SNAPSHOT_NOT_READY");
         publisher.publish();
         error(call(), 503, "SNAPSHOT_NOT_READY");
+        // 관계없는 상품이 바뀌어도 사람이 풀기 전에는 발행하지 않는다.
         jdbc.execute("UPDATE catalog.product SET price_krw=9000 WHERE product_id='2'");
+        publisher.publish();
+        error(call(), 503, "SNAPSHOT_NOT_READY");
+        jdbc.execute("DELETE FROM catalog.recommendation_publication");
         assertThat(publish().get("status").asString()).isEqualTo("AVAILABLE");
+        // 철회했던 내용으로 되돌아가면 현재 판을 유지한다.
+        jdbc.execute("UPDATE catalog.product SET price_krw=10 WHERE product_id='2'");
+        assertThat(publish().at("/items/3/price/amount").asInt()).isEqualTo(9000);
     }
 
     @Test
@@ -233,6 +249,10 @@ class RecommendationSnapshotPostgresTest {
             "UPDATE catalog.product SET catalog_version='batch-2' WHERE product_id='2'",
             "UPDATE catalog.dictionary_release SET status='DRAFT' WHERE dictionary_version='allergen-1'",
             "UPDATE catalog.dictionary_release SET status='DRAFT' WHERE dictionary_version='attribute-1'",
+            """
+            INSERT INTO catalog.dictionary_release VALUES ('draft',repeat('c',64),'DRAFT');
+            INSERT INTO catalog.attribute_definition VALUES ('11','draft','s','taste','고소','고소',true,'taste');
+            UPDATE catalog.product_attribute SET dictionary_version='draft' WHERE product_id='01'""",
             "UPDATE catalog.product SET deleted_at=now()",
             """
             INSERT INTO catalog.dictionary_release VALUES ('other',repeat('c',64),'PUBLISHED');
@@ -253,6 +273,15 @@ class RecommendationSnapshotPostgresTest {
                 INSERT INTO catalog.product_ingredient VALUES ('001','egg','{}'),('001','old','{}')
                 """);
         assertThat(publish().at("/items/0/ingredientIds")).isEqualTo(JSON.readTree("[\"egg\"]"));
+
+        // 재료 연결을 검수하기 전이면 연결이 있어도 내보내지 않고, 확인되지 않았다고 알린다.
+        var unreviewed = new RecommendationPublisher(source, releases, new SearchProperties(null, "allergen-1",
+                Set.of("MILK", "SOY"), false, null, null), JSON);
+        new TransactionTemplate(transactions).executeWithoutResult(status -> unreviewed.publish());
+        JsonNode item = data().at("/items/0");
+        assertThat(item.get("ingredientIds")).isEmpty();
+        assertThat(item.get("ingredientInfoStatus").asString()).isEqualTo("INCOMPLETE");
+        assertThat(item.get("safetyInfoStatus").asString()).isEqualTo("COMPLETE");
     }
 
     @Test
