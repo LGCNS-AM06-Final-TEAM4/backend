@@ -20,6 +20,10 @@ def draft_payload(claim, result):
             raise ValueError("ambiguous item role")
         if len(item["productId"]) > 64 or not 1 <= item["quantity"] <= 2147483647:
             raise ValueError("EVT-005 item exceeds consumer limits")
+        if roles == {"SIDE"}:
+            continue
+        if roles != {"MAIN"}:
+            raise ValueError("invalid item role")
         items.append(
             {
                 "productId": item["productId"],
@@ -28,6 +32,8 @@ def draft_payload(claim, result):
                 "role": next(iter(roles)),
             }
         )
+    if not items:
+        raise ValueError("missing MAIN item")
     return {
         "eventId": str(uuid4()),
         "userId": claim.owner_id,
@@ -44,10 +50,21 @@ def draft_payload(claim, result):
     }
 
 
+async def renew_while_running(repository, claim):
+    while True:
+        await asyncio.sleep(repository.lease_seconds / 3)
+        try:
+            if not await asyncio.to_thread(repository.renew, claim):
+                return
+        except Exception as error:
+            log.warning("Generation lease renewal failed: %s", type(error).__name__)
+
+
 async def run_one(repository, candidates):
     claim = await asyncio.to_thread(repository.claim)
     if claim is None:
         return False
+    heartbeat = asyncio.create_task(renew_while_running(repository, claim))
     try:
         calculation = parse_calculation_input(claim.snapshot["calculationInput"])
         result = await calculate_combination(calculation, candidates)
@@ -59,13 +76,16 @@ async def run_one(repository, candidates):
         else:
             try:
                 payload = draft_payload(claim, result)
-            except (KeyError, ValueError):
+            except (KeyError, TypeError, ValueError):
                 await asyncio.to_thread(repository.fail, claim, "DRAFT_CONTEXT_INVALID", result)
                 return True
             await asyncio.to_thread(repository.complete, claim, result, payload)
-    except Exception:
-        log.exception("Generation execution failed: job_id=%s", claim.job_id)
+    except Exception as error:
+        log.error("Generation execution failed: %s", type(error).__name__)
         # complete() has already rolled back if either result or outbox insertion failed.
         # If even this transaction fails, leave the durable claim for lease recovery.
         await asyncio.to_thread(repository.fail, claim, "COMBINATION_EXECUTION_FAILED")
+    finally:
+        heartbeat.cancel()
+        await asyncio.gather(heartbeat, return_exceptions=True)
     return True

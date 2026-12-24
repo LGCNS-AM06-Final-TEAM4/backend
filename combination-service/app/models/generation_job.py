@@ -44,16 +44,3 @@ class CalculatedCombination(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     calculation: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[float] = mapped_column(Float)
-
-
-class DraftOutbox(Base):
-    __tablename__ = "combination_draft_outbox"
-    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    job_id: Mapped[str] = mapped_column(ForeignKey("ai_generation_job.id"), unique=True)
-    combination_id: Mapped[str] = mapped_column(
-        ForeignKey("calculated_combination.id"), unique=True
-    )
-    payload: Mapped[dict] = mapped_column(JSON)
-    created_at: Mapped[float] = mapped_column(Float)
-    published_at: Mapped[float | None] = mapped_column(Float)
-    attempts: Mapped[int] = mapped_column(Integer, default=0)

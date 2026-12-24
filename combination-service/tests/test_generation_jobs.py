@@ -3,7 +3,6 @@
 import asyncio
 import json
 import re
-from copy import deepcopy
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,16 +12,17 @@ from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api.combination_details import current_products
 from app.api.common import command
 from app.api.generation_jobs import authenticated_owner
 from app.core.config import Settings
-from app.core.database import Base
+from app.core.database import Base, get_db
 from app.main import create_app
-from app.models.combination import Combination
-from app.models.generation_job import CalculatedCombination, DraftOutbox, GenerationJob
+from app.models.combination import Combination, CombinationOutbox
+from app.models.generation_job import CalculatedCombination, GenerationJob
+from app.schemas.combination_detail import CurrentProduct
 from app.services.combination_catalog import SampleCandidateProvider
 from app.services.job_contracts import JobError, validate_snapshot
-from app.services.job_outbox import publish_one
 from app.services.job_repository import JobRepository
 from app.services.job_worker import run_one
 
@@ -83,7 +83,7 @@ def counts(repo):
     with repo.sessions() as db:
         return tuple(
             db.scalar(select(func.count()).select_from(model))
-            for model in (GenerationJob, CalculatedCombination, DraftOutbox)
+            for model in (GenerationJob, CalculatedCombination, CombinationOutbox)
         )
 
 
@@ -97,7 +97,7 @@ def test_accept_calculate_save_and_status(repo):
         result = db.get(CalculatedCombination, status["resultId"])
         assert result.calculation["totalAmount"] == 7500
         assert result.calculation["allergyAssessment"] == "NOT_PERFORMED"
-        payload = db.scalar(select(DraftOutbox)).payload
+        payload = db.scalar(select(CombinationOutbox)).payload
         assert payload["combinationId"] == status["resultId"]
         assert re.fullmatch(
             r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",
@@ -196,7 +196,7 @@ def test_failed_calculations_do_not_save_results(repo, mode, code):
     assert counts(repo) == (1, 0, 0)
 
 
-@pytest.mark.parametrize("model", [CalculatedCombination, DraftOutbox])
+@pytest.mark.parametrize("model", [CalculatedCombination, CombinationOutbox])
 def test_storage_failure_rolls_back_success(repo, model):
     job = accept_sample(repo)
 
@@ -228,8 +228,9 @@ def test_retry_exhaustion(repo):
     for now in (1000, 1061, 1122):
         repo.clock = lambda now=now: now
         assert repo.claim() is not None
+    next_job = accept_sample(repo)
     repo.clock = lambda: 1183
-    assert repo.claim() is None
+    assert repo.claim().job_id == next_job["jobId"]
     assert repo.status("test-user", job["jobId"])["errorCode"] == "EXECUTION_RETRY_EXHAUSTED"
 
 
@@ -258,24 +259,75 @@ def test_shared_status_supports_event_card_job_without_combination_result(repo):
     assert repo.claim() is None  # combination workers must not claim event-card jobs
 
 
-def test_outbox_replays_same_event_after_delivery_failure(repo):
-    accept_sample(repo)
-    asyncio.run(run_one(repo, provider()))
-    sent = []
+def test_actual_headers_accept_then_status_and_detail(repo):
+    app = create_app(Settings(
+        _env_file=None,
+        db_password="test-only",
+        trust_gateway=True,
+        order_service_url="",
+    ))
+    app.state.generation_repository = repo
 
-    class Streams:
-        def xadd(self, stream, envelope):
-            sent.append(deepcopy(envelope))
-            if len(sent) == 1:
-                raise ConnectionError("delivery ack lost")
+    class Source:
+        def resolve(self, owner, request, card):
+            snapshot = sample_snapshot()
+            snapshot["eventContext"]["lineRoles"]["chicken"] = "SIDE"
+            return snapshot
 
-    streams = Streams()
-    with pytest.raises(ConnectionError):
-        publish_one(repo.sessions, streams, "agreed-stream", "CombinationSaveRequested")
-    assert publish_one(repo.sessions, streams, "agreed-stream", "CombinationSaveRequested")
-    assert sent[0] == sent[1]
-    assert not publish_one(repo.sessions, streams, "agreed-stream", "CombinationSaveRequested")
-    assert counts(repo) == (1, 1, 1)
+    app.state.generation_snapshots = Source()
+
+    def database():
+        with repo.sessions() as db:
+            yield db
+
+    class Products:
+        async def current(self, context, owner, reviews):
+            return [
+                CurrentProduct(
+                    productId=item.productId,
+                    skuId=item.skuId,
+                    name=item.productId,
+                    imageUrl=None,
+                    price=1000,
+                    discountPrice=1000,
+                    saleStatus="ON_SALE",
+                    soldOut=False,
+                    warnings=[],
+                    allergyChecked=True,
+                )
+                for item in context.items
+            ]
+
+    app.dependency_overrides[get_db] = database
+    app.dependency_overrides[current_products] = lambda: Products()
+
+    key = str(uuid4())
+    with TestClient(app) as client:
+        accepted = client.post(
+            "/api/v1/combinations",
+            headers={"X-User-Id": "test-user", "Idempotency-Key": key},
+            json=body_for(sample_snapshot()),
+        )
+        assert accepted.status_code == 202
+        job_id = accepted.json()["data"]["jobId"]
+        asyncio.run(run_one(repo, provider()))
+        status = client.get(
+            "/api/v1/ai-shopping/jobs/" + job_id,
+            headers={"X-User-Id": "test-user"},
+        )
+        assert status.status_code == 200
+        assert status.json()["data"]["status"] == "SUCCEEDED"
+        result_id = status.json()["data"]["resultId"]
+        detail = client.get(
+            "/api/v1/combinations/" + result_id,
+            headers={"X-User-Id": "test-user"},
+        )
+        assert detail.status_code == 200
+        assert detail.json()["data"]["combinationId"] == result_id
+        assert detail.json()["data"]["sliderLevel"] == 0
+        with repo.sessions() as db:
+            assert [item["role"] for item in db.scalar(select(CombinationOutbox)).payload["items"]] == ["MAIN"]
+        assert detail.json()["data"]["pantryExcludedIngredients"] == ["소금"]
 
 
 def test_api_202_replay_status_and_private_query(repo):

@@ -31,11 +31,8 @@ SELECT to_regclass('combination.outbox_event') IS NULL AS needs_outbox \gset
 \ir 006_combination_outbox.sql
 \endif
 
-SELECT to_regclass('combination.ai_generation_job') IS NULL AS needs_generation_jobs \gset
-\if :needs_generation_jobs
 BEGIN;
-\ir 007_generation_jobs.sql
+\ir 008_generation_jobs.sql
 COMMIT;
-\endif
 
 SELECT pg_advisory_unlock(hashtext('combination.migrations'));

@@ -56,7 +56,10 @@ def validate_snapshot(snapshot, owner_id, body, now):
         event = frozen["eventContext"]
         for key, limit in (("title", 255), ("situationKey", 100)):
             value = event[key]
-            if not isinstance(value, str) or not value.strip() or len(value) > limit:
+            if (
+                not isinstance(value, str) or not value.strip()
+                or value != value.strip() or len(value) > limit
+            ):
                 raise ValueError(key)
         if event["mode"] not in ("COOK", "PREPARED"):
             raise ValueError("mode")
@@ -69,7 +72,15 @@ def validate_snapshot(snapshot, owner_id, body, now):
             raise ValueError("imageUrl")
         skus = event.get("skuByProductId", {})
         if not isinstance(skus, dict) or any(
-            not isinstance(k, str) or (v is not None and (not isinstance(v, str) or len(v) > 64))
+            not isinstance(k, str)
+            or not k
+            or k != k.strip()
+            or (v is not None and (
+                not isinstance(v, str)
+                or not v.strip()
+                or v != v.strip()
+                or len(v) > 64
+            ))
             for k, v in skus.items()
         ):
             raise ValueError("skuByProductId")

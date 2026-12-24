@@ -1,18 +1,20 @@
 """Short transactions with DB uniqueness, row claims and fencing tokens (PostgreSQL)."""
 
 import time
+from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
-from app.models.combination import Combination
-from app.models.generation_job import CalculatedCombination, DraftOutbox, GenerationJob
+from app.models.combination import Combination, CombinationOutbox
+from app.models.generation_job import CalculatedCombination, GenerationJob
 from app.schemas.combination_detail import (
     DetailContext,
     ItemAssignment,
     SliderLevel,
 )
+from app.services.combination_editor import slider_context
 from app.services.job_contracts import JobClaim, JobError
 
 
@@ -88,27 +90,29 @@ class JobRepository:
     def claim(self):
         now = self.clock()
         with self.sessions.begin() as db:
-            job = db.scalar(
-                select(GenerationJob)
-                .where(
-                    GenerationJob.kind == "COMBINATION",
-                    GenerationJob.status == "RUNNING",
-                    or_(GenerationJob.token.is_(None), GenerationJob.lease_until <= now),
+            while True:
+                job = db.scalar(
+                    select(GenerationJob)
+                    .where(
+                        GenerationJob.kind == "COMBINATION",
+                        GenerationJob.status == "RUNNING",
+                        or_(GenerationJob.token.is_(None), GenerationJob.lease_until <= now),
+                    )
+                    .order_by(GenerationJob.created_at, GenerationJob.id)
+                    .with_for_update(skip_locked=True)
+                    .limit(1)
                 )
-                .order_by(GenerationJob.created_at, GenerationJob.id)
-                .with_for_update(skip_locked=True)
-                .limit(1)
-            )
-            if job is None:
-                return None
-            if job.attempts >= self.max_attempts:
-                job.status, job.error_code = "FAILED", "EXECUTION_RETRY_EXHAUSTED"
-                job.token, job.lease_until = None, None
-                return None
-            job.token, job.lease_until = str(uuid4()), now + self.lease_seconds
-            job.attempts += 1
-            job.stage = "PICKING_PRODUCTS"
-            return JobClaim(job.id, job.token, job.owner_id, job.snapshot)
+                if job is None:
+                    return None
+                if job.attempts >= self.max_attempts:
+                    job.status, job.error_code = "FAILED", "EXECUTION_RETRY_EXHAUSTED"
+                    job.token, job.lease_until = None, None
+                    db.flush()
+                    continue
+                job.token, job.lease_until = str(uuid4()), now + self.lease_seconds
+                job.attempts += 1
+                job.stage = "PICKING_PRODUCTS"
+                return JobClaim(job.id, job.token, job.owner_id, job.snapshot)
 
     def _locked(self, db, claim):
         job = db.scalar(
@@ -122,6 +126,14 @@ class JobRepository:
         ):
             return None
         return job
+
+    def renew(self, claim):
+        with self.sessions.begin() as db:
+            job = self._locked(db, claim)
+            if job is None:
+                return False
+            job.lease_until = self.clock() + self.lease_seconds
+            return True
 
     def fail(self, claim, code, diagnostics=None):
         with self.sessions.begin() as db:
@@ -150,16 +162,19 @@ class JobRepository:
             db.flush()
             context = claim.snapshot["eventContext"]
             roles = context["lineRoles"]
+            pantry_label_map = {
+                line["lineId"]: line["name"].strip()
+                for line in claim.snapshot["calculationInput"]["recipe"]["ingredients"]
+            }
             pantry_labels = {
-                line["lineId"]: line["lineId"]
+                line["lineId"]: pantry_label_map[line["lineId"]]
                 for line in calculation.get("pantryExcludedIngredients", [])
                 if isinstance(line, dict) and isinstance(line.get("lineId"), str)
             }
             item_assignments = []
-            item_ids = []
+            main_item_ids = []
             for index, item in enumerate(calculation["items"]):
                 item_id = f"item-{index + 1}-{item['productId']}"
-                item_ids.append(item_id)
                 line_roles = [
                     roles[line_id]
                     for line_id in item["recipeLineIds"]
@@ -167,13 +182,18 @@ class JobRepository:
                 ]
                 if not line_roles or len(set(line_roles)) != 1:
                     raise ValueError("ambiguous item role")
+                role = line_roles[0]
+                if role == "MAIN":
+                    main_item_ids.append(item_id)
                 item_assignments.append(ItemAssignment(
                     itemId=item_id,
                     productId=item["productId"],
                     skuId=context.get("skuByProductId", {}).get(item["productId"]),
-                    role=line_roles[0],
-                    excluded=False,
+                    role=role,
+                    excluded=role != "MAIN",
                 ))
+            if not main_item_ids:
+                raise ValueError("combination has no MAIN item")
             detail_context = DetailContext(
                 combinationId=payload["combinationId"],
                 title=context["title"],
@@ -184,8 +204,12 @@ class JobRepository:
                 sliderLevel=0,
                 sliderLevels=[SliderLevel(
                     level=0,
-                    includedItemIds=item_ids,
-                    totalAmount=calculation["knownSubtotal"],
+                    includedItemIds=main_item_ids,
+                    totalAmount=sum(
+                        item["unitPrice"] * item["quantity"]
+                        for item in calculation["items"]
+                        if roles[item["recipeLineIds"][0]] == "MAIN"
+                    ),
                     reasonMessage="메인 상품을 유지한 기본 구성입니다.",
                 )],
                 items=item_assignments,
@@ -194,6 +218,7 @@ class JobRepository:
                 mode=context["mode"],
                 servings=calculation["headcount"],
             )
+            detail_context = slider_context(detail_context)
             db.add(Combination(
                 id=detail_context.combinationId,
                 owner=job.owner_id,
@@ -214,14 +239,19 @@ class JobRepository:
                 } for item in calculation["items"]],
             ))
             db.flush()
+            occurred_at = datetime.fromisoformat(payload["occurredAt"].replace("Z", "+00:00"))
             db.add(
-                DraftOutbox(
+                CombinationOutbox(
                     event_id=payload["eventId"],
-                    job_id=job.id,
-                    combination_id=result.id,
+                    event_type="CombinationSaveRequested",
+                    aggregate_type="Combination",
+                    aggregate_id=result.id,
+                    aggregate_revision=1,
+                    schema_version="1",
                     payload=payload,
-                    created_at=self.clock(),
-                    attempts=0,
+                    occurred_at=occurred_at,
+                    published_at=None,
+                    attempt_count=0,
                 )
             )
             db.flush()

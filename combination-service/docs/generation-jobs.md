@@ -68,14 +68,14 @@ EVT-005 소비 DTO에 맞춰 사용자 ID는 64자 이하를 사용한다(#107�
 `FOR UPDATE SKIP LOCKED`로 하나의 실행자만 선점하고 60초 임대와 시도별 UUID 토큰을 사용한다.
 임대가 만료되면 다른 worker가 재선점할 수 있다. 오래된 토큰으로 성공·실패를 기록할 수 없다.
 최대 3회 선점 후에도 끝나지 않으면 EXECUTION_RETRY_EXHAUSTED로 실패 처리한다.
-계산이 60초를 넘으면 현재 구현에서는 재선점 대상이다. 긴 계산 도입 시 임대 갱신 정책을 별도로 확장해야 한다.
+The worker renews its claim every 20 seconds while active.
 
 SUCCEEDED 계산이며 구성 항목이 있을 때만 결과·EVT-005 DRAFT outbox·작업 성공 상태를
 하나의 DB 트랜잭션에 커밋한다. 결과 또는 outbox 저장 실패 시 모두 롤백한다.
 별도 트랜잭션으로 실패를 기록하고, 그 기록도 실패하면 임대 만료 후 복구한다.
 작업당 결과 및 논리 이벤트는 DB UNIQUE 제약으로 각 1개다.
 
-발행 기록의 커밋과 실제 브로커 전달은 구분한다. outbox worker는 행 잠금 상태에서 XADD 후 전송 완료를 기록한다.
+The application publishes pending events from the shared outbox outside the database transaction.
 전달 후 DB 커밋 전에 종료되면 동일 eventId로 재전송한다. 소비자의 eventId 중복 제거가 필요하며
 정확히 한 번 전달을 보장하지 않는다. order-service 소비 완료는 SUCCEEDED 조건이 아니다.
 스트림 이름·eventType은 팀 합의 설정을 명시적으로 전달하며 새 값을 하드코딩하지 않는다.
@@ -98,10 +98,12 @@ PARTIAL/FAILED 계산의 상세 unresolved·제외 이유는 비공개 diagnosti
 
 ## DB와 실행
 
-`migrations/007_generation_jobs.sql`은 Python 서비스 전용 PostgreSQL 마이그레이션이다.
+`migrations/008_generation_jobs.sql`은 Python 서비스 전용 PostgreSQL 마이그레이션이다.
+
+생성 작업 마이그레이션과 충돌을 피하기 위해서다.
 기존 Java 서비스의 Flyway 버전과 섞지 않는다. 앱 startup에서 create_all하지 않는다.
 배포 전 combination 스키마에 적용하고 성공 이력을 배포 절차에서 관리해야 한다.
-새 테이블은 ai_generation_job, calculated_combination, combination_draft_outbox다.
+새 테이블은 ai_generation_job, calculated_combination다. 초기 DRAFT는 기존 combination.outbox_event에 기록한다.
 기존 DB 정본의 레거시 조합 테이블과 통합/이름 변경은 인프라·ERD 담당자 확인 후 별도 마이그레이션으로 한다.
 스키마와 연결 사용자 설정은 기존 Settings를 그대로 사용한다. 개발/운영 DB에 테스트 DDL을 실행하지 않는다.
 
@@ -109,7 +111,7 @@ PARTIAL/FAILED 계산의 상세 unresolved·제외 이유는 비공개 diagnosti
 
 ```bash
 python -m app.workers.generation --candidate-factory your_adapter:create_candidates
-python -m app.workers.draft_outbox --stream AGREED_STREAM --event-type AGREED_EVENT_TYPE
+
 ```
 
 `your_adapter`는 실제 공급자 연결 후 정할 경로다. 가상 공급자를 운영 기본값으로 배포하지 않는다.

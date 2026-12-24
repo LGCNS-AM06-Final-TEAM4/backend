@@ -11,8 +11,7 @@ import pytest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
-from app.models.combination import Combination
-from app.models.generation_job import DraftOutbox
+from app.models.combination import Combination, CombinationOutbox
 from app.services.job_repository import JobRepository
 from app.services.job_worker import draft_payload, run_one
 from tests.test_generation_jobs import accept_sample, counts, provider
@@ -36,19 +35,14 @@ def pg_repo():
         "004_combination_detail.sql",
         "005_combination_generation_command.sql",
         "006_combination_outbox.sql",
-        "007_generation_jobs.sql",
+        "008_generation_jobs.sql",
     ]
-    statements = []
-    for name in migration_names:
-        ddl = (Path(__file__).parents[1] / "migrations" / name).read_text(encoding="utf-8")
-        ddl = ddl.replace("combination.", f"{schema}.")
-        ddl = "\n".join(line for line in ddl.splitlines() if not line.lstrip().startswith("--"))
-        statements.extend(ddl.split(";"))
+    migration_dir = Path(__file__).parents[1] / "migrations"
     try:
         with engine.begin() as db:
-            for statement in statements:
-                if statement.strip():
-                    db.exec_driver_sql(statement)
+            for name in migration_names:
+                ddl = (migration_dir / name).read_text(encoding="utf-8")
+                db.exec_driver_sql(ddl.replace("combination.", f"{schema}."))
         yield JobRepository(sessionmaker(bind=engine, expire_on_commit=False), clock=lambda: 1000)
     finally:
         engine.dispose()
@@ -110,10 +104,10 @@ def test_outbox_insert_failure_is_atomic_on_postgres(pg_repo):
     def fail(*args):
         raise RuntimeError("outbox storage failure")
 
-    event.listen(DraftOutbox, "before_insert", fail)
+    event.listen(CombinationOutbox, "before_insert", fail)
     try:
         asyncio.run(run_one(pg_repo, provider()))
     finally:
-        event.remove(DraftOutbox, "before_insert", fail)
+        event.remove(CombinationOutbox, "before_insert", fail)
     assert pg_repo.status("test-user", job["jobId"])["status"] == "FAILED"
     assert counts(pg_repo) == (1, 0, 0)
