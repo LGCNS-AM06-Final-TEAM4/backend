@@ -14,7 +14,7 @@
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 9개(빈 금고: 공통 1 + JWT 1 + 내부 공유 키 1 + 서비스별 6) · GitHub OIDC 역할 · 앱 S3 버킷 · Cloud Map(이름공간 1개 · 이름 2개) | ✅ 코드 · plan |
+| ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 9개(빈 금고: 공통 1 + JWT 1 + 내부 공유 키 1 + 서비스별 6) · GitHub OIDC 역할 · 앱 S3 버킷 · Cloud Map(이름공간 1개 · 이름 4개) | ✅ 코드 · plan |
 | ② 데이터 | RDS PostgreSQL (db.t4g.small, 관리자 비밀번호는 RDS가 Secrets Manager에 직접 보관 → 10번째 비밀) · ElastiCache Valkey 8 (cache.t4g.micro, TLS + AUTH) · 비밀값 생성 · EventBridge RDS 시작·정지 (휴강일 제외 기간 3개). `data_stage_enabled = true`일 때만 생김 | ✅ 코드 · plan |
 | ③ 실행 | NAT 인스턴스(t4g.micro, 평일 시작·정지) · 비공개 ALB · ECS 클러스터 · 서비스 8개(태스크 0개로 시작) · CloudFront(VPC Origin + S3 OAC). `run_stage_enabled = true`일 때만 생기고 ②단계가 켜져 있어야 함. 모니터링(1월)과 적재 Batch는 아직 안 만듦 | ✅ 코드 · plan |
 
@@ -64,10 +64,13 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 | eureka-server | `http://platform.yorijori.internal:8761/eureka/` |
 | config-server | `http://platform.yorijori.internal:8888` |
 | combination-service | `http://combination.yorijori.internal:8085` |
+| preference-service | `http://preference.yorijori.internal:8084` |
+| catalog-service | `http://catalog.yorijori.internal:8082` |
 
 - eureka와 config는 한 태스크에서 같이 돌아서 이름(`platform`) 하나를 포트만 다르게 써요.
-- 나머지 업무 서비스는 Eureka로 찾아서 여기에 넣지 않아요.
-- 요금은 사설 호스팅 영역 1개, 월 0.50달러예요. 만들 때와 매달 1일에 한 달 치가 나가요 ([Route 53 요금](https://aws.amazon.com/route53/pricing/)).
+- preference 주소는 catalog의 상품 검색이 써요(`SEARCH_PREFERENCE_URL`). combination은 Python이라 Eureka를 쓰지 않아서, 앞으로 preference와 catalog를 이 주소로 불러요. 환경변수는 PR #107이 병합된 뒤 넣어요.
+- 나머지 업무 서비스는 Eureka로 찾아서 여기에 넣지 않아요. preference와 catalog도 Eureka에는 그대로 등록돼요.
+- 요금은 사설 호스팅 영역 1개, 월 0.50달러예요. 만들 때와 매달 1일에 한 달 치가 나가요 ([Route 53 요금](https://aws.amazon.com/route53/pricing/)). 이름을 늘려도 요금은 같아요. ECS가 등록하는 태스크와 사설 DNS 조회가 무료예요 ([Cloud Map 요금](https://aws.amazon.com/cloud-map/pricing/)).
 
 ### ③단계 켜기
 
@@ -77,7 +80,8 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - 켜는 순간부터 요금: 비공개 ALB와 NAT 인스턴스(+ 디스크 8GiB · 공인 IPv4). **태스크가 0개여도 나가요.** ALB는 끄는 기능이 없어서 밤 · 주말에도 나가고, NAT는 만들자마자 켜진 채라 다음 평일 18:10까지 나가요. ECS는 태스크를 늘릴 때부터예요.
 - 태스크를 늘리기 전에 `yorijori/dev/identity-service` 금고에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 사람이 넣어야 해요. 이미 있는 `DB_PASSWORD`는 그대로 두고 두 값을 한 번에 저장해요. 없으면 identity 태스크가 시작하지 못해요.
 - 태스크를 늘리기 전에 아래 "DB 계정 만들기"를 한 번 돌려요. 안 하면 Java 서비스 5개가 DB에 접속하지 못해 종료돼요.
-- 값이 정해지지 않은 환경변수(`SEARCH_*`, 홈 추천 안전 기준)는 `service_extra_env`(`base/variables.tf`)에 이름만 적어 뒀어요. 비어 있는 동안 해당 기능은 닫혀 있어요.
+- 상품 검색은 DB의 `catalog.dictionary_release`에 `SEARCH_DICTIONARY_VERSION`과 같은 버전이 `PUBLISHED`로 있어야 돼요. 이 행은 아직 없어서, 넣기 전에는 검색이 503이에요.
+- 값이 정해지지 않은 환경변수(재료 사전 `SEARCH_INGREDIENT_*`, 홈 추천 안전 기준)는 `service_extra_env`(`base/variables.tf`)에 이름만 적어 뒀어요. 비어 있는 동안 해당 기능은 닫혀 있어요.
 - combination은 전용 보안 그룹을 써서 gateway와 order만 부를 수 있어요 (`TRUST_GATEWAY=true`라 `X-User-Id`를 그대로 믿기 때문).
 - CloudFront VPC Origin은 배포 완료까지 최대 15분 걸려요. ALB 보안 그룹은 VPC Origin이 만든 보안 그룹(`CloudFront-VPCOrigins-Service-SG`)에서만 받는데, 이 그룹은 VPC Origin이 생긴 뒤에 있어요. 처음 `apply`가 이 그룹을 못 찾아 멈추면 `apply`를 한 번 더 해요.
 - ECS 서비스는 태스크 0개로 만들어요. 이미지 태그 `bootstrap`은 ECR에 없어서, deploy.yml로 이미지를 올리기 전에 태스크를 늘리면 이미지를 못 받아 실패해요.
@@ -113,6 +117,44 @@ aws logs tail /ecs/yorijori-dev/db-init --since 15m
 - 성공: `exitCode`가 `0`이고 로그 마지막 줄이 `완료: 스키마 6개와 서비스 계정이 준비됐어요`예요.
 - `exitCode`가 `0`이 아니면 로그에서 이유를 보고, 고친 뒤 같은 명령을 다시 돌려요.
 - `exitCode`가 `null`이면 작업이 시작하지 못한 거예요. `reason`에서 이미지 받기(NAT)나 금고 읽기 오류를 확인해요.
+
+### Eureka에 등록된 주소 확인 (처음 켠 날)
+
+서비스가 Eureka에 VPC 주소(`10.0.x.x`)로 등록됐는지 봐요. Fargate의 내부용 주소(`169.254.x.x`)로 등록되면 gateway가 서비스를 부르지 못해요. 헬스체크는 자기 컨테이너만 봐서 `morning-up`은 그래도 성공으로 끝나요.
+Eureka는 VPC 안에서만 열려 있어서, "DB 계정 만들기"의 태스크 정의로 작은 작업을 한 번 띄워 물어봐요. 명령만 바꿔 실행하므로 DB는 건드리지 않아요.
+
+태스크가 모두 켜진 뒤 `infra/aws/base` 폴더에서 실행해요.
+
+```bash
+export AWS_PROFILE=yorijori AWS_REGION=ap-northeast-2
+CHECK=$(cat <<'EOF'
+exec 3<>/dev/tcp/platform.yorijori.internal/8761 || exit 1
+printf 'GET /eureka/apps HTTP/1.0\r\nHost: eureka\r\nAccept: application/json\r\n\r\n' >&3
+grep -oE '"(app|ipAddr|status)":"[^"]*"' <&3 | cut -d'"' -f4 | paste -d' ' - - -
+EOF
+)
+CLUSTER=$(terraform output -raw ecs_cluster_name)
+SUBNET=$(terraform output -json subnet_ids | jq -r '.app[0]')
+SG=$(terraform output -json security_group_ids | jq -r '.ecs')
+TASK=$(aws ecs run-task --cluster "$CLUSTER" --task-definition yorijori-dev-db-init --launch-type FARGATE \
+  --network-configuration "awsvpcConfiguration={subnets=[$SUBNET],securityGroups=[$SG],assignPublicIp=DISABLED}" \
+  --overrides "$(jq -nc --arg c "$CHECK" '{containerOverrides: [{name: "db-init", command: [$c]}]}')" \
+  --query 'tasks[0].taskArn' --output text)
+aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK"
+aws logs tail /ecs/yorijori-dev/db-init --log-stream-names "db-init/db-init/${TASK##*/}" --since 15m --format short
+```
+
+- 성공: `GATEWAY 10.0.10.25 UP`처럼 Java 서비스 6개가 한 줄씩 나오고 주소가 모두 `10.0.`으로 시작해요. combination은 Eureka를 쓰지 않아 안 나와요.
+- 6줄보다 적으면 1분 뒤 다시 해요. 막 켜진 서비스는 목록에 늦게 나와요.
+- `169.254.`로 시작하는 주소가 있으면 멈추고, 실행 중인 태스크 정의에 설정이 있는지 봐요. 그 서비스 이름으로 바꿔 실행해요.
+
+```bash
+RUNNING=$(aws ecs describe-services --cluster yorijori-dev --services gateway --query 'services[0].taskDefinition' --output text)
+aws ecs describe-task-definition --task-definition "$RUNNING" \
+  --query "taskDefinition.containerDefinitions[0].environment[?name=='SPRING_CLOUD_INETUTILS_PREFERREDNETWORKS'].value" --output text
+```
+
+`10.0.`이 나와야 해요. 비어 있으면 `apply`한 뒤 deploy.yml을 `all`로 다시 돌려요. 값이 있는데도 `169.254.`면 태스크를 끄고 원인을 찾아요.
 
 ### 태스크 켜고 끄기
 
