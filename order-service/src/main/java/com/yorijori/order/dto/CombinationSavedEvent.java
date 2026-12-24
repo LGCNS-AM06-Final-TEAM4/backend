@@ -14,7 +14,7 @@ public record CombinationSavedEvent(String eventId, String userId, String combin
 
     public record Item(String productId, String skuId, Integer quantity, String role) {}
 
-    /** 값 확인. 길이는 DDL 컬럼 크기. UNSAVE는 저장 여부만 바꿀 수 있어 구성이 없어도 된다. */
+    /** 값 확인. 길이는 DDL 컬럼 크기. UNSAVE는 삭제만 해서 구성이 없어도 된다. */
     public void validate() {
         text("eventId", eventId, 64);
         text("userId", userId, 64);

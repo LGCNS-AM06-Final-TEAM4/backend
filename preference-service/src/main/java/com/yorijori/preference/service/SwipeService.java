@@ -73,6 +73,7 @@ public class SwipeService {
         var safety = profileService.safety(profile, profiles.constraints(s.user(), s.epoch()));
         boolean exclude = c.reason() == Reason.CANNOT_EAT;
         if (op == SWIPE || op == FEEDBACK) requireEvidence(current);
+        if (c.reason() == Reason.TOO_EXPENSIVE) requirePriceEvidence(current.exposure());
         List<String> invalidated = List.of();
         var body = json.createObjectNode().put("authorityRevision", Long.toString(s.revision() + 1));
         String id = staged == null ? UUID.randomUUID().toString() : staged.id();
@@ -159,6 +160,21 @@ public class SwipeService {
                 || !exposure.path("attributeIds").isArray()) throw new BusinessException(STALE_EXPOSURE);
     }
 
+    private void requirePriceEvidence(JsonNode evidence) {
+        for (String field : List.of("departmentId", "productTypeId")) {
+            var id = evidence.path(field);
+            if (!id.isString() || id.asString().isBlank() || id.asString().length() > 64) {
+                throw new BusinessException(STALE_EXPOSURE);
+            }
+        }
+        var price = evidence.path("priceKrw");
+        if (!price.isNumber() || price.decimalValue().signum() < 0
+                || price.decimalValue().stripTrailingZeros().scale() > 0
+                || price.decimalValue().compareTo(java.math.BigDecimal.valueOf(999_999_999_999L)) > 0) {
+            throw new BusinessException(STALE_EXPOSURE);
+        }
+    }
+
     private ObjectNode originalCardEvidence(Slot slot) {
         var card = slot.context().path("card");
         // 추천판과 일치하는 사전이 남아 있는 경우에만 기존 카드의 재료 ID를 해석한다.
@@ -175,6 +191,11 @@ public class SwipeService {
         }
         var price = card.path("discountPrice").isNumber() ? card.path("discountPrice") : card.path("price");
         if (price.isNumber()) evidence.set("priceKrw", price);
+        // 다른 판의 현재 상품 분류는 섞지 않는다. 원래 카드에 남은 분류 쌍만 사용한다.
+        if (card.path("departmentId").isString() && card.path("productTypeId").isString()) {
+            evidence.set("departmentId", card.get("departmentId"));
+            evidence.set("productTypeId", card.get("productTypeId"));
+        }
         return evidence;
     }
 

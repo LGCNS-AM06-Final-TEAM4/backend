@@ -247,7 +247,6 @@ public class SavedCombinationRepository {
      * 저장 여부를 바꾼다. 실제로 바뀐 행만 updated_at·saved_at을 지금으로. 바뀐 행 수를 돌려준다.
      * saved_at = 지금 상태가 시작된 시각 [가정]: SAVED면 저장한 시각(저장한 조합 탭 정렬),
      * DRAFT면 임시 저장이 시작된 시각(만료 = saved_at + 7일, 수정해도 안 바뀜 — 팀 명세 ORD-023 비고).
-     * 저장 해제된 조합은 그때부터 새 임시 저장처럼 7일 (FN-CMB-002 미정).
      * 저장하면 삭제 상태였던 임시 저장도 되살린다 (EVT-005 SAVE).
      */
     public int setSaved(Collection<String> ids, boolean saved) {
@@ -266,19 +265,29 @@ public class SavedCombinationRepository {
     }
 
     /**
+     * 상황 값이 없는 조합의 situation_key (NOT NULL 컬럼이라 넣는 값). 결제·피드에서 온 조합을 저장할 때 쓴다.
+     * 이 값끼리는 같은 상황으로 보지 않는다 (unsaveOthersInSituation).
+     */
+    public static final String NO_SITUATION = "GENERAL";
+
+    /**
      * 하나의 상황에는 조합 하나만 저장한다 (팀 명세 ORD-021). keepId와 같은 situation_key로 저장돼 있던
      * 이 사용자의 다른 조합을 저장 해제(임시 저장 탭으로)한다 [가정]. 해제한 ID를 돌려준다.
+     * 상황 값이 없는 조합(NO_SITUATION)은 이 규칙에서 뺀다: 서로 밀어내지 않는다
+     * (커뮤니티 담당 요청, C-01 "결제함, 저장 전 → 내 조합에 저장". [가정, 이지원 확인 대기])
      */
     public List<String> unsaveOthersInSituation(String userId, String keepId) {
         return jdbc.sql("""
                         UPDATE saved_combination
                            SET is_saved = false, updated_at = CURRENT_TIMESTAMP, saved_at = CURRENT_TIMESTAMP
                          WHERE user_id = :userId AND is_saved AND saved_combination_id <> :keep
+                           AND situation_key <> :noSituation
                            AND situation_key = (SELECT situation_key FROM saved_combination
                                                  WHERE saved_combination_id = :keep)
                         RETURNING saved_combination_id
                         """)
-                .param("userId", userId).param("keep", keepId).query(String.class).list();
+                .param("userId", userId).param("keep", keepId).param("noSituation", NO_SITUATION)
+                .query(String.class).list();
     }
 
     public void insertHead(String id, String userId, String sourceCombinationId, String situationKey, String title,

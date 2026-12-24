@@ -69,9 +69,11 @@ public final class MyCombinationDto {
 
     // ---------------------------------------------------------------- API-ORD-024
     public record BatchUnsaveRequest(
-            @Schema(description = "삭제할 저장 조합 ID (1개 이상). 전부 본인 것이어야 하고, 하나라도 없거나 남의 것이면 아무것도 안 지운다",
+            @Schema(description = "삭제할 저장 조합 ID(ORD-023 저장 탭의 savedCombinationId, 1개 이상). "
+                    + "전부 본인 것이어야 하고, 하나라도 없거나 남의 것이면 아무것도 안 지운다. "
+                    + "필드 이름은 C-01·M-04 프론트 문서 제안(myCombinationIds)으로 확정",
                     example = "[\"0193f2a4-5b6c-7d8e-9f01-23456789abcd\"]")
-            @Size(max = 200) List<@NotBlank @Size(max = 64) String> savedCombinationIds
+            @Size(max = 200) List<@NotBlank @Size(max = 64) String> myCombinationIds
     ) {}
 
     @Schema(description = "API-ORD-024 응답 (M-04 선택 삭제)")

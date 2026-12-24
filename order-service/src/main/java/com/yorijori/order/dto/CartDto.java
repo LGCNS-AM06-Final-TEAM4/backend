@@ -16,12 +16,14 @@ public final class CartDto {
     // ---------------------------------------------------------------- API-ORD-002
     @Schema(description = "API-ORD-002 요청")
     public record AddCombinationRequest(
-            @Schema(description = "AI_COMBINATION | FEED | SAVED_COMBINATION", example = "AI_COMBINATION")
+            @Schema(description = "AI_COMBINATION | FEED | SAVED_COMBINATION | PURCHASED_COMBINATION "
+                    + "(PURCHASED_COMBINATION: 결제만 하고 저장하지 않은 조합, C-01. 장바구니에는 REORDER로 보인다)",
+                    example = "AI_COMBINATION")
             @NotNull(message = "필수 값이에요.")
-            @Pattern(regexp = "AI_COMBINATION|FEED|SAVED_COMBINATION",
-                    message = "AI_COMBINATION, FEED, SAVED_COMBINATION 중 하나여야 해요.")
+            @Pattern(regexp = "AI_COMBINATION|FEED|SAVED_COMBINATION|PURCHASED_COMBINATION",
+                    message = "AI_COMBINATION, FEED, SAVED_COMBINATION, PURCHASED_COMBINATION 중 하나여야 해요.")
             String sourceType,
-            @Schema(description = "조합 ID(cmb_…), 피드 ID, 저장 조합 ID", example = "cmb_9c10")
+            @Schema(description = "조합 ID(cmb_…), 피드 ID, 저장 조합 ID, 구매 조합 ID(purchaseCombinationId)", example = "cmb_9c10")
             @NotBlank(message = "필수 값이에요.") @Size(max = 64)
             String sourceId,
             @Schema(description = "알레르기 경고를 사용자가 확인했는지 (기본 false, AI 조합만 확인)", example = "false")

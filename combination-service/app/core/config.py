@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +13,16 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    stt_timeout_seconds: float = Field(default=30, gt=0, le=120)
+    stt_enabled: bool = False
+    internal_key: str = Field(
+        default="", repr=False, validation_alias=AliasChoices("INTERNAL_API_KEY", "internal_key")
+    )
+    extract_input_usd_per_million: float | None = Field(None, ge=0, allow_inf_nan=False)
+    extract_output_usd_per_million: float | None = Field(None, ge=0, allow_inf_nan=False)
+    household_write_url: str | None = None
+    household_read_url: str | None = None
+    trust_gateway: bool = False
     app_name: str = "combination-service"
     app_version: str = "0.1.0"
     app_env: str = "local"
@@ -67,7 +77,9 @@ class Settings(BaseSettings):
     def database_url(self) -> str:
         user = quote(self.db_username, safe="")
         password = quote(self.db_password, safe="")
-        return f"postgresql+psycopg://{user}:{password}@{self.db_host}:{self.db_port}/{self.db_name}"
+        return (
+            f"postgresql+psycopg://{user}:{password}@{self.db_host}:{self.db_port}/{self.db_name}"
+        )
 
     @property
     def resolved_redis_url(self) -> str:

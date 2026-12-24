@@ -256,6 +256,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      STT_ENABLED: ${STT_ENABLED:-false}
+      HOUSEHOLD_READ_URL: ${HOUSEHOLD_READ_URL:-}
+      HOUSEHOLD_WRITE_URL: ${HOUSEHOLD_WRITE_URL:-}
     healthcheck:
       <<: *service-health
       # slim 이미지에는 curl이 없어서 Python으로 health 주소를 확인한다

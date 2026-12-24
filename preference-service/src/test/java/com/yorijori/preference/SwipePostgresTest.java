@@ -135,6 +135,42 @@ class SwipePostgresTest {
         return db.queryForObject(sql,String.class,user);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void resetAfterRealSwipeClearsPendingSafetyAndFencesOldCommand(boolean staged) throws Exception {
+        db.update("UPDATE preference.user_preference SET confirmed_like_count=0 WHERE user_id=?",user);
+        var first = command(0,1).put("direction","RIGHT");
+        send(SWIPE,first,200);
+        expose(2);
+        var feedback = command(1,2).put("reason","CANNOT_EAT");
+        if (staged) feedback.putArray("semanticIds").add("egg");
+        var result = send(FEEDBACK,feedback,202);
+        assertThat(result.hasNonNull("safetyActionId")).isEqualTo(staged);
+        String through = staged ? "0" : "1";
+        assertThat(scalar("SELECT confirmed_like_count FROM preference.user_preference WHERE user_id=?")).isEqualTo(through);
+        mvc.perform(post("/api/v1/preferences/me/reset").header("X-User-Id",user)
+                .contentType(MediaType.APPLICATION_JSON).content(json.createObjectNode()
+                        .put("commandId",UUID.randomUUID().toString()).put("expectedEpoch","0").toString()))
+                .andExpect(status().isOk());
+        assertThat(send(SWIPE,first,409).path("code").asString()).isEqualTo("STALE_EPOCH");
+        for (String table : List.of("user_constraint","swipe_action","swipe_session","product_day_contribution",
+                "recommendation_snapshot","preference_change_journal")) {
+            assertThat(scalar("SELECT count(*) FROM preference." + table + " WHERE user_id=?")).isEqualTo("0");
+        }
+        assertThat(scalar("SELECT count(*) FROM preference.swipe_slot WHERE session_id=?")).isEqualTo("0");
+        assertThat(scalar("SELECT payload->>'cannotEatSemanticIds' FROM preference.outbox_event WHERE aggregate_id=?"))
+                .isEqualTo("[]");
+        assertThat(scalar("SELECT constraint_version FROM preference.user_preference WHERE user_id=?")).isEqualTo("2");
+        assertThat(scalar("SELECT count(*) FROM preference.command_receipt WHERE user_id=? AND response_payload->'body' IS NOT NULL"))
+                .isEqualTo("0");
+        var response = mvc.perform(get("/internal/v1/preferences/users/{user}/combination-context",user)
+                .header("X-Internal-Key","test-only")).andExpect(status().isOk()).andReturn().getResponse();
+        var context = json.readTree(response.getContentAsByteArray());
+        assertThat(context.at("/versions/throughEventOrd").asString()).isEqualTo(through);
+        assertThat(context.at("/generalPreference/status").asString()).isEqualTo("EMPTY");
+        assertThat(context.at("/safety/pendingExclusions").size()).isZero();
+    }
+
     @Test
     void addingWishAfterTwoConfirmedLikesPreservesTheirFullWeight() throws Exception {
         send(SWIPE,command(0,1).put("direction","RIGHT"),200);
@@ -247,8 +283,75 @@ class SwipePostgresTest {
         assertThat(scalar("SELECT count(*) FROM preference.swipe_action WHERE user_id=?")).isEqualTo("1");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void missingPriceClassification(boolean legacy) throws Exception {
+        db.update("UPDATE preference.user_preference SET confirmed_like_count=0 WHERE user_id=?",user);
+        if (legacy) {
+            db.update("""
+                    UPDATE preference.swipe_slot SET delivery_context=jsonb_set(delivery_context,'{firstExposure}','{}')
+                    WHERE session_id=? AND slot_no=1
+                    """,user);
+            changeProduct(1,"version");
+        } else {
+            db.update("UPDATE preference.product_snapshot SET department='food' WHERE product_id=?",user+"1");
+            expose(1);
+        }
+        var error = send(FEEDBACK,command(0,1).put("reason","TOO_EXPENSIVE"),409);
+        assertThat(error.path("code").asString()).isEqualTo("STALE_EXPOSURE");
+        assertThat(scalar("SELECT count(*) FROM preference.swipe_action WHERE user_id=?")).isEqualTo("0");
+        assertThat(scalar("SELECT authority_revision FROM preference.user_preference WHERE user_id=?")).isEqualTo("0");
+        // 가격 이외의 피드백은 같은 카드에서 계속 사용할 수 있다.
+        send(FEEDBACK,command(0,1).put("reason","JUST_DISLIKE"),202);
+    }
+
+    private void classifiedProduct() {
+        db.update("""
+                UPDATE preference.product_snapshot SET department='food',
+                    source_payload=jsonb_set(source_payload,'{recommendationV2,productTypeId}','"snack"')
+                WHERE product_id=?
+                """,user+"1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"current","legacySnapshot","legacyCard"})
+    void priceFeedbackReachesContextWithOriginalClassification(String source) throws Exception {
+        db.update("UPDATE preference.user_preference SET confirmed_like_count=0 WHERE user_id=?",user);
+        classifiedProduct();
+        if (source.equals("current")) {
+            expose(1);
+        } else {
+            db.update("""
+                    UPDATE preference.swipe_slot SET delivery_context=jsonb_set(delivery_context,'{firstExposure}','{}')
+                    WHERE session_id=? AND slot_no=1
+                    """,user);
+            if (source.equals("legacyCard")) {
+                changeProduct(1,"version");
+                db.update("""
+                        UPDATE preference.swipe_slot SET delivery_context=jsonb_set(delivery_context,'{card}',
+                            (delivery_context->'card') || '{"departmentId":"old","productTypeId":"001","discountPrice":900}')
+                        WHERE session_id=? AND slot_no=1
+                        """,user);
+            }
+        }
+        send(FEEDBACK,command(0,1).put("reason","TOO_EXPENSIVE"),202);
+        expose(2);
+        send(SWIPE,command(1,2).put("direction","UP"),200);
+        assertThat(scalar("SELECT status FROM preference.swipe_action WHERE user_id=? AND action_type='PRICE_DISLIKE'"))
+                .isEqualTo("CONFIRMED");
+        var response = mvc.perform(get("/internal/v1/preferences/users/{user}/combination-context",user)
+                .header("X-Internal-Key","test-only")).andExpect(status().isOk()).andReturn().getResponse();
+        var group = json.readTree(response.getContentAsByteArray()).at("/pricePreference/groups/0");
+        boolean old = source.equals("legacyCard");
+        assertThat(group.path("departmentId").asString()).isEqualTo(old ? "old" : "food");
+        assertThat(group.path("productTypeId").asString()).isEqualTo(old ? "001" : "snack");
+        assertThat(group.at("/observations/0/priceKrw").asString()).isEqualTo(old ? "900" : "1200");
+    }
+
     @Test
     void buttonSourcesCannotBeUndoneAndUseSeparateChannels() throws Exception {
+        classifiedProduct();
+        expose(1);
         var a = send(FEEDBACK,command(0,1).put("reason","TOO_EXPENSIVE"),202);
         expose(2);
         var undo = command(1,0).put("cardToken","t2").put("pendingActionId",a.path("pendingActionId").asString());
