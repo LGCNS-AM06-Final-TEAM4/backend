@@ -14,7 +14,7 @@
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 9개(빈 금고: 공통 1 + JWT 1 + 내부 공유 키 1 + 서비스별 6) · GitHub OIDC 역할 · 앱 S3 버킷 · Cloud Map(이름공간 1개 · 이름 4개) | ✅ 코드 · plan |
+| ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 9개(빈 금고: 공통 1 + JWT 1 + 내부 공유 키 1 + 서비스별 6) · GitHub OIDC 역할 · 앱 S3 버킷 · Cloud Map(이름공간 1개 · 이름 5개) | ✅ 코드 · plan |
 | ② 데이터 | RDS PostgreSQL (db.t4g.small, 관리자 비밀번호는 RDS가 Secrets Manager에 직접 보관 → 10번째 비밀) · ElastiCache Valkey 8 (cache.t4g.micro, TLS + AUTH) · 비밀값 생성 · EventBridge RDS 시작·정지 (휴강일 제외 기간 3개). `data_stage_enabled = true`일 때만 생김 | ✅ 코드 · plan |
 | ③ 실행 | NAT 인스턴스(t4g.micro, 평일 시작·정지) · 비공개 ALB · ECS 클러스터 · 서비스 8개(태스크 0개로 시작) · CloudFront(VPC Origin + S3 OAC). `run_stage_enabled = true`일 때만 생기고 ②단계가 켜져 있어야 함. 모니터링(1월)과 적재 Batch는 아직 안 만듦 | ✅ 코드 · plan |
 
@@ -66,10 +66,13 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 | combination-service | `http://combination.yorijori.internal:8085` |
 | preference-service | `http://preference.yorijori.internal:8084` |
 | catalog-service | `http://catalog.yorijori.internal:8082` |
+| order-service | `http://order.yorijori.internal:8086` |
 
 - eureka와 config는 한 태스크에서 같이 돌아서 이름(`platform`) 하나를 포트만 다르게 써요.
-- preference 주소는 catalog의 상품 검색이 써요(`SEARCH_PREFERENCE_URL`). combination은 Python이라 Eureka를 쓰지 않아서, 앞으로 preference와 catalog를 이 주소로 불러요. 환경변수는 PR #107이 병합된 뒤 넣어요.
-- 나머지 업무 서비스는 Eureka로 찾아서 여기에 넣지 않아요. preference와 catalog도 Eureka에는 그대로 등록돼요.
+- preference 주소는 catalog의 상품 검색이 써요(`SEARCH_PREFERENCE_URL`). combination은 Python이라 Eureka를 쓰지 않아서 Catalog 현재가와 Order 저장 상태를 Cloud Map 주소로 불러요(`CATALOG_SERVICE_URL`, `ORDER_SERVICE_URL`).
+- combination에도 기존 공유 금고의 `INTERNAL_API_KEY`를 주입해요. 실행 역할의 금고 읽기 권한은 태스크의 secrets 참조에서 자동으로 계산해요.
+- Terraform 적용과 다음 배포 전에는 새 주소·환경변수가 실행 중인 태스크에 반영되지 않아요. 실제 리소스 적용은 인프라 담당자가 확인해요.
+- 나머지 업무 서비스는 Eureka로 찾아서 여기에 넣지 않아요. preference·catalog·order도 Eureka에는 그대로 등록돼요.
 - 요금은 사설 호스팅 영역 1개, 월 0.50달러예요. 만들 때와 매달 1일에 한 달 치가 나가요 ([Route 53 요금](https://aws.amazon.com/route53/pricing/)). 이름을 늘려도 요금은 같아요. ECS가 등록하는 태스크와 사설 DNS 조회가 무료예요 ([Cloud Map 요금](https://aws.amazon.com/cloud-map/pricing/)).
 
 ### ③단계 켜기
