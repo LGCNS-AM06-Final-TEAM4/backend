@@ -16,9 +16,13 @@ router = APIRouter(prefix="/internal/v1/combinations", tags=["internal-combinati
 
 
 def internal_settings(request: Request) -> Settings:
-    settings = request.app.state.combination_settings or get_settings()
+    settings = (
+        getattr(request.app.state, "settings", None)
+        or getattr(request.app.state, "combination_settings", None)
+        or get_settings()
+    )
     keys = request.headers.getlist("X-Internal-Key")
-    configured = settings.internal_api_key.strip()
+    configured = (settings.internal_key or settings.internal_api_key).strip()
     if (not configured or configured.startswith("replace-with-") or len(keys) != 1
             or not compare_digest(keys[0].encode(), configured.encode())):
         raise CombinationError(401, "UNAUTHORIZED")

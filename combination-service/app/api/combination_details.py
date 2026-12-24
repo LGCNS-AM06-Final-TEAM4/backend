@@ -37,16 +37,24 @@ def combination_owner(request: Request) -> str:
 
 
 async def current_products(request: Request) -> AsyncIterator[CatalogProducts]:
-    settings = request.app.state.combination_settings or get_settings()
+    settings = (
+        getattr(request.app.state, "settings", None)
+        or getattr(request.app.state, "combination_settings", None)
+        or get_settings()
+    )
     async with httpx.AsyncClient(
         base_url=settings.catalog_service_url, timeout=5.0, trust_env=False,
     ) as client:
-        yield CatalogProducts(client, settings.internal_api_key)
+        yield CatalogProducts(client, settings.internal_key or settings.internal_api_key)
 
 
 async def order_saved_status(request: Request, owner: str, combination_id: str,
                              fallback: bool) -> bool:
-    settings = request.app.state.combination_settings or get_settings()
+    settings = (
+        getattr(request.app.state, "settings", None)
+        or getattr(request.app.state, "combination_settings", None)
+        or get_settings()
+    )
     if not settings.order_service_url.strip():
         return fallback
     last_error = None
@@ -57,7 +65,7 @@ async def order_saved_status(request: Request, owner: str, combination_id: str,
             try:
                 response = await client.get(
                     f"/internal/v1/users/{owner}/my-combinations/by-combination/{combination_id}",
-                    headers={"X-Internal-Key": settings.internal_api_key},
+                    headers={"X-Internal-Key": settings.internal_key or settings.internal_api_key},
                 )
                 if response.status_code == 200:
                     body = response.json()

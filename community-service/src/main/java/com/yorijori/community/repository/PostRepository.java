@@ -1,5 +1,6 @@
 package com.yorijori.community.repository;
 
+import com.yorijori.community.dto.FeedComposition;
 import com.yorijori.community.dto.FeedDetail;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -24,6 +25,34 @@ public class PostRepository {
                 .map(post -> new FeedDetail(post, findImageUrls(feedId), findHashtags(feedId), findItems(feedId)));
     }
 
+    /** 게시할 때 저장한 조합 구성. 없거나 게시 상태가 아니면 비어 있다. 품절은 받는 쪽이 확인하므로 거르지 않는다. */
+    @Transactional(readOnly = true)
+    public Optional<FeedComposition> findPublishedComposition(String feedId) {
+        return jdbc.sql("""
+                        SELECT p.post_id, p.title, p.author_nickname_snapshot,
+                               (SELECT ph.image_url FROM post_photo ph
+                                 WHERE ph.post_id = p.post_id ORDER BY ph.position LIMIT 1) AS image_url
+                          FROM post p
+                         WHERE p.post_id = :feedId AND p.status = 'PUBLISHED'
+                        """)
+                .param("feedId", feedId)
+                .query((rs, rowNum) -> new FeedComposition(
+                        rs.getString("post_id"),
+                        rs.getString("title"),
+                        rs.getString("image_url"),
+                        rs.getString("author_nickname_snapshot"),
+                        findCompositionItems(feedId)))
+                .optional();
+    }
+
+    /** 게시 상태인 글의 작성자. 없거나 게시 상태가 아니면 비어 있다. */
+    public Optional<String> findPublishedAuthor(String feedId) {
+        return jdbc.sql("SELECT author_user_id FROM post WHERE post_id = :feedId AND status = 'PUBLISHED'")
+                .param("feedId", feedId)
+                .query(String.class)
+                .optional();
+    }
+
     /** 작성자가 쓴 모든 글의 닉네임을 바꾸고 바뀐 글 수를 돌려준다. */
     public int updateAuthorNickname(String authorUserId, String nickname) {
         return jdbc.sql("""
@@ -42,7 +71,8 @@ public class PostRepository {
                                EXISTS (SELECT 1 FROM post_like l
                                         WHERE l.post_id = p.post_id AND l.user_id = :userId) AS liked,
                                EXISTS (SELECT 1 FROM post_bookmark b
-                                        WHERE b.post_id = p.post_id AND b.user_id = :userId) AS bookmarked
+                                        WHERE b.post_id = p.post_id AND b.user_id = :userId
+                                          AND b.deleted_at IS NULL) AS bookmarked
                           FROM post p
                          WHERE p.post_id = :feedId AND p.status = 'PUBLISHED'
                         """)
@@ -61,6 +91,13 @@ public class PostRepository {
                         rs.getBoolean("liked"),
                         rs.getBoolean("bookmarked")))
                 .optional();
+    }
+
+    private List<FeedComposition.Item> findCompositionItems(String feedId) {
+        return jdbc.sql("SELECT product_id, quantity FROM post_product WHERE post_id = :feedId ORDER BY position")
+                .param("feedId", feedId)
+                .query((rs, rowNum) -> new FeedComposition.Item(rs.getString("product_id"), rs.getInt("quantity")))
+                .list();
     }
 
     private List<String> findImageUrls(String feedId) {

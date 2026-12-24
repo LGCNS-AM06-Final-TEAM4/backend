@@ -1,16 +1,45 @@
-"""Synthetic completed combinations and an isolated persistent test database."""
-
 import json
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
-from app.core.database import Base
-
-# Register the result mapping before Base.metadata.create_all.
-from app.models.combination import Combination  # noqa: F401
+from app.core.config import Settings
+from app.core.database import Base, get_db
+from app.main import create_app
+from app.models import combination as _combination_models  # noqa: F401
+from app.models import shopping as _shopping_models  # noqa: F401
 from app.services.combination_detail import parse_detail_inputs
+
+
+@pytest.fixture
+def shopping():
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(engine)
+
+    def db():
+        with sessions() as session:
+            yield session
+
+    app = create_app(
+        Settings(
+            _env_file=None,
+            db_password="test",
+            trust_gateway=True,
+            stt_enabled=True,
+            llm_mode="mock",
+        )
+    )
+    app.dependency_overrides[get_db] = db
+    with TestClient(app, headers={"X-User-Id": "user-a"}) as client:
+        yield client, sessions
+    engine.dispose()
 
 
 @pytest.fixture
@@ -18,7 +47,6 @@ def completed():
     root = Path(__file__).parent / "fixtures/combination"
     calculation = json.loads((root / "expected.json").read_text(encoding="utf-8"))
     display = json.loads((root / "detail_context.json").read_text(encoding="utf-8"))
-    # A synthetic side candidate, not a recommendation about the original main recipe.
     calculation["items"].append({
         "productId": "0003001", "quantity": 2, "unitPrice": 500, "amount": 1000,
     })

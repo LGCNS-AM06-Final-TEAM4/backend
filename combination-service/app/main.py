@@ -8,13 +8,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api import shopping, voice
 from app.api.combination_details import router as combination_details_router
 from app.api.combination_generation import router as combination_generation_router
+from app.api.common import install
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
-from app.core.database import make_engine
 from app.core.metrics import metrics_response, record_http_request
-from app.core.migrations import apply_postgres_migrations
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
 from app.services.combination_detail import DetailAssemblyError
@@ -42,41 +42,44 @@ ERROR_MESSAGES = {
 
 def create_app(app_settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         settings = app_settings or get_settings()
         try:
             entries()
         except (OSError, ValueError) as error:
             raise RuntimeError(
-                f'Ingredient dictionary load failed at {dictionary_path()}: {error}. '
-                'Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT.'
+                f"Ingredient dictionary load failed at {dictionary_path()}: {error}. "
+                "Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT."
             ) from error
-        if isinstance(settings, Settings):
-            try:
-                apply_postgres_migrations(make_engine(settings))
-            except SQLAlchemyError as error:
-                raise RuntimeError("Combination database migration failed") from error
         publisher_task = asyncio.create_task(publish_combination_outbox(settings))
         try:
             yield
         finally:
             publisher_task.cancel()
             await asyncio.gather(publisher_task, return_exceptions=True)
+            engine = getattr(app_instance.state, "engine", None)
+            if engine is not None:
+                engine.dispose()
+                app_instance.state.engine = None
 
-    version = app_settings.app_version if app_settings is not None else APP_VERSION
     app = FastAPI(
         title="Yorijori Combination Service",
-        version=version,
+        version=app_settings.app_version if app_settings is not None else APP_VERSION,
         lifespan=lifespan,
     )
+    app.state.settings = app_settings
     app.state.combination_settings = app_settings
 
     def failure(status: int, code: str):
         return JSONResponse(status_code=status, content={
-            "success": False, "data": None,
-            "error": {"code": code, "message": ERROR_MESSAGES.get(
-                code, "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요."
-            )},
+            "success": False,
+            "data": None,
+            "error": {
+                "code": code,
+                "message": ERROR_MESSAGES.get(
+                    code, "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요."
+                ),
+            },
         })
 
     @app.exception_handler(CombinationError)
@@ -93,7 +96,6 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(SQLAlchemyError)
     async def database_error(_: Request, exc: SQLAlchemyError):
-        # Do not expose SQL parameters or connection credentials.
         return failure(503, "SERVICE_UNAVAILABLE")
 
     @app.middleware("http")
@@ -123,6 +125,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     async def metrics() -> Response:
         return metrics_response()
 
+    install(app)
+    app.include_router(shopping.router)
+    app.include_router(voice.router)
     app.include_router(combinations_router)
     app.include_router(combination_details_router)
     app.include_router(combination_generation_router)
