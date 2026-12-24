@@ -153,6 +153,32 @@ def test_input_linkage(change, code):
         validate_snapshot(original | change, "test-user", body_for(original), 1000)
 
 
+@pytest.mark.parametrize(
+    "context",
+    [
+        {"title": " padded "},
+        {"situationKey": " padded "},
+        {"skuByProductId": {"0001002": " padded "}},
+    ],
+)
+def test_snapshot_rejects_padded_detail_values(context):
+    snapshot = sample_snapshot()
+    snapshot["eventContext"].update(context)
+    with pytest.raises(JobError, match="GENERATION_INPUT_INVALID"):
+        validate_snapshot(snapshot, "test-user", body_for(snapshot), 1000)
+
+
+def test_worker_rejects_results_without_main_items(repo):
+    snapshot = sample_snapshot()
+    snapshot["eventContext"]["lineRoles"] = dict.fromkeys(
+        snapshot["eventContext"]["lineRoles"], "SIDE"
+    )
+    job = accept_sample(repo, snapshot=snapshot)
+    asyncio.run(run_one(repo, provider()))
+    assert repo.status("test-user", job["jobId"])["errorCode"] == "DRAFT_CONTEXT_INVALID"
+    assert counts(repo) == (1, 0, 0)
+
+
 def test_snapshot_is_json_copy_and_execution_ignores_later_changes(repo):
     original = sample_snapshot()
     frozen = validate_snapshot(original, "test-user", body_for(original), 1000)
@@ -221,6 +247,20 @@ def test_crash_recovery_and_fencing(repo):
     assert first.job_id == second.job_id and first.token != second.token
     assert not repo.fail(first, "STALE")
     assert repo.fail(second, "EXPECTED")
+
+
+def test_renewal_extends_lease_and_cannot_be_done_by_stale_worker(repo):
+    accept_sample(repo)
+    first = repo.claim()
+    repo.clock = lambda: 1040
+    assert repo.renew(first)
+    repo.clock = lambda: 1061
+    assert repo.claim() is None
+    repo.clock = lambda: 1101
+    second = repo.claim()
+    assert second.token != first.token
+    assert not repo.renew(first)
+    assert repo.renew(second)
 
 
 def test_retry_exhaustion(repo):

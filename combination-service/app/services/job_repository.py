@@ -12,7 +12,6 @@ from app.models.generation_job import CalculatedCombination, GenerationJob
 from app.schemas.combination_detail import (
     DetailContext,
     ItemAssignment,
-    SliderLevel,
 )
 from app.services.combination_editor import slider_context
 from app.services.job_contracts import JobClaim, JobError
@@ -172,7 +171,6 @@ class JobRepository:
                 if isinstance(line, dict) and isinstance(line.get("lineId"), str)
             }
             item_assignments = []
-            main_item_ids = []
             for index, item in enumerate(calculation["items"]):
                 item_id = f"item-{index + 1}-{item['productId']}"
                 line_roles = [
@@ -183,8 +181,6 @@ class JobRepository:
                 if not line_roles or len(set(line_roles)) != 1:
                     raise ValueError("ambiguous item role")
                 role = line_roles[0]
-                if role == "MAIN":
-                    main_item_ids.append(item_id)
                 item_assignments.append(ItemAssignment(
                     itemId=item_id,
                     productId=item["productId"],
@@ -192,8 +188,6 @@ class JobRepository:
                     role=role,
                     excluded=role != "MAIN",
                 ))
-            if not main_item_ids:
-                raise ValueError("combination has no MAIN item")
             detail_context = DetailContext(
                 combinationId=payload["combinationId"],
                 title=context["title"],
@@ -202,16 +196,7 @@ class JobRepository:
                 version=1,
                 draftSavedAt=payload["occurredAt"],
                 sliderLevel=0,
-                sliderLevels=[SliderLevel(
-                    level=0,
-                    includedItemIds=main_item_ids,
-                    totalAmount=sum(
-                        item["unitPrice"] * item["quantity"]
-                        for item in calculation["items"]
-                        if roles[item["recipeLineIds"][0]] == "MAIN"
-                    ),
-                    reasonMessage="메인 상품을 유지한 기본 구성입니다.",
-                )],
+                sliderLevels=[],
                 items=item_assignments,
                 pantryLabels=pantry_labels,
                 situationKey=context["situationKey"],
