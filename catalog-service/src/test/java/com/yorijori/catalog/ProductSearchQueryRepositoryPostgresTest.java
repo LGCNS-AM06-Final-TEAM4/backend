@@ -96,10 +96,14 @@ class ProductSearchQueryRepositoryPostgresTest {
     }
 
     @Test
-    void findsOnlyRequestedLiveProductsWithAllergens() {
-        List<SearchProduct> found = queries.findByIds(List.of("a", "B", "deleted", "missing"));
-        assertThat(found).containsExactlyInAnyOrderElementsOf(repository.products().stream()
-                .filter(p -> List.of("a", "B").contains(p.productId())).toList());
-        assertThat(queries.findByIds(List.of())).isEmpty();
+    void reviewedProductNeedsEveryAllergenVerifiedAndKnown() {
+        List<String> codes = List.of("MILK", "EGG", "SOY");
+        assertThat(queries.existsReviewed(codes)).isTrue(); // nfd
+        jdbc.update("UPDATE catalog.product SET deleted_at = now() WHERE product_id = 'nfd'");
+        // 'a'는 우유 정보가 검수됐어도 계란 정보가 검수되지 않았다.
+        assertThat(queries.existsReviewed(codes)).isFalse();
+        jdbc.update("UPDATE catalog.product_allergen SET verification_status = 'VERIFIED' WHERE product_id = 'a'");
+        assertThat(queries.existsReviewed(codes)).isTrue();
+        assertThat(queries.existsReviewed(List.of("MILK"))).isFalse();
     }
 }

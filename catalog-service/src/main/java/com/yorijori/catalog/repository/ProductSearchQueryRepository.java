@@ -9,8 +9,10 @@ import com.querydsl.core.types.dsl.CaseBuilder;
 import com.querydsl.core.types.dsl.Expressions;
 import com.querydsl.core.types.dsl.NumberExpression;
 import com.querydsl.core.types.dsl.StringExpression;
+import com.querydsl.jpa.JPAExpressions;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import com.yorijori.catalog.domain.ProductEntity;
+import com.yorijori.catalog.domain.QProductAllergenEntity;
 import com.yorijori.catalog.domain.SearchProduct;
 import com.yorijori.catalog.domain.SearchProduct.Allergen;
 import com.yorijori.catalog.service.ProductSearchService.Sort;
@@ -37,8 +39,19 @@ public class ProductSearchQueryRepository {
                 order(sort));
     }
 
-    public List<SearchProduct> findByIds(Collection<String> ids) {
-        return find(productEntity.productId.in(ids));
+    /** 알레르기 정보가 하나 이상 있고 모두 검수된 상품이 있는지 봅니다. 규칙은 ProductSearchService.reviewed와 같아야 합니다. */
+    public boolean existsReviewed(Collection<String> knownCodes) {
+        QProductAllergenEntity unreviewed = new QProductAllergenEntity("unreviewed");
+        return query.selectOne().from(productAllergenEntity)
+                .join(productEntity).on(productEntity.productId.eq(productAllergenEntity.productId))
+                .where(productEntity.deletedAt.isNull(),
+                        JPAExpressions.selectOne().from(unreviewed)
+                                .where(unreviewed.productId.eq(productEntity.productId),
+                                        unreviewed.verificationStatus.ne("VERIFIED")
+                                                .or(unreviewed.allergenCode.notIn(knownCodes))
+                                                .or(unreviewed.relationType.notIn("CONTAINS", "MAY_CONTAIN")))
+                                .notExists())
+                .fetchFirst() != null;
     }
 
     /** 알레르기까지 한 번에 읽습니다. 따로 읽으면 검색 조건을 두 번 계산합니다. */

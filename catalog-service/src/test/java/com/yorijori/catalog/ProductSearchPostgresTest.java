@@ -31,9 +31,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import com.yorijori.catalog.config.SearchProperties;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.junit.jupiter.Container;
@@ -47,13 +45,7 @@ import tools.jackson.databind.json.JsonMapper;
         "spring.data.redis.password=test-only-not-used", "management.health.redis.enabled=false",
         "catalog.search.token-key=dGVzdC1vbmx5LXJhbmRvbS1rZXktMzItYnl0ZXMtbG9uZyEh",
         "catalog.search.dictionary-version=d1", "catalog.search.allergen-codes=MILK,SOY,EGG",
-        "catalog.search.ingredient-data-ready=true", "catalog.search.ingredient-dictionary-version=d1",
-        "catalog.search.safety-approvals[0].product-id=001", "catalog.search.safety-approvals[0].catalog-version=c1",
-        "catalog.search.safety-approvals[0].source-revision=1", "catalog.search.safety-approvals[0].dictionary-version=d1",
-        "catalog.search.safety-approvals[1].product-id=01", "catalog.search.safety-approvals[1].catalog-version=c1",
-        "catalog.search.safety-approvals[1].source-revision=1", "catalog.search.safety-approvals[1].dictionary-version=d1",
-        "catalog.search.safety-approvals[2].product-id=1", "catalog.search.safety-approvals[2].catalog-version=c1",
-        "catalog.search.safety-approvals[2].source-revision=1", "catalog.search.safety-approvals[2].dictionary-version=d1"
+        "catalog.search.ingredient-data-ready=true", "catalog.search.ingredient-dictionary-version=d1"
 })
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)
@@ -73,7 +65,6 @@ class ProductSearchPostgresTest {
     @Autowired SearchRepository repository;
     @MockitoBean SearchSafetyProvider safety;
     @MockitoBean Clock clock;
-    @MockitoSpyBean SearchProperties properties;
 
     @BeforeEach
     void seed() {
@@ -160,16 +151,18 @@ class ProductSearchPostgresTest {
     @Test
     void allergyFiltersKnownAndUnknownProductsBeforeCountingButNotCannotEatText() throws Exception {
         when(safety.current("u1")).thenReturn(new Context(List.of("MILK"),List.of(),"d1","2"));
-        mvc.perform(search()).andExpect(status().isOk()).andExpect(jsonPath("$.data.totalCount").value(2))
-                .andExpect(jsonPath("$.data.items[*].productId", contains("001","1")));
+        mvc.perform(search()).andExpect(status().isOk()).andExpect(jsonPath("$.data.totalCount").value(1))
+                .andExpect(jsonPath("$.data.items[*].productId").value(equalTo(List.of("001"))));
         jdbc.update("UPDATE catalog.product_allergen SET verification_status='UNVERIFIED' WHERE product_id='001'");
-        assertEquals(1, data(search()).get("totalCount").asInt());
+        assertEquals(0, data(search()).get("totalCount").asInt());
     }
 
     @Test
-    void changedProductRevisionInvalidatesSafetyApproval() throws Exception {
+    void oneUnverifiedAllergenHidesTheWholeProduct() throws Exception {
         when(safety.current("u1")).thenReturn(new Context(List.of("MILK"),List.of(),"d1","2"));
-        jdbc.update("UPDATE catalog.product SET source_revision=2 WHERE product_id='001'");
+        jdbc.update("INSERT INTO catalog.product_allergen VALUES ('EGG','CONTAINS','001','UNVERIFIED',NULL)");
+        assertEquals(0, data(search()).get("totalCount").asInt());
+        jdbc.update("UPDATE catalog.product_allergen SET verification_status='VERIFIED' WHERE allergen_code='EGG'");
         assertEquals(1, data(search()).get("totalCount").asInt());
     }
 
@@ -494,8 +487,8 @@ class ProductSearchPostgresTest {
     void autocompleteFiltersAllergiesAndNeverRecordsHistory() throws Exception {
         when(safety.current("u1")).thenReturn(new Context(List.of("MILK"),List.of(),"d1","1"));
         JsonNode result = data(get(PATH+"/autocomplete").principal(() -> "u1").param("keyword","a").header("Search-Request-Id",v7()));
-        assertEquals(2,result.get("products").size());
-        assertEquals(List.of("001","1"),tokens.selection(result.get("selectionToken").asText()).productIds());
+        assertEquals(1,result.get("products").size());
+        assertEquals(List.of("001"),tokens.selection(result.get("selectionToken").asText()).productIds());
         assertEquals(0,count("recent_search"));
         assertEquals(0,count("search_product_selection"));
         assertEquals(0,count("search_product_metric"));
@@ -590,15 +583,23 @@ class ProductSearchPostgresTest {
     }
 
     @Test
-    void missingApprovalsFailClosedForAllergicMembersOnly() throws Exception {
-        doReturn(List.of()).when(properties).safetyApprovals();
+    void noReviewedProductFailsClosedForAllergicMembersOnly() throws Exception {
         when(safety.current("u1")).thenReturn(new Context(List.of("MILK"), List.of(), "d1", "2"));
-        for (String path : List.of(PATH, PATH + "/autocomplete")) {
-            mvc.perform(get(path).header("X-User-Id", "u1").param("keyword", "abc")
-                            .header("Search-Request-Id", v7()).header("Recent-Search-Version", tag()))
-                    .andExpect(status().isServiceUnavailable())
-                    .andExpect(jsonPath("$.error.code").value("SAFETY_CONTEXT_NOT_READY"))
-                    .andExpect(jsonPath("$.data.selectionToken").doesNotExist());
+        // 아래 상태에서는 검수가 끝난 판매 상품이 하나도 없다. 앞의 변경은 그대로 쌓인다.
+        for (String change : List.of(
+                "UPDATE catalog.product SET deleted_at=now() WHERE product_id IN ('001','01')",
+                "UPDATE catalog.product SET deleted_at=NULL; UPDATE catalog.product_allergen SET verification_status='UNVERIFIED'",
+                "UPDATE catalog.product_allergen SET verification_status='VERIFIED', relation_type='CONTAINED'",
+                "UPDATE catalog.product_allergen SET relation_type='CONTAINS', allergen_code='UNKNOWN'",
+                "DELETE FROM catalog.product_allergen")) {
+            jdbc.execute(change);
+            for (String path : List.of(PATH, PATH + "/autocomplete")) {
+                mvc.perform(get(path).header("X-User-Id", "u1").param("keyword", "abc")
+                                .header("Search-Request-Id", v7()).header("Recent-Search-Version", tag()))
+                        .andExpect(status().isServiceUnavailable())
+                        .andExpect(jsonPath("$.error.code").value("SAFETY_CONTEXT_NOT_READY"))
+                        .andExpect(jsonPath("$.data.selectionToken").doesNotExist());
+            }
         }
         assertEquals(0, count("search_query_execution"));
         assertEquals(0, count("recent_search"));
@@ -607,12 +608,9 @@ class ProductSearchPostgresTest {
     }
 
     @Test
-    void reviewedButExcludedIsEmptyWhileStaleApprovalsAreUnavailable() throws Exception {
+    void reviewedButExcludedIsEmpty() throws Exception {
         when(safety.current("u1")).thenReturn(new Context(List.of("MILK"), List.of(), "d1", "2"));
         assertEquals(0, data(get(PATH).header("X-User-Id", "u1").param("keyword", "우유")).get("totalCount").asInt());
-        jdbc.update("UPDATE catalog.product SET source_revision = 2");
-        mvc.perform(search()).andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.error.code").value("SAFETY_CONTEXT_NOT_READY"));
     }
 
     @Test
@@ -621,19 +619,6 @@ class ProductSearchPostgresTest {
         for (String keyword : List.of("%_", "일치없음")) {
             assertEquals(0, data(get(PATH).principal(() -> "u1").param("keyword", keyword)).get("totalCount").asInt());
         }
-    }
-
-    @Test
-    void manyApprovalsDoNotBreakSearchWithoutReviewedMatches() throws Exception {
-        // PostgreSQL은 한 쿼리에 값을 65,535개까지만 넣을 수 있다
-        var approvals = new java.util.ArrayList<>(java.util.stream.IntStream.range(0, 70_000)
-                .mapToObj(i -> new SearchProperties.SafetyApproval("old" + i, "c1", 1, "d1")).toList());
-        when(safety.current("u1")).thenReturn(new Context(List.of("MILK"), List.of(), "d1", "2"));
-        doReturn(approvals).when(properties).safetyApprovals();
-        mvc.perform(get(PATH).principal(() -> "u1").param("keyword", "일치없음")).andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.error.code").value("SAFETY_CONTEXT_NOT_READY"));
-        approvals.add(new SearchProperties.SafetyApproval("001", "c1", 1, "d1"));
-        assertEquals(0, data(get(PATH).principal(() -> "u1").param("keyword", "일치없음")).get("totalCount").asInt());
     }
 
     @Test
