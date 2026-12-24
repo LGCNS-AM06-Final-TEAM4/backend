@@ -178,13 +178,33 @@ store_completed_combination(db, owner, calculation, context, current_products)
 `migrations/001_combination_detail.sql`,
 `migrations/002_combination_generation_command.sql`,
 `migrations/003_combination_outbox.sql`을 적용한다.
-Python 서비스는 기동 시 combination_svc 권한으로 PostgreSQL 마이그레이션을 1회 실행한다.
-테스트와 로컬에서는 SQLite나 PostgreSQL 연결이 없으면 마이그레이션을 건너뛰지 않고
-설정된 PostgreSQL 엔진에만 적용한다.
+Python 서비스는 기동 시 마이그레이션을 자동 실행하지 않는다.
+`apply.psql`은 테이블 존재 여부를 확인해 shopping과 조합 상세 SQL을 각각 필요한 경우에만 실행한다.
+파일 번호만으로 전체 SQL을 매 기동마다 재실행하는 미사용 헬퍼는 제거했다.
 운영 배포와 기동 전 apply.sql 위치는 `migrations/apply.psql`이며, 이를 실행하는 담당자와
 롤백 기준은 배포 담당자가 별도 명시한다. 애플리케이션의 create_all로 운영 DB를 변경하지 않는다.
 마이그레이션 적용과 #129 worker 연결 전에는 실제 생성 조합을 이 API에서 조회할 수 없다.
 다른 서비스 스키마는 읽거나 쓰지 않는다.
+
+## AWS 연결 및 저장 상태 일관성
+
+Terraform은 combination 태스크에 기존 내부 공유 키를 Secrets Manager 참조로 주입하고,
+Catalog·Order의 Cloud Map 주소를 CATALOG_SERVICE_URL·ORDER_SERVICE_URL에 연결한다.
+Order의 Cloud Map 등록도 필요하다. 실제 반영은 인프라 담당자의 Terraform 적용과 다음 배포에서
+이뤄진다. 키 값을 환경변수 평문이나 코드에 넣지 않는다.
+
+ORD-I05의 현재 응답은 saved와 마지막 조합 version만 제공한다. 같은 조합 version에서 SAVE 후
+UNSAVE를 보내면 version만으로 어느 요청까지 소비됐는지 구분할 수 없다. Redis 발행 성공
+(outbox.published_at)도 Order 소비 완료를 의미하지 않는다. 현재 CMB-018 저장·취소 경로는
+이 PR 범위 밖이며, DRAFT 발행만으로 이 문제를 해결했다고 보지 않는다.
+
+WBS 2.5.10의 완료 조건에는 다음을 포함한다.
+
+- 마지막 저장 요청의 eventId 또는 별도의 단조 증가 요청 순번을 Combination에 기록한다.
+- Order가 반영한 요청의 같은 식별자를 ORD-I05로 확인할 수 있게 양쪽 계약을 합의한다.
+- 마지막 요청이 미반영이면 로컬 마지막 요청 상태를 유지한다. 반영 확인 후 Order 상태를 사용한다.
+- 같은 version에서 SAVE→즉시 조회, SAVE→UNSAVE→즉시 조회, 소비 지연·중복·재시도,
+  Order 404/타임아웃/잘못된 응답, 최종 반영 후 재조회 시나리오를 양쪽 통합 테스트로 검증한다.
 
 ## 검증
 
@@ -205,3 +225,12 @@ Catalog 어댑터는 httpx MockTransport로 실제 Java 응답 필드와 SKU 계
 비공개 `CATALOG_RELEASE_ZIP` 미제공으로 1개 건너뜀. 신규 계산·저장·HTTP·Catalog 검증
 31개 통과, Node 출력 복구 테스트 7개 통과, 변경 Python 파일 Ruff 검사 통과.
 실제 PostgreSQL 마이그레이션과 서비스 간 네트워크 통합 검증은 실행하지 않았다.
+
+PR #202 CI 수정 검증(2026-12-24): Python 3.11.18 전체 pytest 410개와 subtest 138건 통과.
+비공개 Catalog ZIP과 COMBINATION_TEST_POSTGRES_URL 미제공으로 각각 1개 건너뜀.
+Gateway 신뢰 설정을 넣은 정상 생성·편집 및 신뢰하지 않는 헤더의 401 거절을 함께 확인했다.
+DB 연결 1개로 동시 GET/PATCH 8건을 검증했으며, 외부 API 대기 중 요청의 DB 트랜잭션이
+종료되고 동시 수정은 1건 성공·7건 VERSION_CONFLICT로 처리됐다. 상품명 공백 정리와
+잘못된 표시 정보의 503 처리도 확인했다. Node 테스트 7개, 변경 Python 파일 Ruff 검사 통과.
+Docker 빌드의 테스트 제외는 제거했지만 로컬 Docker 실행 환경이 없어 이미지 빌드는 미실행이다.
+실제 GitHub CI 결과는 PR 브랜치에 수정 사항을 push한 뒤 확인해야 한다.

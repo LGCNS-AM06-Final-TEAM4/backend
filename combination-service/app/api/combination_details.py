@@ -6,6 +6,7 @@ from typing import Annotated
 import httpx
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.api.common import owner
 from app.core.config import get_settings
@@ -20,7 +21,7 @@ from app.schemas.combination_detail import (
 from app.services.combination_editor import (
     CombinationError,
     edit_combination,
-    owned_combination,
+    owned_combination_snapshot,
     render,
 )
 from app.services.combination_products import CatalogProducts
@@ -113,7 +114,7 @@ Products = Annotated[CatalogProducts, Depends(current_products)]
 async def combination_detail(
     combination_id: str, request: Request, owner: Owner, db: Database, catalog: Products,
 ):
-    row = owned_combination(db, combination_id, owner)
+    row = await run_in_threadpool(owned_combination_snapshot, db, combination_id, owner)
     context = DetailContext.model_validate(row.context)
     products = await catalog.current(context, owner, row.product_reviews)
     detail = render(row.calculation, context, products)
@@ -135,12 +136,12 @@ async def update_combination(
     if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]*", values[0].strip()):
         raise CombinationError(428, "PRECONDITION_REQUIRED")
     version = int(values[0].strip())
-    row = owned_combination(db, combination_id, owner)
+    row = await run_in_threadpool(owned_combination_snapshot, db, combination_id, owner)
     if row.version != version:
         raise CombinationError(409, "VERSION_CONFLICT")
     context = DetailContext.model_validate(row.context)
     products = await catalog.current(context, owner, row.product_reviews)
-    detail = edit_combination(db, row, change, products, version)
+    detail = await run_in_threadpool(edit_combination, db, row, change, products, version)
     level = next(level for level in detail.sliderLevels if level.level == detail.sliderLevel)
     return UpdateEnvelope(data=CombinationUpdateResult(
         combinationId=detail.combinationId,

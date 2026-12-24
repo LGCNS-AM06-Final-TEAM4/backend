@@ -125,6 +125,37 @@ async def test_catalog_detail_non_object_uses_unavailable(completed, detail_body
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("sku_id", [None, "sku-001"])
+@pytest.mark.parametrize("name", ["  가상 상품  ", "   ", None, 123])
+async def test_catalog_display_names_are_normalized_or_rejected(completed, sku_id, name):
+    _, context, products = completed
+    context = context.model_copy(update={"items": [
+        item.model_copy(update={"skuId": sku_id}) for item in context.items
+    ]})
+    reviews = [{"productId": p.productId, "skuId": sku_id,
+                "warnings": [], "allergyChecked": True} for p in products]
+
+    def respond(request):
+        if request.method == "POST":
+            body = batch_payload(products)
+            for row in body["data"]["items"]:
+                row["name"] = name
+        else:
+            body = product_payload(products[0])
+            body["data"]["name"] = name
+        return httpx.Response(200, json=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond),
+                                 base_url="http://catalog") as client:
+        if name == "  가상 상품  ":
+            result = await CatalogProducts(client).current(context, "user-1", reviews)
+            assert all(p.name == "가상 상품" for p in result)
+        else:
+            with pytest.raises(CombinationError, match="CURRENT_PRODUCT_UNAVAILABLE"):
+                await CatalogProducts(client).current(context, "user-1", reviews)
+
+
+@pytest.mark.asyncio
 async def test_deleted_product_does_not_block_the_whole_combination(completed):
     _, context, products = completed
     deleted_id = context.items[-1].productId

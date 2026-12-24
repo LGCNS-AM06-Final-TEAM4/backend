@@ -165,6 +165,18 @@ def owned_combination(db: Session, combination_id: str, owner: str) -> Combinati
     return row
 
 
+def owned_combination_snapshot(db: Session, combination_id: str, owner: str) -> Combination:
+    """Release the read transaction before awaiting Catalog or Order.
+
+    Detach before rollback so SQLAlchemy does not expire the loaded snapshot.
+    Edits still use the snapshot version in their conditional UPDATE.
+    """
+    row = owned_combination(db, combination_id, owner)
+    db.expunge(row)
+    db.rollback()
+    return row
+
+
 def edit_combination(db: Session, row: Combination, change, products: list[CurrentProduct],
                      expected_version: int):
     if row.version != expected_version:

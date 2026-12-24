@@ -1,15 +1,18 @@
+import asyncio
 import re
+from contextvars import ContextVar
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
 import pytest
+from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.combination_details import current_products, order_saved_status
 from app.core.config import Settings
-from app.core.database import get_db
+from app.core.database import Base, get_db
 from app.main import create_app
 from app.services.combination_editor import CombinationError, store_completed_combination
 
@@ -42,6 +45,63 @@ def api(engine, completed, monkeypatch):
     app.dependency_overrides[get_db] = database
     app.dependency_overrides[current_products] = lambda: products
     return app, products, f"/api/v1/combinations/{completed[1].combinationId}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["GET", "PATCH"])
+async def test_external_calls_release_the_only_database_connection(tmp_path, completed, method, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'single-connection.sqlite'}",
+                           pool_size=1, max_overflow=0, pool_timeout=0.1)
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            store_completed_combination(db, "user-1", *completed)
+            db.commit()
+        app = create_app(Settings(_env_file=None, db_password="test-only", trust_gateway=True))
+
+        active_session = ContextVar("combination_session")
+
+        async def database():
+            with Session(engine) as db:
+                token = active_session.set(db)
+                try:
+                    yield db
+                finally:
+                    active_session.reset(token)
+
+        class Products:
+            async def current(self, context, owner, reviews):
+                assert not active_session.get().in_transaction()
+                await asyncio.sleep(0.01)
+                return completed[2]
+
+        async def saved_status(request, owner, combination_id, fallback):
+            assert not active_session.get().in_transaction()
+            return fallback
+
+        monkeypatch.setattr("app.api.combination_details.order_saved_status", saved_status)
+        app.dependency_overrides[get_db] = database
+        app.dependency_overrides[current_products] = Products
+        path = f"/api/v1/combinations/{completed[1].combinationId}"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://test") as client:
+            async def call():
+                headers = {"X-User-Id": "user-1", "If-Match": "1"}
+                kwargs = {"json": {"title": "동시 수정"}} if method == "PATCH" else {}
+                return await client.request(method, path, headers=headers, **kwargs)
+
+            results = await asyncio.gather(*(call() for _ in range(8)))
+        statuses = [r.status_code for r in results]
+        if method == "GET":
+            assert statuses == [200] * 8
+        else:
+            assert statuses.count(200) == 1
+            assert statuses.count(409) == 7
+            assert all(r.json()["error"]["code"] == "VERSION_CONFLICT"
+                       for r in results if r.status_code == 409)
+        assert engine.pool.checkedout() == 0
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.asyncio

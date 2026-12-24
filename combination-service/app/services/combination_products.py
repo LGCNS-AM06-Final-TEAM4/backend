@@ -131,16 +131,20 @@ class CatalogProducts:
                             }
                     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, ValidationError):
                         raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
-            products.append(CurrentProduct(
-                productId=item.productId,
-                skuId=item.skuId,
-                name=data["name"],
-                imageUrl=data["imageUrl"],
-                price=data["price"],
-                discountPrice=data["discountPrice"],
-                saleStatus=data["saleStatus"],
-                soldOut=data["soldOut"],
-                warnings=review["warnings"],
-                allergyChecked=review["allergyChecked"],
-            ))
+            try:
+                name = data["name"]
+                products.append(CurrentProduct(
+                    productId=item.productId,
+                    skuId=item.skuId,
+                    name=name.strip() if isinstance(name, str) else name,
+                    imageUrl=data["imageUrl"],
+                    price=data["price"],
+                    discountPrice=data["discountPrice"],
+                    saleStatus=data["saleStatus"],
+                    soldOut=data["soldOut"],
+                    warnings=review["warnings"],
+                    allergyChecked=review["allergyChecked"],
+                ))
+            except (ValidationError, ValueError, TypeError, KeyError):
+                raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
         return products
