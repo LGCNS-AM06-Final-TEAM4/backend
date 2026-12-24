@@ -42,10 +42,11 @@ def mark_published(session_local, event_ids: list[str]) -> None:
 
 async def publish_combination_outbox(settings: Settings) -> None:
     redis = Redis.from_url(settings.resolved_redis_url, decode_responses=True)
+    engine = create_db_engine(settings)
     session_local = sessionmaker(
         autocommit=False,
         autoflush=False,
-        bind=create_db_engine(settings),
+        bind=engine,
     )
     log = logging.getLogger(__name__)
     try:
@@ -64,10 +65,14 @@ async def publish_combination_outbox(settings: Settings) -> None:
                         "occurredAt": row.occurred_at.astimezone(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
                         "payload": json.dumps(row.payload, ensure_ascii=False),
                     }
-                    await redis.xadd(
-                        settings.event_outbox_stream, envelope,
-                        maxlen=10000, approximate=True,
-                    )
+                    try:
+                        await redis.xadd(
+                            settings.event_outbox_stream, envelope,
+                            maxlen=10000, approximate=True,
+                        )
+                    except RedisError as error:
+                        log.warning("Combination outbox publish deferred: %s", type(error).__name__)
+                        break
                     published_ids.append(row.event_id)
                 await run_in_threadpool(mark_published, session_local, published_ids)
             except asyncio.CancelledError:
@@ -76,4 +81,7 @@ async def publish_combination_outbox(settings: Settings) -> None:
                 log.warning("Combination outbox publish deferred: %s", type(error).__name__)
             await asyncio.sleep(settings.event_outbox_poll_seconds)
     finally:
-        await redis.aclose()
+        try:
+            await redis.aclose()
+        finally:
+            await run_in_threadpool(engine.dispose)
