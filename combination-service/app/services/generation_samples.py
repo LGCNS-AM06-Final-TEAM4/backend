@@ -158,6 +158,14 @@ class SampleProducts:
     def __init__(self, catalog):
         self.catalog = catalog
 
+    @property
+    def client(self):
+        return self.catalog.client
+
+    @property
+    def internal_key(self):
+        return self.catalog.internal_key
+
     async def current(self, context, owner, reviews):
         samples = sample_data().products
         reviewed = {(row["productId"], row["skuId"]): row for row in reviews}

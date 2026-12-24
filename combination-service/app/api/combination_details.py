@@ -34,7 +34,9 @@ def combination_owner(request: Request) -> str:
     return owner(request)
 
 
-async def current_products(request: Request) -> AsyncIterator[CatalogProducts]:
+async def current_products(
+    request: Request,
+) -> AsyncIterator[CatalogProducts | SampleProducts]:
     settings = (
         getattr(request.app.state, "settings", None)
         or getattr(request.app.state, "combination_settings", None)
@@ -109,7 +111,7 @@ class UpdateEnvelope(DetailModel):
 
 Owner = Annotated[str, Depends(combination_owner)]
 Database = Annotated[Session, Depends(get_db)]
-Products = Annotated[CatalogProducts, Depends(current_products)]
+Products = Annotated[CatalogProducts | SampleProducts, Depends(current_products)]
 
 
 @router.get("/{combination_id}", response_model=DetailEnvelope, summary="CMB-011 조합 상세 조회")

@@ -23,6 +23,7 @@ from app.models.shopping import Shopping
 from app.schemas.combination_detail import RecommendationGeneration, SideReason
 from app.services.combination_editor import store_completed_combination
 from app.services.combination_products import CatalogProducts
+from app.services.generation_samples import SampleProducts
 
 
 def product(
@@ -66,6 +67,7 @@ def make_shop(
     generation_profile=None,
     shopping_payload=None,
     side_reasons=False,
+    generation_sample_data=False,
     custom_handler=None,
 ):
     calculation, context, products = completed
@@ -246,15 +248,15 @@ def make_shop(
         "AsyncClient",
         lambda **kw: real(**kw) if "transport" in kw else real(transport=httpx.MockTransport(handler), **kw),
     )
-    app = create_app(
-        Settings(
-            _env_file=None,
-            db_password="test",
-            trust_gateway=True,
-            internal_key="secret",
-            order_service_url=order_service_url,
-        )
+    settings = Settings(
+        _env_file=None,
+        db_password="test",
+        trust_gateway=True,
+        internal_key="secret",
+        order_service_url=order_service_url,
+        generation_sample_data=generation_sample_data,
     )
+    app = create_app(settings)
 
     def session():
         with Session(engine) as db:
@@ -262,7 +264,8 @@ def make_shop(
 
     async def provider():
         async with httpx.AsyncClient(base_url="http://catalog") as client:
-            yield CatalogProducts(client, "secret")
+            catalog = CatalogProducts(client, "secret")
+            yield SampleProducts(catalog) if settings.generation_sample_data else catalog
 
     app.dependency_overrides[get_db] = session
     app.dependency_overrides[current_products] = provider
@@ -327,6 +330,37 @@ def test_reads(shop):
         assert c.get(url + "/addable-products" + query).status_code == 400
     for query in ("?sort=PRICE_DESC", "?size=0", "?size=31"):
         assert c.get(url + "/items/item-rice/alternatives" + query).status_code == 400
+
+
+def test_all_edit_apis_work_with_sample_products(engine, completed, monkeypatch):
+    app, url, _, _ = make_shop(engine, completed, monkeypatch, generation_sample_data=True)
+    with TestClient(app, headers={"X-User-Id": "me"}) as c:
+        alternatives = c.get(url + "/items/item-rice/alternatives?sort=PRICE_ASC")
+        assert alternatives.status_code == 200, alternatives.text
+
+        replaced = c.put(
+            url + "/items/item-rice/product",
+            headers={"If-Match": "1"},
+            json={"productId": "new"},
+        )
+        assert replaced.status_code == 200, replaced.text
+
+        searched = c.get(url + "/addable-products?keyword=mixed")
+        assert searched.status_code == 200, searched.text
+
+        added = c.post(
+            url + "/items",
+            headers={"If-Match": "2"},
+            json={"productId": "new_side", "section": "SIDE"},
+        )
+        assert added.status_code == 201, added.text
+
+        excluded = c.patch(
+            url + "/items/item-side",
+            headers={"If-Match": "3"},
+            json={"excluded": True},
+        )
+        assert excluded.status_code == 200, excluded.text
 
 
 def test_alternatives_without_category_or_order_service(engine, completed, monkeypatch):
