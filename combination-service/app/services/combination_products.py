@@ -7,6 +7,10 @@ from app.schemas.combination_detail import CurrentProduct, DetailContext
 from app.services.combination_editor import CombinationError
 
 
+def _normalize_category_id(raw) -> str | None:
+    return raw.strip() if isinstance(raw, str) and raw.strip() else None
+
+
 class CatalogProducts:
     def __init__(self, client: httpx.AsyncClient, internal_key: str = ""):
         self.client = client
@@ -30,11 +34,11 @@ class CatalogProducts:
                 or body.get("error") is not None
             ):
                 raise ValueError("invalid envelope")
-            data = body.get("data")
-            if not isinstance(data, dict):
+            batch_data = body.get("data")
+            if not isinstance(batch_data, dict):
                 raise TypeError("invalid batch data")
-            rows = data.get("items")
-            not_found = data.get("notFoundIds")
+            rows = batch_data.get("items")
+            not_found = batch_data.get("notFoundIds")
             if not isinstance(rows, list) or not isinstance(not_found, list):
                 raise TypeError("invalid batch lists")
         except (httpx.HTTPError, ValueError, TypeError, KeyError):
@@ -50,12 +54,6 @@ class CatalogProducts:
                 status = row["saleStatus"]
                 if sold_out is not None:
                     status = "SOLD_OUT" if sold_out else status
-                raw_category = row.get("categoryId")
-                category_id = (
-                    raw_category.strip()
-                    if isinstance(raw_category, str) and raw_category.strip()
-                    else None
-                )
                 found[product_id] = {
                     "name": row["name"],
                     "imageUrl": row["imageUrls"][0] if row["imageUrls"] else None,
@@ -63,7 +61,7 @@ class CatalogProducts:
                     "discountPrice": row["discountPrice"],
                     "saleStatus": status,
                     "soldOut": sold_out,
-                    "categoryId": category_id,
+                    "categoryId": _normalize_category_id(row.get("categoryId")),
                 }
         except (ValueError, TypeError, KeyError, IndexError, ValidationError):
             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
@@ -82,12 +80,7 @@ class CatalogProducts:
             except KeyError:
                 raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
             if item.productId in missing:
-                raw_review_cat = review.get("categoryId")
-                review_category = (
-                    raw_review_cat.strip()
-                    if isinstance(raw_review_cat, str) and raw_review_cat.strip()
-                    else None
-                )
+                review_category = _normalize_category_id(review.get("categoryId"))
                 snapshot = {
                     "name": review.get("name") or item.productId,
                     "imageUrl": review.get("imageUrl"),
@@ -101,9 +94,10 @@ class CatalogProducts:
                     snapshot["discountPrice"] = 0
                 if snapshot["price"] is None:
                     snapshot["price"] = snapshot["discountPrice"]
-                data = snapshot
+                item_data = snapshot
             else:
-                data = found[item.productId]
+                batch_item = found[item.productId]
+                item_data = batch_item
                 if item.skuId is not None:
                     try:
                         response = await self.client.get(
@@ -111,13 +105,8 @@ class CatalogProducts:
                             headers={"X-User-Id": owner},
                         )
                         if response.status_code == 404:
-                            raw_review_cat = review.get("categoryId")
-                            review_category = (
-                                raw_review_cat.strip()
-                                if isinstance(raw_review_cat, str) and raw_review_cat.strip()
-                                else None
-                            )
-                            data = {
+                            review_category = _normalize_category_id(review.get("categoryId"))
+                            item_data = {
                                 "name": review.get("name") or item.productId,
                                 "imageUrl": review.get("imageUrl"),
                                 "price": (review["price"] if review.get("price") is not None
@@ -125,7 +114,7 @@ class CatalogProducts:
                                 "discountPrice": review.get("discountPrice") or 0,
                                 "saleStatus": "SOLD_OUT",
                                 "soldOut": True,
-                                "categoryId": data.get("categoryId") or review_category,
+                                "categoryId": review_category,
                             }
                         elif response.status_code != 200:
                             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
@@ -143,7 +132,7 @@ class CatalogProducts:
                             if len(matches) != 1:
                                 raise ValueError("missing or duplicate SKU")
                             option = matches[0]
-                            data = {
+                            item_data = {
                                 "name": row["name"],
                                 "imageUrl": row["imageUrls"][0] if row["imageUrls"] else None,
                                 "price": option["price"],
@@ -152,24 +141,27 @@ class CatalogProducts:
                                 "soldOut": {"ON_SALE": False, "SOLD_OUT": True}.get(
                                     option["saleStatus"]
                                 ),
-                                "categoryId": data.get("categoryId"),
+                                "categoryId": (
+                                    _normalize_category_id(row.get("categoryId"))
+                                    or batch_item.get("categoryId")
+                                ),
                             }
                     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, ValidationError):
                         raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
             try:
-                name = data["name"]
+                name = item_data["name"]
                 products.append(CurrentProduct(
                     productId=item.productId,
                     skuId=item.skuId,
                     name=name.strip() if isinstance(name, str) else name,
-                    imageUrl=data["imageUrl"],
-                    price=data["price"],
-                    discountPrice=data["discountPrice"],
-                    saleStatus=data["saleStatus"],
-                    soldOut=data["soldOut"],
+                    imageUrl=item_data["imageUrl"],
+                    price=item_data["price"],
+                    discountPrice=item_data["discountPrice"],
+                    saleStatus=item_data["saleStatus"],
+                    soldOut=item_data["soldOut"],
                     warnings=review["warnings"],
                     allergyChecked=review["allergyChecked"],
-                    categoryId=data.get("categoryId"),
+                    categoryId=item_data.get("categoryId"),
                 ))
             except (ValidationError, ValueError, TypeError, KeyError):
                 raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None

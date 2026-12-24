@@ -255,21 +255,59 @@ def snapshot(db, combination_id, owner):
         db.rollback()
 
 
-async def request_data(client, method, path, headers, **kwargs):
+def _error_code(response: httpx.Response) -> str | None:
     try:
-        response = await client.request(method, path, headers=headers, **kwargs)
+        body = response.json()
+        if isinstance(body, dict):
+            error = body.get("error")
+            if isinstance(error, dict):
+                code = error.get("code")
+                return code if isinstance(code, str) else None
+    except ValueError:
+        pass
+    return None
+
+
+async def _send_with_retry(
+    client,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    *,
+    non_retryable_503_codes: frozenset[str] = frozenset(),
+    **kwargs,
+) -> httpx.Response:
+    for attempt in range(2):
+        try:
+            response = await client.request(method, path, headers=headers, **kwargs)
+        except (httpx.TimeoutException, httpx.RequestError):
+            if attempt == 0:
+                continue
+            raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
+        except httpx.HTTPError:
+            raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
+
+        if response.status_code >= 500:
+            if (
+                response.status_code == 503
+                and non_retryable_503_codes
+                and _error_code(response) in non_retryable_503_codes
+            ):
+                return response
+            if attempt == 0:
+                continue
+            return response
+        return response
+    raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
+
+
+async def request_data(client, method, path, headers, **kwargs):
+    response = await _send_with_retry(client, method, path, headers, **kwargs)
+    try:
         if response.status_code == 400:
             raise CombinationError(400, "VALIDATION_ERROR")
         if response.status_code in (409, 410):
-            try:
-                err_body = response.json()
-                err_code = (
-                    (err_body.get("error") or {}).get("code")
-                    if isinstance(err_body, dict)
-                    else None
-                )
-            except ValueError:
-                err_code = None
+            err_code = _error_code(response)
             if (response.status_code == 409 and err_code == "STALE_CURSOR") or (
                 response.status_code == 410 and err_code == "SEARCH_QUERY_EXPIRED"
             ):
@@ -373,29 +411,24 @@ class EditCatalog:
     async def ingredient_candidates(
         self, keyword: str, section: str | None
     ) -> tuple[list[Candidate], bool]:
+        response = await _send_with_retry(
+            self.client,
+            "GET",
+            "/internal/v1/products/candidates",
+            self.headers,
+            non_retryable_503_codes=frozenset({"INGREDIENT_DATA_NOT_READY"}),
+            params={
+                "ingredient": keyword,
+                "excludeSoldOut": "false",
+                "sort": "POPULAR",
+                "size": 100,
+            },
+        )
         try:
-            response = await self.client.request(
-                "GET",
-                "/internal/v1/products/candidates",
-                headers=self.headers,
-                params={
-                    "ingredient": keyword,
-                    "excludeSoldOut": "false",
-                    "sort": "POPULAR",
-                    "size": 100,
-                },
-            )
             if response.status_code == 400:
                 raise CombinationError(400, "VALIDATION_ERROR")
             if response.status_code == 503:
-                try:
-                    body = response.json()
-                    code = (
-                        (body.get("error") or {}).get("code") if isinstance(body, dict) else None
-                    )
-                except ValueError:
-                    code = None
-                if code == "INGREDIENT_DATA_NOT_READY":
+                if _error_code(response) == "INGREDIENT_DATA_NOT_READY":
                     return [], False
                 raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
             response.raise_for_status()

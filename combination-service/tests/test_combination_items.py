@@ -1941,3 +1941,182 @@ def test_replace_and_add_nonexistent_product_returns_404_product_not_found(shop,
     with Session(engine) as db:
         assert db.scalar(select(Combination)).version == 1
         assert len(list(db.scalars(select(CombinationOutbox)))) == 1
+
+
+@pytest.mark.parametrize(
+    "target, failure",
+    [
+        ("alternatives_candidates", "503"),
+        ("alternatives_candidates", "timeout"),
+        ("search_ingredient", "503"),
+        ("search_ingredient", "timeout"),
+        ("search_catalog", "503"),
+        ("purchases", "503"),
+        ("purchases", "timeout"),
+        ("purchases", "request_error"),
+    ],
+)
+def test_external_lookup_retries_once_on_transient_5xx_or_timeout_and_succeeds(
+    engine, completed, monkeypatch, target, failure
+):
+    target_calls = 0
+
+    def is_target(request):
+        path = request.url.path
+        if target == "alternatives_candidates":
+            return path.endswith("/candidates") and "categoryId" in request.url.params
+        if target == "search_ingredient":
+            return path.endswith("/candidates") and "ingredient" in request.url.params
+        if target == "search_catalog":
+            return path.endswith("/search")
+        return path.endswith("/purchased-products/check")
+
+    def custom(rows, calls, default_handle):
+        def handle(request):
+            nonlocal target_calls
+            if is_target(request):
+                target_calls += 1
+                if target_calls == 1:
+                    if failure == "timeout":
+                        raise httpx.ReadTimeout("upstream timeout")
+                    if failure == "request_error":
+                        raise httpx.ConnectError("upstream connect error")
+                    return httpx.Response(
+                        503,
+                        json={"success": False, "error": {"code": "SERVICE_UNAVAILABLE"}},
+                    )
+            return default_handle(request)
+
+        return handle
+
+    app, url, _, _ = make_shop(engine, completed, monkeypatch, custom_handler=custom)
+    with TestClient(app, headers={"X-User-Id": "me"}) as c:
+        if target in ("alternatives_candidates", "purchases"):
+            res = c.get(url + "/items/item-rice/alternatives?sort=PRICE_ASC")
+            assert res.status_code == 200, res.text
+            candidates = res.json()["data"]["candidates"]
+            assert [p["productId"] for p in candidates] == ["new"]
+            assert candidates[0]["purchasedBefore"] is True
+        else:
+            res = c.get(url + "/addable-products?keyword=mixed")
+            assert res.status_code == 200, res.text
+            assert [i["productId"] for i in res.json()["data"]["items"]] == [
+                "safe_main",
+                "milk",
+                "out_side",
+            ]
+    assert target_calls == 2
+
+
+@pytest.mark.parametrize(
+    "target, failure",
+    [
+        ("alternatives_candidates", "503"),
+        ("alternatives_candidates", "timeout"),
+        ("search_ingredient", "502"),
+        ("search_ingredient", "request_error"),
+        ("purchases", "503"),
+        ("purchases", "timeout"),
+    ],
+)
+def test_external_lookup_fails_503_after_two_consecutive_5xx_or_timeouts(
+    engine, completed, monkeypatch, target, failure
+):
+    target_calls = 0
+
+    def is_target(request):
+        path = request.url.path
+        if target == "alternatives_candidates":
+            return path.endswith("/candidates") and "categoryId" in request.url.params
+        if target == "search_ingredient":
+            return path.endswith("/candidates") and "ingredient" in request.url.params
+        return path.endswith("/purchased-products/check")
+
+    def custom(rows, calls, default_handle):
+        def handle(request):
+            nonlocal target_calls
+            if is_target(request):
+                target_calls += 1
+                if failure == "timeout":
+                    raise httpx.ReadTimeout("upstream timeout")
+                if failure == "request_error":
+                    raise httpx.ConnectError("upstream connect error")
+                return httpx.Response(
+                    int(failure),
+                    json={"success": False, "error": {"code": "UPSTREAM_ERROR"}},
+                )
+            return default_handle(request)
+
+        return handle
+
+    app, url, _, _ = make_shop(engine, completed, monkeypatch, custom_handler=custom)
+    with TestClient(app, headers={"X-User-Id": "me"}) as c:
+        if target in ("alternatives_candidates", "purchases"):
+            res = c.get(url + "/items/item-rice/alternatives?sort=PRICE_ASC")
+        else:
+            res = c.get(url + "/addable-products?keyword=mixed")
+        assert res.status_code == 503
+        assert res.json()["error"]["code"] == "CURRENT_PRODUCT_UNAVAILABLE"
+    assert target_calls == 2
+
+
+@pytest.mark.parametrize(
+    "target, status_code, error_code, expected_status, expected_code",
+    [
+        ("search_catalog", 409, "STALE_CURSOR", 400, "VALIDATION_ERROR"),
+        ("search_catalog", 410, "SEARCH_QUERY_EXPIRED", 400, "VALIDATION_ERROR"),
+        ("search_catalog", 404, "NOT_FOUND", 503, "CURRENT_PRODUCT_UNAVAILABLE"),
+        ("alternatives_candidates", 404, "NOT_FOUND", 503, "CURRENT_PRODUCT_UNAVAILABLE"),
+        ("purchases", 404, "NOT_FOUND", 503, "CURRENT_PRODUCT_UNAVAILABLE"),
+        ("search_ingredient", 503, "INGREDIENT_DATA_NOT_READY", 200, None),
+        ("search_ingredient", 404, "NOT_FOUND", 503, "CURRENT_PRODUCT_UNAVAILABLE"),
+    ],
+)
+def test_non_retryable_4xx_and_ingredient_not_ready_never_retry(
+    engine, completed, monkeypatch, target, status_code, error_code, expected_status, expected_code
+):
+    target_calls = 0
+
+    def is_target(request):
+        path = request.url.path
+        if target == "alternatives_candidates":
+            return path.endswith("/candidates") and "categoryId" in request.url.params
+        if target == "search_ingredient":
+            return path.endswith("/candidates") and "ingredient" in request.url.params
+        if target == "search_catalog":
+            return path.endswith("/search")
+        return path.endswith("/purchased-products/check")
+
+    def custom(rows, calls, default_handle):
+        def handle(request):
+            nonlocal target_calls
+            if is_target(request):
+                target_calls += 1
+                return httpx.Response(
+                    status_code,
+                    json={
+                        "success": False,
+                        "data": None,
+                        "error": {"code": error_code, "message": "non-retryable"},
+                    },
+                )
+            return default_handle(request)
+
+        return handle
+
+    app, url, _, _ = make_shop(engine, completed, monkeypatch, custom_handler=custom)
+    with TestClient(app, headers={"X-User-Id": "me"}) as c:
+        if target in ("alternatives_candidates", "purchases"):
+            res = c.get(url + "/items/item-rice/alternatives?sort=PRICE_ASC")
+        else:
+            res = c.get(url + "/addable-products?keyword=mixed")
+        assert res.status_code == expected_status
+        if expected_code is None:
+            assert [i["productId"] for i in res.json()["data"]["items"]] == [
+                "safe_main",
+                "milk",
+                "out_side",
+            ]
+        else:
+            assert res.json()["error"]["code"] == expected_code
+    assert target_calls == 1
