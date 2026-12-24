@@ -16,6 +16,8 @@
 - CMB-012: `PATCH /api/v1/combinations/{combinationId}`
 - CMB-010 worker 호출 경계: `POST /internal/v1/combinations`
 - 성공 응답은 `{"success": true, "data": <CombinationDetail>, "error": null}`이다.
+- 모든 오류 응답의 `message`는 사용자에게 보여 줄 한국어 문구다. `code`는 식별자이며
+  코드 문자열을 그대로 사용자 문구로 노출하지 않는다.
 - 변경 요청은 본문에 `title` 또는 `sliderLevel`을 포함하고, `If-Match` 헤더에 현재 조합
   version을 보내야 한다. 두 항목을 함께 바꿀 수도 있다.
 - 본문에 `version`을 넣는 구버전 형식은 `VALIDATION_ERROR`다.
@@ -57,6 +59,71 @@ Content-Type: application/json
 유지한다. 이 API는 Order 저장 요청 상태를 조회하고, 조합 편집·생성으로 확정된 구성은
 EVT-005(action=DRAFT)를 outbox에 기록한다.
 
+## 내부 생성 API
+
+| 항목 | 계약 |
+| --- | --- |
+| API | 조합 생성 worker의 내부 호출 경계 |
+| Method/URI | `POST /internal/v1/combinations` |
+| 인증 | Gateway 밖에서 차단되고 `X-Internal-Key` 헤더가 필수 |
+| 접근 | 공개 FE가 직접 호출하지 않는 내부 API |
+| 요청 | `CombinationGenerationInput` 전체 |
+| 성공 | `200 DetailEnvelope`, 생성된 전체 슬라이더 상세 응답 |
+| 멱등성 | 같은 `combinationId`와 같은 생성 payload는 기존 결과를 재사용하고 `200`을 반환 |
+| 충돌 | 같은 ID에 다른 payload는 `409 COMBINATION_GENERATION_CONFLICT` |
+
+요청 본문은 다음 최상위 필드로 구성한다.
+
+```json
+{
+  "owner": "member-id",
+  "calculation": {},
+  "context": {},
+  "mainProducts": [],
+  "sideCandidates": [],
+  "profile": {}
+}
+```
+
+- `owner`: Gateway에서 확인된 사용자 식별자
+- `calculation`: 기존 계산기의 `SUCCEEDED` 완료 결과
+- `context`: 메인 고정 조합과 초기에 선택된 슬라이더 상태
+- `mainProducts`: 계산된 메인 상품의 현재 스냅샷
+- `sideCandidates`: 간식·음료 후보
+- `profile`: 상황·레시피명·선호·제외·알레르기·간식·음료 개수
+
+이 경계는 공개 CMB-010과 작업 상태 큐를 대체하지 않는다. CMB-010 worker가 카드 선택과
+확정 조건을 계산기에 전달한 뒤 이 API를 호출해야 한다.
+
+오류 응답 예시는 다음과 같다.
+
+```json
+{
+  "success": false,
+  "data": null,
+  "error": {
+    "code": "VERSION_CONFLICT",
+    "message": "다른 기기에서 조합이 변경되었습니다. 최신 내용을 불러왔어요."
+  }
+}
+```
+
+## 오류 계약
+
+| HTTP | code | 사용자 표시 message |
+| --- | --- | --- |
+| 400 | VALIDATION_ERROR | 입력값을 확인해 주세요. |
+| 400 | INVALID_SLIDER_LEVEL | 슬라이더 범위를 벗어난 단계입니다. |
+| 401 | UNAUTHORIZED | 로그인이 필요합니다. |
+| 403 | FORBIDDEN | 다른 사용자의 조합에는 접근할 수 없습니다. |
+| 404 | COMBINATION_NOT_FOUND | 조합을 찾을 수 없습니다. |
+| 428 | PRECONDITION_REQUIRED | 현재 조합 버전을 확인한 뒤 다시 시도해 주세요. |
+| 409 | VERSION_CONFLICT | 다른 기기에서 조합이 변경되었습니다. 최신 내용을 불러왔어요. |
+| 409 | COMBINATION_GENERATION_CONFLICT | 같은 생성 요청이 다른 내용으로 이미 접수되었습니다. |
+| 502 | RECOMMENDATION_GENERATION_FAILED | 추천 이유를 생성하지 못했어요. 다시 시도해 주세요. |
+| 503 | CURRENT_PRODUCT_UNAVAILABLE | 현재 상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요. |
+| 503 | SERVICE_UNAVAILABLE | 서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요. |
+
 ## 단계 구성과 현재가
 
 생성 작업이 전달한 모든 MAIN 상품은 모든 단계에 포함한다. 단계 0은 메인만 포함하며,
@@ -87,10 +154,9 @@ Catalog 장애·누락·잘못된 일괄 응답은 503 `CURRENT_PRODUCT_UNAVAILA
 `ALLERGY_NOT_VERIFIED`를 내부 로그에 남기며 안전 판정이나 가짜 ALLERGY 경고를 만들지 않는다.
 상품/사용자 알레르기의 실시간 재검증 및 미검증 UI 정책은 별도 작업이다.
 
-## #129 생성 결과 연결과 DB 배포
+## 생성 결과 연결과 DB 배포
 
-#129는 현재 develop에 병합되지 않았다. 그 브랜치를 가져오거나 생성·취소 API를 다시
-구현하지 않는다. 병합 후 생성 worker의 결과·outbox 저장 트랜잭션에서 다음 함수를 호출한다.
+생성 worker의 결과·outbox 저장 트랜잭션은 다음 함수를 호출한다.
 
 ```python
 store_completed_combination(db, owner, calculation, context, current_products)
@@ -105,7 +171,8 @@ store_completed_combination(db, owner, calculation, context, current_products)
 - current_products는 단계 금액과 기존 경고 판정을 저장하는 입력이다. 상세 재조회 가격은
   이 입력을 재사용하지 않고 Catalog에서 읽는다.
 - 함수는 flush만 수행한다. 호출자가 결과·outbox와 함께 commit/rollback한다.
-  같은 combinationId의 중복 저장은 PK로 거절하며 실행 재시도 조정은 #129 책임이다.
+  같은 combinationId에 같은 payload를 재시도하면 기존 결과를 재사용하고, 다른 payload는
+  `COMBINATION_GENERATION_CONFLICT`로 거절한다.
 
 배포 전 combination 스키마에 서비스 마이그레이션
 `migrations/001_combination_detail.sql`,
