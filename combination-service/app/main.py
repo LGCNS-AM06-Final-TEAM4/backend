@@ -11,6 +11,7 @@ from app.api.combination_generation import router as combination_generation_rout
 from app.api.common import failure, install
 from app.api.generation_jobs import install_generation_jobs
 from app.api.routes import router as combinations_router
+from app.core.cloud_discovery import EurekaClient, settings_with_config
 from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
@@ -27,6 +28,10 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         settings = app_settings or get_settings()
+        if app_settings is None:
+            settings = await asyncio.to_thread(settings_with_config, settings)
+            app_instance.state.settings = settings
+            app_instance.state.combination_settings = settings
         try:
             entries()
         except (OSError, ValueError) as error:
@@ -34,11 +39,14 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 f"Ingredient dictionary load failed at {dictionary_path()}: {error}. "
                 "Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT."
             ) from error
+        eureka = EurekaClient(settings)
+        eureka.start()
         publisher_task = asyncio.create_task(publish_combination_outbox(settings))
         try:
             yield
         finally:
             publisher_task.cancel()
+            await eureka.stop()
             await asyncio.gather(publisher_task, return_exceptions=True)
             engine = getattr(app_instance.state, "engine", None)
             if engine is not None:

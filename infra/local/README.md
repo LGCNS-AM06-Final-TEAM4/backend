@@ -65,7 +65,7 @@ scripts/init-env.sh
 - 상품 검색은 preference-service도 켜져 있어야 하고, DB의 `catalog.dictionary_release`에 `stack.yml`의 `SEARCH_DICTIONARY_VERSION`과 같은 버전이 `PUBLISHED`로 들어 있어야 해요. 이 행은 아직 자동으로 들어가지 않고, 없으면 설정이 있어도 검색이 503이에요.
 - `--profile identity` 또는 `--profile all`로 띄우기 전에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 모두 채워요. 기존 `.env`에 항목이 없으면 두 항목을 직접 추가해요. Identity는 둘 중 하나라도 비어 있으면 시작하지 않아요. 초기화 스크립트는 두 값을 빈 칸으로 남겨요.
 - Google 로그인을 쓰지 않으면 두 값에 `local` 같은 아무 값이나 넣어도 떠요(로그인만 안 돼요). `docker compose up -d postgres valkey`에는 JWT와 Google 설정이 필요 없어요. Gateway 기동에는 JWT 키가 필요해요.
-- Gateway는 `COMBINATION_SERVICE_URI`로 combination에 요청을 보내요. 기본 주소는 `http://combination-service:8085`예요. Compose는 같은 값을 order-service에도 전달해요.
+- Gateway는 기본적으로 Eureka에서 `lb://combination-service`로 combination을 찾아요. `COMBINATION_SERVICE_URI`를 명시하면 고정 주소를 쓸 수 있어요. order-service의 기본값은 계속 `http://combination-service:8085`예요.
 
 `.env`는 git에 올라가지 않아요(`.gitignore`). 절대 커밋하지 마세요.
 
@@ -132,14 +132,16 @@ combination(Python)을 compose 없이 실행하는 방법은 `docs/개발환경.
 
 | 확인 | 주소 | 기대 결과 |
 |---|---|---|
-| Eureka 대시보드 | http://localhost:8761 | 띄운 Java 서비스(gateway 포함)가 IP로 등록됨. combination(Python)은 등록하지 않아요 |
+| Eureka 대시보드 | http://localhost:8761 | 띄운 Java 서비스와 `COMBINATION-SERVICE`가 IP로 등록됨 |
 | gateway 상태 | http://localhost:8080/actuator/health | `{"status":"UP"}` |
 | gateway → combination (토큰 없이 GET) | http://localhost:8080/api/v1/combinations/health | HTTP 401 (로그인 토큰이 필요한 경로라 정상이에요) |
+| gateway → combination (유효한 Bearer 토큰으로 GET) | http://localhost:8080/api/v1/combinations/health | HTTP 200 |
 | Config 설정 | http://localhost:8888/identity-service/dev | 설정 파일 목록(JSON) |
 
 Gateway 경로는 API 명세서 v1.0 기준 `/api/v1/...`예요 (서비스별 경로는 루트 `README.md` 모듈 표).
 
 combination 자체 상태는 컨테이너 내부에서 포트 8085의 `/actuator/health`로 확인해요. `docker compose --profile combination ps combination-service`에서 이 상태 점검의 결과(`healthy`)를 볼 수 있어요.
+Config Server의 `/combination-service/dev` 응답에는 모델 설정이 있어야 해요. PostgreSQL과 Valkey 연결은 combination 컨테이너 안에서 `/actuator/health/readiness`를 호출해 확인해요.
 
 gateway 응답 코드 읽는 법:
 
@@ -182,7 +184,7 @@ gateway 응답 코드 읽는 법:
 - 업무 서비스는 Mac에 포트를 열지 않아요. 요청은 gateway(8080)로만 들어가요 (AWS에서 서비스가 비공개 서브넷에 있는 것과 같게).
 - 각 DB 계정은 **자기 스키마만** 읽고 쓸 수 있어요. 다른 스키마는 `permission denied`.
 - 시작 순서: postgres · valkey · config · eureka가 healthy → gateway · 업무 서비스. Config를 못 받으면 Java 서비스는 바로 멈춰요(fail-fast).
-- combination은 Config · Eureka를 쓰지 않아요. postgres · valkey가 healthy면 뜨고, gateway는 `COMBINATION_SERVICE_URI`로 찾아가요. 기본 `LLM_MODE=mock`이라 OpenAI 키 없이 떠요.
+- Compose에서는 combination이 Config Server 응답을 받아야 기동해요. Eureka에 등록되지 않으면 백그라운드에서 재시도하고, Gateway의 Eureka 목록에 반영된 뒤 요청을 받을 수 있어요. 기본 `LLM_MODE=mock`이라 OpenAI 키 없이 떠요.
 
 ## 6. 파일
 
@@ -214,7 +216,7 @@ Spring Boot · Spring Cloud 버전은 `gradle/libs.versions.toml`, Gradle 버전
 | 서비스가 `exited (1)`, 로그에 `password authentication failed` | `.env` 비밀번호를 DB를 만든 **뒤에** 바꿨어요. DB 계정은 처음 만들 때만 생겨요 → `docker compose --profile all down -v` 후 다시 띄우기 (로컬 데이터 지워짐) |
 | 서비스가 `exited (1)`, 로그에 `ConfigClientFailFastException` | config-server가 안 떠 있거나 `CONFIG_REPO_DIR` 경로가 틀렸어요 |
 | `port is already allocated` 또는 `address already in use` | 5432 · 6379 · 8080 · 8761 · 8888 중 하나를 이미 쓰고 있어요. 앞의 문구는 다른 Docker 컨테이너, 뒤의 문구는 내 컴퓨터의 프로그램이에요. 그쪽을 끄세요 |
-| 계속 503 | 1분 기다려도 503이면 http://localhost:8761 에 그 서비스가 있는지 확인. 있는데도 503이거나 combination(Eureka에 안 나옴)이면 `docker compose --profile all ps -a`로 서비스가 떠 있는지 확인 |
+| 계속 503 | 1분 기다려도 503이면 Eureka 대시보드의 등록 상태와 `docker compose --profile all ps -a` 결과를 확인 |
 | 빌드가 느림 | 처음만 느려요. Gradle · pip 캐시가 남아서 다음부터는 빨라요 |
 
 ## 8. AWS에서는

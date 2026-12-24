@@ -69,7 +69,8 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 | order-service | `http://order.yorijori.internal:8086` |
 
 - eureka와 config는 한 태스크에서 같이 돌아서 이름(`platform`) 하나를 포트만 다르게 써요.
-- preference 주소는 catalog의 상품 검색이 써요(`SEARCH_PREFERENCE_URL`). combination은 Python이라 Eureka를 쓰지 않아서 Catalog 현재가와 Order 저장 상태를 Cloud Map 주소로 불러요(`CATALOG_SERVICE_URL`, `ORDER_SERVICE_URL`).
+- preference 주소는 catalog의 상품 검색이 써요(`SEARCH_PREFERENCE_URL`). combination도 Eureka와 Config Server에 연동하고, Catalog 현재가와 Order 저장 상태는 Cloud Map 주소로 불러요(`CATALOG_SERVICE_URL`, `ORDER_SERVICE_URL`). Gateway는 Eureka의 `lb://combination-service`로 찾아요.
+- AWS Config Server는 Git 모드에서 `combination-service/prod` 설정을 조회해요. 원격 모델 설정을 바꾸려면 Config 저장소의 `combination-service-prod.yml`을 사용해요. 해당 키가 없으면 combination의 기본값을 사용해요.
 - combination에도 기존 공유 금고의 `INTERNAL_API_KEY`를 주입해요. 실행 역할의 금고 읽기 권한은 태스크의 secrets 참조에서 자동으로 계산해요.
 - Terraform 적용과 다음 배포 전에는 새 주소·환경변수가 실행 중인 태스크에 반영되지 않아요. 실제 리소스 적용은 인프라 담당자가 확인해요.
 - 나머지 업무 서비스는 Eureka로 찾아서 여기에 넣지 않아요. preference·catalog·order도 Eureka에는 그대로 등록돼요.

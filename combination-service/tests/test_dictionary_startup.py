@@ -1,15 +1,15 @@
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from app.core.config import Settings
 from app.data_pipeline import ingredient_aliases
 from app.main import create_app
 
 
 def run_startup():
-    app = create_app(SimpleNamespace(app_version='test'))
+    app = create_app(Settings(_env_file=None, app_version='test', db_password='test'))
 
     async def start():
         async with app.router.lifespan_context(app):
