@@ -24,6 +24,14 @@ public class PostRepository {
                 .map(post -> new FeedDetail(post, findImageUrls(feedId), findHashtags(feedId), findItems(feedId)));
     }
 
+    /** 게시 상태인 글의 작성자. 없거나 게시 상태가 아니면 비어 있다. */
+    public Optional<String> findPublishedAuthor(String feedId) {
+        return jdbc.sql("SELECT author_user_id FROM post WHERE post_id = :feedId AND status = 'PUBLISHED'")
+                .param("feedId", feedId)
+                .query(String.class)
+                .optional();
+    }
+
     /** 작성자가 쓴 모든 글의 닉네임을 바꾸고 바뀐 글 수를 돌려준다. */
     public int updateAuthorNickname(String authorUserId, String nickname) {
         return jdbc.sql("""
@@ -42,7 +50,8 @@ public class PostRepository {
                                EXISTS (SELECT 1 FROM post_like l
                                         WHERE l.post_id = p.post_id AND l.user_id = :userId) AS liked,
                                EXISTS (SELECT 1 FROM post_bookmark b
-                                        WHERE b.post_id = p.post_id AND b.user_id = :userId) AS bookmarked
+                                        WHERE b.post_id = p.post_id AND b.user_id = :userId
+                                          AND b.deleted_at IS NULL) AS bookmarked
                           FROM post p
                          WHERE p.post_id = :feedId AND p.status = 'PUBLISHED'
                         """)
