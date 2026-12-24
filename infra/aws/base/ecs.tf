@@ -6,7 +6,7 @@
 #     monitoring (prometheus + grafana) 1 vCPU / 2GB 컨테이너 2  ← 1월 일정(3.10.3). 지금은 만들지 않고 몫만 남김
 #     identity · catalog · preference · order · community   각 1 vCPU / 2GB
 #     combination (Python)         0.5 vCPU / 1GB
-#   데이터 적재 Batch(1 vCPU / 2GB, 3시간)는 따로 실행하는 작업이라 여기서 만들지 않는다.
+#   데이터 적재 Batch(1 vCPU / 2GB, 3시간)는 따로 실행하는 작업이라 catalog_load.tf에 있다.
 #
 # 처음에는 태스크 0개(desired_count = 0)로 만든다. ECR이 비어 있어도 apply가 멈추지 않는다.
 # 태스크 수와 실행 중인 태스크 정의는 GitHub Actions(deploy.yml · 켜고 끄기)가 바꾸므로 Terraform은 무시한다.
