@@ -29,7 +29,7 @@
 | `categoryId`, `homeCategoryId`, `categoryName` | 홈 카테고리 ID와 `category.name` |
 | `subcategoryId` | 항상 null. 소분류 데이터가 없다 |
 | `attributeIds` | 적재 배치 기록의 `preferenceMatchCandidateIds` 중 사전에서 `match_eligible`인 속성. 기록이 없으면 `product_attribute`에서 고른다 |
-| `productTypeId` | 상품 속성과 배치 기록에서 종류가 `product_type`인 속성. 지금 적재 SQL은 원본의 `product_type_id`를 따로 넣지 않아, 취향 계산에 쓰지 않는 종류인 상품(v2.0.3에서 698개)은 null이다. preference는 이 값이 없으면 '비싸요'를 받지 못한다 |
+| `productTypeId` | 상품 속성과 배치 기록에서 종류가 `product_type`인 속성. 원본의 `product_type_id`에만 종류가 있는 상품(v2.0.3에서 698개)은 PR 216의 적재 SQL이 그 값을 넣지 않아 null이고, 원본에도 종류가 없는 상품이 10개 있다. preference는 이 값이 없으면 '비싸요'를 받지 못한다 |
 | `safetyInfoStatus` | 상품 검색과 같은 규칙으로 알레르기 정보가 모두 검수됐으면 `COMPLETE`, 아니면 `INCOMPLETE`. 재료는 판단하지 않는다 |
 | `ingredientInfoStatus` | 재료 연결을 검수했으면(`SEARCH_INGREDIENT_DATA_READY=true`) `COMPLETE`, 아니면 `INCOMPLETE`. **지금은 모두 `INCOMPLETE`라 못 먹는 재료로 상품을 거를 수 없다** |
 | `ingredientIds` | 검수된 상품과 재료의 연결. `ingredientInfoStatus`가 `INCOMPLETE`면 빈 배열이고, 재료가 없다는 뜻이 아니다 |
