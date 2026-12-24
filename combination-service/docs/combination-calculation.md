@@ -54,10 +54,13 @@ skuId, 장바구니·주문 가능한 SKU 식별자 해석은 이번 계산 결�
 6. ON_SALE + soldOut=false가 모두 확인되고 판매가 discountPrice가 양수일 때만 선택 가능하다.
    price는 정가이므로 판매가 누락 시 fallback으로 사용하지 않는다.
 7. 포장량은 검증됨·동일 semantic ID·호환 단위여야 한다. 필요한 포장 수는 필요량/포장량의 올림이다.
-   양을 계산할 수 없고 정책이 허용하면 판매 상품 1개를 산다. 계산할 수 있는 상품이 있으면 그중에서만 고른다.
+   필요한 양을 환산할 수 없고 정책이 허용하면 판매 상품 1개를 산다. 계산할 수 있는 상품이 있으면 그중에서만 고른다.
+   일부 줄의 양만 모르면 아는 양을 채우는 포장 수를 산다. 필요한 양을 아는데 포장량이 없으면 1개로 채우지 않는다.
+   구분 기준은 [quantity-policy.md](quantity-policy.md)에 있다.
 8. 동일 재료 후보 중 구매 포장 총액이 가장 작은 상품을 선택하고, 동점은 원형 문자열 productId 오름차순이다.
    정책 이름은 MIN_PURCHASE_COST_THEN_PRODUCT_ID_V1이다. 개인화 랭킹을 구현한 것은 아니다.
-9. 두 재료가 같은 상품을 고르면 한 항목으로 합친다. 둘 다 계산한 양이면 더해서 포장 수를 다시 구한다.
+9. 두 재료가 같은 상품을 고르면 한 항목으로 합친다. 아는 양을 모두 더한 뒤 포장 수를 한 번만 구하므로
+   재료 순서와 관계없이 결과가 같다.
 10. catalogVersion을 입력 판으로 고정한다. 다른 판이 섞이면 전체 계산을 실패시킨다.
 
 부분 재료가 미해결이면 knownSubtotal만 제공하고 totalAmount는 null로 둔다.
@@ -72,7 +75,8 @@ skuId, 장바구니·주문 가능한 SKU 식별자 해석은 이번 계산 결�
 | --- | --- |
 | SUCCEEDED | 모든 구매 대상 재료의 수량·선택이 해결됨 |
 | PARTIAL / NO_CANDIDATES | 정상 조회했지만 해당 재료 후보 0건 |
-| PARTIAL / NO_SELECTABLE_CANDIDATES | 후보는 있으나 상태·가격·포장량 등으로 모두 제외 |
+| PARTIAL / NO_SELECTABLE_CANDIDATES | 후보는 있으나 상태·가격·알레르기·단위 등으로 모두 제외 |
+| PARTIAL / PACKAGE_SIZE_MISSING | 필요한 양은 알지만 고를 수 있는 상품의 포장량을 모름 (정책과 무관) |
 | PARTIAL / INGREDIENT_UNMAPPED | semantic ID가 없는 재료 |
 | PARTIAL / BASE_SERVINGS_UNKNOWN | 기준 인분이 없어 스케일 불가 (정책이 1개 구매를 막을 때) |
 | PARTIAL / QUANTITY_UNKNOWN, UNIT_UNKNOWN, UNIT_UNSUPPORTED | 수량·단위를 확인할 수 없음 (정책이 1개 구매를 막을 때) |
@@ -84,7 +88,7 @@ skuId, 장바구니·주문 가능한 SKU 식별자 해석은 이번 계산 결�
 
 candidateExclusions에는 SOLD_OUT, SALE_STATUS_UNKNOWN, SALE_STATUS_CONFLICT, PRICE_UNKNOWN,
 PRICE_NOT_POSITIVE, SEMANTIC_ID_MISMATCH, ALLERGEN_CONFLICT, ALLERGEN_DATA_MISSING, EXCLUDED_TERM,
-PACKAGE_* 등의 상품별 제외 근거를 남긴다. 1개 구매를 허용한 재료에서 포장량만 모르는 상품은 제외가 아니다.
+PACKAGE_* 등의 상품별 제외 근거를 남긴다. 필요한 양을 모르거나 조미료라서 1개를 사는 재료는 포장량을 검사하지 않는다.
 공급 실패 시 이전 재료의 부분 선택을 완료된 조합처럼 반환하지 않고 items를 비우며 totalAmount=null이다.
 미해결·실패 결과를 작업 실행 측에서 완료 조합으로 저장·공유하지 않도록 연결해야 한다.
 이 상태·코드는 내부 계산 계약이며 공개 CMB-010/작업 상태 API를 변경하지 않는다.
