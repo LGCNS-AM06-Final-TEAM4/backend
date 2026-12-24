@@ -2,12 +2,13 @@ from copy import deepcopy
 from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi import APIRouter, BackgroundTasks, Request, Response
 
 from app.api.common import Problem, command, ok
 from app.api.shopping import DB, User, commit, owned, replay
 from app.models.shopping import Command
 from app.services.card_jobs import Snapshot, card_job, current_cards, jobs
+from app.services.job_completion import cancel
 
 router = APIRouter(prefix="/api/v1/ai-shopping", tags=["AI shopping"])
 PATH = "/requests/{requestId}/event-cards"
@@ -31,7 +32,14 @@ def generate(tasks: BackgroundTasks, requestId: UUID, request: Request, user: Us
         user, row.id, row.revision, deepcopy(p["conditions"]), p["utterance"], p["cookMode"]
     )
     result = {"jobId": str(backend.start_cards(db, snapshot, key)), "status": "RUNNING"}
-    row.payload = {**p, "_cardJob": result["jobId"]}
+    # Remember the last successful run under the request lock. Cancel never rewrites the request.
+    payload = {**p, "_cardJob": result["jobId"]}
+    if previous and previous.snapshot.revision == row.revision:
+        if previous.status == "SUCCEEDED":
+            payload["_lastSuccessfulCardJob"] = str(previous.job_id)
+    else:
+        payload.pop("_lastSuccessfulCardJob", None)
+    row.payload = payload
     db.add(Command(owner=user, key=key, request_id=row.id, body=body, response=result))
     engine = db.get_bind()
     commit(db)
@@ -74,3 +82,10 @@ def selected_card(db, backend, user: str, request_id: UUID, event_card_id: str):
         if card.eventCardId == event_card_id:
             return card, row.revision, deepcopy(row.payload["conditions"])
     raise Problem(404, "EVENT_CARD_NOT_FOUND")
+
+
+@router.delete("/jobs/{jobId}", status_code=204, response_class=Response)
+def cancel_job(jobId: UUID, request: Request, user: User, db: DB):
+    cancel(db, jobs(request), jobId, user)
+    commit(db)
+    return Response(status_code=204)

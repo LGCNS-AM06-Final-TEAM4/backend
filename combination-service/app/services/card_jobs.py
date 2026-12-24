@@ -52,6 +52,16 @@ class Jobs(Protocol):
         """Register RUNNING / EVENT_CARDS. Dispatch only after commit."""
         ...
 
+    def transition(
+        self,
+        db: Session,
+        job_id: UUID,
+        owner: str,
+        status: Literal["CANCELED", "SUCCEEDED", "FAILED"],
+    ) -> bool:
+        """Update only matching id + owner + RUNNING, return rowcount == 1. Never commit."""
+        ...
+
     def read(self, db: Session, job_id: UUID) -> Job | None: ...
 
 
@@ -62,8 +72,8 @@ def jobs(request: Request) -> Jobs:
     return backend
 
 
-def card_job(db, backend: Jobs, row) -> Job | None:
-    ref = row.payload.get("_cardJob")
+def card_job(db, backend: Jobs, row, *, field="_cardJob") -> Job | None:
+    ref = row.payload.get(field)
     if not ref:
         return None
     job = backend.read(db, UUID(ref))
@@ -79,6 +89,8 @@ def card_job(db, backend: Jobs, row) -> Job | None:
 
 def current_cards(db, backend, row):
     job = card_job(db, backend, row)
+    if job and job.status == "CANCELED" and job.snapshot.revision == row.revision:
+        job = card_job(db, backend, row, field="_lastSuccessfulCardJob")
     if (
         row.payload["status"] != "CONFIRMED"
         or not job

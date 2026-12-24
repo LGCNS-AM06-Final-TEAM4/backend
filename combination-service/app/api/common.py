@@ -12,6 +12,8 @@ from app.core.config import get_settings
 
 ERROR_MESSAGES = {
     "UNAUTHORIZED": "로그인이 필요합니다.",
+    "JOB_NOT_FOUND": "작업을 찾을 수 없습니다.",
+    "JOB_ALREADY_FINISHED": "이미 종료된 작업입니다.",
     "FORBIDDEN": "다른 사용자의 조합에는 접근할 수 없습니다.",
     "PRECONDITION_REQUIRED": "현재 조합 버전을 확인한 뒤 다시 시도해 주세요.",
     "VERSION_CONFLICT": "다른 기기에서 조합이 변경되었습니다. 최신 내용을 불러왔어요.",
@@ -29,11 +31,17 @@ ERROR_MESSAGES = {
 
 def failure(status, code, *, headers=None, **details):
     return JSONResponse(
-        {"success": False, "data": None, "error": {
-            "code": code, "message": ERROR_MESSAGES.get(code, code.replace("_", " ").lower()),
-            **details,
-        }},
-        status_code=status, headers=headers,
+        {
+            "success": False,
+            "data": None,
+            "error": {
+                "code": code,
+                "message": ERROR_MESSAGES.get(code, code.replace("_", " ").lower()),
+                **details,
+            },
+        },
+        status_code=status,
+        headers=headers,
     )
 
 
