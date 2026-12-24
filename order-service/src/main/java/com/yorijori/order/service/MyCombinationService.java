@@ -264,8 +264,7 @@ public class MyCombinationService {
      *   이어진 저장 조합 = 이 결제가 저장 조합을 결제한 것이면 그 조합, AI 조합이면 같은 AI 조합의 저장 조합,
      *   그 밖(피드·다시 담기)은 이 구매 조합으로 만든 저장 조합.
      *   saved=true인데 없으면(삭제했던 경우 포함) 결제한 구성(order_line)으로 새로 만든다. saved=false인데 없으면 바꿀 것이 없다
-     * 하나의 상황에는 조합 하나만 저장 (12-18 명세): 저장하면 같은 situation_key로 저장돼 있던 다른 조합은 저장 해제(임시 저장 탭) [가정, 이지원 확인 대기]
-     * 단 상황 값이 없는 조합(결제·피드에서 온 GENERAL)끼리는 밀어내지 않는다
+     * 저장은 그 조합만 바꾼다: 같은 상황의 다른 저장 조합은 그대로 둔다 (12/24 팀 결정 C안, "상황당 하나" 규칙 없음)
      */
     public MyCombinationDto.SavedResponse setSaved(String userId, String myCombinationId, String type, boolean save) {
         String t = checkType(type);
@@ -282,7 +281,6 @@ public class MyCombinationService {
                 }
                 if (save) {
                     saved.setSaved(List.of(myCombinationId), true);
-                    saved.unsaveOthersInSituation(userId, myCombinationId);
                 } else {
                     saved.markDeleted(List.of(myCombinationId));
                 }
@@ -305,9 +303,6 @@ public class MyCombinationService {
                 savedId = createFromPurchase(userId, p);
             } else {
                 savedId = null;
-            }
-            if (save) {
-                saved.unsaveOthersInSituation(userId, savedId);
             }
             return new MyCombinationDto.SavedResponse(myCombinationId, PURCHASED, savedId, save, PURCHASED);
         });

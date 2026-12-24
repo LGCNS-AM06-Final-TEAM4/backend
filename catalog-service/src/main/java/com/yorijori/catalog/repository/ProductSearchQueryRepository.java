@@ -39,6 +39,11 @@ public class ProductSearchQueryRepository {
                 order(sort));
     }
 
+    /** 삭제되지 않은 상품만 돌려줍니다. */
+    public List<SearchProduct> findByIds(Collection<String> ids) {
+        return ids.isEmpty() ? List.of() : find(productEntity.productId.in(ids));
+    }
+
     /** 알레르기 정보가 하나 이상 있고 모두 검수된 상품이 있는지 봅니다. 규칙은 ProductSearchService.reviewed와 같아야 합니다. */
     public boolean existsReviewed(Collection<String> knownCodes) {
         QProductAllergenEntity unreviewed = new QProductAllergenEntity("unreviewed");
