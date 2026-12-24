@@ -231,3 +231,34 @@ async def test_saved_status_retries_only_transient_failures(
     result = await order_saved_status(request, "user-1", "cmb-1", False)
     assert calls == expected_calls
     assert result is (first_status == 503)
+
+
+@pytest.mark.asyncio
+async def test_saved_status_malformed_200_uses_fallback(monkeypatch):
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: (_ for _ in ()).throw(ValueError("invalid JSON")),
+            )
+
+    monkeypatch.setattr("app.api.combination_details.httpx.AsyncClient", FakeAsyncClient)
+    settings = Settings(
+        _env_file=None,
+        db_password="test-only",
+        order_service_url="http://order-service:8086",
+        internal_api_key="test-only",
+    )
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(combination_settings=settings))
+    )
+    assert await order_saved_status(request, "user-1", "cmb-1", True) is True

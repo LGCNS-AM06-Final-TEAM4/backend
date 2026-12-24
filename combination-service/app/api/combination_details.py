@@ -72,7 +72,7 @@ async def order_saved_status(request: Request, owner: str, combination_id: str,
                 last_error = f"HTTP {response.status_code}"
             except httpx.TimeoutException as error:
                 last_error = type(error).__name__
-            except httpx.HTTPError as error:
+            except (httpx.HTTPError, ValueError, TypeError) as error:
                 last_error = type(error).__name__
                 break
             if attempt == 0:
