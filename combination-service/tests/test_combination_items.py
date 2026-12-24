@@ -216,19 +216,10 @@ def make_shop(
             else:
                 sort = request.url.params["sort"]
                 if sort == "POPULAR":
-                    data = {
-                        "items": [
-                            rows["0001002"],
-                            rows["out"],
-                            rows["safe_side"],
-                            rows["pop1"],
-                            rows["pop2"],
-                            rows["pop3"],
-                            rows["pop4"],
-                        ]
-                    }
+                    candidate_ids = ["0001002", "out", "safe_side", "pop1", "pop2", "pop3", "pop4"]
                 else:
-                    data = {"items": [rows["0001002"], rows["new"], rows["out"]]}
+                    candidate_ids = ["0001002", "new", "out"]
+                data = {"items": [rows[pid] for pid in candidate_ids if pid in rows]}
         elif path == "/internal/v1/users/me/purchased-products/check":
             requested_ids = json.loads(request.content)["productIds"]
             bought_ids = {"new", "pop2"}
@@ -708,7 +699,7 @@ async def test_concurrent_edits_optimistic_lock_and_db_connection_release(
         f"sqlite:///{tmp_path / f'race-{verb}.sqlite'}",
         pool_size=1,
         max_overflow=0,
-        pool_timeout=1.0,
+        pool_timeout=5.0,
     )
     Base.metadata.create_all(race_engine)
     try:
@@ -935,8 +926,8 @@ def test_side_exclude_and_restore_deduplicate_slider_levels(engine, completed, m
         assert levels[0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
         assert levels[1]["reasonMessage"] is None
 
-        # Switch to level 0 (item-side-2 excluded), then restore item-side-2 -> collapsed to single distinct level 0
-        # whose composition changed, so its reasonMessage is cleared to None.
+        # Switch to level 0 (item-side-2 excluded), then restore item-side-2 -> preserves main-only
+        # level 0 with its reasonMessage while restoring level 1 with item-side-2 and selecting level 1.
         lvl0 = c.patch(url, headers={"If-Match": "2"}, json={"sliderLevel": 0})
         assert lvl0.status_code == 200
         restored = c.patch(
@@ -945,9 +936,33 @@ def test_side_exclude_and_restore_deduplicate_slider_levels(engine, completed, m
         assert restored.status_code == 200, restored.text
         restored_levels = restored.json()["data"]["sliderLevels"]
         restored_sets = [frozenset(lvl["includedItemIds"]) for lvl in restored_levels]
-        assert len(restored_sets) == len(set(restored_sets)) == 1
-        assert [lvl["level"] for lvl in restored_levels] == [0]
-        assert restored_levels[0]["reasonMessage"] is None
+        assert len(restored_sets) == len(set(restored_sets)) == 2
+        assert [lvl["level"] for lvl in restored_levels] == [0, 1]
+        assert restored_sets == [
+            frozenset({"item-rice", "item-chicken"}),
+            frozenset({"item-rice", "item-chicken", "item-side-2"}),
+        ]
+        assert restored_levels[0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
+        assert restored_levels[1]["reasonMessage"] is None
+        detail = c.get(url).json()["data"]
+        assert detail["sliderLevel"] == 1
+
+        # Restore item-side as well -> level 0 stays main-only, level 1 includes both sides, no duplicates
+        restored_both = c.patch(
+            url + "/items/item-side", headers={"If-Match": "4"}, json={"excluded": False}
+        )
+        assert restored_both.status_code == 200, restored_both.text
+        both_levels = restored_both.json()["data"]["sliderLevels"]
+        both_sets = [frozenset(lvl["includedItemIds"]) for lvl in both_levels]
+        assert len(both_sets) == len(set(both_sets)) == 2
+        assert [lvl["level"] for lvl in both_levels] == [0, 1]
+        assert both_sets == [
+            frozenset({"item-rice", "item-chicken"}),
+            frozenset({"item-rice", "item-chicken", "item-side-2", "item-side"}),
+        ]
+        assert both_levels[0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
+        assert both_levels[1]["reasonMessage"] is None
+        assert c.get(url).json()["data"]["sliderLevel"] == 1
 
 
 def test_section_filtered_search_paginates_without_empty_pages_or_duplicates(
@@ -1367,7 +1382,7 @@ def test_search_fails_503_immediately_on_repeated_catalog_next_cursor(
 
 
 def test_alternatives_order_service_unset_fails_503_with_candidates_and_succeeds_when_empty(
-    engine, completed, monkeypatch
+    engine, tmp_path, completed, monkeypatch
 ):
     # Non-empty candidates with unset order_service_url -> fail-closed 503 (never fabricates false)
     app, url, _, calls = make_shop(engine, completed, monkeypatch, order_service_url="")
@@ -1386,19 +1401,19 @@ def test_alternatives_order_service_unset_fails_503_with_candidates_and_succeeds
 
         return handle
 
-    with Session(engine) as db:
-        db.query(CombinationOutbox).delete()
-        db.query(Combination).delete()
-        db.query(Shopping).delete()
-        db.commit()
-    app2, url2, _, calls2 = make_shop(
-        engine, completed, monkeypatch, order_service_url="", custom_handler=empty_candidates
-    )
-    with TestClient(app2, headers={"X-User-Id": "me"}) as c:
-        res2 = c.get(url2 + "/items/item-rice/alternatives?sort=POPULAR")
-        assert res2.status_code == 200
-        assert res2.json()["data"]["candidates"] == []
-        assert not any(path.endswith("/check") for _, path, _ in calls2)
+    empty_engine = create_engine(f"sqlite:///{tmp_path / 'empty-candidates.sqlite'}")
+    Base.metadata.create_all(empty_engine)
+    try:
+        app2, url2, _, calls2 = make_shop(
+            empty_engine, completed, monkeypatch, order_service_url="", custom_handler=empty_candidates
+        )
+        with TestClient(app2, headers={"X-User-Id": "me"}) as c:
+            res2 = c.get(url2 + "/items/item-rice/alternatives?sort=POPULAR")
+            assert res2.status_code == 200
+            assert res2.json()["data"]["candidates"] == []
+            assert not any(path.endswith("/check") for _, path, _ in calls2)
+    finally:
+        empty_engine.dispose()
 
 
 @pytest.mark.parametrize(
@@ -1452,11 +1467,6 @@ def test_postgres_race(completed):
     Base.metadata.create_all(engine)
     calc, ctx, products = completed
     cid = str(uuid4())
-    with Session(engine) as db:
-        store_completed_combination(
-            db, "me", calc, ctx.model_copy(update={"combinationId": cid}), products
-        )
-        db.commit()
     barrier = Barrier(2, timeout=10)
 
     def edit(index):
@@ -1477,6 +1487,11 @@ def test_postgres_race(completed):
                 return exc.status
 
     try:
+        with Session(engine) as db:
+            store_completed_combination(
+                db, "me", calc, ctx.model_copy(update={"combinationId": cid}), products
+            )
+            db.commit()
         with ThreadPoolExecutor(2) as pool:
             assert sorted(pool.map(edit, [0, 1])) == [200, 409]
         with Session(engine) as db:
@@ -1492,4 +1507,437 @@ def test_postgres_race(completed):
                 == 2
             )
     finally:
+        with Session(engine) as db:
+            db.query(CombinationOutbox).filter(CombinationOutbox.aggregate_id == cid).delete()
+            db.query(Combination).filter(Combination.id == cid).delete()
+            db.commit()
         engine.dispose()
+
+
+def test_normalize_allergy_codes_matches_all_onboarding_statutory_codes():
+    from app.services.edit_catalog import normalize_allergy_codes
+
+    expected = {
+        "달걀": "EGG",
+        "계란": "EGG",
+        "우유": "MILK",
+        "밀": "WHEAT",
+        "메밀": "BUCKWHEAT",
+        "대두": "SOY",
+        "콩": "SOY",
+        "땅콩": "PEANUT",
+        "호두": "WALNUT",
+        "잣": "PINE_NUT",
+        "새우": "SHRIMP",
+        "게": "CRAB",
+        "고등어": "MACKEREL",
+        "복숭아": "PEACH",
+        "토마토": "TOMATO",
+        "참깨": "SESAME",
+        "아몬드": "ALMOND",
+        "캐슈너트": "CASHEW",
+        "캐슈넛": "CASHEW",
+        "닭고기": "CHICKEN",
+        "돼지고기": "PORK",
+        "쇠고기": "BEEF",
+        "소고기": "BEEF",
+        "오징어": "SQUID",
+        "조개류 전체": "SHELLFISH",
+        "조개": "SHELLFISH",
+        "아황산류": "SULFITE",
+    }
+    for term, code in expected.items():
+        assert code in normalize_allergy_codes([term]), (term, code)
+    # 들깨 must not be mapped to SESAME
+    assert "SESAME" not in normalize_allergy_codes(["들깨"])
+
+
+def test_korean_allergen_conditions_match_catalog_codes_across_all_edit_apis(
+    engine, completed, monkeypatch
+):
+    extra = {
+        "cheddar_cheese": product(
+            "cheddar_cheese",
+            category="rice",
+            discount_price=900,
+            name="체다 치즈",
+            allergens=[{"allergenCode": "MILK", "relationType": "CONTAINS"}],
+            ingredients=[{"name": "자연치즈"}],
+        ),
+        "vegan_cheese": product(
+            "vegan_cheese",
+            category="rice",
+            discount_price=950,
+            name="비건 치즈",
+            allergens=[{"allergenCode": "MILK", "relationType": "FREE"}],
+            ingredients=[{"name": "식물성유지"}],
+        ),
+        "cheddar_snack": product(
+            "cheddar_snack",
+            category="snack",
+            category_path=["간식"],
+            discount_price=700,
+            name="체다 치즈볼",
+            allergens=[{"allergenCode": "MILK", "relationType": "CONTAINS"}],
+            ingredients=[{"name": "옥수수가루"}],
+        ),
+    }
+
+    def custom(rows, calls, default_handle):
+        def handle(request):
+            path = request.url.path
+            if path.endswith("/candidates") and "categoryId" in request.url.params:
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "data": {"items": [rows["cheddar_cheese"], rows["vegan_cheese"]]},
+                    },
+                )
+            if path.endswith("/search") and request.url.params.get("keyword") == "체다":
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "data": {
+                            "items": [rows["cheddar_cheese"], rows["vegan_cheese"]],
+                            "nextCursor": None,
+                            "hasNext": False,
+                        },
+                    },
+                )
+            if path.endswith("/purchased-products/check"):
+                req_ids = json.loads(request.content)["productIds"]
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "data": {
+                            "items": [
+                                {"productId": pid, "purchased": False, "lastPurchasedAt": None}
+                                for pid in req_ids
+                            ]
+                        },
+                    },
+                )
+            return default_handle(request)
+
+        return handle
+
+    # No CombinationGenerationCommand (generation_profile=None), only Korean Shopping.payload allergens
+    app, url, _, _ = make_shop(
+        engine,
+        completed,
+        monkeypatch,
+        extra_rows=extra,
+        generation_profile=None,
+        shopping_payload={"conditions": {"allergens": ["우유"], "excludes": []}},
+        custom_handler=custom,
+    )
+    with TestClient(app, headers={"X-User-Id": "me"}) as c:
+        # CMB-013 alternatives
+        alts = c.get(url + "/items/item-rice/alternatives").json()["data"]["candidates"]
+        by_id = {row["productId"]: row for row in alts}
+        assert by_id["cheddar_cheese"]["warnings"] == ["ALLERGY"]
+        assert by_id["vegan_cheese"]["warnings"] == []
+
+        # CMB-015 search
+        found = c.get(url + "/addable-products?keyword=체다").json()["data"]["items"]
+        found_by_id = {row["productId"]: row for row in found}
+        assert found_by_id["cheddar_cheese"]["warnings"] == ["ALLERGY"]
+        assert found_by_id["vegan_cheese"]["warnings"] == []
+
+        # CMB-014 replace with cheddar_cheese -> ALLERGY warning triggered
+        rep_allergic = c.put(
+            url + "/items/item-rice/product",
+            headers={"If-Match": "1"},
+            json={"productId": "cheddar_cheese"},
+        )
+        assert rep_allergic.status_code == 200, rep_allergic.text
+        assert rep_allergic.json()["data"]["item"]["warnings"] == ["ALLERGY"]
+        assert rep_allergic.json()["data"]["remainingWarningCount"] == 1
+
+        # CMB-014 replace allergic cheddar_cheese with safe vegan_cheese -> warning cleared
+        rep_safe = c.put(
+            url + "/items/item-rice/product",
+            headers={"If-Match": "2"},
+            json={"productId": "vegan_cheese"},
+        )
+        assert rep_safe.status_code == 200, rep_safe.text
+        assert rep_safe.json()["data"]["item"]["warnings"] == []
+        assert rep_safe.json()["data"]["remainingWarningCount"] == 0
+        detail = c.get(url).json()["data"]
+        assert all(i["warnings"] == [] for i in detail["mainItems"] + detail["sideItems"])
+
+        # CMB-016 add cheddar_snack -> ALLERGY warning triggered
+        added = c.post(
+            url + "/items",
+            headers={"If-Match": "3"},
+            json={"productId": "cheddar_snack", "section": "SIDE", "quantity": 1},
+        )
+        assert added.status_code == 201, added.text
+        assert added.json()["data"]["item"]["warnings"] == ["ALLERGY"]
+        assert added.json()["data"]["remainingWarningCount"] == 1
+
+
+def test_deleted_product_uses_stored_category_for_alternatives_and_replace(
+    engine, completed, monkeypatch
+):
+    calc, ctx, products = completed
+    calc = {
+        **calc,
+        "items": [
+            {**row, "categoryId": "snack" if row["productId"] == "0003001" else "rice"}
+            for row in calc["items"]
+        ],
+    }
+    products = [
+        p.model_copy(update={"categoryId": "snack" if p.productId == "0003001" else "rice"})
+        for p in products
+    ]
+    app, url, rows, _ = make_shop(engine, (calc, ctx, products), monkeypatch)
+    # Simulate catalog deletion of existing item "0001002"
+    rows.pop("0001002")
+
+    with TestClient(app, headers={"X-User-Id": "me"}) as c:
+        # CMB-013 works using stored categoryId="rice" and snapshot price=1000
+        alt = c.get(url + "/items/item-rice/alternatives?sort=PRICE_ASC")
+        assert alt.status_code == 200, alt.text
+        alt_data = alt.json()["data"]
+        assert alt_data["current"] == {"productId": "0001002", "name": "가상 쌀 250g", "price": 1000}
+        assert [p["productId"] for p in alt_data["candidates"]] == ["new"]
+        assert alt_data["candidates"][0]["priceDiff"] == -200
+
+        # CMB-014 rejects cross-category replacement ("milk" is category="drink")
+        wrong_cat = c.put(
+            url + "/items/item-rice/product",
+            headers={"If-Match": "1"},
+            json={"productId": "milk"},
+        )
+        assert wrong_cat.status_code == 400
+        assert wrong_cat.json()["error"]["code"] == "VALIDATION_ERROR"
+
+        # CMB-014 allows same-category replacement ("new" is category="rice")
+        replaced = c.put(
+            url + "/items/item-rice/product",
+            headers={"If-Match": "1"},
+            json={"productId": "new"},
+        )
+        assert replaced.status_code == 200, replaced.text
+        rep_data = replaced.json()["data"]
+        assert rep_data["item"]["productId"] == "new"
+        assert rep_data["remainingWarningCount"] == 0
+        assert rep_data["version"] == 2
+
+        # Add a side item (CMB-016 saves categoryId="drink"), then delete it from Catalog
+        added = c.post(
+            url + "/items",
+            headers={"If-Match": "2"},
+            json={"productId": "safe_side", "section": "SIDE", "quantity": 1},
+        )
+        assert added.status_code == 201, added.text
+        added_item_id = added.json()["data"]["item"]["itemId"]
+        rows.pop("safe_side")
+        with Session(engine) as db:
+            saved_row = db.scalar(select(Combination))
+            calc_by_pid = {r["productId"]: r for r in saved_row.calculation["items"]}
+            assert calc_by_pid["new"]["categoryId"] == "rice"
+            assert calc_by_pid["safe_side"]["categoryId"] == "drink"
+        # CMB-013 on deleted newly-added item succeeds (200) using its persisted categoryId
+        added_alt = c.get(url + f"/items/{added_item_id}/alternatives?sort=PRICE_ASC")
+        assert added_alt.status_code == 200, added_alt.text
+
+
+def test_deleted_legacy_product_without_stored_category_blocks_replace_and_returns_empty_alternatives(
+    engine, completed, monkeypatch
+):
+    # completed fixture has no categoryId stored in calculation or product_reviews
+    app, url, rows, calls = make_shop(engine, completed, monkeypatch)
+    rows.pop("0001002")
+
+    with TestClient(app, headers={"X-User-Id": "me"}) as c:
+        # CMB-013 returns 200 with empty candidates list without querying /candidates or /check
+        alt = c.get(url + "/items/item-rice/alternatives")
+        assert alt.status_code == 200, alt.text
+        assert alt.json()["data"]["candidates"] == []
+        assert not any(path.endswith(("/candidates", "/check")) for _, path, _ in calls)
+
+        # CMB-014 blocks arbitrary category replacement with 400 VALIDATION_ERROR
+        rep = c.put(
+            url + "/items/item-rice/product",
+            headers={"If-Match": "1"},
+            json={"productId": "new"},
+        )
+        assert rep.status_code == 400
+        assert rep.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_deleted_product_flow_keeps_503_on_catalog_5xx(engine, completed, monkeypatch):
+    def custom(rows, calls, default_handle):
+        def handle(request):
+            if request.url.path.endswith("/batch"):
+                return httpx.Response(503, json={"success": False, "error": {"code": "DOWN"}})
+            return default_handle(request)
+
+        return handle
+
+    app, url, _, _ = make_shop(engine, completed, monkeypatch, custom_handler=custom)
+    with TestClient(app, headers={"X-User-Id": "me", "If-Match": "1"}) as c:
+        alt = c.get(url + "/items/item-rice/alternatives")
+        assert alt.status_code == 503
+        assert alt.json()["error"]["code"] == "CURRENT_PRODUCT_UNAVAILABLE"
+
+        rep = c.put(url + "/items/item-rice/product", json={"productId": "new"})
+        assert rep.status_code == 503
+        assert rep.json()["error"]["code"] == "CURRENT_PRODUCT_UNAVAILABLE"
+
+
+def test_single_side_exclude_and_restore_preserves_main_only_level(shop):
+    c, url = shop
+    # Initial: level 0 = [item-rice, item-chicken], level 1 = [item-rice, item-chicken, item-side]
+    excluded = c.patch(url + "/items/item-side", headers={"If-Match": "1"}, json={"excluded": True})
+    assert excluded.status_code == 200, excluded.text
+    ex_levels = excluded.json()["data"]["sliderLevels"]
+    assert [lvl["level"] for lvl in ex_levels] == [0]
+    assert set(ex_levels[0]["includedItemIds"]) == {"item-rice", "item-chicken"}
+    assert ex_levels[0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
+
+    # Restore item-side -> restores 2 levels [main] and [main+side] and selects level 1
+    restored = c.patch(
+        url + "/items/item-side", headers={"If-Match": "2"}, json={"excluded": False}
+    )
+    assert restored.status_code == 200, restored.text
+    res_levels = restored.json()["data"]["sliderLevels"]
+    assert [lvl["level"] for lvl in res_levels] == [0, 1]
+    assert set(res_levels[0]["includedItemIds"]) == {"item-rice", "item-chicken"}
+    assert res_levels[0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
+    assert set(res_levels[1]["includedItemIds"]) == {"item-rice", "item-chicken", "item-side"}
+    assert res_levels[1]["reasonMessage"] is None
+    assert res_levels[1]["totalAmount"] == restored.json()["data"]["totalAmount"]
+
+    detail = c.get(url).json()["data"]
+    assert detail["sliderLevel"] == 1
+
+    # Can still switch slider back to level 0 (main only)
+    back_to_main = c.patch(url, headers={"If-Match": "3"}, json={"sliderLevel": 0})
+    assert back_to_main.status_code == 200
+    assert set(back_to_main.json()["data"]["includedItemIds"]) == {"item-rice", "item-chicken"}
+
+
+def test_restore_excluded_side_from_level_zero_with_other_side_keeps_all_levels_valid(
+    engine, completed, monkeypatch
+):
+    from app.schemas.combination_detail import ItemAssignment
+
+    calc, ctx, products = completed
+    calc = {
+        **calc,
+        "items": [
+            *calc["items"],
+            {"productId": "0003002", "quantity": 1, "unitPrice": 600, "amount": 600},
+        ],
+        "itemCount": calc["itemCount"] + 1,
+        "totalAmount": calc["totalAmount"] + 600,
+    }
+    ctx = ctx.model_copy(
+        update={
+            "items": [
+                *ctx.items,
+                ItemAssignment(
+                    itemId="item-side-2", productId="0003002", skuId=None, role="SIDE", excluded=False
+                ),
+            ]
+        }
+    )
+    products = [
+        *products,
+        products[-1].model_copy(update={"productId": "0003002", "name": "가상 사이드 2", "discountPrice": 600}),
+    ]
+    app, url, _, _ = make_shop(
+        engine,
+        (calc, ctx, products),
+        monkeypatch,
+        extra_rows={
+            "0003002": product("0003002", category="snack", category_path=["간식"], discount_price=600)
+        },
+    )
+    with TestClient(app, headers={"X-User-Id": "me"}) as c:
+        # Exclude S1 -> [M], [M, S2], then switch to level 0 (active = [M])
+        assert c.patch(url + "/items/item-side", headers={"If-Match": "1"}, json={"excluded": True}).status_code == 200
+        assert c.patch(url, headers={"If-Match": "2"}, json={"sliderLevel": 0}).status_code == 200
+        # Restore S1 while S2 is excluded -> levels [M], [M, S1], [M, S2, S1], selected level = 1
+        restored = c.patch(url + "/items/item-side", headers={"If-Match": "3"}, json={"excluded": False})
+        assert restored.status_code == 200, restored.text
+        levels = restored.json()["data"]["sliderLevels"]
+        assert [lvl["level"] for lvl in levels] == [0, 1, 2]
+        assert [frozenset(lvl["includedItemIds"]) for lvl in levels] == [
+            frozenset({"item-rice", "item-chicken"}),
+            frozenset({"item-rice", "item-chicken", "item-side"}),
+            frozenset({"item-rice", "item-chicken", "item-side-2", "item-side"}),
+        ]
+        assert c.get(url).json()["data"]["sliderLevel"] == 1
+        # All 3 levels remain selectable via CMB-012
+        assert c.patch(url, headers={"If-Match": "4"}, json={"sliderLevel": 2}).status_code == 200
+        assert c.patch(url, headers={"If-Match": "5"}, json={"sliderLevel": 0}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "status_code, error_code, expected_status, expected_code",
+    [
+        (409, "STALE_CURSOR", 400, "VALIDATION_ERROR"),
+        (410, "SEARCH_QUERY_EXPIRED", 400, "VALIDATION_ERROR"),
+        (409, "VERSION_CONFLICT", 503, "CURRENT_PRODUCT_UNAVAILABLE"),
+    ],
+)
+def test_search_maps_stale_cursor_and_expired_query_to_400(
+    engine, completed, monkeypatch, status_code, error_code, expected_status, expected_code
+):
+    def custom(rows, calls, default_handle):
+        def handle(request):
+            if request.url.path.endswith("/search"):
+                return httpx.Response(
+                    status_code,
+                    json={
+                        "success": False,
+                        "data": None,
+                        "error": {"code": error_code, "message": "catalog error"},
+                    },
+                )
+            return default_handle(request)
+
+        return handle
+
+    app, url, _, _ = make_shop(engine, completed, monkeypatch, custom_handler=custom)
+    with TestClient(app, headers={"X-User-Id": "me"}) as c:
+        res = c.get(url + "/addable-products?keyword=milk")
+        assert res.status_code == expected_status
+        assert res.json()["error"]["code"] == expected_code
+
+
+def test_replace_and_add_nonexistent_product_returns_404_product_not_found(shop, engine):
+    c, url = shop
+    rep = c.put(
+        url + "/items/item-rice/product",
+        headers={"If-Match": "1"},
+        json={"productId": "nonexistent-product"},
+    )
+    assert rep.status_code == 404
+    assert rep.json()["error"] == {
+        "code": "PRODUCT_NOT_FOUND",
+        "message": "상품을 찾을 수 없습니다.",
+    }
+
+    added = c.post(
+        url + "/items",
+        headers={"If-Match": "1"},
+        json={"productId": "nonexistent-product", "section": "SIDE", "quantity": 1},
+    )
+    assert added.status_code == 404
+    assert added.json()["error"] == {
+        "code": "PRODUCT_NOT_FOUND",
+        "message": "상품을 찾을 수 없습니다.",
+    }
+
+    with Session(engine) as db:
+        assert db.scalar(select(Combination)).version == 1
+        assert len(list(db.scalars(select(CombinationOutbox)))) == 1

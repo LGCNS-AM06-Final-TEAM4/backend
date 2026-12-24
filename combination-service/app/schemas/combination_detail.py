@@ -90,6 +90,7 @@ class CurrentProduct(DetailModel):
     soldOut: bool | None
     warnings: list[WarningCode]
     allergyChecked: bool
+    categoryId: Identifier | None = None
 
 
 class CombinationItem(DetailModel):

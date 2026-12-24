@@ -10,7 +10,7 @@ from app.api.combination_details import Database, Owner, Products, expected_vers
 from app.api.common import ok, settings
 from app.schemas.combination_detail import DetailContext, DetailModel, Identifier
 from app.services.combination_editor import CombinationError
-from app.services.edit_catalog import EditCatalog, purchases, snapshot
+from app.services.edit_catalog import EditCatalog, purchases, snapshot, stored_category_id
 from app.services.item_edit import commit_items, find_item, prepare
 
 router = APIRouter(prefix="/api/v1/combinations/{combinationId}", tags=["combinations"])
@@ -46,7 +46,10 @@ async def alternatives(
     context = DetailContext.model_validate(row.context)
     item = find_item(context, itemId)
     adapter = EditCatalog(catalog)
-    source = await adapter.lookup(item.productId)
+    source = await adapter.lookup_optional(item.productId)
+    category_id = (
+        source.categoryId if source is not None else stored_category_id(row, item.productId)
+    )
     current = (
         await catalog.current(
             context.model_copy(update={"items": [item]}), owner, row.product_reviews
@@ -55,7 +58,7 @@ async def alternatives(
     if current.discountPrice is None:
         raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
     candidates = await adapter.alternatives(
-        source, sort, size, {i.productId for i in context.items}
+        category_id, sort, size, {i.productId for i in context.items}
     )
     bought = await purchases(settings(request), owner, [p.productId for p in candidates])
     return ok(

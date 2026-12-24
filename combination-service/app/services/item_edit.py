@@ -2,8 +2,9 @@
 
 from uuid import uuid4
 
-from app.schemas.combination_detail import DetailContext, ItemAssignment
+from app.schemas.combination_detail import DetailContext, ItemAssignment, SliderLevel
 from app.services.combination_editor import CombinationError, save_edit
+from app.services.edit_catalog import stored_category_id
 
 
 def find_item(context, item_id):
@@ -14,12 +15,22 @@ def find_item(context, item_id):
 
 
 def change_items(context, target, *, replace=False):
+    existing_item = next((i for i in context.items if i.itemId == target.itemId), None)
     items = [target if i.itemId == target.itemId else i for i in context.items]
-    if target not in items:
+    if existing_item is None:
         items.append(target)
     old_reason = next(
         (r.reasonMessage for r in context.sideRecommendations if r.itemId == target.itemId),
         None,
+    )
+    active_main_set = frozenset(i.itemId for i in items if i.role == "MAIN" and not i.excluded)
+    active = frozenset(i.itemId for i in items if not i.excluded)
+    is_side_restore = (
+        not replace
+        and existing_item is not None
+        and target.role == "SIDE"
+        and not target.excluded
+        and bool(active_main_set)
     )
     raw_levels = []
     prev_ids: set[str] = set()
@@ -29,7 +40,11 @@ def change_items(context, target, *, replace=False):
         if not replace:
             if target.excluded and target.itemId in ids:
                 ids.remove(target.itemId)
-            if not target.excluded and target.itemId not in ids:
+            if (
+                not target.excluded
+                and target.itemId not in ids
+                and not (is_side_restore and frozenset(original_ids) == active_main_set)
+            ):
                 ids.append(target.itemId)
         reason_message = level.reasonMessage
         composition_changed = frozenset(ids) != frozenset(original_ids)
@@ -46,8 +61,27 @@ def change_items(context, target, *, replace=False):
         )
         prev_ids = set(original_ids)
 
+    if is_side_restore and not any(
+        frozenset(level.includedItemIds) == active for level in raw_levels
+    ):
+        active_level = SliderLevel(
+            level=len(raw_levels),
+            includedItemIds=[i.itemId for i in items if not i.excluded],
+            totalAmount=0,
+            reasonMessage=None,
+        )
+        insert_at = next(
+            (
+                idx
+                for idx, level in enumerate(raw_levels)
+                if len(level.includedItemIds) > len(active)
+            ),
+            len(raw_levels),
+        )
+        raw_levels.insert(insert_at, active_level)
+
     base_empty = bool(raw_levels) and not raw_levels[0].includedItemIds
-    no_active_main = not any(i.role == "MAIN" and not i.excluded for i in items)
+    no_active_main = not active_main_set
     levels = []
     seen_sets: set[frozenset[str]] = set()
     next_level = 1 if (base_empty or no_active_main) else 0
@@ -61,7 +95,6 @@ def change_items(context, target, *, replace=False):
         levels.append(level.model_copy(update={"level": next_level}))
         next_level += 1
 
-    active = frozenset(i.itemId for i in items if not i.excluded)
     selected_level = next(
         (level.level for level in levels if frozenset(level.includedItemIds) == active),
         context.sliderLevel,
@@ -98,8 +131,13 @@ async def prepare(row, catalog, owner, item_id, change, safety):
         if product.soldOut or product.saleStatus == "SOLD_OUT":
             raise CombinationError(409, "PRODUCT_SOLD_OUT")
         if old:
-            source = await catalog.lookup(old.productId)
-            if not source.categoryId or source.categoryId != product.categoryId:
+            source = await catalog.lookup_optional(old.productId)
+            source_category_id = (
+                source.categoryId
+                if source is not None
+                else stored_category_id(row, old.productId)
+            )
+            if not source_category_id or source_category_id != product.categoryId:
                 raise CombinationError(400, "VALIDATION_ERROR")
             reviews = [r for r in reviews if r["productId"] != old.productId]
         elif product.section != change.section:
@@ -126,6 +164,7 @@ async def prepare(row, catalog, owner, item_id, change, safety):
         records[target.productId] = {
             **records.pop(old.productId),
             "productId": target.productId,
+            "categoryId": product.categoryId,
             "semanticId": product.semanticId,
             "catalogVersion": product.catalogVersion,
             "sourceRevision": product.sourceRevision,
@@ -134,6 +173,7 @@ async def prepare(row, catalog, owner, item_id, change, safety):
         records[target.productId] = {
             "productId": target.productId,
             "quantity": change.quantity,
+            "categoryId": product.categoryId,
             "semanticId": product.semanticId,
             "catalogVersion": product.catalogVersion,
             "sourceRevision": product.sourceRevision,
@@ -141,10 +181,14 @@ async def prepare(row, catalog, owner, item_id, change, safety):
     lines = []
     for item in context.items:
         line = records[item.productId]
-        price = live[item.productId].discountPrice
+        live_product = live[item.productId]
+        price = live_product.discountPrice
         if price is None:
             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
-        lines.append({**line, "unitPrice": price, "amount": price * line["quantity"]})
+        updated_line = {**line, "unitPrice": price, "amount": price * line["quantity"]}
+        if not updated_line.get("categoryId") and live_product.categoryId is not None:
+            updated_line["categoryId"] = live_product.categoryId
+        lines.append(updated_line)
     total = sum(line["amount"] for line in lines)
     calculation = {
         **row.calculation,

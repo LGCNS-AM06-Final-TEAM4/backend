@@ -13,6 +13,117 @@ from app.services.combination_editor import CombinationError, owned_combination_
 
 MAX_SEARCH_PAGES = 200
 
+# Aligns with preference-service OnboardingCatalog.java (ADR-0001-2026-12-18-FINAL)
+# plus common Korean synonyms extracted by shopping_extract.py.
+# 들깨 is intentionally not mapped to SESAME (kept as direct text matching only).
+ALLERGEN_TERM_TO_CODES: dict[str, tuple[str, ...]] = {
+    "달걀": ("EGG",),
+    "계란": ("EGG",),
+    "난류": ("EGG",),
+    "알류": ("EGG",),
+    "우유": ("MILK",),
+    "유제품": ("MILK",),
+    "치즈": ("MILK",),
+    "버터": ("MILK",),
+    "밀": ("WHEAT",),
+    "밀가루": ("WHEAT",),
+    "소맥": ("WHEAT",),
+    "메밀": ("BUCKWHEAT",),
+    "대두": ("SOY", "SOYBEAN"),
+    "콩": ("SOY", "SOYBEAN"),
+    "두부": ("SOY", "SOYBEAN"),
+    "두유": ("SOY", "SOYBEAN"),
+    "땅콩": ("PEANUT",),
+    "호두": ("WALNUT",),
+    "잣": ("PINE_NUT",),
+    "새우": ("SHRIMP",),
+    "게": ("CRAB",),
+    "갑각류": ("SHRIMP", "CRAB"),
+    "고등어": ("MACKEREL",),
+    "복숭아": ("PEACH",),
+    "토마토": ("TOMATO",),
+    "참깨": ("SESAME",),
+    "아몬드": ("ALMOND",),
+    "캐슈너트": ("CASHEW",),
+    "캐슈넛": ("CASHEW",),
+    "견과류": ("PEANUT", "WALNUT", "PINE_NUT", "ALMOND", "CASHEW"),
+    "닭고기": ("CHICKEN",),
+    "닭": ("CHICKEN",),
+    "돼지고기": ("PORK",),
+    "돼지": ("PORK",),
+    "쇠고기": ("BEEF",),
+    "소고기": ("BEEF",),
+    "오징어": ("SQUID",),
+    "조개류전체": ("SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"),
+    "조개류": ("SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"),
+    "조개": ("SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"),
+    "패류": ("SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"),
+    "굴": ("SHELLFISH", "OYSTER"),
+    "전복": ("SHELLFISH", "ABALONE"),
+    "홍합": ("SHELLFISH", "MUSSEL"),
+    "아황산류": ("SULFITE",),
+    "아황산": ("SULFITE",),
+    "아황산염": ("SULFITE",),
+    "egg": ("EGG",),
+    "eggs": ("EGG",),
+    "milk": ("MILK",),
+    "wheat": ("WHEAT",),
+    "buckwheat": ("BUCKWHEAT",),
+    "soy": ("SOY", "SOYBEAN"),
+    "soybean": ("SOY", "SOYBEAN"),
+    "peanut": ("PEANUT",),
+    "peanuts": ("PEANUT",),
+    "walnut": ("WALNUT",),
+    "pine_nut": ("PINE_NUT",),
+    "pinenut": ("PINE_NUT",),
+    "shrimp": ("SHRIMP",),
+    "crab": ("CRAB",),
+    "mackerel": ("MACKEREL",),
+    "peach": ("PEACH",),
+    "tomato": ("TOMATO",),
+    "sesame": ("SESAME",),
+    "almond": ("ALMOND",),
+    "cashew": ("CASHEW",),
+    "chicken": ("CHICKEN",),
+    "pork": ("PORK",),
+    "beef": ("BEEF",),
+    "squid": ("SQUID",),
+    "shellfish": ("SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"),
+    "oyster": ("SHELLFISH", "OYSTER"),
+    "abalone": ("SHELLFISH", "ABALONE"),
+    "mussel": ("SHELLFISH", "MUSSEL"),
+    "sulfite": ("SULFITE",),
+    "sulfites": ("SULFITE",),
+}
+
+
+def normalize_allergy_codes(terms) -> set[str]:
+    codes: set[str] = set()
+    for raw in terms:
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        compact = "".join(cleaned.split()).casefold()
+        mapped = ALLERGEN_TERM_TO_CODES.get(compact)
+        if mapped:
+            codes.update(mapped)
+        elif cleaned.isascii():
+            codes.add(cleaned.upper())
+    return codes
+
+
+def stored_category_id(row, product_id: str) -> str | None:
+    for collection in (row.calculation.get("items") or [], row.product_reviews or []):
+        for entry in collection:
+            if not isinstance(entry, dict) or entry.get("productId") != product_id:
+                continue
+            category_id = entry.get("categoryId")
+            if isinstance(category_id, str) and category_id.strip():
+                return category_id.strip()
+    return None
+
 
 def _encode_cursor(state: dict) -> str:
     raw = json.dumps(state, separators=(",", ":"), sort_keys=True).encode("utf-8")
@@ -79,15 +190,18 @@ class Candidate(BaseModel):
 
     def review(self, safety):
         allergies, exclusions = safety
+        allergy_codes = normalize_allergy_codes(allergies)
         names = [self.name, self.semanticId or ""]
         names += [i.get("name") or "" for i in self.ingredients]
         codes = {
-            a.get("allergenCode")
+            a["allergenCode"].strip().upper()
             for a in self.allergens
-            if a.get("allergenCode") and a.get("relationType") in (None, "CONTAINS", "MAY_CONTAIN")
+            if isinstance(a.get("allergenCode"), str)
+            and a["allergenCode"].strip()
+            and a.get("relationType") in (None, "CONTAINS", "MAY_CONTAIN")
         }
         warnings = []
-        if codes & allergies or any(x in name for x in allergies if x for name in names):
+        if codes & allergy_codes or any(x in name for x in allergies if x for name in names):
             warnings.append("ALLERGY")
         if any(x in name for x in exclusions if x for name in names):
             warnings.append("CANNOT_EAT")
@@ -102,6 +216,7 @@ class Candidate(BaseModel):
             "discountPrice": self.discountPrice,
             "soldOut": self.soldOut,
             "saleStatus": self.saleStatus,
+            "categoryId": self.categoryId,
         }
 
     def display(self, safety):
@@ -125,15 +240,15 @@ def snapshot(db, combination_id, owner):
             else {}
         )
         allergies = {
-            x
+            x.strip()
             for x in list(profile.get("allergyCodes") or [])
             + list(conditions.get("allergens") or [])
-            if x
+            if isinstance(x, str) and x.strip()
         }
         exclusions = {
-            x
+            x.strip()
             for x in list(profile.get("exclusions") or []) + list(conditions.get("excludes") or [])
-            if x
+            if isinstance(x, str) and x.strip()
         }
         return row, (allergies, exclusions)
     finally:
@@ -145,6 +260,20 @@ async def request_data(client, method, path, headers, **kwargs):
         response = await client.request(method, path, headers=headers, **kwargs)
         if response.status_code == 400:
             raise CombinationError(400, "VALIDATION_ERROR")
+        if response.status_code in (409, 410):
+            try:
+                err_body = response.json()
+                err_code = (
+                    (err_body.get("error") or {}).get("code")
+                    if isinstance(err_body, dict)
+                    else None
+                )
+            except ValueError:
+                err_code = None
+            if (response.status_code == 409 and err_code == "STALE_CURSOR") or (
+                response.status_code == 410 and err_code == "SEARCH_QUERY_EXPIRED"
+            ):
+                raise CombinationError(400, "VALIDATION_ERROR")
         response.raise_for_status()
         body = response.json()
         if body["success"] is True and isinstance(body["data"]["items"], list):
@@ -162,9 +291,9 @@ class EditCatalog:
         self.headers = {"X-Internal-Key": catalog.internal_key}
         self.current = catalog.current
 
-    async def fetch(self, ids):
+    async def fetch_batch(self, ids: list[str]) -> tuple[dict[str, Candidate], set[str]]:
         if not ids:
-            return []
+            return {}, set()
         data = await request_data(
             self.client,
             "POST",
@@ -177,15 +306,43 @@ class EditCatalog:
         except ValidationError:
             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
         found = {i.productId: i for i in rows}
-        if len(found) != len(rows) or set(ids) != set(found):
+        not_found_raw = data.get("notFoundIds", [])
+        if not isinstance(not_found_raw, list) or any(
+            not isinstance(pid, str) for pid in not_found_raw
+        ):
+            raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
+        missing = set(not_found_raw)
+        if (
+            len(found) != len(rows)
+            or len(missing) != len(not_found_raw)
+            or (set(found) & missing)
+            or (set(found) | missing != set(ids))
+        ):
+            raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
+        return found, missing
+
+    async def fetch(self, ids):
+        if not ids:
+            return []
+        found, missing = await self.fetch_batch(ids)
+        if missing:
             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
         return [found[i] for i in ids]
 
-    async def lookup(self, pid):
-        return (await self.fetch([pid]))[0]
+    async def lookup(self, pid: str) -> Candidate:
+        found, missing = await self.fetch_batch([pid])
+        if pid in missing:
+            raise CombinationError(404, "PRODUCT_NOT_FOUND")
+        return found[pid]
 
-    async def alternatives(self, source, sort, size, existing):
-        if not source.categoryId:
+    async def lookup_optional(self, pid: str) -> Candidate | None:
+        found, missing = await self.fetch_batch([pid])
+        if pid in missing:
+            return None
+        return found[pid]
+
+    async def alternatives(self, category_id: str | None, sort, size, existing):
+        if not category_id:
             return []
         data = await request_data(
             self.client,
@@ -193,7 +350,7 @@ class EditCatalog:
             "/internal/v1/products/candidates",
             self.headers,
             params={
-                "categoryId": source.categoryId,
+                "categoryId": category_id,
                 "excludeSoldOut": "true",
                 "sort": sort,
                 "size": min(100, size + len(existing)),
@@ -207,7 +364,7 @@ class EditCatalog:
             p
             for p in rows
             if p.productId not in existing
-            and p.categoryId == source.categoryId
+            and p.categoryId == category_id
             and p.soldOut is False
             and p.saleStatus == "ON_SALE"
             and p.discountPrice is not None

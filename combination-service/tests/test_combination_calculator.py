@@ -1,14 +1,18 @@
 import asyncio
-from copy import deepcopy
-from decimal import Decimal
 import json
-from pathlib import Path
 import subprocess
 import sys
 import unittest
+from copy import deepcopy
+from decimal import Decimal
+from pathlib import Path
 
 from app.services.combination_calculator import calculate_combination
-from app.services.combination_catalog import CatalogError, SampleCandidateProvider, parse_cat_i02_response
+from app.services.combination_catalog import (
+    CatalogError,
+    SampleCandidateProvider,
+    parse_cat_i02_response,
+)
 from app.services.combination_models import CalculationInputError, parse_calculation_input
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,8 +43,13 @@ class CombinationCalculatorTests(unittest.TestCase):
         self.assertEqual(self.calculate(), self.calculate())
 
     def test_sample_cli_reproduces_checked_in_example(self):
-        process = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/calculate_combination.py'),
-            '--fixture', str(FIXTURE / 'sample.json')], capture_output=True, text=True, encoding='utf-8')
+        process = subprocess.run(
+            [sys.executable, '-B', str(ROOT / 'scripts/calculate_combination.py'), '--fixture', str(FIXTURE / 'sample.json')],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            check=False,
+        )
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(json.loads(process.stdout), json.loads((FIXTURE / 'expected.json').read_text(encoding='utf-8')))
 
@@ -194,3 +203,11 @@ class CombinationCalculatorTests(unittest.TestCase):
         self.assertEqual(result['items'], [])
         self.assertIsNone(result['totalAmount'])
         self.assertTrue(all('PACKAGE_SPEC_UNVERIFIED' in item['codes'] for item in result['candidateExclusions']))
+
+    def test_preserves_optional_category_id_from_catalog_candidates(self):
+        for item in self.rice_items():
+            item['categoryId'] = 'cat-rice'
+        result = self.calculate()
+        by_pid = {row['productId']: row for row in result['items']}
+        self.assertEqual(by_pid['0001002']['categoryId'], 'cat-rice')
+        self.assertNotIn('categoryId', by_pid['0002001'])

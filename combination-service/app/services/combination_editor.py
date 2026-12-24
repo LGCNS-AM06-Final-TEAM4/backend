@@ -145,20 +145,42 @@ def store_completed_combination(
     context = slider_context(context)
     response = render(calculation, context, products)
     context = context.model_copy(update={"sliderLevels": response.sliderLevels})
+    product_categories = {
+        product.productId: product.categoryId
+        for product in products
+        if product.categoryId is not None
+    }
+    stored_calculation = calculation
+    if product_categories and isinstance(calculation.get("items"), list):
+        stored_items = []
+        changed_calc = False
+        for item in calculation["items"]:
+            if (
+                isinstance(item, dict)
+                and not item.get("categoryId")
+                and item.get("productId") in product_categories
+            ):
+                stored_items.append({**item, "categoryId": product_categories[item["productId"]]})
+                changed_calc = True
+            else:
+                stored_items.append(item)
+        if changed_calc:
+            stored_calculation = {**calculation, "items": stored_items}
     row = Combination(
         id=context.combinationId, owner=owner, version=context.version,
-        calculation=calculation, context=context.model_dump(mode="json"),
+        calculation=stored_calculation, context=context.model_dump(mode="json"),
         product_reviews=[{
             "productId": product.productId, "skuId": product.skuId,
             "warnings": product.warnings, "allergyChecked": product.allergyChecked,
             "name": product.name, "imageUrl": product.imageUrl,
             "price": product.price, "discountPrice": product.discountPrice,
             "saleStatus": product.saleStatus, "soldOut": product.soldOut,
+            **({"categoryId": product.categoryId} if product.categoryId is not None else {}),
         } for product in products],
     )
     db.add(row)
     db.flush()
-    append_draft_outbox(db, owner, context, calculation)
+    append_draft_outbox(db, owner, context, stored_calculation)
     return row
 
 
