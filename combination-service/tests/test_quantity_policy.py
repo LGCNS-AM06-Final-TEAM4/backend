@@ -321,3 +321,48 @@ def test_shared_product_keeps_an_amount_in_another_unit():
         [item] = calculate(*lines)["items"]
         assert (item["quantity"], item["requiredQuantity"], item["amount"]) == (2, "2", 7000)
         assert item["quantityBasis"] == "KNOWN_AMOUNT_ONLY"
+
+
+class ChangingProvider:
+    """The shared pepper product changes after some requests, as if Catalog was updated."""
+
+    def __init__(self, change, after):
+        self.old, self.new = responses(), responses(lambda row: {**row, **change})
+        self.after, self.calls = after, 0
+
+    async def candidates(self, semantic_id, name):
+        self.calls += 1
+        supplied = self.new if self.after(self.calls) else self.old
+        return await SampleCandidateProvider(supplied).candidates(semantic_id, name)
+
+
+PEPPERS = (
+    line(1, "빨강파프리카", "REDPEPPER", "2", "ea"),
+    line(2, "노랑파프리카", "YELLOWPEPPER", "2", "ea"),
+)
+
+
+@pytest.mark.parametrize("change", [{"discountPrice": 9000}, {"sourceRevision": "7"}])
+def test_product_changed_between_ingredients_is_fetched_again(change):
+    provider = ChangingProvider(change, after=lambda call: call > 1)
+    result = asyncio.run(calculate_combination(parse_calculation_input(data(*PEPPERS)), provider))
+    [item] = result["items"]
+    assert (result["status"], provider.calls, item["quantity"]) == ("SUCCEEDED", 4, 2)
+    assert item["unitPrice"] == change.get("discountPrice", 3500)
+    assert item["amount"] == result["totalAmount"] == item["unitPrice"] * 2
+    assert item["sourceRevision"] == change.get("sourceRevision", "0")
+
+
+@pytest.mark.parametrize("change", [{"discountPrice": 9000}, {"sourceRevision": "7"}])
+def test_product_that_keeps_changing_fails(change):
+    provider = ChangingProvider(change, after=lambda call: call % 2 == 0)
+    result = asyncio.run(calculate_combination(parse_calculation_input(data(*PEPPERS)), provider))
+    assert (result["status"], result["items"], result["totalAmount"]) == ("FAILED", [], None)
+    assert result["error"]["code"] == "CATALOG_PRODUCT_CHANGED"
+    assert provider.calls == 4
+
+
+def test_unchanged_products_are_fetched_once():
+    provider = ChangingProvider({}, after=lambda call: False)
+    asyncio.run(calculate_combination(parse_calculation_input(data(*PEPPERS)), provider))
+    assert provider.calls == 2

@@ -90,6 +90,7 @@
 | Catalog 재료 연결이 준비되지 않음 | 작업 실패 `CATALOG_DATA_NOT_READY` |
 | Catalog 오류, 내부 키 불일치 | 작업 실패 `CATALOG_UNAVAILABLE` |
 | 상품 배치 버전이 다름 | 작업 실패 `CATALOG_VERSION_MISMATCH` |
+| 다시 조회해도 같은 상품의 가격이나 revision이 재료마다 다름 | 작업 실패 `CATALOG_PRODUCT_CHANGED` |
 | 상품 후보, 판매가, 포장량이 없음 | 작업 실패 `COMBINATION_INCOMPLETE` |
 
 ## 켜는 순서

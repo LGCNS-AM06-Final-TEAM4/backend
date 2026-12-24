@@ -62,7 +62,9 @@ skuId, 장바구니·주문 가능한 SKU 식별자 해석은 이번 계산 결�
    정책 이름은 MIN_PURCHASE_COST_THEN_PRODUCT_ID_V1이다. 개인화 랭킹을 구현한 것은 아니다.
 9. 두 재료가 같은 상품을 고르면 한 항목으로 합친다. 아는 양을 모두 더한 뒤 포장 수를 한 번만 구하므로
    재료 순서와 관계없이 결과가 같다.
-10. catalogVersion을 입력 판으로 고정한다. 다른 판이 섞이면 전체 계산을 실패시킨다.
+10. 상품 후보를 모두 조회한 뒤 계산한다. 여러 재료에 연결된 상품의 판매가·판매 상태·sourceRevision이 조회마다 다르면
+    전체를 한 번 다시 조회하고, 그래도 다르면 실패한다. 한 조합에 같은 상품의 두 가격을 섞지 않는다.
+11. catalogVersion을 입력 판으로 고정한다. 다른 판이 섞이면 전체 계산을 실패시킨다.
 
 부분 재료가 미해결이면 knownSubtotal만 제공하고 totalAmount는 null로 둔다.
 후보 가격은 공급된 카탈로그 판의 값이며 실시간 결제 금액·재고 확보·배송비를 보장하지 않는다.
@@ -86,6 +88,7 @@ skuId, 장바구니·주문 가능한 SKU 식별자 해석은 이번 계산 결�
 | FAILED / CATALOG_UNAVAILABLE | 기타 카탈로그 서비스 오류 |
 | FAILED / CATALOG_RESPONSE_INVALID | 깨진 응답·잘못된 ID/가격 타입·중복 상품 ID 등 |
 | FAILED / CATALOG_VERSION_MISMATCH | 입력에 고정한 카탈로그 판과 응답 판 불일치 |
+| FAILED / CATALOG_PRODUCT_CHANGED | 다시 조회해도 같은 상품의 가격·판매 상태·revision이 재료마다 다름 |
 
 candidateExclusions에는 SOLD_OUT, SALE_STATUS_UNKNOWN, SALE_STATUS_CONFLICT, PRICE_UNKNOWN,
 PRICE_NOT_POSITIVE, SEMANTIC_ID_MISMATCH, ALLERGEN_CONFLICT, ALLERGEN_DATA_MISSING, EXCLUDED_TERM,

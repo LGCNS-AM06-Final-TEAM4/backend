@@ -129,18 +129,37 @@ def merge_same_product(items, package_specs):
     return merged
 
 
+def conflicting_product(candidates):
+    """An ingredient that saw another price or revision of a product than an earlier one did."""
+    seen = {}
+    for semantic_id, rows in candidates.items():
+        for row in rows:
+            snapshot = (row.selling_price_krw, row.source_revision, row.sale_status, row.sold_out)
+            if seen.setdefault(row.product_id, snapshot) != snapshot:
+                return semantic_id
+    return None
+
+
 async def fetch_candidates(request, names, provider):
-    """({semantic ID: candidates}, None) or (None, error)."""
-    candidates = {}
-    for semantic_id, name in names.items():
-        try:
-            rows = await provider.candidates(semantic_id, name)
-        except CatalogError as error:
-            return None, {'code': error.code, 'semanticId': semantic_id}
-        if any(row.catalog_version != request.catalog_version for row in rows):
-            return None, {'code': 'CATALOG_VERSION_MISMATCH', 'semanticId': semantic_id}
-        candidates[semantic_id] = rows
-    return candidates, None
+    """({semantic ID: candidates}, None) from one consistent view of Catalog, or (None, error).
+
+    A product can be linked to several ingredients and change between two requests. Everything is
+    then fetched once more; a combination never mixes two prices of one product.
+    """
+    for _ in range(2):
+        candidates = {}
+        for semantic_id, name in names.items():
+            try:
+                rows = await provider.candidates(semantic_id, name)
+            except CatalogError as error:
+                return None, {'code': error.code, 'semanticId': semantic_id}
+            if any(row.catalog_version != request.catalog_version for row in rows):
+                return None, {'code': 'CATALOG_VERSION_MISMATCH', 'semanticId': semantic_id}
+            candidates[semantic_id] = rows
+        conflict = conflicting_product(candidates)
+        if conflict is None:
+            return candidates, None
+    return None, {'code': 'CATALOG_PRODUCT_CHANGED', 'semanticId': conflict}
 
 
 async def calculate_combination(request: CalculationInput, provider: CandidateProvider):
