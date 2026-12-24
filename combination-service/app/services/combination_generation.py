@@ -78,6 +78,7 @@ async def generate_completed_combination(
     calculation["knownSubtotal"] = calculation["totalAmount"]
     context = context.model_copy(update={
         "items": items, "sliderLevel": 0, "sideRecommendations": reasons,
+        "situationKey": request.profile.situation,
         "recommendationGeneration": RecommendationGeneration(
             provider="OPENAI" if settings.llm_mode == "live" else "MOCK",
             model=settings.resolved_recommendation_model, promptVersion=PROMPT_VERSION,

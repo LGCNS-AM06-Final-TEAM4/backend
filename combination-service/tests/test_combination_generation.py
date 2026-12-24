@@ -125,18 +125,19 @@ async def test_real_sdk_batch_then_fe_slider_without_recalling_llm(live_generati
         assert repeated.json() == first.json()
         path = f"/api/v1/combinations/{generation_request.context.combinationId}"
         for version, level, amount in [(1, 1, 8000), (2, 2, 8800), (3, 0, 7500)]:
-            changed = await c.patch(path, headers={"X-User-Id": "user-1"}, json={
-                "version": version, "sliderLevel": level, "title": "변경한 이름",
+            changed = await c.patch(path, headers={
+                "X-User-Id": "user-1", "If-Match": str(version),
+            }, json={
+                "sliderLevel": level, "title": "변경한 이름",
             })
             assert changed.status_code == 200
             result = changed.json()["data"]
             assert result["totalAmount"] == amount
-            assert result["mainItems"] == initial["mainItems"]
-            assert result["sideRecommendations"] == initial["sideRecommendations"]
-            assert result["sliderLevels"][level]["reasonMessage"] == (
-                "메인 상품을 유지한 기본 구성입니다." if level == 0 else
-                initial["sideRecommendations"][level - 1]["reasonMessage"])
-            assert (await c.get(path, headers={"X-User-Id": "user-1"})).json() == changed.json()
+            assert result["sliderLevel"] == level
+            assert result["version"] == version + 1
+            detail = (await c.get(path, headers={"X-User-Id": "user-1"})).json()["data"]
+            assert detail["mainItems"] == initial["mainItems"]
+            assert detail["sideRecommendations"] == initial["sideRecommendations"]
         assert len(calls) == 1
 
 

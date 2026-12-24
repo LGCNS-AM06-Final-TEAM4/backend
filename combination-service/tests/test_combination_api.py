@@ -51,20 +51,35 @@ async def test_get_patch_and_fresh_get_match(api):
         assert first.status_code == 200
         before = first.json()["data"]
         assert before["totalAmount"] == 8500
-        changed = await client.patch(path, json={
-            "version": 1, "sliderLevel": 0, "title": "새 이름",
+        changed = await client.patch(path, headers={"If-Match": "1"}, json={
+            "sliderLevel": 0, "title": "새 이름",
         })
         assert changed.status_code == 200
         data = changed.json()["data"]
         assert data["title"] == "새 이름" and data["sliderLevel"] == 0
         assert data["totalAmount"] == 7500 and data["version"] == 2
-        assert data["mainItems"] == before["mainItems"]
+        assert data["itemCount"] == 2
         assert data["draftSavedAt"] != before["draftSavedAt"]
-        assert (await client.get(path)).json() == changed.json()
-        stale = await client.patch(path, json={"version": 1, "title": "오래된 변경"})
+        fresh = await client.get(path)
+        assert fresh.status_code == 200
+        stale = await client.patch(path, headers={"If-Match": "1"}, json={"title": "오래된 변경"})
         assert stale.status_code == 409
-        assert stale.json()["error"]["code"] == "COMBINATION_VERSION_CONFLICT"
+        assert stale.json()["error"]["code"] == "VERSION_CONFLICT"
     assert products.calls == 3
+
+
+@pytest.mark.asyncio
+async def test_patch_requires_if_match(api):
+    app, _, path = api
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"X-User-Id": "user-1"},
+    ) as client:
+        for headers in ({}, {"If-Match": "0"}, {"If-Match": "abc"}):
+            response = await client.patch(path, headers=headers, json={"title": "변경"})
+            assert response.status_code == 428
+            assert response.json()["error"]["code"] == "PRECONDITION_REQUIRED"
 
 
 @pytest.mark.asyncio
@@ -72,36 +87,41 @@ async def test_get_patch_and_fresh_get_match(api):
 async def test_ownership_checked_before_catalog(api, method):
     app, products, path = api
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
-        kwargs = {"json": {"version": 1, "sliderLevel": 0}} if method == "PATCH" else {}
+        kwargs = {"json": {"sliderLevel": 0}} if method == "PATCH" else {}
         for headers, status in [({}, 401), ({"X-User-Id": "user-2"}, 403),
                                 ({"X-User-Id": "user-1,user-2"}, 401)]:
-            response = await c.request(method, path, headers=headers, **kwargs)
+            request_headers = dict(headers)
+            if method == "PATCH":
+                request_headers["If-Match"] = "1"
+            response = await c.request(method, path, headers=request_headers, **kwargs)
             assert response.status_code == status
             assert response.json()["success"] is False
-        duplicated = await c.request(method, path,
-                                     headers=[("X-User-Id", "user-1"),
-                                              ("X-User-Id", "user-2")], **kwargs)
+        duplicated_headers = [("X-User-Id", "user-1"), ("X-User-Id", "user-2")]
+        if method == "PATCH":
+            duplicated_headers.append(("If-Match", "1"))
+        duplicated = await c.request(method, path, headers=duplicated_headers, **kwargs)
         assert duplicated.status_code == 401
+        missing_headers = {"X-User-Id": "user-1"}
+        if method == "PATCH":
+            missing_headers["If-Match"] = "1"
         missing = await c.request(method, "/api/v1/combinations/missing",
-                                  headers={"X-User-Id": "user-1"}, **kwargs)
+                                  headers=missing_headers, **kwargs)
         assert missing.status_code == 404
     assert products.calls == 0
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [
-    {}, {"version": 1}, {"version": 1, "title": " "}, {"version": 1, "title": "x" * 101},
-    {"version": 1, "title": None}, {"version": 1, "sliderLevel": None},
-    {"version": 1, "sliderLevel": True}, {"version": 1, "sliderLevel": -1},
-    {"version": 1, "sliderLevel": "0"}, {"version": 1, "sliderLevel": 99},
-    {"version": 1, "title": "ok", "mainItems": []},
+    {}, {"title": " "}, {"title": "x" * 101}, {"title": None}, {"sliderLevel": None},
+    {"sliderLevel": True}, {"sliderLevel": -1}, {"sliderLevel": "0"}, {"sliderLevel": 99},
+    {"title": "ok", "mainItems": []}, {"version": 1, "title": "구버전 본문"},
 ])
 async def test_invalid_change_does_not_mutate(api, body):
     app, _, path = api
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
                                  headers={"X-User-Id": "user-1"}) as c:
         before = (await c.get(path)).json()
-        assert (await c.patch(path, json=body)).status_code == 400
+        assert (await c.patch(path, headers={"If-Match": "1"}, json=body)).status_code == 400
         assert (await c.get(path)).json() == before
 
 
@@ -112,7 +132,7 @@ async def test_catalog_failure_does_not_save(api):
                                  headers={"X-User-Id": "user-1"}) as c:
         before = (await c.get(path)).json()
         products.unavailable = True
-        assert (await c.patch(path, json={"version": 1, "title": "미저장"})).status_code == 503
+        assert (await c.patch(path, headers={"If-Match": "1"}, json={"title": "미저장"})).status_code == 503
         products.unavailable = False
         assert (await c.get(path)).json() == before
 
@@ -125,12 +145,13 @@ async def test_title_only_then_level_only_and_sold_out(api, completed):
     })
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
                                  headers={"X-User-Id": "user-1"}) as c:
-        title = (await c.patch(path, json={"version": 1, "title": "이름만 변경"})).json()["data"]
+        title = (await c.patch(path, headers={"If-Match": "1"}, json={"title": "이름만 변경"})).json()["data"]
         assert title["sliderLevel"] == 1 and title["totalAmount"] == 5500
-        level = (await c.patch(path, json={"version": 2, "sliderLevel": 0})).json()["data"]
+        level = (await c.patch(path, headers={"If-Match": "2"}, json={"sliderLevel": 0})).json()["data"]
         assert level["title"] == "이름만 변경" and level["totalAmount"] == 4500
-        assert level["soldOutCount"] == 1
-        assert (await c.get(path)).json()["data"] == level
+        fresh = (await c.get(path)).json()["data"]
+        assert fresh["soldOutCount"] == 1
+        assert fresh["title"] == level["title"]
 
 
 @pytest.mark.asyncio
@@ -140,7 +161,7 @@ async def test_commit_failure_rolls_back_change(api, monkeypatch):
                                  headers={"X-User-Id": "user-1"}) as c:
         before = (await c.get(path)).json()
         monkeypatch.setattr(Session, "commit", Mock(side_effect=SQLAlchemyError("private SQL")))
-        failed = await c.patch(path, json={"version": 1, "title": "저장 실패"})
+        failed = await c.patch(path, headers={"If-Match": "1"}, json={"title": "저장 실패"})
         assert failed.status_code == 503
         assert "private SQL" not in failed.text
         assert (await c.get(path)).json() == before
@@ -154,7 +175,7 @@ async def test_unknown_price_is_not_zero_or_saved(api, completed):
         before = (await c.get(path)).json()
         original = completed[2][0]
         completed[2][0] = original.model_copy(update={"discountPrice": None})
-        failed = await c.patch(path, json={"version": 1, "title": "저장 실패"})
+        failed = await c.patch(path, headers={"If-Match": "1"}, json={"title": "저장 실패"})
         assert failed.status_code == 409
         assert failed.json()["error"]["code"] == "CURRENT_PRICE_UNKNOWN"
         completed[2][0] = original

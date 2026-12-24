@@ -1,3 +1,4 @@
+import asyncio
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
 from app.services.combination_detail import DetailAssemblyError
 from app.services.combination_editor import CombinationError
+from app.services.event_publisher import publish_combination_outbox
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
 
@@ -32,7 +34,14 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 f'Ingredient dictionary load failed at {dictionary_path()}: {error}. '
                 'Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT.'
             ) from error
-        yield
+        publisher_task = asyncio.create_task(
+            publish_combination_outbox(app_settings or get_settings())
+        )
+        try:
+            yield
+        finally:
+            publisher_task.cancel()
+            await asyncio.gather(publisher_task, return_exceptions=True)
 
     version = app_settings.app_version if app_settings is not None else APP_VERSION
     app = FastAPI(

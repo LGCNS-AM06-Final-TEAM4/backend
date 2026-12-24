@@ -15,20 +15,27 @@
 - CMB-011: `GET /api/v1/combinations/{combinationId}`
 - CMB-012: `PATCH /api/v1/combinations/{combinationId}`
 - 성공 응답은 `{"success": true, "data": <CombinationDetail>, "error": null}`이다.
-- 변경 요청은 현재 `version`과 `title` 또는 `sliderLevel`을 포함한다. 두 항목을 함께 바꿀 수도 있다.
+- 변경 요청은 본문에 `title` 또는 `sliderLevel`을 포함하고, `If-Match` 헤더에 현재 조합
+  version을 보내야 한다. 두 항목을 함께 바꿀 수도 있다.
+- 본문에 `version`을 넣는 구버전 형식은 `VALIDATION_ERROR`다.
+- `If-Match`가 없거나 정수가 아니면 428 `PRECONDITION_REQUIRED`다.
 - 제목은 앞뒤 공백 없이 1~100자, 단계는 사전 계산된 0 이상의 정수다.
   null, 빈 변경, 문자열 단계, 임의 상품·수량 변경 필드는 400 `VALIDATION_ERROR`다.
 - 범위 밖 단계는 400 `INVALID_SLIDER_LEVEL`, 오래된 version은 409
-  `COMBINATION_VERSION_CONFLICT`다. 충돌 시 상세를 다시 조회한 뒤 수정한다.
+  `VERSION_CONFLICT`다. 충돌 시 상세를 다시 조회한 뒤 수정한다.
 - 변경 성공 시 version이 1 증가하고 draftSavedAt이 UTC 시각으로 갱신된다.
-  응답에는 변경된 전체 상세가 담기며, 독립 DB 세션의 재조회에서도 같은 값이 반환된다.
+  응답에는 CMB-012 명세의 조합명·단계·금액·includedItemIds·version·draftSavedAt가 담긴다.
+  독립 DB 세션의 CMB-011 재조회에서도 같은 값이 반환된다.
+  성공한 초기 생성과 편집은 `outbox_event`에 EVT-005 `DRAFT`를 같은 DB 트랜잭션으로 기록하고,
+  발행기가 `combination-events / CombinationSaveRequested`로 전달한다.
 
 ```http
 PATCH /api/v1/combinations/combination-sample-001
 X-User-Id: user-1
+If-Match: 1
 Content-Type: application/json
 
-{"version": 1, "sliderLevel": 0, "title": "새 이름"}
+{"sliderLevel": 0, "title": "새 이름"}
 ```
 
 가상 테스트의 주요 응답 값:

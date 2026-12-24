@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     app_env: str = "local"
     server_port: int = 8085
     catalog_service_url: str = "http://catalog-service:8082"
+    order_service_url: str = ""
 
     db_host: str = "localhost"
     db_port: int = 5432
@@ -31,6 +32,9 @@ class Settings(BaseSettings):
     redis_ssl: bool = False
     redis_password: str | None = None
     redis_url: str | None = None
+    event_outbox_stream: str = "combination-events"
+    event_outbox_event_type: str = "CombinationSaveRequested"
+    event_outbox_poll_seconds: float = 1.0
 
     llm_mode: Literal["mock", "live"] = "mock"
     openai_api_key: str = ""

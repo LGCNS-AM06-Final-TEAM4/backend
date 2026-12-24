@@ -2,11 +2,12 @@
 
 import logging
 from datetime import UTC, datetime
+from uuid import uuid4
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.models.combination import Combination
+from app.models.combination import Combination, CombinationOutbox
 from app.schemas.combination_detail import CurrentProduct, DetailContext, SliderLevel
 from app.services.combination_detail import DetailAssemblyError, assemble_combination_detail
 
@@ -76,6 +77,56 @@ def render(calculation: dict, context: DetailContext, products: list[CurrentProd
     return result.response
 
 
+def append_draft_outbox(
+    db: Session, owner: str, context: DetailContext, calculation: dict,
+) -> CombinationOutbox:
+    quantities = {
+        row["productId"]: row["quantity"]
+        for row in calculation.get("items", [])
+        if isinstance(row, dict)
+    }
+    items = [
+        {
+            "productId": item.productId,
+            "skuId": item.skuId,
+            "quantity": quantities.get(item.productId, 1),
+            "role": item.role,
+        }
+        for item in context.items
+        if not item.excluded
+    ]
+    occurred_at = datetime.now(UTC)
+    event_id = str(uuid4())
+    payload = {
+        "eventId": event_id,
+        "userId": owner,
+        "combinationId": context.combinationId,
+        "action": "DRAFT",
+        "version": context.version,
+        "situationKey": context.situationKey,
+        "mode": context.mode,
+        "servings": context.servings,
+        "title": context.title,
+        "imageUrl": context.imageUrl,
+        "items": items,
+        "occurredAt": occurred_at.isoformat().replace("+00:00", "Z"),
+    }
+    row = CombinationOutbox(
+        event_id=event_id,
+        event_type="CombinationSaveRequested",
+        aggregate_type="Combination",
+        aggregate_id=context.combinationId,
+        aggregate_revision=context.version,
+        schema_version="1",
+        payload=payload,
+        occurred_at=occurred_at,
+        published_at=None,
+        attempt_count=0,
+    )
+    db.add(row)
+    return row
+
+
 def store_completed_combination(
     db: Session, owner: str, calculation: dict, context: DetailContext,
     products: list[CurrentProduct],
@@ -98,6 +149,7 @@ def store_completed_combination(
     )
     db.add(row)
     db.flush()
+    append_draft_outbox(db, owner, context, calculation)
     return row
 
 
@@ -110,9 +162,10 @@ def owned_combination(db: Session, combination_id: str, owner: str) -> Combinati
     return row
 
 
-def edit_combination(db: Session, row: Combination, change, products: list[CurrentProduct]):
-    if row.version != change.version:
-        raise CombinationError(409, "COMBINATION_VERSION_CONFLICT")
+def edit_combination(db: Session, row: Combination, change, products: list[CurrentProduct],
+                     expected_version: int):
+    if row.version != expected_version:
+        raise CombinationError(409, "VERSION_CONFLICT")
     context = DetailContext.model_validate(row.context)
     if change.sliderLevel is not None:
         context = select_level(context, change.sliderLevel)
@@ -125,11 +178,12 @@ def edit_combination(db: Session, row: Combination, change, products: list[Curre
     context = context.model_copy(update={"sliderLevels": response.sliderLevels})
     changed = db.execute(
         update(Combination).where(Combination.id == row.id, Combination.owner == row.owner,
-                                  Combination.version == change.version)
+                                  Combination.version == row.version)
         .values(context=context.model_dump(mode="json"), version=context.version)
         .execution_options(synchronize_session=False)
     )
     if changed.rowcount != 1:
-        raise CombinationError(409, "COMBINATION_VERSION_CONFLICT")
+        raise CombinationError(409, "VERSION_CONFLICT")
+    append_draft_outbox(db, row.owner, context, row.calculation)
     db.commit()
     return response

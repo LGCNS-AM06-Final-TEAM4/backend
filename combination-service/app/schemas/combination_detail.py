@@ -64,6 +64,9 @@ class DetailContext(DetailModel):
     pantryLabels: dict[Identifier, Identifier]
     sideRecommendations: list[SideReason] = Field(default_factory=list)
     recommendationGeneration: RecommendationGeneration | None = None
+    situationKey: Identifier = "GENERAL"
+    mode: Literal["COOK", "PREPARED"] = "COOK"
+    servings: Quantity = 1
 
     @field_validator("draftSavedAt")
     @classmethod
@@ -126,7 +129,6 @@ class CombinationDetail(DetailModel):
 
 
 class CombinationUpdate(DetailModel):
-    version: Quantity
     title: Annotated[str, Field(strict=True, min_length=1, max_length=100),
                      AfterValidator(nonblank)] | None = None
     sliderLevel: Money | None = None
@@ -138,3 +140,14 @@ class CombinationUpdate(DetailModel):
         if any(getattr(self, name) is None for name in self.model_fields_set):
             raise ValueError("explicit null is not allowed")
         return self
+
+
+class CombinationUpdateResult(DetailModel):
+    combinationId: Identifier
+    title: Identifier
+    sliderLevel: Money
+    itemCount: Money
+    totalAmount: Money
+    includedItemIds: list[Identifier]
+    version: Quantity
+    draftSavedAt: str

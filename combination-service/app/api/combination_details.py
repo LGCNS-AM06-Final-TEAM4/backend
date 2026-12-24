@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.schemas.combination_detail import (
     CombinationDetail,
     CombinationUpdate,
+    CombinationUpdateResult,
     DetailContext,
     DetailModel,
 )
@@ -42,9 +43,39 @@ async def current_products(request: Request) -> AsyncIterator[CatalogProducts]:
         yield CatalogProducts(client)
 
 
+async def order_saved_status(request: Request, owner: str, combination_id: str,
+                             fallback: bool) -> bool:
+    settings = request.app.state.combination_settings or get_settings()
+    if not settings.order_service_url.strip():
+        return fallback
+    try:
+        async with httpx.AsyncClient(
+            base_url=settings.order_service_url, timeout=2.0, trust_env=False,
+        ) as client:
+            response = await client.get(
+                f"/internal/v1/users/{owner}/my-combinations/by-combination/{combination_id}",
+                headers={"X-Internal-Key": settings.internal_api_key},
+            )
+            if response.status_code == 200:
+                body = response.json()
+                if body.get("success") is True and isinstance(body.get("data"), dict):
+                    value = body["data"].get("saved")
+                    if type(value) is bool:
+                        return value
+    except (httpx.HTTPError, ValueError, TypeError):
+        pass
+    return fallback
+
+
 class DetailEnvelope(DetailModel):
     success: bool = True
     data: CombinationDetail
+    error: None = None
+
+
+class UpdateEnvelope(DetailModel):
+    success: bool = True
+    data: CombinationUpdateResult
     error: None = None
 
 
@@ -54,21 +85,45 @@ Products = Annotated[CatalogProducts, Depends(current_products)]
 
 
 @router.get("/{combination_id}", response_model=DetailEnvelope, summary="CMB-011 조합 상세 조회")
-async def combination_detail(combination_id: str, owner: Owner, db: Database, catalog: Products):
-    row = owned_combination(db, combination_id, owner)
-    context = DetailContext.model_validate(row.context)
-    products = await catalog.current(context, owner, row.product_reviews)
-    return DetailEnvelope(data=render(row.calculation, context, products))
-
-
-@router.patch("/{combination_id}", response_model=DetailEnvelope,
-              summary="CMB-012 슬라이더 단계·조합 이름 변경")
-async def update_combination(
-    combination_id: str, change: CombinationUpdate, owner: Owner, db: Database, catalog: Products,
+async def combination_detail(
+    combination_id: str, request: Request, owner: Owner, db: Database, catalog: Products,
 ):
     row = owned_combination(db, combination_id, owner)
-    if row.version != change.version:
-        raise CombinationError(409, "COMBINATION_VERSION_CONFLICT")
     context = DetailContext.model_validate(row.context)
     products = await catalog.current(context, owner, row.product_reviews)
-    return DetailEnvelope(data=edit_combination(db, row, change, products))
+    detail = render(row.calculation, context, products)
+    saved = await order_saved_status(
+        request, owner, combination_id, detail.saved,
+    )
+    if saved != detail.saved:
+        detail = detail.model_copy(update={"saved": saved})
+    return DetailEnvelope(data=detail)
+
+
+@router.patch("/{combination_id}", response_model=UpdateEnvelope,
+              summary="CMB-012 슬라이더 단계·조합 이름 변경")
+async def update_combination(
+    combination_id: str, request: Request, change: CombinationUpdate,
+    owner: Owner, db: Database, catalog: Products,
+):
+    values = request.headers.getlist("If-Match")
+    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]*", values[0].strip()):
+        raise CombinationError(428, "PRECONDITION_REQUIRED")
+    version = int(values[0].strip())
+    row = owned_combination(db, combination_id, owner)
+    if row.version != version:
+        raise CombinationError(409, "VERSION_CONFLICT")
+    context = DetailContext.model_validate(row.context)
+    products = await catalog.current(context, owner, row.product_reviews)
+    detail = edit_combination(db, row, change, products, version)
+    level = next(level for level in detail.sliderLevels if level.level == detail.sliderLevel)
+    return UpdateEnvelope(data=CombinationUpdateResult(
+        combinationId=detail.combinationId,
+        title=detail.title,
+        sliderLevel=detail.sliderLevel,
+        itemCount=detail.itemCount,
+        totalAmount=detail.totalAmount,
+        includedItemIds=level.includedItemIds,
+        version=detail.version,
+        draftSavedAt=detail.draftSavedAt,
+    ))

@@ -1,6 +1,8 @@
 """Owned combination results; populated by the generation worker in its transaction."""
 
-from sqlalchemy import JSON, Integer, String
+from datetime import datetime
+
+from sqlalchemy import JSON, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -24,3 +26,18 @@ class CombinationGenerationCommand(Base):
 
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class CombinationOutbox(Base):
+    __tablename__ = "outbox_event"
+
+    event_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    aggregate_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    aggregate_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    aggregate_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(30), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
