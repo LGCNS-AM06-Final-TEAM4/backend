@@ -61,9 +61,11 @@ class CatalogProducts:
         except (ValueError, TypeError, KeyError, IndexError, ValidationError):
             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
 
-        if set(found) | set(not_found) != set(unique_ids):
+        if any(not isinstance(product_id, str) for product_id in not_found):
             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
-        if len(set(not_found)) != len(not_found):
+        missing = set(not_found)
+        if (set(found) | missing != set(unique_ids) or set(found) & missing
+                or len(missing) != len(not_found)):
             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
 
         products = []
@@ -72,7 +74,7 @@ class CatalogProducts:
                 review = reviewed[(item.productId, item.skuId)]
             except KeyError:
                 raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
-            if item.productId in not_found:
+            if item.productId in missing:
                 snapshot = {
                     "name": review.get("name") or item.productId,
                     "imageUrl": review.get("imageUrl"),
@@ -98,7 +100,8 @@ class CatalogProducts:
                             data = {
                                 "name": review.get("name") or item.productId,
                                 "imageUrl": review.get("imageUrl"),
-                                "price": review.get("price"),
+                                "price": (review["price"] if review.get("price") is not None
+                                          else review.get("discountPrice") or 0),
                                 "discountPrice": review.get("discountPrice") or 0,
                                 "saleStatus": "SOLD_OUT",
                                 "soldOut": True,

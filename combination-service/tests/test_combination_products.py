@@ -56,7 +56,7 @@ async def test_catalog_contract_preserves_ids_and_sku_prices(completed):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["wrong-id", "malformed", "timeout", "bad-sku"])
+@pytest.mark.parametrize("case", ["wrong-id", "malformed", "timeout", "bad-sku", "invalid-not-found"])
 async def test_catalog_failures_never_fall_back_to_generation_price(completed, case):
     _, context, products = completed
     reviews = [p.model_dump() for p in products]
@@ -70,6 +70,8 @@ async def test_catalog_failures_never_fall_back_to_generation_price(completed, c
                 payload["data"]["items"][0]["productId"] = "wrong"
             if case == "malformed":
                 payload = {"success": True}
+            if case == "invalid-not-found":
+                payload["data"]["notFoundIds"] = [{}]
             return httpx.Response(200, json=payload)
         payload = product_payload(products[0])
         if case == "wrong-id":
