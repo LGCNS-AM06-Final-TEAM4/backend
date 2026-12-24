@@ -135,6 +135,42 @@ class SwipePostgresTest {
         return db.queryForObject(sql,String.class,user);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void resetAfterRealSwipeClearsPendingSafetyAndFencesOldCommand(boolean staged) throws Exception {
+        db.update("UPDATE preference.user_preference SET confirmed_like_count=0 WHERE user_id=?",user);
+        var first = command(0,1).put("direction","RIGHT");
+        send(SWIPE,first,200);
+        expose(2);
+        var feedback = command(1,2).put("reason","CANNOT_EAT");
+        if (staged) feedback.putArray("semanticIds").add("egg");
+        var result = send(FEEDBACK,feedback,202);
+        assertThat(result.hasNonNull("safetyActionId")).isEqualTo(staged);
+        String through = staged ? "0" : "1";
+        assertThat(scalar("SELECT confirmed_like_count FROM preference.user_preference WHERE user_id=?")).isEqualTo(through);
+        mvc.perform(post("/api/v1/preferences/me/reset").header("X-User-Id",user)
+                .contentType(MediaType.APPLICATION_JSON).content(json.createObjectNode()
+                        .put("commandId",UUID.randomUUID().toString()).put("expectedEpoch","0").toString()))
+                .andExpect(status().isOk());
+        assertThat(send(SWIPE,first,409).path("code").asString()).isEqualTo("STALE_EPOCH");
+        for (String table : List.of("user_constraint","swipe_action","swipe_session","product_day_contribution",
+                "recommendation_snapshot","preference_change_journal")) {
+            assertThat(scalar("SELECT count(*) FROM preference." + table + " WHERE user_id=?")).isEqualTo("0");
+        }
+        assertThat(scalar("SELECT count(*) FROM preference.swipe_slot WHERE session_id=?")).isEqualTo("0");
+        assertThat(scalar("SELECT payload->>'cannotEatSemanticIds' FROM preference.outbox_event WHERE aggregate_id=?"))
+                .isEqualTo("[]");
+        assertThat(scalar("SELECT constraint_version FROM preference.user_preference WHERE user_id=?")).isEqualTo("2");
+        assertThat(scalar("SELECT count(*) FROM preference.command_receipt WHERE user_id=? AND response_payload->'body' IS NOT NULL"))
+                .isEqualTo("0");
+        var response = mvc.perform(get("/internal/v1/preferences/users/{user}/combination-context",user)
+                .header("X-Internal-Key","test-only")).andExpect(status().isOk()).andReturn().getResponse();
+        var context = json.readTree(response.getContentAsByteArray());
+        assertThat(context.at("/versions/throughEventOrd").asString()).isEqualTo(through);
+        assertThat(context.at("/generalPreference/status").asString()).isEqualTo("EMPTY");
+        assertThat(context.at("/safety/pendingExclusions").size()).isZero();
+    }
+
     @Test
     void addingWishAfterTwoConfirmedLikesPreservesTheirFullWeight() throws Exception {
         send(SWIPE,command(0,1).put("direction","RIGHT"),200);
