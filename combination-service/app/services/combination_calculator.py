@@ -52,25 +52,22 @@ def avoid_exclusions(candidate, request):
 
 
 def required_amounts(request, lines):
-    """({unit: known amount for the target servings}, why the total is incomplete or None)."""
+    """({unit: known amount for the target servings}, {unit: its lines}, other lines, why or None)."""
     if request.base_servings is None:
-        return {}, 'BASE_SERVINGS_UNKNOWN'
+        return {}, {}, lines, 'BASE_SERVINGS_UNKNOWN'
     scale = Fraction(request.headcount) / Fraction(request.base_servings)
-    amounts, problems = defaultdict(Fraction), set()
+    amounts, measured, others, problems = defaultdict(Fraction), defaultdict(list), [], set()
     for line in lines:
-        if line.quantity is None:
-            problems.add('QUANTITY_UNKNOWN')
-        elif line.unit is None:
-            problems.add('UNIT_UNKNOWN')
-        elif line.unit not in UNITS:
-            problems.add('UNIT_UNSUPPORTED')
-        else:
+        if line.quantity is not None and line.unit in UNITS:
             unit, factor = UNITS[line.unit]
             amounts[unit] += Fraction(line.quantity) * factor * scale
-    if len(amounts) > 1:
-        problems.add('INGREDIENT_UNIT_MISMATCH')
-    order = ('QUANTITY_UNKNOWN', 'UNIT_UNKNOWN', 'UNIT_UNSUPPORTED', 'INGREDIENT_UNIT_MISMATCH')
-    return dict(amounts), next((code for code in order if code in problems), None)
+            measured[unit].append(line)
+            continue
+        others.append(line)
+        problems.add('QUANTITY_UNKNOWN' if line.quantity is None
+                     else 'UNIT_UNKNOWN' if line.unit is None else 'UNIT_UNSUPPORTED')
+    order = ('QUANTITY_UNKNOWN', 'UNIT_UNKNOWN', 'UNIT_UNSUPPORTED')
+    return dict(amounts), dict(measured), others, next((code for code in order if code in problems), None)
 
 
 def package_exclusions(package, semantic_id, units):
@@ -106,13 +103,16 @@ def merge_same_product(items, package_specs):
     """One product bought for several ingredients is one item: the detail API needs unique IDs.
 
     All known amounts are added before packages are counted, so the order never matters.
+    'extraPackage' marks an amount that no package can be compared with; it adds one package.
     """
     groups = defaultdict(list)
     for item in items:
         groups[item['productId']].append(item)
     merged = []
     for product_id, rows in sorted(groups.items()):
+        extra = any(row.get('extraPackage') for row in rows)
         item = {**rows[0], 'recipeLineIds': [key for row in rows for key in row['recipeLineIds']]}
+        item.pop('extraPackage', None)
         if len(rows) > 1:
             # Every known amount is already in the unit of this product's package.
             known = [row for row in rows if row['requiredUnit'] is not None]
@@ -121,12 +121,26 @@ def merge_same_product(items, package_specs):
             item.update(
                 requiredQuantity=exact_amount(required) if known else None,
                 requiredUnit=known[0]['requiredUnit'] if known else None,
-                quantity=package_count(required, package_specs[product_id]) if known else 1,
+                quantity=package_count(required, package_specs[product_id]) + extra if known else 1,
                 quantityBasis=basis, doseVerified=basis == 'CALCULATED',
             )
             item['amount'] = item['unitPrice'] * item['quantity']
         merged.append(item)
     return merged
+
+
+async def fetch_candidates(request, names, provider):
+    """({semantic ID: candidates}, None) or (None, error)."""
+    candidates = {}
+    for semantic_id, name in names.items():
+        try:
+            rows = await provider.candidates(semantic_id, name)
+        except CatalogError as error:
+            return None, {'code': error.code, 'semanticId': semantic_id}
+        if any(row.catalog_version != request.catalog_version for row in rows):
+            return None, {'code': 'CATALOG_VERSION_MISMATCH', 'semanticId': semantic_id}
+        candidates[semantic_id] = rows
+    return candidates, None
 
 
 async def calculate_combination(request: CalculationInput, provider: CandidateProvider):
@@ -151,63 +165,80 @@ async def calculate_combination(request: CalculationInput, provider: CandidatePr
         else:
             groups[line.semantic_id].append(line)
 
+    demands = {}
     for semantic_id, lines in sorted(groups.items()):
         container = all(CONTAINER in line.tags for line in lines)
         one_unit = all(one_unit_allowed(request.quantity_policy, line.tags) for line in lines)
         # A container is one bottle or bag whatever the recipe amount is.
-        amounts, problem = ({}, None) if container else required_amounts(request, lines)
+        amounts, measured, others, problem = ({}, {}, lines, None) if container else required_amounts(request, lines)
         if problem and not one_unit:
             unresolved(lines, semantic_id, problem)
-            continue
-        try:
-            candidates = await provider.candidates(semantic_id, lines[0].name)
-        except CatalogError as error:
-            result.update(status='FAILED', items=[], itemCount=0, totalAmount=None, knownSubtotal=0,
-                          error={'code': error.code, 'semanticId': semantic_id})
-            return result
-        if any(candidate.catalog_version != request.catalog_version for candidate in candidates):
-            result.update(status='FAILED', items=[], itemCount=0, totalAmount=None, knownSubtotal=0,
-                          error={'code': 'CATALOG_VERSION_MISMATCH', 'semanticId': semantic_id})
-            return result
+        else:
+            demands[semantic_id] = lines, container, one_unit, amounts, measured, others
+
+    fetched, error = await fetch_candidates(
+        request, {semantic_id: demand[0][0].name for semantic_id, demand in demands.items()}, provider)
+    if error:
+        result.update(status='FAILED', items=[], itemCount=0, totalAmount=None, knownSubtotal=0, error=error)
+        return result
+
+    for semantic_id, (lines, container, one_unit, amounts, measured, others) in demands.items():
+        candidates = fetched[semantic_id]
         if not candidates:
             unresolved(lines, semantic_id, 'NO_CANDIDATES')
             continue
         # One unit replaces an amount that cannot be converted, never a missing package size.
-        calculated, single, size_missing = [], [], False
+        # Grams and pieces are separate needs: the cheapest product is chosen for each unit.
+        calculated, single, size_missing = defaultdict(list), [], False
         for candidate in sorted(candidates, key=lambda value: value.product_id):
             reasons = candidate_exclusions(candidate, semantic_id) + avoid_exclusions(candidate, request)
             package = request.package_specs.get(candidate.product_id)
             package_reasons = package_exclusions(package, semantic_id, amounts) if amounts else []
             if not reasons:
+                price, key = candidate.selling_price_krw, candidate.product_id
                 if not amounts or package_reasons == ['PACKAGE_UNIT_MISMATCH']:
-                    single.append((candidate.selling_price_krw, candidate.product_id, candidate, 1))
+                    single.append((price, key, candidate, 1))
                 elif package_reasons:
                     size_missing = True
                 else:
-                    packages = package_count(amounts[UNITS[package.unit][0]], package)
-                    calculated.append((candidate.selling_price_krw * packages, candidate.product_id, candidate, packages))
+                    unit = UNITS[package.unit][0]
+                    packages = package_count(amounts[unit], package)
+                    calculated[unit].append((price * packages, key, candidate, packages))
             if reasons or package_reasons and (not one_unit or package_reasons != ['PACKAGE_UNIT_MISMATCH']):
                 result['candidateExclusions'].append({'semanticId': semantic_id,
                     'productId': candidate.product_id, 'codes': sorted(reasons + package_reasons)})
-        selectable = calculated or (single if one_unit else [])
-        if not selectable:
+        uncompared = sorted(amounts.keys() - calculated.keys())
+        if not calculated and not (one_unit and single):
             unresolved(lines, semantic_id, 'PACKAGE_SIZE_MISSING' if size_missing else 'NO_SELECTABLE_CANDIDATES')
             continue
-        amount, _, candidate, packages = min(selectable, key=lambda value: (value[0], value[1]))
-        estimated = any(ESTIMATED in line.tags for line in lines)
-        basis = ('ONE_SALES_UNIT_CONTAINER' if container else 'ONE_SALES_UNIT_UNCONVERTED' if not calculated
-                 else 'KNOWN_AMOUNT_ONLY' if problem else 'ESTIMATED_WEIGHT' if estimated else 'CALCULATED')
-        unit = UNITS[request.package_specs[candidate.product_id].unit][0] if calculated else None
-        item_row = {'productId': candidate.product_id, 'semanticId': semantic_id,
-            'recipeLineIds': [line.line_id for line in lines],
-            'requiredQuantity': exact_amount(amounts[unit]) if calculated else None,
-            'requiredUnit': unit, 'quantity': packages,
-            'quantityBasis': basis, 'doseVerified': basis == 'CALCULATED',
-            'unitPrice': candidate.selling_price_krw,
-            'amount': amount, 'catalogVersion': candidate.catalog_version, 'sourceRevision': candidate.source_revision}
-        if candidate.category_id is not None:
-            item_row['categoryId'] = candidate.category_id
-        result['items'].append(item_row)
+        if calculated and uncompared and not one_unit:
+            unresolved(lines, semantic_id, 'INGREDIENT_UNIT_MISMATCH')
+            continue
+        choices = [(unit, *min(rows, key=lambda value: value[:2])[2:]) for unit, rows in sorted(calculated.items())]
+        if not choices:
+            choices = [(None, *min(single, key=lambda value: value[:2])[2:])]
+        # Lines that could not be computed go to the product with the lowest price.
+        rest = min(choices, key=lambda value: (value[1].selling_price_krw, value[1].product_id))[1]
+        for unit, candidate, packages in choices:
+            own = list(measured.get(unit, ()))
+            left = [*others, *(line for key in uncompared for line in measured[key])] if candidate is rest else []
+            basis = ('ONE_SALES_UNIT_CONTAINER' if container else 'ONE_SALES_UNIT_UNCONVERTED' if unit is None
+                     else 'KNOWN_AMOUNT_ONLY' if left
+                     else 'ESTIMATED_WEIGHT' if any(ESTIMATED in line.tags for line in own) else 'CALCULATED')
+            extra = bool(left and uncompared)
+            quantity = packages + (extra and unit is not None)
+            covered = {line.line_id for line in own + left}
+            item_row = {'productId': candidate.product_id, 'semanticId': semantic_id,
+                'recipeLineIds': [line.line_id for line in lines if line.line_id in covered],
+                'requiredQuantity': None if unit is None else exact_amount(amounts[unit]),
+                'requiredUnit': unit, 'quantity': quantity,
+                'quantityBasis': basis, 'doseVerified': basis == 'CALCULATED',
+                'unitPrice': candidate.selling_price_krw, 'amount': candidate.selling_price_krw * quantity,
+                'catalogVersion': candidate.catalog_version, 'sourceRevision': candidate.source_revision,
+                'extraPackage': extra}
+            if candidate.category_id is not None:
+                item_row['categoryId'] = candidate.category_id
+            result['items'].append(item_row)
     result['items'] = merge_same_product(result['items'], request.package_specs)
     result['itemCount'] = len(result['items'])
     result['knownSubtotal'] = sum(item['amount'] for item in result['items'])

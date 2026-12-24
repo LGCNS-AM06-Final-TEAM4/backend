@@ -47,7 +47,8 @@ skuId, 장바구니·주문 가능한 SKU 식별자 해석은 이번 계산 결�
 
 1. semantic ID가 없으면 INGREDIENT_UNMAPPED로 남긴다. 이름으로 임의 매핑하지 않는다.
 2. pantryEligible=true이고 보유 semantic ID와 일치하는 재료만 구매 대상에서 제외한다.
-3. 같은 semantic ID의 레시피 행은 합산한 뒤 목표 인원/기준 인분으로 스케일한다.
+3. 같은 semantic ID의 레시피 행은 단위(g·ml·ea)별로 합산한 뒤 목표 인원/기준 인분으로 스케일한다.
+   단위가 섞이면 단위마다 상품을 따로 고르므로 한 재료가 두 항목이 될 수 있다.
 4. g↔kg, ml↔L, ea↔개만 명시적 단위 표기로 처리한다. 밀도·큰술·한줌 등의 환산은 하지 않는다.
 5. Fraction으로 필요량과 포장 수를 정확히 계산한다. requiredQuantity는 정수 문자열 또는
    '400/3' 같은 정확한 분수 문자열이며 unit과 함께 해석한다. 반올림된 표시값이 아니다.
@@ -80,7 +81,7 @@ skuId, 장바구니·주문 가능한 SKU 식별자 해석은 이번 계산 결�
 | PARTIAL / INGREDIENT_UNMAPPED | semantic ID가 없는 재료 |
 | PARTIAL / BASE_SERVINGS_UNKNOWN | 기준 인분이 없어 스케일 불가 (정책이 1개 구매를 막을 때) |
 | PARTIAL / QUANTITY_UNKNOWN, UNIT_UNKNOWN, UNIT_UNSUPPORTED | 수량·단위를 확인할 수 없음 (정책이 1개 구매를 막을 때) |
-| PARTIAL / INGREDIENT_UNIT_MISMATCH | 같은 재료의 질량·부피 등을 합산할 근거가 없음 (정책이 1개 구매를 막을 때) |
+| PARTIAL / INGREDIENT_UNIT_MISMATCH | 같은 재료를 여러 단위로 요구하는데 일부 단위로 파는 상품이 없음 (정책이 1개 구매를 막을 때) |
 | FAILED / CATALOG_DATA_NOT_READY | 재료 사전·연결 공급 범위 미준비 또는 샘플 미제공 |
 | FAILED / CATALOG_UNAVAILABLE | 기타 카탈로그 서비스 오류 |
 | FAILED / CATALOG_RESPONSE_INVALID | 깨진 응답·잘못된 ID/가격 타입·중복 상품 ID 등 |

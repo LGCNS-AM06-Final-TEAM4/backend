@@ -259,3 +259,65 @@ def test_a_single_nut_condition_does_not_block_other_nuts():
     assert buy_labeled_only("아몬드", "ALMOND")["items"] == []
     for code in ("WALNUT", "PISTACHIO", "PEANUT"):
         assert len(buy_labeled_only("아몬드", code)["items"]) == 1
+
+
+KIMCHI_GRAMS = line(1, "김치", "KIMCHI", "2000", "g")
+KIMCHI_PIECE = line(2, "김치", "KIMCHI", "1", "ea")
+
+
+def buy_kimchi(*lines, piece_product, policy=None):
+    """500 g for 6,000 won and, if asked, a cheaper product sold by the piece."""
+    value, supplied = data(*lines, policy=policy), responses()
+    if piece_product:
+        items = supplied["SEM-KIMCHI"]["body"]["data"]["items"]
+        items.append({**items[0], "productId": "0000202", "discountPrice": 1000})
+        value["packageSpecs"]["0000202"] = {
+            "semanticId": "SEM-KIMCHI", "quantity": "1", "unit": "ea", "verified": True,
+        }
+    request = parse_calculation_input(value)
+    return asyncio.run(calculate_combination(request, SampleCandidateProvider(supplied)))
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+def test_grams_and_pieces_of_one_ingredient_are_both_bought(policy):
+    for lines in permutations((KIMCHI_GRAMS, KIMCHI_PIECE)):
+        result = buy_kimchi(*lines, piece_product=True, policy=policy)
+        assert (result["status"], result["totalAmount"]) == ("SUCCEEDED", 25000)
+        bought = {
+            row["productId"]: (row["quantity"], row["requiredQuantity"], row["requiredUnit"],
+                               row["recipeLineIds"], row["quantityBasis"], row["doseVerified"])
+            for row in result["items"]
+        }
+        assert bought == {
+            "0000201": (4, "2000", "g", ["L1"], "CALCULATED", True),
+            "0000202": (1, "1", "ea", ["L2"], "CALCULATED", True),
+        }
+
+
+def test_an_amount_no_package_can_be_compared_with_adds_one_package():
+    for lines in permutations((KIMCHI_GRAMS, KIMCHI_PIECE)):
+        [item] = buy_kimchi(*lines, piece_product=False)["items"]
+        # Four packages for 2,000 g and one more for the piece.
+        assert (item["quantity"], item["amount"], item["requiredQuantity"]) == (5, 30000, "2000")
+        assert (item["quantityBasis"], item["doseVerified"]) == ("KNOWN_AMOUNT_ONLY", False)
+        assert sorted(item["recipeLineIds"]) == ["L1", "L2"]
+        assert "extraPackage" not in item
+    strict = buy_kimchi(KIMCHI_GRAMS, KIMCHI_PIECE, piece_product=False, policy="CALCULATED_ONLY")
+    assert strict["unresolved"][0]["code"] == "INGREDIENT_UNIT_MISMATCH"
+    assert (strict["items"], strict["totalAmount"]) == ([], None)
+
+
+def test_an_unknown_line_only_marks_one_of_the_products():
+    unknown = line(3, "김치", "KIMCHI")
+    result = buy_kimchi(KIMCHI_GRAMS, KIMCHI_PIECE, unknown, piece_product=True)
+    basis = {row["productId"]: (row["quantity"], row["quantityBasis"]) for row in result["items"]}
+    assert basis == {"0000201": (4, "CALCULATED"), "0000202": (1, "KNOWN_AMOUNT_ONLY")}
+
+
+def test_shared_product_keeps_an_amount_in_another_unit():
+    red = line(1, "빨강파프리카", "REDPEPPER", "2", "ea")
+    yellow = line(2, "노랑파프리카", "YELLOWPEPPER", "200", "g")
+    for lines in permutations((red, yellow)):
+        [item] = calculate(*lines)["items"]
+        assert (item["quantity"], item["requiredQuantity"], item["amount"]) == (2, "2", 7000)
+        assert item["quantityBasis"] == "KNOWN_AMOUNT_ONLY"
