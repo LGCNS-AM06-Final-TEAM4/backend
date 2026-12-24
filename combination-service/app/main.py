@@ -12,7 +12,7 @@ from app.api.combination_details import router as combination_details_router
 from app.api.combination_generation import router as combination_generation_router
 from app.api.routes import router as combinations_router
 from app.core.config import Settings, get_settings
-from app.core.database import make_session_local
+from app.core.database import make_engine
 from app.core.metrics import metrics_response, record_http_request
 from app.core.migrations import apply_postgres_migrations
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
@@ -53,7 +53,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             ) from error
         if isinstance(settings, Settings):
             try:
-                apply_postgres_migrations(make_session_local(settings).bind)
+                apply_postgres_migrations(make_engine(settings))
             except SQLAlchemyError as error:
                 raise RuntimeError("Combination database migration failed") from error
         publisher_task = asyncio.create_task(publish_combination_outbox(settings))

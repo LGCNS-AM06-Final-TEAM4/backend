@@ -45,6 +45,10 @@ def make_session_local(settings: Settings) -> sessionmaker[Session]:
     return sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
+def make_engine(settings: Settings) -> Engine:
+    return _cached_engine(settings.database_url, settings.db_schema)
+
+
 def get_db(request: Request) -> Generator[Session, None, None]:
     settings = request.app.state.combination_settings or get_settings()
     db = make_session_local(settings)()

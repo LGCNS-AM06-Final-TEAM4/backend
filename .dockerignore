@@ -1,0 +1,7 @@
+.git
+.codex-review-198/**
+**/.codex-review-198/**
+**/.pytest_cache
+**/__pycache__
+**/.venv
+**/bin
