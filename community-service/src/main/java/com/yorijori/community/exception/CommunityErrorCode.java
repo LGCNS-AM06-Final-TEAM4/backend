@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public enum CommunityErrorCode implements ErrorCode {
 
+    CANNOT_BOOKMARK_OWN_FEED(403, "본인 피드는 저장할 수 없습니다."),
     FEED_NOT_FOUND(404, "피드를 찾을 수 없습니다.");
 
     private final int status;
