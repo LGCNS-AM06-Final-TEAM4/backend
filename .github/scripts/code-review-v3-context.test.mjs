@@ -54,8 +54,8 @@ function makeTempRepo(filesMap) {
 // =========================================================================
 
 test('PR1-1: 유료 모델 차단 및 ALLOW_FALLBACK_PROVIDER 미설정 시(ORCAROUTER_API_KEY 공백 포함) OpenRouter 차단', () => {
-  assert.equal(REQUEST_TIMEOUT_MS, 180_000);
-  assert.equal(GLOBAL_DEADLINE_MS, 300_000);
+  assert.equal(REQUEST_TIMEOUT_MS, 150_000);
+  assert.equal(GLOBAL_DEADLINE_MS, 480_000);
   assert.equal(isFreeModelId('deepseek/deepseek-v4.1-flash-1214-free'), true);
   assert.equal(isFreeModelId('openai/gpt-4o'), false);
   assert.equal(isFreeModelId('anthropic/claude-opus-4'), false);

@@ -1,0 +1,24 @@
+bootJar {
+    enabled = false
+}
+
+jar {
+    enabled = true
+}
+
+// Redis · JDBC가 딸려 오므로 common에 넣지 않고 따로 둔다. 이벤트를 쓰는 서비스만 의존한다(gateway는 의존하지 않는다)
+dependencies {
+    implementation libs.spring.boot.starter.data.redis
+    implementation libs.spring.boot.starter.jdbc
+    implementation libs.spring.boot.starter.jackson
+
+    testImplementation libs.spring.boot.starter.test
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+    testImplementation 'org.testcontainers:testcontainers-postgresql'
+    testRuntimeOnly libs.postgresql
+}
+
+// 컨테이너를 쓰는 테스트 클래스를 나눠 동시에 돌린다
+test {
+    maxParallelForks = Math.min(3, Runtime.runtime.availableProcessors())
+}

@@ -1,0 +1,715 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.yorijori.invalid/preference/ai-context-v1",
+  "title": "Yorijori Preference to AI context v1.0",
+  "description": "Producer-defined fixed wire contract. Runtime endpoint implementation is a later stage.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "userId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "versions": {
+      "type": "object",
+      "properties": {
+        "preferenceEpoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "authorityRevision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "throughEventOrd": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "constraintVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "pantryRevision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "catalogVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dictionaryVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "referencedDictionaryVersions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "scoringPolicyVersion": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "preferenceEpoch",
+        "authorityRevision",
+        "throughEventOrd",
+        "constraintVersion",
+        "pantryRevision",
+        "catalogVersion",
+        "dictionaryVersion",
+        "referencedDictionaryVersions",
+        "scoringPolicyVersion"
+      ],
+      "additionalProperties": false
+    },
+    "personalization": {
+      "type": "object",
+      "properties": {
+        "confirmedLikeCount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "personalizationUnlocked": {
+          "type": "boolean"
+        },
+        "unlockThreshold": {
+          "const": "10"
+        }
+      },
+      "required": [
+        "confirmedLikeCount",
+        "personalizationUnlocked",
+        "unlockThreshold"
+      ],
+      "additionalProperties": false
+    },
+    "onboarding": {
+      "type": "object",
+      "properties": {
+        "questionnaireVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "answers": {
+          "type": "object",
+          "properties": {
+            "shoppingType": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "usageContext": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dietHabits": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "uniqueItems": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dislikedIngredientIds": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "uniqueItems": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "householdSize": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cookingFrequency": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "shoppingType",
+            "usageContext",
+            "dietHabits",
+            "dislikedIngredientIds",
+            "householdSize",
+            "cookingFrequency"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "questionnaireVersion",
+        "completedAt",
+        "answers"
+      ],
+      "additionalProperties": false
+    },
+    "generalPreference": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "EMPTY",
+            "HAS_ACTIVITY"
+          ]
+        },
+        "aggregationVersion": {
+          "const": 2
+        },
+        "numericPolicy": {
+          "const": "binary64-num03-v1"
+        },
+        "mDenominator": {
+          "const": "activity_day_count"
+        },
+        "smoothingK": {
+          "const": "1"
+        },
+        "activityDates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "date"
+          },
+          "maxItems": 7,
+          "uniqueItems": true
+        },
+        "dailyBuckets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "activityDate": {
+                "type": "string",
+                "format": "date"
+              },
+              "likeCount": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "tasteDislikeCount": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "attributeStats": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "attributeId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "positive": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$"
+                    },
+                    "negative": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$"
+                    }
+                  },
+                  "required": [
+                    "attributeId",
+                    "positive",
+                    "negative"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "activityDate",
+              "likeCount",
+              "tasteDislikeCount",
+              "attributeStats"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 7
+        },
+        "attributeWeights": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "weight": {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$"
+              }
+            },
+            "required": [
+              "attributeId",
+              "weight"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "status",
+        "aggregationVersion",
+        "numericPolicy",
+        "mDenominator",
+        "smoothingK",
+        "activityDates",
+        "dailyBuckets",
+        "attributeWeights"
+      ],
+      "additionalProperties": false
+    },
+    "pricePreference": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "EMPTY",
+            "HAS_OBSERVATIONS"
+          ]
+        },
+        "policy": {
+          "const": "dislike_cdf_nondecreasing"
+        },
+        "activityDates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "date"
+          },
+          "maxItems": 7,
+          "uniqueItems": true
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "departmentId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "productTypeId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "observations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "activityDate": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "productId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "priceKrw": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$"
+                    }
+                  },
+                  "required": [
+                    "activityDate",
+                    "productId",
+                    "priceKrw"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "departmentId",
+              "productTypeId",
+              "observations"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "status",
+        "policy",
+        "activityDates",
+        "groups"
+      ],
+      "additionalProperties": false
+    },
+    "generalModalPreference": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "EMPTY",
+            "HAS_EVENTS"
+          ]
+        },
+        "policy": {
+          "const": "general-modal-jaccard-max-v1"
+        },
+        "lambda": {
+          "const": "0.3"
+        },
+        "activityDates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "date"
+          },
+          "maxItems": 7,
+          "uniqueItems": true
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "eventId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "activityDate": {
+                "type": "string",
+                "format": "date"
+              },
+              "productId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "frozenAttributeIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              },
+              "catalogVersion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "dictionaryVersion": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "eventId",
+              "activityDate",
+              "productId",
+              "frozenAttributeIds",
+              "catalogVersion",
+              "dictionaryVersion"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "status",
+        "policy",
+        "lambda",
+        "activityDates",
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "safety": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "READY"
+        },
+        "allergens": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "allergenId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "dictionaryVersion": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "allergenId",
+              "dictionaryVersion"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "confirmedExclusions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "targetKind": {
+                "enum": [
+                  "PRODUCT",
+                  "INGREDIENT"
+                ]
+              },
+              "targetId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "dictionaryVersion": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "targetKind",
+              "targetId",
+              "dictionaryVersion"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "targetKind": {
+                      "const": "PRODUCT"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "dictionaryVersion": {
+                      "const": null
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "dictionaryVersion": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "pendingExclusions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "targetKind": {
+                "enum": [
+                  "PRODUCT",
+                  "INGREDIENT"
+                ]
+              },
+              "targetId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "dictionaryVersion": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "targetKind",
+              "targetId",
+              "dictionaryVersion"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "targetKind": {
+                      "const": "PRODUCT"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "dictionaryVersion": {
+                      "const": null
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "dictionaryVersion": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "status",
+        "allergens",
+        "confirmedExclusions",
+        "pendingExclusions"
+      ],
+      "additionalProperties": false
+    },
+    "wishlist": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "productId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "stateVersion": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            },
+            "required": [
+              "productId",
+              "stateVersion"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "pantry": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "seasoningId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "dictionaryVersion": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "seasoningId",
+              "dictionaryVersion"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "userId",
+    "generatedAt",
+    "versions",
+    "personalization",
+    "onboarding",
+    "generalPreference",
+    "pricePreference",
+    "generalModalPreference",
+    "safety",
+    "wishlist",
+    "pantry"
+  ],
+  "additionalProperties": false
+}

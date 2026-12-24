@@ -1,0 +1,100 @@
+package com.yorijori.preference.controller;
+
+import com.yorijori.common.exception.BusinessException;
+import com.yorijori.common.exception.CommonErrorCode;
+import com.yorijori.common.response.ApiResponse;
+import com.yorijori.common.security.ServiceRequestAuth;
+import com.yorijori.preference.dto.HomeCommand;
+import com.yorijori.preference.dto.HomeCommand.*;
+import com.yorijori.preference.service.HomeService;
+import jakarta.servlet.http.HttpServletRequest;
+import java.time.DateTimeException;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/api/v1/home")
+public class HomeController {
+    private final HomeService service;
+
+    @GetMapping("/categories")
+    public ResponseEntity<?> categories(HttpServletRequest request) {
+        return ok(service.categories(ServiceRequestAuth.member(request)));
+    }
+
+    @GetMapping("/unlock-status")
+    public ResponseEntity<?> unlock(HttpServletRequest request) {
+        return ok(service.unlock(ServiceRequestAuth.member(request)));
+    }
+
+    @GetMapping("/daily-summary")
+    public ResponseEntity<?> summary(HttpServletRequest request) {
+        return ok(service.summary(ServiceRequestAuth.member(request)));
+    }
+
+    @GetMapping("/products")
+    public ResponseEntity<?> products(HttpServletRequest request) {
+        String user = ServiceRequestAuth.member(request);
+        var params = OnboardingController.INPUT.createObjectNode();
+        request.getParameterMap().forEach((key, values) -> {
+            if (values.length != 1) throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
+            String value = values[0];
+            if ("restart".equals(key) && ("true".equals(value) || "false".equals(value)))
+                params.put(key, Boolean.parseBoolean(value));
+            else if ("size".equals(key) && value.matches("[0-9]{1,3}")) params.put(key, Integer.parseInt(value));
+            else params.put(key, value);
+        });
+        Products query;
+        try {
+            query = OnboardingController.INPUT.treeToValue(params, Products.class);
+            query.validate();
+        } catch (JacksonException | IllegalArgumentException e) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
+        }
+        return ok(service.products(user, query));
+    }
+
+    @PutMapping(value = "/sessions/current/scope", consumes = "application/json")
+    public ResponseEntity<?> scope(HttpServletRequest request, @RequestBody byte[] body) {
+        return ok(service.command(ServiceRequestAuth.member(request), "SCOPE", parse(body, Scope.class)));
+    }
+
+    @PostMapping(value = "/impressions", consumes = "application/json")
+    public ResponseEntity<?> impression(HttpServletRequest request, @RequestBody byte[] body) {
+        return ok(service.command(ServiceRequestAuth.member(request), "IMPRESSION", parse(body, Impression.class)));
+    }
+
+    @PutMapping(value = "/unlock-status/modal-seen", consumes = "application/json")
+    public ResponseEntity<?> modal(HttpServletRequest request, @RequestBody byte[] body) {
+        String user = ServiceRequestAuth.member(request);
+        Guide g = parse(body, Guide.class);
+        if (g.action() != null) throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
+        return ok(service.command(user, "FIRST_UNLOCK_MODAL", new Guide(g.commandId(), g.claimToken(), "SHOWN")));
+    }
+
+    @PutMapping(value = "/guides/{guideCode}", consumes = "application/json")
+    public ResponseEntity<?> guide(HttpServletRequest request, @PathVariable String guideCode, @RequestBody byte[] body) {
+        return ok(service.command(ServiceRequestAuth.member(request), guideCode, parse(body, Guide.class)));
+    }
+
+    private <T extends HomeCommand> T parse(byte[] body, Class<T> type) {
+        try {
+            var mapper = OnboardingController.INPUT;
+            var tree = mapper.readTree(body);
+            if (!tree.isObject()) throw new IllegalArgumentException();
+            T command = mapper.treeToValue(tree, type);
+            command.validate();
+            return command;
+        } catch (JacksonException | DateTimeException | IllegalArgumentException e) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    private ResponseEntity<?> ok(JsonNode data) {
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(ApiResponse.ok(data));
+    }
+}

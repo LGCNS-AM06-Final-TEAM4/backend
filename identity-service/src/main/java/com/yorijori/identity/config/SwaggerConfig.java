@@ -13,7 +13,13 @@ import org.springframework.context.annotation.Configuration;
 @SecurityScheme(name = SwaggerConfig.REFRESH_TOKEN_SCHEME, type = SecuritySchemeType.APIKEY,
         in = SecuritySchemeIn.COOKIE, paramName = "refresh_token",
         description = "로그인하면 브라우저가 저장하는 HttpOnly 쿠키. 여기에 값을 넣어도 전송되지 않습니다.")
+@SecurityScheme(name = SwaggerConfig.INTERNAL_KEY_SCHEME, type = SecuritySchemeType.APIKEY,
+        in = SecuritySchemeIn.HEADER, paramName = SwaggerConfig.INTERNAL_KEY_HEADER,
+        description = "서비스 간 호출에 쓰는 내부 공유 키")
 public class SwaggerConfig {
 
+    // 내부 API를 호출하는 서비스가 내부 공유 키를 담아 보내는 헤더입니다.
+    static final String INTERNAL_KEY_HEADER = "X-Internal-Key";
+    public static final String INTERNAL_KEY_SCHEME = "internalKey";
     public static final String REFRESH_TOKEN_SCHEME = "refreshToken";
 }

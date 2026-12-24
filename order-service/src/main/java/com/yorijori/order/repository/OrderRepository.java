@@ -154,6 +154,25 @@ public class OrderRepository {
                 .update();
     }
 
+    /**
+     * 재고 검증 모드(inventory-test)의 단계 기록. 다음 명령 ID를 상품 서비스 호출 전에 저장해 두어,
+     * 응답을 못 받으면 같은 ID로 다시 확인할 수 있게 한다.
+     * status: RESERVE_REQUESTED → RESERVED → COMMIT_REQUESTED → COMMITTED, 결제 실패 시 RELEASE_REQUESTED → RELEASED.
+     */
+    public void updateStockStep(String orderId, String commandId, String status, Long inventoryVersion) {
+        jdbc.sql("""
+                        UPDATE checkout_stock_result
+                           SET command_id = :commandId, status = :status, source_inventory_version = :version,
+                               updated_at = now()
+                         WHERE order_id = :orderId
+                        """)
+                .param("commandId", commandId)
+                .param("status", status)
+                .param("version", inventoryVersion)
+                .param("orderId", orderId)
+                .update();
+    }
+
     public void insertGroup(String orderGroupId, String orderId, String groupKind, String sourceCombinationId,
                             String sourcePostId, String title, Integer servings, String situationKey) {
         jdbc.sql("""
@@ -244,6 +263,13 @@ public class OrderRepository {
                         """)
                 .param("total", paidTotal)
                 .param("paidAt", paidAt)
+                .param("orderId", orderId)
+                .update();
+    }
+
+    /** 재고 검증 모드에서 재고 부족·모의 결제 실패로 끝난 주문. PAID가 아니므로 주문 내역·결과 조회에 나오지 않는다. */
+    public void markFailed(String orderId) {
+        jdbc.sql("UPDATE purchase_order SET status = 'FAILED' WHERE order_id = :orderId AND status = 'PENDING'")
                 .param("orderId", orderId)
                 .update();
     }

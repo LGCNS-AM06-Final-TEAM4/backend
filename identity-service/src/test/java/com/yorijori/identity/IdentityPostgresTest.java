@@ -1,11 +1,16 @@
 package com.yorijori.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import com.yorijori.common.security.TestJwtProperties;
 import com.yorijori.identity.domain.AuthSession;
+import com.yorijori.identity.domain.OAuthProvider;
+import com.yorijori.identity.domain.SocialAccount;
 import com.yorijori.identity.domain.UserAccount;
 import com.yorijori.identity.repository.AuthSessionRepository;
+import com.yorijori.identity.repository.SocialAccountRepository;
 import com.yorijori.identity.repository.UserAccountRepository;
 import com.yorijori.identity.service.TokenProvider;
 import jakarta.servlet.http.Cookie;
@@ -14,18 +19,24 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -43,7 +54,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @ActiveProfiles("pgtest")
 @Testcontainers(disabledWithoutDocker = true)
 @Tag("postgres")
-class IdentityPostgresTest {
+@ExtendWith(OutputCaptureExtension.class)
+class IdentityPostgresTest extends TestJwtProperties {
 
     @Container
     @ServiceConnection
@@ -61,7 +73,16 @@ class IdentityPostgresTest {
     @Autowired
     private UserAccountRepository users;
     @Autowired
+    private SocialAccountRepository socialAccounts;
+    @Autowired
     private AuthSessionRepository sessions;
+
+    @BeforeEach
+    void setUp() {
+        sessions.deleteAll();
+        socialAccounts.deleteAll();
+        users.deleteAll();
+    }
 
     @Test
     void migrationsAreAppliedInOrder() {
@@ -80,6 +101,25 @@ class IdentityPostgresTest {
                 String.class);
         assertThat(definitions).anySatisfy(definition ->
                 assertThat(definition).contains("(user_id)").doesNotContain("WHERE"));
+    }
+
+    /** 동시 가입으로 UNIQUE 제약에 걸리면 DB 오류가 로그에 남는다. PostgreSQL은 여기에 겹친 값을 함께 적는다. */
+    @Test
+    void uniqueViolationDoesNotLogStoredValues(CapturedOutput output) {
+        String subject = "google-sub-" + UUID.randomUUID();
+        String hash = tokenProvider.hash(tokenProvider.createRefreshToken());
+        UserAccount user = users.save(new UserAccount("중복확인"));
+        socialAccounts.saveAndFlush(new SocialAccount(user, OAuthProvider.GOOGLE, subject));
+        sessions.saveAndFlush(new AuthSession(user, hash, Instant.now().plusSeconds(60)));
+
+        assertThatThrownBy(() -> socialAccounts.saveAndFlush(new SocialAccount(user, OAuthProvider.GOOGLE, subject)))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .message().doesNotContain(subject);
+        assertThatThrownBy(() -> sessions.saveAndFlush(new AuthSession(user, hash, Instant.now().plusSeconds(60))))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .message().doesNotContain(hash);
+
+        assertThat(output.getAll()).contains("duplicate key value").doesNotContain(subject, hash);
     }
 
     @Test

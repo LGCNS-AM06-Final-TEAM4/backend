@@ -1,3 +1,5 @@
+import { createCallBudget } from './core.mjs';
+
 export const ORCAROUTER_API_URL = 'https://api.orcarouter.ai/v1/chat/completions';
 export const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
 export const GITHUB_API_BASE = 'https://api.github.com';
@@ -20,8 +22,8 @@ export const REPLY_MARKER = '<!-- yorijori-review-reply -->';
 export const MAX_DIFF_CHARS = 100_000;
 export const COMPACT_DIFF_CHARS = 35_000;
 export const MAX_SUGGESTION_LINES = 10;
-export const REQUEST_TIMEOUT_MS = 180_000;
-export const GLOBAL_DEADLINE_MS = 300_000;
+export const REQUEST_TIMEOUT_MS = 150_000;
+export const GLOBAL_DEADLINE_MS = 480_000;
 
 const MAX_GITHUB_PAGES = 30;
 const ALLOWED_VERDICTS = new Set(['머지 가능', '수정 후 머지 권장', '필수 수정 필요']);
@@ -126,7 +128,7 @@ export function parseRetryAfterSeconds(headerValue) {
 }
 
 export function escapeUntrustedTag(text) {
-  return String(text ?? '').replace(/<(\/?\s*untrusted_pr_data\b[^>]*)>/gi, '&lt;$1&gt;');
+  return String(text ?? '').replace(/<(\s*\/?\s*untrusted_pr_data\b[^>]*)>/gi, '&lt;$1&gt;');
 }
 
 export function escapeHtmlAngles(text) {
@@ -369,6 +371,8 @@ export async function callLlmJson({
   secretsToRedact = [],
   temperature = 0.1,
   label = 'code-review',
+  failureEvents = null,
+  budget = createCallBudget(),
 }) {
   const allSecrets = [...new Set([...(secretsToRedact ?? []), ...providers.map((p) => p?.apiKey)].filter(Boolean))];
   const allModels = [
@@ -376,6 +380,9 @@ export async function callLlmJson({
     ...DEFAULT_MODELS,
     ...providers.flatMap((p) => (Array.isArray(p?.models) ? p.models : [])),
   ];
+  const recordFailure = (entry) => {
+    if (Array.isArray(failureEvents)) failureEvents.push(entry);
+  };
 
   for (const provider of providers) {
     if (!provider?.apiKey || !provider?.apiUrl) continue;
@@ -385,20 +392,27 @@ export async function callLlmJson({
     for (let i = 0; i < freeModels.length; i += 1) {
       const model = freeModels[i];
       let currentPrompt = userPrompt;
-      let retriedCompact = false;
-      let retriedRateLimit = false;
+      const mayRetry = budget.trackRetries();
 
       while (true) {
         if (deadline?.isExpired()) {
           logger.warn(`[${label}] 전역 실행 예산(${GLOBAL_DEADLINE_MS}ms)이 소진되어 LLM 호출을 중단합니다.`);
+          recordFailure({ provider: providerName, model, status: null, reason: '전역 실행 예산 초과' });
           return null;
         }
         const effectiveTimeout = deadline ? deadline.capTimeout(timeoutMs) : timeoutMs;
         if (effectiveTimeout <= 0) {
           logger.warn(`[${label}] 잔여 실행 시간이 없어 LLM 호출을 중단합니다.`);
+          recordFailure({ provider: providerName, model, status: null, reason: '잔여 실행 시간 부족' });
           return null;
         }
 
+        if (!budget.take()) {
+          recordFailure({ provider: providerName, model, status: null, reason: 'PR당 호출 상한 도달' });
+          return null;
+        }
+
+        let outputCut = false;
         try {
           const response = await fetchImpl(provider.apiUrl, {
             method: 'POST',
@@ -422,23 +436,22 @@ export async function callLlmJson({
             const rawErrorText = await response.text();
             const snippet = redactSecrets(rawErrorText, allSecrets).slice(0, 200);
 
-            if (response.status === 429 && !retriedRateLimit) {
+            if (response.status === 429) {
               const retryAfterSec = parseRetryAfterSeconds(response.headers?.get?.('retry-after'));
-              if (retryAfterSec !== null && (!deadline || deadline.remainingMs() > retryAfterSec * 1000)) {
-                retriedRateLimit = true;
+              const canWait = retryAfterSec !== null && (!deadline || deadline.remainingMs() > retryAfterSec * 1000);
+              if (canWait && mayRetry('rate_limit')) {
                 logger.warn(`[${label}] 429 응답 (${providerName}, ${model}): ${retryAfterSec}초 대기 후 1회 재시도합니다.`);
                 await sleepImpl(retryAfterSec * 1000);
                 continue;
               }
             }
 
-            if (!retriedCompact && isPromptLengthError(response.status, rawErrorText)) {
+            if (isPromptLengthError(response.status, rawErrorText)) {
               const nextPrompt = typeof buildCompactPrompt === 'function' ? buildCompactPrompt() : compactUserPrompt;
-              if (typeof nextPrompt === 'string' && nextPrompt.trim() && nextPrompt !== currentPrompt) {
-                retriedCompact = true;
+              if (typeof nextPrompt === 'string' && nextPrompt.trim() && nextPrompt !== currentPrompt && mayRetry('compact')) {
                 currentPrompt = nextPrompt;
                 logger.warn(
-                  `[${label}] 프롬프트 길이 초과 감지 (${providerName}, ${model}, HTTP ${response.status}): diff를 축약해 1회 재시도합니다.`,
+                  `[${label}] 프롬프트 길이 초과 감지 (${providerName}, ${model}, HTTP ${response.status}): diff를 축약해 1회 재시도합니다. ${snippet}`,
                 );
                 continue;
               }
@@ -447,17 +460,34 @@ export async function callLlmJson({
             logger.warn(
               `[${label}] 모델 호출 실패 (${providerName} ${i + 1}/${freeModels.length}, ${model}): HTTP ${response.status} ${snippet}`,
             );
+            recordFailure({
+              provider: providerName,
+              model,
+              status: response.status,
+              reason: snippet ? `HTTP ${response.status}: ${snippet}` : `HTTP ${response.status}`,
+              kind: isPromptLengthError(response.status, rawErrorText) ? 'length' : 'other',
+            });
             break;
           }
 
-          const content = extractMessageContent(await response.json());
+          const payload = await response.json();
+          outputCut = payload?.choices?.[0]?.finish_reason === 'length';
+          const content = extractMessageContent(payload);
           const data = typeof parseResponse === 'function' ? parseResponse(content, allModels) : content;
           logger.log(`[${label}] 응답 생성 성공 (provider: ${providerName}, model: ${model})`);
-          return { provider: providerName, model, data };
+          return { provider: providerName, model, data, usedCompactDiff: currentPrompt !== userPrompt };
         } catch (error) {
+          const safeReason = redactSecrets(error?.message ?? error, allSecrets).slice(0, 200);
           logger.warn(
-            `[${label}] 모델 처리 오류 (${providerName} ${i + 1}/${freeModels.length}, ${model}): ${redactSecrets(error?.message ?? error, allSecrets)}`,
+            `[${label}] 모델 처리 오류 (${providerName} ${i + 1}/${freeModels.length}, ${model}): ${safeReason}`,
           );
+          recordFailure({
+            provider: providerName,
+            model,
+            status: null,
+            reason: safeReason || '알 수 없는 오류',
+            kind: error?.name === 'TimeoutError' ? 'timeout' : outputCut ? 'length' : 'other',
+          });
           break;
         }
       }

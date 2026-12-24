@@ -159,23 +159,23 @@ function extractWebhookSecrets(webhookUrl) {
   return secrets;
 }
 
-const cleanText = (value, maxLen) => truncateText(sanitizeReviewText(String(value ?? '')), maxLen);
+const cleanText = (value, maxLen, models) => truncateText(sanitizeReviewText(String(value ?? ''), models), maxLen);
 const isHttpUrl = (value) => typeof value === 'string' && /^https?:\/\//i.test(value.trim());
 
-function sanitizeEmbed(embed) {
+function sanitizeEmbed(embed, models) {
   if (!embed || typeof embed !== 'object') return null;
   const out = {};
-  if (typeof embed.title === 'string' && embed.title.trim()) out.title = cleanText(embed.title, 256);
-  if (typeof embed.description === 'string' && embed.description.trim()) out.description = cleanText(embed.description, 4096);
+  if (typeof embed.title === 'string' && embed.title.trim()) out.title = cleanText(embed.title, 256, models);
+  if (typeof embed.description === 'string' && embed.description.trim()) out.description = cleanText(embed.description, 4096, models);
   if (isHttpUrl(embed.url)) out.url = embed.url.trim();
   if (Number.isInteger(embed.color) && embed.color >= 0) out.color = embed.color;
   if (typeof embed.timestamp === 'string' && embed.timestamp.trim()) out.timestamp = embed.timestamp.trim();
   if (typeof embed.footer?.text === 'string' && embed.footer.text.trim()) {
-    out.footer = { text: cleanText(embed.footer.text, 2048) };
+    out.footer = { text: cleanText(embed.footer.text, 2048, models) };
   }
   if (typeof embed.author?.name === 'string' && embed.author.name.trim()) {
     out.author = {
-      name: cleanText(embed.author.name, 256),
+      name: cleanText(embed.author.name, 256, models),
       ...(isHttpUrl(embed.author.url) ? { url: embed.author.url.trim() } : {}),
     };
   }
@@ -184,8 +184,8 @@ function sanitizeEmbed(embed) {
       .filter((f) => f && typeof f === 'object')
       .slice(0, 25)
       .map((f) => ({
-        name: cleanText(f.name, 256) || '-',
-        value: cleanText(f.value, 1024) || '-',
+        name: cleanText(f.name, 256, models) || '-',
+        value: cleanText(f.value, 1024, models) || '-',
         inline: Boolean(f.inline),
       }));
     if (fields.length > 0) out.fields = fields;
@@ -197,6 +197,7 @@ export async function sendDiscordEmbed({
   webhookUrl,
   username,
   embeds,
+  models,
   fetchImpl = fetch,
   timeoutMs = 15_000,
   logger = console,
@@ -210,10 +211,10 @@ export async function sendDiscordEmbed({
     return { sent: false, reason: 'invalid_webhook_url' };
   }
 
-  const sanitizedEmbeds = (Array.isArray(embeds) ? embeds : []).slice(0, 10).map(sanitizeEmbed).filter(Boolean);
+  const sanitizedEmbeds = (Array.isArray(embeds) ? embeds : []).slice(0, 10).map((e) => sanitizeEmbed(e, models)).filter(Boolean);
   if (sanitizedEmbeds.length === 0) return { sent: false, reason: 'empty_embeds' };
 
-  const cleanUsername = cleanText(username, 80);
+  const cleanUsername = cleanText(username, 80, models);
   const payload = {
     ...(cleanUsername ? { username: cleanUsername } : {}),
     allowed_mentions: { parse: [] },
@@ -261,7 +262,9 @@ export function buildReviewDiscordPayload({
       ? DISCORD_COLORS.RED
       : verdict === '수정 후 머지 권장' || majorCount >= 1
         ? DISCORD_COLORS.YELLOW
-        : DISCORD_COLORS.GREEN;
+        : verdict === null
+          ? DISCORD_COLORS.ORANGE
+          : DISCORD_COLORS.GREEN;
 
   const badge = resolveServiceBadge(serviceBadges);
   const safePrTitle = sanitizeReviewText(String(prTitle ?? ''));
@@ -378,4 +381,58 @@ export async function notifyDiscordReview({
   }
 
   return { domains: targetDomains, channels, partFeeds, prReview, ciAlert };
+}
+
+export async function notifyDiscordReviewFailure({
+  env = process.env,
+  fetchImpl = fetch,
+  logger = console,
+  timeoutMs = 15_000,
+  filePaths = [],
+  prNumber,
+  prTitle = '',
+  prUrl = '',
+  reason = 'all_models_failed',
+  failureSummary = '',
+  models = [],
+  secretsToRedact = [],
+} = {}) {
+  const webhookUrl = String(env?.DISCORD_WEBHOOK_CI_ALERT ?? '').trim();
+  if (!webhookUrl) return { sent: false, reason: 'missing_webhook_url' };
+
+  const allSecrets = [
+    ...extractWebhookSecrets(webhookUrl),
+    env?.GITHUB_TOKEN,
+    env?.ORCAROUTER_API_KEY,
+    env?.OPENROUTER_API_KEY,
+    ...(Array.isArray(secretsToRedact) ? secretsToRedact : []),
+  ].filter(Boolean);
+
+  const badge = extractServiceBadges(filePaths);
+  const safeTitle = cleanText(redactSecrets(prTitle, allSecrets), 200, models);
+  const safeReason = cleanText(redactSecrets(reason, allSecrets), 100, models) || 'all_models_failed';
+  const safeDetail = cleanText(redactSecrets(failureSummary, allSecrets), 900, models) || '모델 호출 실패 또는 실행 시간 초과';
+
+  return sendDiscordEmbed({
+    webhookUrl,
+    username: '요리조리 리뷰 실패 알림',
+    models,
+    embeds: [
+      sanitizeEmbed({
+        title: `${badge} PR #${prNumber} 코드 리뷰 실패`,
+        ...(prUrl ? { url: prUrl } : {}),
+        ...(safeTitle ? { description: `**${safeTitle}**` } : {}),
+        color: DISCORD_COLORS.RED,
+        fields: [
+          { name: '실패 사유', value: safeReason, inline: true },
+          { name: '조치 안내', value: 'PR 머지는 차단되지 않았습니다. 필요 시 `/review`로 재실행하세요.', inline: true },
+          { name: '상세 원인', value: safeDetail, inline: false },
+        ],
+        timestamp: new Date().toISOString(),
+      }, models),
+    ],
+    fetchImpl,
+    timeoutMs,
+    logger,
+  });
 }

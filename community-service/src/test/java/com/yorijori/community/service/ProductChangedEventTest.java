@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.TransientDataAccessResourceException;
@@ -65,6 +66,7 @@ class ProductChangedEventTest {
     private JdbcTemplate jdbc;
 
     @Autowired
+    @Qualifier("productChangedSubscriber")
     private EventStreamSubscriber subscriber;
 
     @MockitoSpyBean

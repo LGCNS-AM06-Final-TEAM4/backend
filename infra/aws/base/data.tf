@@ -28,7 +28,7 @@ resource "aws_db_instance" "main" {
 
   db_name  = "yorijori" # 로컬 compose와 같은 DB 이름. 스키마 6개는 이 안에 만든다
   username = "postgres"
-  # 관리자 비밀번호는 RDS가 직접 만들어 Secrets Manager에 보관한다 (9번째 비밀).
+  # 관리자 비밀번호는 RDS가 직접 만들어 Secrets Manager에 보관한다 (10번째 비밀).
   # Terraform · tfstate · 사람 누구도 값을 몰라도 된다
   manage_master_user_password = true
 

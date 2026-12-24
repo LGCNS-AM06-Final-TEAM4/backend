@@ -49,6 +49,7 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 ```text
 yorijori-backend/
 ├── common/                 공통 응답(ApiResponse), 에러 모델(BusinessException), BaseTimeEntity
+├── common-event/           Redis Streams 발행 · 구독, inbox · outbox 공통 모듈 (이벤트를 쓰는 서비스만 의존)
 ├── config-server/          Spring Cloud Config Server (8888)
 ├── eureka-server/          Netflix Eureka Discovery Server (8761)
 ├── gateway/                Spring Cloud Gateway WebFlux (8080)
@@ -70,6 +71,7 @@ yorijori-backend/
 | 모듈명 | 유형 | 포트 | DB 스키마 | DB 계정 | Gateway 경로 | 담당자 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `common` | Java 라이브러리 | - | - | - | - | `@JibeomRyu` `@DFRAKE` |
+| `common-event` | Java 라이브러리 | - | - | - | - | 팀 확인 중 |
 | `config-server` | Java | `8888` | - | - | - | `@DFRAKE` `@JibeomRyu` |
 | `eureka-server` | Java | `8761` | - | - | - | `@DFRAKE` `@JibeomRyu` |
 | `gateway` | Java | `8080` | - | - | 아래 6개 경로 라우팅 | `@DFRAKE` `@JibeomRyu` |
@@ -82,14 +84,16 @@ yorijori-backend/
 
 ## 5분 로컬 실행 가이드
 
-사전 준비: **JDK 17 (Temurin 권장)**, **Docker Desktop**, **Python 3.11** (AI 작업 시)
+사전 준비: **JDK 17 (Temurin 권장)**, **Docker Desktop**, **Python 3.11** (AI 작업 시). Windows에서는 아래 명령을 **Git Bash**나 **WSL**에서 실행합니다(PowerShell · 명령 프롬프트에서는 그대로 동작하지 않습니다).
 
-1. Git 훅 활성화 및 로컬 compose 환경변수 파일 생성 (필수 비밀번호 8개를 랜덤으로 채움, 이미 있으면 멈춤)
+1. Git 훅 활성화 및 로컬 compose 환경변수 파일 생성 (비밀번호 8개와 JWT 서명 키, 내부 API 공유 키, 검색 서명 키를 랜덤으로 채움, 이미 있으면 멈춤)
    ```bash
    git config core.hooksPath .githooks
    infra/local/scripts/init-env.sh
    ```
 2. 로컬 PostgreSQL 18 + Valkey 8.1 실행
+
+   전체를 띄우기 전에 `infra/local/.env`의 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 채웁니다. 비어 있으면 identity-service가 시작하지 않습니다. Google 로그인을 쓰지 않으면 `local` 같은 아무 값이나 넣어도 됩니다.
    ```bash
    cd infra/local
    docker compose up -d postgres valkey          # DB · 캐시만
@@ -110,18 +114,20 @@ yorijori-backend/
    uvicorn app.main:app --reload --port 8085
    ```
 5. Java 서비스 실행 (전체 MSA 기동 순서: `config-server` -> `eureka-server` -> `gateway` -> 각 비즈니스 서비스)
+
+   비밀번호와 키는 직접 치지 않고 `infra/local/.env`에서 읽습니다. 레포 맨 위에서 실행합니다.
    ```bash
-   # 단일 비즈니스 서비스만 빠르게 실행할 때 (Eureka 없이 단독 실행, DB/Valkey 비밀번호 필수)
-   # (값은 infra/local/.env의 IDENTITY_DB_PASSWORD · REDIS_PASSWORD)
-   EUREKA_CLIENT_ENABLED=false DB_PASSWORD=<IDENTITY_DB_PASSWORD> REDIS_PASSWORD=<REDIS_PASSWORD> ./gradlew :identity-service:bootRun
+   # 단일 비즈니스 서비스만 빠르게 실행할 때 (Eureka 없이 단독 실행, postgres · valkey는 먼저 띄워 둡니다)
+   (set -a; . infra/local/.env; EUREKA_CLIENT_ENABLED=false DB_PASSWORD=$IDENTITY_DB_PASSWORD ./gradlew :identity-service:bootRun)
 
    # MSA 전체 순서대로 실행할 때 (각 터미널에서 순차 실행)
    ./gradlew :config-server:bootRun
    ./gradlew :eureka-server:bootRun
-   ./gradlew :gateway:bootRun
-   DB_PASSWORD=<IDENTITY_DB_PASSWORD> REDIS_PASSWORD=<REDIS_PASSWORD> ./gradlew :identity-service:bootRun
+   (set -a; . infra/local/.env; ./gradlew :gateway:bootRun)
+   (set -a; . infra/local/.env; DB_PASSWORD=$IDENTITY_DB_PASSWORD ./gradlew :identity-service:bootRun)
    ```
-6. 헬스 체크 확인
+   다른 서비스의 변수 이름은 [`docs/개발환경.md`](docs/개발환경.md) 5절에 있습니다.
+6. 헬스 체크 확인 (4 · 5번처럼 직접 실행했을 때. compose로 띄운 서비스는 `http://localhost:8080/actuator/health`와 `docker compose --profile all ps -a`로 봅니다)
    ```bash
    curl http://localhost:8081/actuator/health
    curl http://localhost:8085/health
@@ -143,11 +149,12 @@ yorijori-backend/
                                                               └─ /api/v1/feeds/**, /api/v1/hashtags/**                                -> community-service (8087)
 ```
 
-- **상시 스택**: AWS 서울(`ap-northeast-2`)에 9개 ECS Fargate 서비스, RDS PostgreSQL 18(6개 스키마), ElastiCache Valkey 8.1(TLS), Cloud Map(`yorijori.local`)을 Terraform(`infra/aws/`)으로 관리합니다. 지금 코드에는 ① 기초(VPC · 보안 그룹 · ECR · Secrets Manager · GitHub OIDC)와 ② 데이터(RDS · Valkey · RDS 켜기/끄기 예약)까지 있고, ECS · ALB · CloudFront · NAT · Cloud Map은 ③단계에서 추가합니다.
+- **상시 스택**: AWS 서울(`ap-northeast-2`)에 9개 ECS Fargate 서비스, RDS PostgreSQL 18(6개 스키마), ElastiCache Valkey 8.1(TLS), Cloud Map(`yorijori.internal`)을 Terraform(`infra/aws/`)으로 관리합니다. 지금 코드에는 ① 기초(VPC · 보안 그룹 · ECR · Secrets Manager · GitHub OIDC · Cloud Map)와 ② 데이터(RDS · Valkey · RDS 켜기/끄기 예약)까지 있고, ECS · ALB · CloudFront · NAT는 ③단계에서 추가합니다.
 - **비용 절감 스케줄**: EventBridge Scheduler가 평일 `08:40 KST`에 RDS를 켜고 `18:10 KST`에 끕니다(휴강 · 공휴일 제외, Valkey 8.1은 상시 과금). NAT 켜기/끄기와 ECS 확장 · 0개 축소 스케줄은 ③단계에서 추가합니다.
 
 ## 관련 문서
 
+- [AGENTS.md](AGENTS.md): AI 도구용 안내. pull한 뒤 "AGENTS.md 보고 내 로컬 설정 맞춰 줘"라고 요청하면 됩니다.
 - [docs/개발환경.md](docs/개발환경.md): JDK 17, Python 3.11, Docker Compose, Terraform, Git 훅 상세 안내
 - [docs/협업규칙.md](docs/협업규칙.md): 팀 공통(FE/BE/AI/Infra) 이슈, 브랜치, 커밋, PR, 코드 리뷰 규칙
 - [infra/aws/README.md](infra/aws/README.md): AWS 서울(`ap-northeast-2`) Terraform IaC 구성 및 적용 절차

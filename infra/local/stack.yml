@@ -27,6 +27,11 @@ x-service-env: &service-env
   DB_HOST: postgres
   REDIS_HOST: valkey
   REDIS_PASSWORD: ${REDIS_PASSWORD:?.env에 REDIS_PASSWORD 필요}
+  # 서비스 간 내부 API(/internal/**)의 공유 키. 업무 서비스 6개가 같은 값을 쓴다 (combination은 아래에 따로 적음).
+  # 비어 있어도 뜨지만 내부 호출이 401이 된다. gateway에는 넘기지 않는다
+  INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+  # true면 API 설명(/v3/api-docs)을 만든다. 화면은 gateway에서 본다
+  SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
 
 x-service-health: &service-health
   interval: 5s
@@ -110,6 +115,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:-}
       COMBINATION_SERVICE_URI: ${COMBINATION_SERVICE_URI:-http://combination-service:8085}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      # true면 통합 Swagger 화면이 열린다: http://localhost:8080/swagger-ui.html
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
@@ -158,6 +165,13 @@ services:
     environment:
       <<: *service-env
       DB_PASSWORD: ${CATALOG_DB_PASSWORD:?.env에 CATALOG_DB_PASSWORD 필요}
+      # 최근 검색어 ETag와 검색 토큰의 서명 키. 비어 있어도 뜨지만 최근 검색어가 503이 된다
+      SEARCH_TOKEN_KEY: ${SEARCH_TOKEN_KEY:-}
+      # 상품 검색은 회원의 알레르기를 preference-service에 물어본다. 아래 셋 중 하나라도 비면 검색이 503이 될 수 있다.
+      # 사전 버전은 preference-service의 OnboardingCatalog.ALLERGEN_VERSION과 같아야 하고, 코드 목록은 그 사전의 코드 45개다
+      SEARCH_PREFERENCE_URL: http://preference-service:8084
+      SEARCH_DICTIONARY_VERSION: ADR-0001-2026-12-18-FINAL
+      SEARCH_ALLERGEN_CODES: ALMOND,BEEF,BUCKWHEAT,CASHEW,CELERY,CHICKEN,CINNAMON,COCONUT,CORN,CORN_FLOUR,CRAB,CRUSTACEAN,EGG,FISH,GOAT_MILK,GOAT_MILK_POWDER,HAZELNUT,LUPIN,MACADAMIA,MACKEREL,MILK,MOLLUSC,MUSTARD,NUTS,PEACH,PEANUT,PINE_NUT,PISTACHIO,PORK,RAW_MILK_UNSPECIFIED,SESAME,SHEEP_MILK,SHELLFISH,SHRIMP,SKIM_MILK_POWDER,SOY,SOY_MILK,SQUID,STEVIA,SULFITE,TARO_STEM,TOMATO,WALNUT,WHEAT,WHITE_RICE
     healthcheck:
       <<: *service-health
       test: ["CMD", "curl", "-fsS", "http://localhost:8082/actuator/health"]

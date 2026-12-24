@@ -32,42 +32,49 @@ concurrency:
 
 env:
   AWS_REGION: ap-northeast-2
-  ECS_CLUSTER: yorijori-prod-cluster
+  # Terraform(infra/aws/base/ecs.tf)이 만드는 이름과 같아야 한다: 클러스터 yorijori-dev, 태스크 정의 yorijori-dev-<ECS 서비스>
+  ECS_CLUSTER: yorijori-dev
+  ECS_FAMILY_PREFIX: yorijori-dev
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # 이미지 빌드(지금 약 6분)와 ECS 확인(최대 25분)이 들어가고, AWS 임시 자격 증명(60분)보다 먼저 끝난다
+    timeout-minutes: 50
     # AWS 인프라 구축 전 main 머지 시 실패를 방지하는 1차 가드
     if: ${{ vars.AWS_DEPLOY_ENABLED == 'true' }}
     env:
       AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
     steps:
-      - name: Skip notice when role secret is unset
+      # 여기서 실패하면 뒤 스텝은 모두 건너뛴다
+      - name: Fail when role secret is unset
         if: ${{ env.AWS_DEPLOY_ROLE_ARN == '' }}
-        run: echo "AWS_DEPLOY_ROLE_ARN 시크릿이 설정되지 않아 배포를 건너뜁니다."
+        run: |
+          echo "::error::AWS_DEPLOY_ENABLED는 true인데 AWS_DEPLOY_ROLE_ARN 시크릿이 비어 있어 배포할 수 없습니다."
+          exit 1
 
       - name: Checkout
-        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' }}
         uses: actions/checkout@v4
 
       - name: Configure AWS credentials via OIDC
-        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' }}
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+          # 저장소가 공개라 로그도 누구나 본다. 이 스텝 뒤의 로그에서 계정 번호를 ***로 가린다 (v4 기본값은 가리지 않음)
+          mask-aws-account-id: true
 
       - name: Login to Amazon ECR
         id: login-ecr
-        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' }}
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Build and push immutable SHA images to ECR
-        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' }}
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
           TARGET_SERVICE: ${{ inputs.service || 'all' }}
+          # 이미지에 출처 기록을 붙이지 않는다. 붙이면 ECR에 한 번에 여러 개로 올라가 "최근 10개만 남김" 규칙에 빨리 걸릴 수 있다
+          BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
         run: |
           set -euo pipefail
           # 이미지 버전(JAVA_VERSION, PYTHON_VERSION)은 로컬 compose와 같은 versions.env 한 곳에서 읽는다
@@ -76,11 +83,20 @@ jobs:
           set +a
           JAVA_SERVICES="config-server eureka-server gateway identity-service catalog-service preference-service order-service community-service"
 
+          # 이미지가 없을 때만 1을 돌려준다. if 안에서 부르면 set -e가 꺼지므로 그 밖의 조회 오류는 직접 exit로 끝낸다
           image_exists_in_ecr() {
-            local svc="$1"
-            aws ecr describe-images \
+            local svc="$1" err
+            if err=$(aws ecr describe-images \
               --repository-name "yorijori/${svc}" \
-              --image-ids "imageTag=${IMAGE_TAG}" >/dev/null 2>&1
+              --image-ids "imageTag=${IMAGE_TAG}" 2>&1 >/dev/null); then
+              return 0
+            fi
+            if [[ "${err}" == *ImageNotFoundException* ]]; then
+              return 1
+            fi
+            echo "${err}" >&2
+            echo "::error::ECR에서 yorijori/${svc} 이미지를 조회하지 못해 배포를 멈춥니다. 위 오류를 확인하세요."
+            exit 1
           }
 
           build_and_push_java() {
@@ -126,47 +142,157 @@ jobs:
             build_and_push_java "${TARGET_SERVICE}"
           fi
 
+      # ③단계(ECS)를 apply한 뒤 저장소 변수 ECS_ROLLOUT_ENABLED를 true로 바꾼다. 그 전에는 이미지만 올린다
+      - name: Skip notice when ECS rollout is off
+        if: ${{ vars.ECS_ROLLOUT_ENABLED != 'true' }}
+        run: echo "::notice::ECS_ROLLOUT_ENABLED가 true가 아니라서 이미지만 올리고 ECS 반영은 건너뜁니다."
+
+      # 켠 뒤에는 이름이 다르거나 권한이 없으면 건너뛰지 않고 실패한다
       - name: Register task definitions and rollout ECS services
-        if: ${{ env.AWS_DEPLOY_ROLE_ARN != '' }}
+        if: ${{ vars.ECS_ROLLOUT_ENABLED == 'true' }}
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
           TARGET_SERVICE: ${{ inputs.service || 'all' }}
+          # 태스크 하나가 헬스체크로 실패하기까지 약 5분(시작 유예 120초 + 15초 x 5회 + 기동 · 종료)이고, 3번 실패해야 되돌린다.
+          # aws ecs wait services-stable은 10분에서 끝나 그 전에 멈추므로 직접 확인한다
+          ROLLOUT_TIMEOUT: "1500"
+          ROLLOUT_POLL: "15"
         run: |
           set -euo pipefail
-          ALL_SERVICES="config-server eureka-server gateway identity-service catalog-service preference-service combination-service order-service community-service"
-          SERVICES="${TARGET_SERVICE}"
-          if [ "${TARGET_SERVICE}" = "all" ]; then
-            SERVICES="${ALL_SERVICES}"
-          fi
+          # eureka-server와 config-server는 ECS 서비스 platform 하나에 같이 들어 있다. 나머지는 이름이 같다
+          case "${TARGET_SERVICE}" in
+            all) SERVICES="platform identity-service catalog-service preference-service combination-service order-service community-service gateway" ;;
+            config-server | eureka-server) SERVICES="platform" ;;
+            *) SERVICES="${TARGET_SERVICE}" ;;
+          esac
 
+          # 하나라도 문제가 있으면 아무것도 바꾸기 전에 멈추도록, 새 태스크 정의를 모두 만들어 본 뒤에 등록한다
+          # shellcheck disable=SC2086
+          services=$(aws ecs describe-services --cluster "${ECS_CLUSTER}" --services ${SERVICES} --output json)
+          plans='[]'
           for svc in ${SERVICES}; do
-            status=$(aws ecs describe-services \
-              --cluster "${ECS_CLUSTER}" \
-              --services "${svc}" \
-              --query "services[0].status" \
-              --output text 2>/dev/null || echo "NONE")
-            if [ "${status}" = "ACTIVE" ]; then
-              family="yorijori-prod-${svc}"
-              new_image="${ECR_REGISTRY}/yorijori/${svc}:${IMAGE_TAG}"
-              task_def=$(aws ecs describe-task-definition \
-                --task-definition "${family}" \
-                --query "taskDefinition" \
-                --output json)
-              updated_def=$(echo "${task_def}" | jq \
-                --arg IMAGE "${new_image}" \
-                'del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy) | .containerDefinitions[0].image = $IMAGE')
-              new_arn=$(aws ecs register-task-definition \
-                --cli-input-json "${updated_def}" \
-                --query "taskDefinition.taskDefinitionArn" \
-                --output text)
-              aws ecs update-service \
-                --cluster "${ECS_CLUSTER}" \
-                --service "${svc}" \
-                --task-definition "${new_arn}" \
-                --force-new-deployment >/dev/null
-              echo "Rolled out ${svc} -> ${new_arn}"
-            else
-              echo "ECS service ${svc} is not active yet (${status}); skipping rollout."
+            service=$(jq --arg S "${svc}" '.services[] | select(.serviceName == $S and .status == "ACTIVE")' <<<"${services}")
+            if [ -z "${service}" ]; then
+              echo "::error::ECS 서비스 ${svc}가 클러스터 ${ECS_CLUSTER}에 없습니다. infra/aws/base/ecs.tf의 이름과 비교하세요."
+              exit 1
             fi
+            # 설정은 최신 리비전에서 가져온다. Terraform이 바꾼 환경변수 · 권한은 최신 리비전에만 있다 (서비스는 task_definition 무시)
+            latest_def=$(aws ecs describe-task-definition \
+              --task-definition "${ECS_FAMILY_PREFIX}-${svc}" \
+              --query "taskDefinition" \
+              --output json)
+            # 이번에 배포하지 않는 컨테이너의 이미지는 서비스가 지금 쓰는 리비전에서 가져온다. 최신 리비전에는 실패해서 되돌려진 이미지가 있을 수 있다
+            current_arn=$(jq -r '.deployments[] | select(.status == "PRIMARY") | .taskDefinition' <<<"${service}")
+            current_def=$(aws ecs describe-task-definition \
+              --task-definition "${current_arn}" \
+              --query "taskDefinition" \
+              --output json)
+            # 컨테이너 이름 = ECR 저장소 이름
+            new_def=$(jq \
+              --arg REPO "${ECR_REGISTRY}/yorijori" --arg TAG "${IMAGE_TAG}" --arg TARGET "${TARGET_SERVICE}" --argjson CURRENT "${current_def}" \
+              '($CURRENT.containerDefinitions | map({(.name): .image}) | add) as $images
+               | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)
+               | .containerDefinitions |= map(.image = if $TARGET == "all" or .name == $TARGET then "\($REPO)/\(.name):\($TAG)" else $images[.name] end)' \
+              <<<"${latest_def}")
+            # bootstrap은 Terraform이 처음 넣는 자리 표시 태그라 실제 이미지가 없다 (platform을 한쪽만 먼저 배포한 경우)
+            if jq -e 'any(.containerDefinitions[]; .image == null or (.image | endswith(":bootstrap")))' <<<"${new_def}" >/dev/null; then
+              echo "::error::${svc}에 아직 이미지가 없는 컨테이너가 있습니다. service=all로 먼저 배포하세요."
+              exit 1
+            fi
+            # 이전 배포가 끝나지 않았거나 실패한 채면 지금 리비전의 이미지도 믿을 수 없다
+            if jq -e --arg TARGET "${TARGET_SERVICE}" 'any(.containerDefinitions[]; $TARGET != "all" and .name != $TARGET)' <<<"${new_def}" >/dev/null \
+              && jq -e '.desiredCount as $n | .deployments[] | select(.status == "PRIMARY") | .rolloutState == "FAILED" or ($n > 0 and .rolloutState == "IN_PROGRESS")' <<<"${service}" >/dev/null; then
+              echo "::error::${svc}의 이전 배포가 끝나지 않았거나 실패했습니다. 끝난 뒤 다시 실행하거나 service=all로 배포하세요."
+              exit 1
+            fi
+            plans=$(jq --arg S "${svc}" --argjson D "${new_def}" '. + [{svc: $S, def: $D}]' <<<"${plans}")
           done
+
+          targets='[]'
+          for svc in ${SERVICES}; do
+            new_arn=$(aws ecs register-task-definition \
+              --cli-input-json "$(jq --arg S "${svc}" '.[] | select(.svc == $S) | .def' <<<"${plans}")" \
+              --query "taskDefinition.taskDefinitionArn" \
+              --output text)
+            aws ecs update-service \
+              --cluster "${ECS_CLUSTER}" \
+              --service "${svc}" \
+              --task-definition "${new_arn}" \
+              --force-new-deployment >/dev/null
+            echo "Requested ${svc} -> ${new_arn}"
+            targets=$(jq --arg S "${svc}" --arg A "${new_arn}" '. + [{svc: $S, arn: $A}]' <<<"${targets}")
+          done
+
+          # 서비스 이벤트에는 환경변수나 비밀값이 들어가지 않는다. 계정 번호는 mask-aws-account-id가 가린다
+          report_failure() {
+            echo "::error::$1: $2"
+            jq -r --arg S "$1" '.services[] | select(.serviceName == $S)
+              | (.deployments[] | "  [\(.status)] \(.taskDefinition | split("/") | last) \(.rolloutState) \(.rolloutStateReason // "")"),
+                ((.events // [])[:5][] | "  \(.createdAt) \(.message)")' <<<"${services}"
+          }
+
+          # 모든 서비스를 한 번에 조회한다. 결과: ok(새 태스크가 정상) · zero(태스크 0개) · failed · other(다른 리비전으로 바뀜) · wait
+          deadline=$((SECONDS + ROLLOUT_TIMEOUT))
+          pending="${SERVICES}" seen=" " zero="" failed="" shown=""
+          while :; do
+            sleep "${ROLLOUT_POLL}"
+            # shellcheck disable=SC2086
+            services=$(aws ecs describe-services --cluster "${ECS_CLUSTER}" --services ${SERVICES} --output json) || {
+              echo "::error::ECS 서비스를 조회하지 못해 배포가 끝났는지 모릅니다. ECS 콘솔에서 확인하세요. 남은 서비스: ${pending}"
+              exit 1
+            }
+            still=""
+            for svc in ${pending}; do
+              state=$(jq -r --arg S "${svc}" --argjson T "${targets}" '
+                ($T[] | select(.svc == $S) | .arn) as $arn
+                | first(.services[] | select(.serviceName == $S)) // {deployments: []}
+                | ([.deployments[] | select(.status == "PRIMARY")][0]) as $primary
+                | if any(.deployments[]; .taskDefinition == $arn and .rolloutState == "FAILED") then "failed"
+                  elif $primary.taskDefinition != $arn or .taskDefinition != $arn then "other"
+                  elif .desiredCount == 0 then (if .runningCount + .pendingCount == 0 then "zero" else "wait" end)
+                  elif $primary.rolloutState == "COMPLETED" and (.deployments | length) == 1 and .runningCount == .desiredCount then "ok"
+                  else "wait" end' <<<"${services}")
+              case "${state}" in
+                ok) echo "${svc}: 새 태스크가 정상" ;;
+                zero)
+                  echo "${svc}: 태스크 0개, 태스크 정의만 바뀜"
+                  zero="${zero} ${svc}"
+                  ;;
+                failed)
+                  report_failure "${svc}" "새 태스크가 정상으로 뜨지 못해 ECS가 배포를 실패로 처리했습니다."
+                  failed="${failed} ${svc}"
+                  ;;
+                *)
+                  # 갱신 직후에는 조회 결과에 옛 정보가 나올 수 있어, 새 리비전을 한 번 본 뒤에만 되돌려진 것으로 본다
+                  if [ "${state}" = other ] && [[ "${seen}" == *" ${svc} "* ]]; then
+                    report_failure "${svc}" "방금 등록한 태스크 정의가 아닌 다른 리비전으로 되돌려졌습니다."
+                    failed="${failed} ${svc}"
+                  else
+                    [ "${state}" = other ] || seen="${seen}${svc} "
+                    still="${still} ${svc}"
+                  fi
+                  ;;
+              esac
+            done
+            pending="${still}"
+            [ -n "${pending}" ] || break
+            if [ "${SECONDS}" -ge "${deadline}" ]; then
+              for svc in ${pending}; do
+                report_failure "${svc}" "$((ROLLOUT_TIMEOUT / 60))분 안에 배포가 끝나지 않았습니다. ECS는 계속 진행하므로 콘솔에서 결과를 확인하세요."
+              done
+              failed="${failed}${pending}"
+              break
+            fi
+            [ "${pending}" = "${shown}" ] || echo "기다리는 중:${pending}"
+            shown="${pending}"
+          done
+
+          if [ -n "${zero}" ]; then
+            echo "::notice::태스크가 0개라 새 이미지가 실제로 뜨는지는 확인하지 못했습니다:${zero}. 태스크를 켠 뒤 상태를 확인하세요."
+          fi
+          if [ -n "${failed}" ]; then
+            echo "::error::배포에 실패한 서비스:${failed}"
+            exit 1
+          fi
+          echo "ECS 배포를 마쳤습니다."

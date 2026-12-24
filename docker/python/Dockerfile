@@ -13,7 +13,9 @@ FROM node:22-bookworm-slim AS node-tools
 
 FROM python:${PYTHON_VERSION}-slim AS build
 ARG MODULE
-WORKDIR /src
+# 저장소와 같은 깊이(<저장소>/<서비스>/app)로 둔다. 한 단계 얕으면 "출력 폴더가 저장소 밖인지" 보는 코드가
+# 저장소를 /로 잘못 알아 테스트가 실패한다 (app/data_pipeline/s3_catalog_batch.py의 parents[3])
+WORKDIR /src/${MODULE}
 COPY --from=node-tools /usr/local/bin/node /usr/local/bin/node
 RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 \
  && rm -rf /var/lib/apt/lists/*
@@ -36,10 +38,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 FROM python:${PYTHON_VERSION}-slim
 RUN useradd --system --uid 10001 app
+ARG MODULE
 WORKDIR /app
 COPY --from=build /venv /venv
-COPY --from=build /src/app ./app
-COPY --from=build /src/data/curated/ingredient_synonyms.json ./data/curated/ingredient_synonyms.json
+COPY --from=build /src/${MODULE}/app ./app
+COPY --from=build /src/${MODULE}/data/curated/ingredient_synonyms.json ./data/curated/ingredient_synonyms.json
 ENV PATH="/venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER app
 EXPOSE 8085
