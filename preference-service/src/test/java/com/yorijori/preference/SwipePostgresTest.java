@@ -58,6 +58,7 @@ class SwipePostgresTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
     @Autowired SwipeRepository repository;
+    @Autowired com.yorijori.preference.service.ActivityService activity;
     @Autowired JsonMapper json;
     private final String user = UUID.randomUUID().toString();
     private static final String SWIPE = "/swipes";
@@ -153,6 +154,10 @@ class SwipePostgresTest {
                         .put("commandId",UUID.randomUUID().toString()).put("expectedEpoch","0").toString()))
                 .andExpect(status().isOk());
         assertThat(send(SWIPE,first,409).path("code").asString()).isEqualTo("STALE_EPOCH");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> activity.rebuild(user,0))
+                .isInstanceOf(IllegalStateException.class);
+        activity.rebuild(user,1);
+        assertThat(scalar("SELECT count(*) FROM preference.general_activity_day WHERE user_id=?")).isEqualTo("0");
         for (String table : List.of("user_constraint","swipe_action","swipe_session","product_day_contribution",
                 "recommendation_snapshot","preference_change_journal")) {
             assertThat(scalar("SELECT count(*) FROM preference." + table + " WHERE user_id=?")).isEqualTo("0");
@@ -621,6 +626,22 @@ class SwipePostgresTest {
         supply(1,card(3));
         var changed = home(SCOPE,change,200);
         assertThat(changed.path("confirmedActionId")).isEqualTo(pending);
+        assertThat(scalar("""
+                SELECT payload->>'confirmedActionId' FROM preference.preference_change_journal
+                WHERE user_id=? AND change_ord=4
+                """)).isEqualTo(pending.asString());
+        String bucket = scalar("SELECT bucket_payload FROM preference.general_activity_day WHERE user_id=?");
+        assertThat(json.readTree(bucket).path("likeCount").asString()).isEqualTo("1");
+        // 영수증과 집계 사본도 사라진 구형 SCOPE를 확정 원본에서 복구한다.
+        db.update("DELETE FROM preference.preference_checkpoint WHERE user_id=?",user);
+        db.update("DELETE FROM preference.general_activity_day WHERE user_id=?",user);
+        db.update("DELETE FROM preference.command_receipt WHERE user_id=?",user);
+        db.update("""
+                UPDATE preference.preference_change_journal SET payload=payload-'confirmedActionId'
+                WHERE user_id=? AND change_type='SCOPE'
+                """,user);
+        activity.rebuild(user,0);
+        assertThat(scalar("SELECT bucket_payload FROM preference.general_activity_day WHERE user_id=?")).isEqualTo(bucket);
         assertThat(changed.at("/unlock/unlockedNow").asBoolean()).isTrue();
         assertThat(home("/unlock-status",null,200).path("likeCount").asInt()).isEqualTo(10);
         assertThat(scalar("SELECT count(*) FROM preference.user_guide_history WHERE user_id=?")).isEqualTo("3");

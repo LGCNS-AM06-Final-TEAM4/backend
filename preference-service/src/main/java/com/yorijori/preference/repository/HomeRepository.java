@@ -169,9 +169,9 @@ public class HomeRepository {
                 INSERT INTO preference.preference_change_journal
                   (change_ord,user_id,preference_epoch,authority_revision,change_type,reference_id,payload)
                 SELECT next_change_ord-1,user_id,preference_epoch,authority_revision,'SCOPE',?,
-                       jsonb_build_object('sessionId',?::text,'generation',?::bigint)
+                       jsonb_build_object('sessionId',?::text,'generation',?::bigint,'confirmedActionId',?::text)
                   FROM preference.user_preference WHERE user_id=?
-                """,command,s.id(),s.generation(),s.user());
+                """,command,s.id(),s.generation(),confirmed ? s.nav().required("confirmedActionId").asString() : null,s.user());
     }
 
     public record Product(String id, String dictionary, JsonNode item) {}
