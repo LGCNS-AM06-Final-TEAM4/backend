@@ -63,7 +63,7 @@ class InternalKeyClientsTest {
     }
 
     private CommunityApi communityApi() {
-        CommunityApi.FeedComposition feed = new CommunityApi.FeedComposition("feed1", "피드 조합", null, "작성자",
+        CommunityApi.FeedComposition feed = new CommunityApi.FeedComposition("feed1", "피드 조합", null, "작성자", 4,
                 List.of(new CommunityApi.FeedItem("5000072", 1)));
         return Feign.builder()
                 .contract(new SpringMvcContract())
@@ -86,6 +86,19 @@ class InternalKeyClientsTest {
 
         assertThat(receivedKeys.get(FEED_PATH)).containsExactly(KEY);
         assertThat(c.items()).hasSize(1);
+        assertThat(c.headcount()).isEqualTo(4); // COM-I01 servings → 결제 때 purchased_combination.servings
+    }
+
+    @Test
+    void 피드_인원이_없거나_잘못된_값이면_비워_둔다() {
+        for (Integer bad : java.util.Arrays.asList(null, 0, -1)) {
+            CommunityApi.FeedComposition feed = new CommunityApi.FeedComposition("feed1", "피드 조합", null, "작성자",
+                    bad, List.of(new CommunityApi.FeedItem("5000072", 1)));
+            CommunityApi api = Feign.builder().contract(new SpringMvcContract())
+                    .decoder((response, type) -> ApiResponse.ok(feed)).target(CommunityApi.class, url());
+
+            assertThat(new CommunityClient(api, KEY).getFeedComposition("feed1").headcount()).isNull();
+        }
     }
 
     @Test

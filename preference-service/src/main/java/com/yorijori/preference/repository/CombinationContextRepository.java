@@ -15,13 +15,13 @@ public class CombinationContextRepository {
 
     public record State(long authority, long through, long pantry, long likes, boolean unlocked, String catalog,
             String dictionary, String questionnaire, Instant completed, String contexts, Integer size,
-            long firstOrd, long lastOrd, long count, long actualLikes, boolean invalid) {}
+            long firstOrd, long lastOrd, long count, long actualLikes, boolean invalid, long resetFence) {}
 
     public State state(String user) {
         return db.queryForObject("""
                 SELECT u.authority_revision,u.next_event_ord-1,u.pantry_revision,u.confirmed_like_count,
                        u.personalization_unlocked,r.catalog_version,r.dictionary_version,o.questionnaire_version,
-                       o.completed_at,o.usage_contexts,o.household_size,a.*
+                       o.completed_at,o.usage_contexts,o.household_size,a.*,u.reset_fence
                 FROM preference.user_preference u
                 LEFT JOIN preference.onboarding o USING(user_id)
                 LEFT JOIN preference.catalog_replica_state r ON r.singleton
@@ -42,7 +42,7 @@ public class CombinationContextRepository {
                 r.getString(6),r.getString(7),r.getString(8),
                 r.getTimestamp(9) == null ? null : r.getTimestamp(9).toInstant(),r.getString(10),
                 r.getObject(11,Integer.class),r.getLong(12),r.getLong(13),r.getLong(14),r.getLong(15),
-                r.getBoolean(16)), user);
+                r.getBoolean(16),r.getLong(17)), user);
     }
 
     public record Restriction(String kind, String target, String source, String status, String dictionary) {}

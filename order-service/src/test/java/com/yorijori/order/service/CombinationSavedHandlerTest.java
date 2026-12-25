@@ -76,12 +76,24 @@ class CombinationSavedHandlerTest {
     }
 
     @Test
-    void 늦게_온_UNSAVE도_저장_해제는_반영한다() {
+    void 같은_상황의_다른_조합을_SAVE해도_그_조합만_저장하고_다른_조합은_건드리지_않는다() {
+        // 12/24 팀 결정 C안: camping 조합이 이미 저장돼 있어도 새 camping 조합(c1)은 따로 저장된다
+        handler.handle(event("e-save-new", "SAVE", 1, true));
+
+        verify(saved).insertFromEvent(anyString(), eq(USER), eq(COMBO), eq("camping"), eq("캠핑"), eq("COOK"),
+                eq(2), any(), eq(1L), eq(true), any(OffsetDateTime.class));
+        verify(saved, never()).setSaved(any(), anyBoolean());   // 다른 조합을 임시 저장으로 보내지 않음
+        verify(saved, never()).markDeleted(any());              // 다른 조합을 지우지 않음
+    }
+
+    @Test
+    void UNSAVE는_임시_저장으로_돌리지_않고_삭제한다() {
         existingRow(9);
 
-        handler.handle(event("e-unsave", "UNSAVE", 8, false));
+        handler.handle(event("e-unsave", "UNSAVE", 8, false)); // 늦게 와도 반영
 
-        verify(saved).setSaved(List.of(ROW), false);
+        verify(saved).markDeleted(List.of(ROW));
+        verify(saved, never()).setSaved(any(), anyBoolean());
     }
 
     @Test

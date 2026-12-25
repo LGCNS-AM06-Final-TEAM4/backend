@@ -247,7 +247,6 @@ public class SavedCombinationRepository {
      * 저장 여부를 바꾼다. 실제로 바뀐 행만 updated_at·saved_at을 지금으로. 바뀐 행 수를 돌려준다.
      * saved_at = 지금 상태가 시작된 시각 [가정]: SAVED면 저장한 시각(저장한 조합 탭 정렬),
      * DRAFT면 임시 저장이 시작된 시각(만료 = saved_at + 7일, 수정해도 안 바뀜 — 팀 명세 ORD-023 비고).
-     * 저장 해제된 조합은 그때부터 새 임시 저장처럼 7일 (FN-CMB-002 미정).
      * 저장하면 삭제 상태였던 임시 저장도 되살린다 (EVT-005 SAVE).
      */
     public int setSaved(Collection<String> ids, boolean saved) {
@@ -266,23 +265,13 @@ public class SavedCombinationRepository {
     }
 
     /**
-     * 하나의 상황에는 조합 하나만 저장한다 (팀 명세 ORD-021). keepId와 같은 situation_key로 저장돼 있던
-     * 이 사용자의 다른 조합을 저장 해제(임시 저장 탭으로)한다 [가정]. 해제한 ID를 돌려준다.
+     * 상황 값이 없는 조합의 situation_key (NOT NULL 컬럼이라 넣는 값). 결제·피드에서 온 조합을 저장할 때 쓴다.
+     * 저장 개수는 상황과 관계없다: 같은 상황이라도 다른 조합은 모두 저장된다 (12/24 팀 결정, C안).
      */
-    public List<String> unsaveOthersInSituation(String userId, String keepId) {
-        return jdbc.sql("""
-                        UPDATE saved_combination
-                           SET is_saved = false, updated_at = CURRENT_TIMESTAMP, saved_at = CURRENT_TIMESTAMP
-                         WHERE user_id = :userId AND is_saved AND saved_combination_id <> :keep
-                           AND situation_key = (SELECT situation_key FROM saved_combination
-                                                 WHERE saved_combination_id = :keep)
-                        RETURNING saved_combination_id
-                        """)
-                .param("userId", userId).param("keep", keepId).query(String.class).list();
-    }
+    public static final String NO_SITUATION = "GENERAL";
 
     public void insertHead(String id, String userId, String sourceCombinationId, String situationKey, String title,
-                           String mode, int servings, String imageUrl, boolean saved) {
+                           String mode, Integer servings, String imageUrl, boolean saved) {
         jdbc.sql("""
                         INSERT INTO saved_combination
                                (saved_combination_id, user_id, source_combination_id, situation_key, title, mode,
@@ -310,7 +299,7 @@ public class SavedCombinationRepository {
 
     /**
      * 이 사용자의 저장 조합을 바꾸는 작업을 한 줄로 세운다 (트랜잭션이 끝나면 풀림). 행 잠금보다 먼저 잡는다.
-     * DDL에 (user_id, source_combination_id)·상황당 1개 유니크가 없어, 동시에 들어오면 행이 2개 생길 수 있기 때문.
+     * DDL에 (user_id, source_combination_id) 유니크가 없어, 같은 조합이 동시에 들어오면 행이 2개 생길 수 있기 때문.
      */
     public void lockUser(String userId) {
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended('saved_combination:' || :userId, 0))")

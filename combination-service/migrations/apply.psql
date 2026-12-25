@@ -1,0 +1,48 @@
+\set ON_ERROR_STOP on
+SELECT pg_advisory_lock(hashtext('combination.migrations'));
+
+SELECT to_regclass('combination.ai_shopping_request') IS NULL AS needs_shopping \gset
+\if :needs_shopping
+\ir 001_shopping.sql
+\endif
+
+SELECT to_regclass('combination.ai_shopping_command') IS NULL AS needs_shopping_command \gset
+\if :needs_shopping_command
+\ir 002_command.sql
+\endif
+
+SELECT to_regclass('combination.ai_call_log') IS NULL AS needs_ai_call_log \gset
+\if :needs_ai_call_log
+\ir 003_ai_call_log.sql
+\endif
+
+SELECT to_regclass('combination.combination_detail') IS NULL AS needs_detail \gset
+\if :needs_detail
+\ir 004_combination_detail.sql
+\endif
+
+SELECT to_regclass('combination.combination_generation_command') IS NULL AS needs_generation_command \gset
+\if :needs_generation_command
+\ir 005_combination_generation_command.sql
+\endif
+
+SELECT to_regclass('combination.outbox_event') IS NULL AS needs_outbox \gset
+\if :needs_outbox
+\ir 006_combination_outbox.sql
+\endif
+
+SELECT to_regclass('combination.ai_event_card_run') IS NULL AS needs_cards \gset
+\if :needs_cards
+\ir 007_event_cards.sql
+\endif
+
+BEGIN;
+\ir 008_generation_jobs.sql
+COMMIT;
+
+SELECT to_regclass('combination.combination_save_command') IS NULL AS needs_save_command \gset
+\if :needs_save_command
+\ir 009_combination_save_command.sql
+\endif
+
+SELECT pg_advisory_unlock(hashtext('combination.migrations'));

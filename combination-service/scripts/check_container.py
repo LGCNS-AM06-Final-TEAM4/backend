@@ -29,7 +29,7 @@ def main():
             "from pathlib import Path; "
             "assert shutil.which('node') is None; "
             "assert Path('/app/data/curated/ingredient_synonyms.json').is_file(); "
-            "assert not Path('/src/tests').exists(); "
+            "assert not Path('/src').exists(); "
             "body=json.load(urllib.request.urlopen('http://127.0.0.1:8085/health',timeout=2)); "
             "assert body['status']=='UP',body; print('container health and runtime data OK')"
         )

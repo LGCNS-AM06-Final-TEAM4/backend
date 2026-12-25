@@ -23,7 +23,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.BiFunction;
@@ -185,7 +184,7 @@ public class ProductSearchService {
         });
     }
 
-    private void validateContext(Context context) {
+    void validateContext(Context context) {
         if (context == null || context.allergenCodes() == null || context.customAllergens() == null
                 || !context.customAllergens().isEmpty() || context.constraintVersion() == null
                 || !context.constraintVersion().matches("0|[1-9][0-9]*")
@@ -200,55 +199,46 @@ public class ProductSearchService {
 
     /** 검색용. 검색어와 정렬은 DB에서, 알레르기는 여기서 거른다. */
     private List<SearchProduct> searchMatches(String keyword, Context context, Sort sort) {
-        Set<SearchProperties.SafetyApproval> approvals = Set.copyOf(properties.safetyApprovals());
-        List<SearchProduct> products = searchQueries.search(keyword, sort);
-        // 검색된 상품에 검수 자료가 없으면 다른 상품에는 있는지 확인한다. 하나도 없으면 0건으로 확정할 수 없다.
-        if (!context.allergenCodes().isEmpty() && products.stream().noneMatch(p -> reviewed(p, context, approvals))
-                && !hasReviewedProduct(context, approvals)) {
-            throw new BusinessException(SearchErrorCode.SAFETY_CONTEXT_NOT_READY);
-        }
-        return products.stream().filter(p -> safe(p, context, approvals)).toList();
+        return filterSafe(searchQueries.search(keyword, sort), context);
     }
 
-    private boolean hasReviewedProduct(Context context, Set<SearchProperties.SafetyApproval> approvals) {
-        List<String> ids = approvals.stream().filter(a -> context.dictionaryVersion().equals(a.dictionaryVersion()))
-                .map(SearchProperties.SafetyApproval::productId).distinct().toList();
-        // 검수 자료는 상품 수만큼 많을 수 있어 나눠서 찾고, 하나라도 나오면 멈춘다.
-        for (int from = 0; from < ids.size(); from += 1000) {
-            if (searchQueries.findByIds(ids.subList(from, Math.min(from + 1000, ids.size()))).stream()
-                    .anyMatch(p -> reviewed(p, context, approvals))) {
-                return true;
-            }
+    /** 검색과 지금 많이 찾는 상품이 같은 기준으로 알레르기 상품을 뺀다. */
+    List<SearchProduct> filterSafe(List<SearchProduct> products, Context context) {
+        // 넘어온 상품에 검수 자료가 없으면 다른 상품에는 있는지 확인한다. 하나도 없으면 0건으로 확정할 수 없다.
+        if (!context.allergenCodes().isEmpty() && products.stream().noneMatch(this::reviewed)
+                && !searchQueries.existsReviewed(properties.allergenCodes())) {
+            throw new BusinessException(SearchErrorCode.SAFETY_CONTEXT_NOT_READY);
         }
-        return false;
+        return products.stream().filter(p -> safe(p, context)).toList();
     }
 
     /** 자동완성용. 이름과 브랜드에서 추천어도 뽑아야 해서 Java에서 거른다. 규칙은 searchMatches와 같아야 한다. */
     private List<SearchProduct> matches(String keyword, Context context, Sort sort) {
-        Set<SearchProperties.SafetyApproval> approvals = Set.copyOf(properties.safetyApprovals());
         List<SearchProduct> products = repository.products();
-        // 현행 사전·상품 판과 맞는 검수 자료가 하나도 없으면 정상적인 검색 0건을 확정할 수 없다.
-        if (!context.allergenCodes().isEmpty() && (approvals.isEmpty()
-                || products.stream().noneMatch(p -> reviewed(p, context, approvals)))) {
+        // 알레르기 정보가 모두 검수된 상품이 하나도 없으면 정상적인 검색 0건을 확정할 수 없다.
+        if (!context.allergenCodes().isEmpty() && products.stream().noneMatch(this::reviewed)) {
             throw new BusinessException(SearchErrorCode.SAFETY_CONTEXT_NOT_READY);
         }
         return products.stream().filter(p -> SearchText.normalize(p.name()).contains(keyword)
                         || SearchText.normalize(p.brand()).contains(keyword))
-                .filter(p -> safe(p, context, approvals)).sorted(comparator(sort)).toList();
+                .filter(p -> safe(p, context)).sorted(comparator(sort)).toList();
     }
 
-    private boolean safe(SearchProduct product, Context context, Set<SearchProperties.SafetyApproval> approvals) {
+    private boolean safe(SearchProduct product, Context context) {
         if (context.allergenCodes().isEmpty()) { return true; }
-        return reviewed(product, context, approvals) && product.allergens().stream()
+        return reviewed(product) && product.allergens().stream()
                 .noneMatch(a -> context.allergenCodes().contains(a.allergenCode()));
     }
 
-    private boolean reviewed(SearchProduct product, Context context, Set<SearchProperties.SafetyApproval> approvals) {
-        boolean approved = approvals.contains(new SearchProperties.SafetyApproval(product.productId(),
-                product.catalogVersion(), product.sourceRevision(), context.dictionaryVersion()));
-        return approved && product.allergens().stream().allMatch(a -> "VERIFIED".equals(a.verificationStatus())
-                && properties.allergenCodes().contains(a.allergenCode())
-                && ("CONTAINS".equals(a.relationType()) || "MAY_CONTAIN".equals(a.relationType())));
+    /**
+     * 알레르기 정보가 하나 이상 있고 모두 검수된 상품만 안전 여부를 판단할 수 있다. 정보가 없으면 '알레르기 없음'으로 추정하지 않는다.
+     * 규칙은 ProductSearchQueryRepository.existsReviewed와 같아야 한다.
+     */
+    private boolean reviewed(SearchProduct product) {
+        return !product.allergens().isEmpty() && product.allergens().stream()
+                .allMatch(a -> "VERIFIED".equals(a.verificationStatus())
+                        && properties.allergenCodes().contains(a.allergenCode())
+                        && ("CONTAINS".equals(a.relationType()) || "MAY_CONTAIN".equals(a.relationType())));
     }
 
     public static Comparator<SearchProduct> comparator(Sort sort) {

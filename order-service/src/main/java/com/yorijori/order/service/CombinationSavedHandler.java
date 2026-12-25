@@ -46,7 +46,8 @@ public class CombinationSavedHandler {
      *    저장한 조합도 구성은 바로 바뀐다 [가정: 저장본 동기화 미정]
      * ④ 저장 여부: version과 관계없이 반영한다 (명세 "SAVE·UNSAVE의 저장 여부는 반영").
      *    편집(DRAFT)이 저장(SAVE)보다 늦게 와도 저장이 빠지지 않는다.
-     *    SAVE → 저장 (같은 상황의 다른 저장 조합은 임시 저장으로 [가정]), UNSAVE → 임시 저장, DRAFT → 그대로
+     *    SAVE → 저장, UNSAVE → 삭제(임시 저장으로 돌리지 않음), DRAFT → 그대로
+     *    같은 상황의 다른 조합은 건드리지 않는다 (12/24 팀 결정 C안). 같은 조합은 combinationId로 한 행만 둔다
      * ⑤ 임시 저장 개수 제한은 없다 (팀 결정, 명세 EVT-005의 5개 문장은 combination 담당이 고칠 예정).
      *    7일 지난 것은 1시간마다 removeExpiredDrafts가 삭제 상태로 바꾼다 (행은 지우지 않음, 팀 명세 ORD-023)
      *    삭제 상태인 임시 저장에 DRAFT가 와도 숨은 채로 구성만 갱신, SAVE가 오면 되살려 저장
@@ -102,16 +103,18 @@ public class CombinationSavedHandler {
             } else {
                 what = "구성 그대로 " + id;
             }
-            if (!e.action().equals("DRAFT")) {
-                // TODO(EVT-005 순서 기준, combination 담당과 합의 후): 늦게 온 예전 SAVE가 그 뒤의 UNSAVE를 되돌린다.
-                //  마지막으로 반영한 저장 여부의 occurredAt을 남기고 그보다 오래된 SAVE·UNSAVE는 무시해야 한다.
-                //  ORD-021·024로 바꿀 때도 같은 값을 갱신해야 한다. 명세에 순서 기준이 없어 다음 PR에서 다룬다.
-                saved.setSaved(List.of(id), save); // 구버전이어도 저장 여부는 반영
-                what += save ? ", 저장" : ", 저장 해제";
+            // TODO(EVT-005 순서 기준, combination 담당과 합의 후): 늦게 온 예전 SAVE가 그 뒤의 삭제를 되돌린다.
+            //  마지막으로 반영한 저장 여부의 occurredAt을 남기고 그보다 오래된 SAVE·UNSAVE는 무시해야 한다.
+            //  ORD-021·024로 바꿀 때도 같은 값을 갱신해야 한다. 명세에 순서 기준이 없어 다음 PR에서 다룬다.
+            if (save) {
+                saved.setSaved(List.of(id), true); // 구버전이어도 저장 여부는 반영
+                what += ", 저장";
+            } else if (e.action().equals("UNSAVE")) {
+                // 임시 저장으로 돌리지 않고 삭제 (김민서 C-01·M-04 문서 12/24판: S-08에는 저장 해제가 없고
+                // 저장이 풀리는 경우는 삭제뿐). 보내지 않기로 했지만 오면 ORD-021 saved=false와 같게 처리한다
+                saved.markDeleted(List.of(id));
+                what += ", 삭제";
             }
-        }
-        if (save) {
-            saved.unsaveOthersInSituation(e.userId(), id);
         }
         return what;
     }

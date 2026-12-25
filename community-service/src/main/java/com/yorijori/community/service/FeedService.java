@@ -2,6 +2,7 @@ package com.yorijori.community.service;
 
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.community.client.IdentityClient;
+import com.yorijori.community.dto.FeedComposition;
 import com.yorijori.community.dto.FeedDetail;
 import com.yorijori.community.dto.FeedDetailResponse;
 import com.yorijori.community.exception.CommunityErrorCode;
@@ -23,6 +24,10 @@ public class FeedService {
         FeedDetail feed = posts.findPublished(feedId, userId).orElseThrow(FeedService::feedNotFound);
         String profileImageUrl = identityClient.findProfileImageUrl(feed.post().authorUserId());
         return FeedDetailResponse.of(feed, profileImageUrl, userId);
+    }
+
+    public FeedComposition getComposition(String feedId) {
+        return posts.findPublishedComposition(feedId).orElseThrow(FeedService::feedNotFound);
     }
 
     public void bookmark(String feedId, String userId) {

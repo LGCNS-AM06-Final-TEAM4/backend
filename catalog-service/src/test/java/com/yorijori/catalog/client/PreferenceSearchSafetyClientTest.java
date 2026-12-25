@@ -17,7 +17,7 @@ import org.springframework.web.client.RestClient;
 
 class PreferenceSearchSafetyClientTest {
     private SearchProperties properties(String url) {
-        return new SearchProperties(null,"d1",Set.of("MILK"),List.of(),false,null,url);
+        return new SearchProperties(null,"d1",Set.of("MILK"),false,null,url);
     }
 
     @Test

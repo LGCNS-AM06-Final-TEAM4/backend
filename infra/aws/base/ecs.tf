@@ -6,12 +6,12 @@
 #     monitoring (prometheus + grafana) 1 vCPU / 2GB 컨테이너 2  ← 1월 일정(3.10.3). 지금은 만들지 않고 몫만 남김
 #     identity · catalog · preference · order · community   각 1 vCPU / 2GB
 #     combination (Python)         0.5 vCPU / 1GB
-#   데이터 적재 Batch(1 vCPU / 2GB, 3시간)는 따로 실행하는 작업이라 여기서 만들지 않는다.
+#   데이터 적재 Batch(1 vCPU / 2GB, 3시간)는 따로 실행하는 작업이라 catalog_load.tf에 있다.
 #
 # 처음에는 태스크 0개(desired_count = 0)로 만든다. ECR이 비어 있어도 apply가 멈추지 않는다.
 # 태스크 수와 실행 중인 태스크 정의는 GitHub Actions(deploy.yml · 켜고 끄기)가 바꾸므로 Terraform은 무시한다.
 #
-# 내부 주소(Cloud Map 이름 platform · combination · preference · catalog)는 ①단계 cloudmap.tf가 만들고, 여기서는 ECS 서비스를 그 이름에 연결만 한다.
+# 내부 주소(Cloud Map 이름 platform · combination · preference · catalog · order)는 ①단계 cloudmap.tf가 만들고, 여기서는 ECS 서비스를 그 이름에 연결만 한다.
 
 locals {
   run = var.run_stage_enabled
@@ -19,6 +19,8 @@ locals {
   platform_host   = "${local.cloud_map_names["platform"]}.${local.cloud_map_namespace}"
   combination_uri = "http://${local.cloud_map_names["combination-service"]}.${local.cloud_map_namespace}:${var.services["combination-service"]}"
   preference_uri  = "http://${local.cloud_map_names["preference-service"]}.${local.cloud_map_namespace}:${var.services["preference-service"]}"
+  catalog_uri     = "http://${local.cloud_map_names["catalog-service"]}.${local.cloud_map_namespace}:${var.services["catalog-service"]}"
+  order_uri       = "http://${local.cloud_map_names["order-service"]}.${local.cloud_map_namespace}:${var.services["order-service"]}"
 
   # catalog-service의 상품 검색 설정. 사전 버전과 알레르기 코드 45개는 로컬(infra/local/stack.yml)과 같은 값으로 맞춘다.
   # DB의 catalog.dictionary_release에 같은 버전이 PUBLISHED로 있어야 검색이 된다 (없으면 503)
@@ -98,14 +100,15 @@ locals {
         env = merge(local.data_env, {
           REDIS_SSL = "true" # Python 쪽 이름 (Java는 REDIS_SSL_ENABLED)
           # gateway가 넣은 X-User-Id를 믿는다. 이 포트는 gateway · order만 부를 수 있다 (security_groups.tf).
-          # 읽는 코드는 PR #107에 있다. 그 전에는 무시된다
-          TRUST_GATEWAY = "true"
+          TRUST_GATEWAY       = "true"
+          CATALOG_SERVICE_URL = local.catalog_uri
+          ORDER_SERVICE_URL   = local.order_uri
           # LLM_MODE는 넣지 않아 기본값 mock. TODO(team): live로 바꿀 때 OPENAI_API_KEY 금고 키를 먼저 넣고 연결
         })
         secrets = [
           { name = "DB_PASSWORD", arn = aws_secretsmanager_secret.service["combination-service"].arn },
           local.secret_ref.redis,
-          # INTERNAL_API_KEY는 아직 읽는 코드가 없어 넣지 않는다. 읽기 시작하면 local.secret_ref.internal_api를 더한다
+          local.secret_ref.internal_api,
         ]
         health = "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${var.services["combination-service"]}/actuator/health', timeout=2)\" || exit 1"
       }

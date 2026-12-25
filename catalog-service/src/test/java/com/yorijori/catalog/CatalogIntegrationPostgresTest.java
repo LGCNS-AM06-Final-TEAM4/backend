@@ -46,11 +46,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
         "INTERNAL_API_KEY=test-only", "spring.cloud.config.enabled=false", "eureka.client.enabled=false",
         "spring.data.redis.password=test-only-not-used", "management.health.redis.enabled=false",
         "catalog.search.token-key=dGVzdC1vbmx5LXJhbmRvbS1rZXktMzItYnl0ZXMtbG9uZyEh",
-        "catalog.search.dictionary-version=d1", "catalog.search.allergen-codes=MILK,SOY",
-        "catalog.search.safety-approvals[0].product-id=milk", "catalog.search.safety-approvals[0].catalog-version=v",
-        "catalog.search.safety-approvals[0].source-revision=1", "catalog.search.safety-approvals[0].dictionary-version=d1",
-        "catalog.search.safety-approvals[1].product-id=soy", "catalog.search.safety-approvals[1].catalog-version=v",
-        "catalog.search.safety-approvals[1].source-revision=1", "catalog.search.safety-approvals[1].dictionary-version=d1"
+        "catalog.recommendation.publish-schedule-enabled=false",
+        "catalog.search.dictionary-version=d1", "catalog.search.allergen-codes=MILK,SOY"
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("inventory-test")

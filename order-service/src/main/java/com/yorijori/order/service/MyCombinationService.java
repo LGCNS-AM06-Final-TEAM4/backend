@@ -232,8 +232,8 @@ public class MyCombinationService {
      *    → 같은 요청을 다시 보내도 결과가 같다. 구매 기록·커뮤니티 글은 건드리지 않는다
      */
     public MyCombinationDto.BatchUnsaveResponse batchUnsave(String userId, MyCombinationDto.BatchUnsaveRequest request) {
-        List<String> ids = request == null || request.savedCombinationIds() == null ? List.of()
-                : request.savedCombinationIds().stream()
+        List<String> ids = request == null || request.myCombinationIds() == null ? List.of()
+                : request.myCombinationIds().stream()
                         .filter(Objects::nonNull).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
         if (ids.isEmpty()) {
             throw new BusinessException(OrderErrorCode.EMPTY_SELECTION, "삭제할 조합을 선택해 주세요.");
@@ -258,13 +258,13 @@ public class MyCombinationService {
     /**
      * API-ORD-021 내 조합 저장·삭제 (C-01 헤더 버튼과 더보기 > 조합 삭제). 같은 요청을 다시 보내도 결과가 같다.
      * - saved=false는 저장 해제가 아니라 삭제다 (김민서 C-01·M-04 문서 2-4): 임시 저장 탭에도 안 보인다.
-     *   구매 기록·커뮤니티 글은 그대로. S-08의 저장 해제(API-CMB-018 → EVT-005 UNSAVE)만 임시 저장으로 간다
+     *   구매 기록·커뮤니티 글은 그대로. S-08에는 저장 해제가 없다(문서 12/24판 5장). EVT-005 UNSAVE가 와도 삭제
      * - type=SAVED: saved=true면 그 저장 조합을 저장, false면 삭제 (이미 삭제된 것도 같은 응답)
      * - type=PURCHASED: 구매 조합에는 저장 표시 컬럼이 없어, 이어진 저장 조합으로 표시한다 [가정]
      *   이어진 저장 조합 = 이 결제가 저장 조합을 결제한 것이면 그 조합, AI 조합이면 같은 AI 조합의 저장 조합,
      *   그 밖(피드·다시 담기)은 이 구매 조합으로 만든 저장 조합.
      *   saved=true인데 없으면(삭제했던 경우 포함) 결제한 구성(order_line)으로 새로 만든다. saved=false인데 없으면 바꿀 것이 없다
-     * 하나의 상황에는 조합 하나만 저장 (12-18 명세): 저장하면 같은 situation_key로 저장돼 있던 다른 조합은 저장 해제(임시 저장 탭) [가정, 이지원 확인 대기]
+     * 저장은 그 조합만 바꾼다: 같은 상황의 다른 저장 조합은 그대로 둔다 (12/24 팀 결정 C안, "상황당 하나" 규칙 없음)
      */
     public MyCombinationDto.SavedResponse setSaved(String userId, String myCombinationId, String type, boolean save) {
         String t = checkType(type);
@@ -281,7 +281,6 @@ public class MyCombinationService {
                 }
                 if (save) {
                     saved.setSaved(List.of(myCombinationId), true);
-                    saved.unsaveOthersInSituation(userId, myCombinationId);
                 } else {
                     saved.markDeleted(List.of(myCombinationId));
                 }
@@ -305,21 +304,22 @@ public class MyCombinationService {
             } else {
                 savedId = null;
             }
-            if (save) {
-                saved.unsaveOthersInSituation(userId, savedId);
-            }
             return new MyCombinationDto.SavedResponse(myCombinationId, PURCHASED, savedId, save, PURCHASED);
         });
     }
 
-    /** 결제한 구성으로 저장 조합을 새로 만든다. NOT NULL 컬럼 중 구매 기록에 없는 값은 [가정] 기본값. */
+    /**
+     * 결제한 구성으로 저장 조합을 새로 만든다. NOT NULL 컬럼 중 구매 기록에 없는 값은 [가정] 기본값.
+     * 인원은 모르면 비워 둔다 (V4에서 NULL 허용. 1명으로 지어내면 다시 결제·공유할 때 1명으로 퍼진다).
+     */
     private String createFromPurchase(String userId, PurchasedCombinationRepository.PurchasedRow p) {
         String id = Ids.newId();
         // AI 조합이면 그 AI 조합 ID를 출처로 → 나중에 EVT-005가 같은 행을 갱신한다
         String source = "AI_COMBINATION".equals(p.groupKind()) && p.groupSource() != null
                 ? p.groupSource() : p.purchaseCombinationId();
-        saved.insertHead(id, userId, source, p.situationCode() != null ? p.situationCode() : "GENERAL", p.title(),
-                "COOK", p.servings() != null ? p.servings() : 1, p.imageUrl(), true);
+        saved.insertHead(id, userId, source,
+                p.situationCode() != null ? p.situationCode() : SavedCombinationRepository.NO_SITUATION, p.title(),
+                "COOK", p.servings(), p.imageUrl(), true);
         for (PurchasedCombinationRepository.LineRow l : purchased.findLines(p.orderGroupId())) {
             saved.insertItem(Ids.newId(), id, l.productId(), l.skuId(), l.role() != null ? l.role() : "MAIN",
                     l.quantity(), payloadOf(l));

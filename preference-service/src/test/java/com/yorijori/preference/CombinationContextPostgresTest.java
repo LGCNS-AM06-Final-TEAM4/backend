@@ -240,6 +240,35 @@ class CombinationContextPostgresTest {
     }
 
     @Test
+    void newActivityStartsAboveResetFenceWithoutRelearningExistingWish() throws Exception {
+        action("LIKE",1,0);
+        db.update("""
+                INSERT INTO preference.wishlist_event(event_id,user_id,command_id,product_id,event_type,preference_epoch,
+                    activity_date,signal,frozen_attribute_ids,dictionary_version,scoring_policy_version)
+                VALUES (?,?,?,'001','ADD',0,'2026-12-01',1.5,'["a","b"]','d1','wishlist-taste-e-w04-v1')
+                """,user,user,user);
+        db.update("INSERT INTO preference.wishlist VALUES ('001',?,?,now(),2)",user,user);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/preferences/me/reset")
+                .header("X-User-Id",user).contentType("application/json")
+                .content(json.createObjectNode().put("commandId",user).put("expectedEpoch","0").toString()))
+                .andExpect(status().isOk());
+        var empty = read();
+        assertThat(empty.at("/wishlist/items/0/productId").asString()).isEqualTo("001");
+        assertThat(empty.at("/generalPreference/status").asString()).isEqualTo("EMPTY");
+        db.update("""
+                INSERT INTO preference.swipe_session(session_id,user_id,generation,scope_key,mode,status)
+                VALUES (?,?,1,'ALL','POPULAR','ACTIVE')
+                """,user,user);
+        String id = action("LIKE",2,0);
+        db.update("UPDATE preference.swipe_action SET preference_epoch=1 WHERE action_id=?",id);
+        var next = read();
+        assertThat(next.at("/versions/throughEventOrd").asString()).isEqualTo("2");
+        assertThat(next.at("/generalPreference/attributeWeights/0/weight").asString()).isEqualTo("0.3333333333333333");
+        db.update("UPDATE preference.swipe_action SET event_ord=1 WHERE action_id=?",id);
+        failure(request(user),503,"CONTEXT_NOT_READY");
+    }
+
+    @Test
     void previousEpochKeepsListButDoesNotTrain() throws Exception {
         action("LIKE",1,0);
         db.update("""

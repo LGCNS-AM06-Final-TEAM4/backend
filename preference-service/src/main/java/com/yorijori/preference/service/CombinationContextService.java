@@ -40,8 +40,10 @@ public class CombinationContextService {
         require(s.completed() != null && OnboardingCatalog.VERSION.equals(s.questionnaire()), Failure.ONBOARDING);
         require(!approvedDictionary.isBlank() && approvedDictionary.equals(s.dictionary()), Failure.DICTIONARY);
         // event_ord는 현재 epoch 내에서 유일하다. 중간 유실이나 불일치가 있으면 최신 판을 붙이지 않는다.
-        require(!s.invalid() && s.count() == s.through() && s.lastOrd() == s.through()
-                && (s.count() == 0 || s.firstOrd() == 1) && s.actualLikes() == s.likes()
+        require(!s.invalid() && s.resetFence() >= 0 && s.through() >= s.resetFence()
+                && s.count() == s.through() - s.resetFence()
+                && (s.count() == 0 || (s.firstOrd() == s.resetFence() + 1 && s.lastOrd() == s.through()))
+                && s.actualLikes() == s.likes()
                 && (s.likes() < 10 || s.unlocked()), Failure.EVENT_STATE);
 
         var dictionaries = new TreeSet<String>();

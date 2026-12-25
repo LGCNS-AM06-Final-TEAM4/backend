@@ -9,10 +9,12 @@ import com.yorijori.order.domain.Ids;
 import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.dto.AddCartItemRequest;
 import com.yorijori.order.dto.AddCartItemResponse;
+import com.yorijori.order.dto.CartDto;
 import com.yorijori.order.repository.CartRepository;
 import com.yorijori.order.repository.OrderRepository;
 import com.yorijori.order.repository.OutboxRepository;
 import com.yorijori.order.repository.ProductSnapshotRepository;
+import com.yorijori.order.repository.PurchasedCombinationRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -46,6 +49,8 @@ class CartServiceTest {
     private CatalogClient catalog;
     private CartRepository repository;
     private OrderRepository orders;
+    private PurchasedCombinationRepository purchased;
+    private OutboxRepository outbox;
     private CartService service;
 
     @BeforeEach
@@ -53,14 +58,16 @@ class CartServiceTest {
         catalog = mock(CatalogClient.class);
         repository = mock(CartRepository.class);
         orders = mock(OrderRepository.class);
+        purchased = mock(PurchasedCombinationRepository.class);
+        outbox = mock(OutboxRepository.class);
         TransactionTemplate tx = mock(TransactionTemplate.class);
         when(tx.execute(any())).thenAnswer(inv -> {
             TransactionCallback<?> cb = inv.getArgument(0);
             return cb.doInTransaction(mock(TransactionStatus.class));
         });
         service = new CartService(catalog, mock(CombinationClient.class), mock(CommunityClient.class), repository,
-                mock(ProductSnapshotRepository.class), mock(SavedCombinationRepository.class), orders,
-                mock(OutboxRepository.class), mock(ProductLookup.class), mock(CartSelection.class), tx,
+                mock(ProductSnapshotRepository.class), mock(SavedCombinationRepository.class), purchased, orders,
+                outbox, mock(ProductLookup.class), mock(CartSelection.class), tx,
                 mock(PlatformTransactionManager.class));
     }
 
@@ -184,5 +191,54 @@ class CartServiceTest {
         service.reorder(USER, "o1");
 
         verify(repository).insertItem(anyString(), anyString(), eq("p1"), eq("p1"), eq(1), any(), any());
+    }
+
+    // ---------------------------------------------------------------- ORD-002 구매 조합 담기 (C-01 결제함·저장 전)
+
+    private void purchasedCombination(String owner) {
+        when(purchased.find("pc1")).thenReturn(Optional.of(new PurchasedCombinationRepository.PurchasedRow(
+                "pc1", owner, "주말 파스타", "img", 2, null, null, "g1", "FEED", null, "551")));
+        when(purchased.findLines("g1")).thenReturn(List.of(
+                new PurchasedCombinationRepository.LineRow("p1", "sku-B", "상품 p1", null, "MAIN", 2, null),
+                new PurchasedCombinationRepository.LineRow("p2", null, "상품 p2", null, "SIDE", 1, null)));
+    }
+
+    @Test
+    void 결제만_한_조합은_결제한_구성으로_REORDER_묶음에_담는다() {
+        purchasedCombination(USER);
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "p1", product("p1", 3000, 3000, false),
+                "p2", product("p2", 1000, 1000, true))); // 품절도 담는다
+        when(repository.countEntries(CART)).thenReturn(1);
+
+        CartDto.AddCombinationResponse res = service.addCombination(USER,
+                new CartDto.AddCombinationRequest("PURCHASED_COMBINATION", "pc1", null));
+
+        verify(repository).insertEntry(anyString(), eq(CART), eq("REORDER"), eq("pc1"), eq(null), eq("주말 파스타"));
+        verify(repository).insertItem(anyString(), anyString(), eq("p1"), eq("sku-B"), eq(2), any(), any());
+        verify(outbox).cartItemsAdded(eq(CART), anyLong(), eq(USER), anyString(), eq("REORDER"), eq(2));
+        assertThat(res.title()).isEqualTo("주말 파스타");
+        assertThat(res.itemCount()).isEqualTo(2);
+    }
+
+    @Test
+    void 남의_구매_조합은_403이고_담지_않는다() {
+        purchasedCombination("someone_else");
+
+        assertThatThrownBy(() -> service.addCombination(USER,
+                new CartDto.AddCombinationRequest("PURCHASED_COMBINATION", "pc1", null)))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.FORBIDDEN);
+        verify(repository, never()).lockCart(anyString(), anyString());
+    }
+
+    @Test
+    void 없는_구매_조합은_404_SOURCE_NOT_FOUND() {
+        when(purchased.find("nope")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.addCombination(USER,
+                new CartDto.AddCombinationRequest("PURCHASED_COMBINATION", "nope", null)))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.SOURCE_NOT_FOUND);
     }
 }
