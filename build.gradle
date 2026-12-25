@@ -41,6 +41,12 @@ subprojects {
         testRuntimeOnly bootBom
 
         testRuntimeOnly rootProject.libs.junit.platform.launcher
+
+        // Prometheus용 지표(/actuator/prometheus). 실행하는 모듈에만 넣고 라이브러리 모듈에는 넣지 않는다.
+        // 주소는 기본으로 닫혀 있고 환경변수로만 연다 (로컬 stack.yml, AWS ecs.tf). 버전은 Spring Boot BOM이 관리
+        if (!(project.name in ['common', 'common-event'])) {
+            runtimeOnly rootProject.libs.micrometer.registry.prometheus
+        }
     }
 
     tasks.withType(JavaCompile).configureEach {

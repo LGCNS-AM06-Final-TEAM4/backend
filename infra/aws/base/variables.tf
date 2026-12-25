@@ -268,6 +268,45 @@ variable "service_extra_env" {
   }
 }
 
+# ---------- 모니터링 (1월 3.10.3) ----------
+variable "monitoring_enabled" {
+  description = <<-EOT
+    Prometheus · Grafana 태스크(1 vCPU / 2GB, monitoring.tf)를 만들고 Java 서비스의 지표 주소를 열지 여부.
+    태스크 0개로 만들어 apply만으로는 태스크 요금이 없다. 지표 주소는 다음 deploy.yml 실행 뒤에 열린다.
+  EOT
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.monitoring_enabled || var.run_stage_enabled
+    error_message = "monitoring_enabled는 run_stage_enabled = true일 때만 켤 수 있어요."
+  }
+}
+
+variable "monitoring_stop_cron" {
+  description = "모니터링 태스크를 0개로 줄이는 예약 (한국시간, 매일). night-down(18:00)보다 먼저"
+  type        = string
+  default     = "cron(55 17 * * ? *)"
+}
+
+variable "alarms_enabled" {
+  description = "CloudWatch 알림 8개와 SNS 주제(alarms.tf)를 만들지 여부"
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.alarms_enabled || var.run_stage_enabled
+    error_message = "alarms_enabled는 run_stage_enabled = true일 때만 켤 수 있어요."
+  }
+}
+
+variable "alarm_email" {
+  description = "알림을 받을 이메일. 저장소가 공개라 여기에 적지 않는다. git이 무시하는 *.auto.tfvars나 TF_VAR_alarm_email로 넘긴다"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 # 앱 S3 버킷 안의 경로. CloudFront로 공개하는 경로만 적는다 (적재 CSV 경로는 공개하지 않는다)
 # TODO(team): 프론트 빌드를 올릴 경로와 공개 이미지 경로 이름은 FE · BE와 확인 전 임시값
 variable "cdn_web_prefix" {

@@ -83,12 +83,13 @@ scripts/init-env.sh
 | 상태 보기 | `docker compose --profile all ps` |
 | 로그 보기 | `docker compose logs -f identity-service` |
 | 코드 고친 서비스만 다시 빌드 | `docker compose --profile identity up -d --build identity-service` |
+| 지표 화면까지 (4-1절) | `docker compose --profile all --profile monitoring up -d --build` |
 | **내리기** | `docker compose --profile all down` |
 | 내리고 DB · Valkey 데이터까지 지우기 | `docker compose --profile all down -v` |
 
 > ⚠️ 내릴 때도 `--profile all`을 붙여요. 빼면 공통 5개만 꺼지고 업무 서비스는 계속 떠 있어요.
 
-프로필 이름: `identity` · `catalog` · `preference` · `order` · `community` · `combination` · `all`
+프로필 이름: `identity` · `catalog` · `preference` · `order` · `community` · `combination` · `all` · `monitoring`(`all`에 들어 있지 않아요)
 
 레포 맨 위에서 실행하고 싶으면 `-f`로 파일을 지정해요: `docker compose -f infra/local/docker-compose.yml --profile all up -d --build`
 
@@ -161,6 +162,26 @@ gateway 응답 코드 읽는 법:
 
 호스트 이름을 못 찾은 경우(gateway 로그에 `UnknownHostException`)에는 주소가 나오지 않아요. combination이 그렇다면 컨테이너가 떠 있는지와 `COMBINATION_SERVICE_URI`를 확인해요.
 
+## 4-1. 지표 화면 (Prometheus · Grafana, 선택)
+
+평소 명령으로는 뜨지 않아요. 서비스별 요청 수, 응답 시간 p95, 5xx 오류율, JVM 메모리를 볼 때만 켜요.
+
+```bash
+docker compose --profile all --profile monitoring up -d --build
+```
+
+| 확인 | 주소 |
+|---|---|
+| 대시보드 | http://localhost:3000/d/yorijori-services (로그인 없음) |
+| 지표를 모으는 상태 | http://localhost:9090/targets |
+
+- 서비스가 Eureka에 등록된 뒤 1분쯤 지나야 그래프가 나와요. 요청이 없는 서비스는 비어 있어요.
+- identity-service는 보안 설정이 `/actuator/health`만 열어 두어서 지금은 `401`로 나와요.
+- combination-worker는 포트와 지표 주소가 없어서 화면에 나오지 않아요. 로그로 봐요.
+- 모니터링만 끄기: `docker compose --profile monitoring rm -sf prometheus grafana`
+- 전부 내릴 때는 `docker compose --profile all --profile monitoring down`이에요. `--profile monitoring`을 빼면 두 컨테이너가 남아요.
+- 메모리는 Prometheus 256MB, Grafana 384MB까지만 써요. 설정과 대시보드 파일은 `infra/monitoring/`에 있고 AWS도 같은 파일을 써요.
+
 ## 5. 구성
 
 | 서비스 | 포트 (Mac에서) | 스키마 · DB 계정 | 프로필 |
@@ -177,6 +198,8 @@ gateway 응답 코드 읽는 법:
 | combination-worker (Python) | - | `combination` · `combination_svc` | combination |
 | order-service | (안 엶) | `orders` · `orders_svc` | order |
 | community-service | (안 엶) | `community` · `community_svc` | community |
+| prometheus | 9090 | - | monitoring |
+| grafana | 3000 | - | monitoring |
 
 - PostgreSQL · Valkey 이미지 버전은 `versions.env`에 있어요.
 - 포트는 모두 `127.0.0.1`에만 열려 있어서 같은 와이파이의 다른 기기는 접속하지 못해요.
@@ -192,7 +215,7 @@ gateway 응답 코드 읽는 법:
 |---|---|
 | `docker-compose.yml` | 실행 입구. `versions.env`와 `.env`를 읽어서 `stack.yml`에 넘김 |
 | `stack.yml` | 서비스 정의 |
-| `versions.env` | 이미지 버전 숫자는 여기 한 곳 (Java · Python · PostgreSQL · Valkey). 배포(`deploy.yml`)도 이 파일을 읽어요 |
+| `versions.env` | 이미지 버전 숫자는 여기 한 곳 (Java · Python · PostgreSQL · Valkey · Prometheus · Grafana). 배포(`deploy.yml`)도 이 파일을 읽어요 |
 | `.env.example` → `.env` | 비밀값 이름 (값은 각자, 커밋 금지) |
 | `scripts/init-env.sh` | `.env.example`로 `.env`를 만들고 DB · Valkey 비밀번호와 JWT 서명 키, 내부 API 공유 키, 검색 서명 키를 랜덤으로 채움 (이미 있으면 멈춤) |
 | `db/init/01-schemas.sh` | DB를 **처음** 만들 때 스키마 6개 + 서비스 계정 생성 |
