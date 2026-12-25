@@ -1,14 +1,29 @@
 """Deterministic slider snapshots and transactional edits, with no AI dependency."""
 
+import hashlib
+import json
 import logging
+import re
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.combination import Combination, CombinationOutbox
-from app.schemas.combination_detail import CurrentProduct, DetailContext, SliderLevel
+from app.models.combination import (
+    Combination,
+    CombinationOutbox,
+    CombinationSaveCommand,
+)
+from app.schemas.combination_detail import (
+    CombinationSnapshot,
+    CurrentProduct,
+    DetailContext,
+    SliderLevel,
+    SnapshotItem,
+)
 from app.services.combination_detail import DetailAssemblyError, assemble_combination_detail
 
 
@@ -48,8 +63,12 @@ def select_level(context: DetailContext, level: int) -> DetailContext:
     if selected is None:
         raise CombinationError(400, "INVALID_SLIDER_LEVEL")
     included = set(selected.includedItemIds)
+    if not included:
+        raise CombinationError(400, "VALIDATION_ERROR")
     main = {item.itemId for item in context.items if item.role == "MAIN"}
-    if not main or not main <= included:
+    # A main item explicitly removed by CMB-017 is absent from every level.
+    active_main = main.intersection(*(set(s.includedItemIds) for s in context.sliderLevels))
+    if not main or (main & included) != active_main:
         raise DetailAssemblyError("MAIN_ITEMS_INVALID")
     return context.model_copy(update={
         "sliderLevel": level,
@@ -95,6 +114,8 @@ def append_draft_outbox(
         for item in context.items
         if not item.excluded
     ]
+    if not items:
+        raise CombinationError(400, "VALIDATION_ERROR")
     occurred_at = datetime.now(UTC).replace(microsecond=0)
     event_id = str(uuid4())
     payload = {
@@ -139,20 +160,42 @@ def store_completed_combination(
     context = slider_context(context)
     response = render(calculation, context, products)
     context = context.model_copy(update={"sliderLevels": response.sliderLevels})
+    product_categories = {
+        product.productId: product.categoryId
+        for product in products
+        if product.categoryId is not None
+    }
+    stored_calculation = calculation
+    if product_categories and isinstance(calculation.get("items"), list):
+        stored_items = []
+        changed_calc = False
+        for item in calculation["items"]:
+            if (
+                isinstance(item, dict)
+                and not item.get("categoryId")
+                and item.get("productId") in product_categories
+            ):
+                stored_items.append({**item, "categoryId": product_categories[item["productId"]]})
+                changed_calc = True
+            else:
+                stored_items.append(item)
+        if changed_calc:
+            stored_calculation = {**calculation, "items": stored_items}
     row = Combination(
         id=context.combinationId, owner=owner, version=context.version,
-        calculation=calculation, context=context.model_dump(mode="json"),
+        calculation=stored_calculation, context=context.model_dump(mode="json"),
         product_reviews=[{
             "productId": product.productId, "skuId": product.skuId,
             "warnings": product.warnings, "allergyChecked": product.allergyChecked,
             "name": product.name, "imageUrl": product.imageUrl,
             "price": product.price, "discountPrice": product.discountPrice,
             "saleStatus": product.saleStatus, "soldOut": product.soldOut,
+            **({"categoryId": product.categoryId} if product.categoryId is not None else {}),
         } for product in products],
     )
     db.add(row)
     db.flush()
-    append_draft_outbox(db, owner, context, calculation)
+    append_draft_outbox(db, owner, context, stored_calculation)
     return row
 
 
@@ -177,6 +220,247 @@ def owned_combination_snapshot(db: Session, combination_id: str, owner: str) -> 
     return row
 
 
+def save_request_hash(combination_id: str, version: int, saved: bool) -> str:
+    payload = {
+        "combinationId": combination_id,
+        "saved": saved,
+        "version": version,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def append_save_outbox(
+    db: Session,
+    owner: str,
+    context: DetailContext,
+    calculation: dict,
+) -> CombinationOutbox:
+    quantities: dict[str, int] = {}
+    if isinstance(calculation.get("items"), list):
+        for calculation_item in calculation["items"]:
+            if not isinstance(calculation_item, dict):
+                raise CombinationError(400, "VALIDATION_ERROR")
+            product_id = calculation_item.get("productId")
+            quantity = calculation_item.get("quantity")
+            if (
+                not isinstance(product_id, str)
+                or not 1 <= len(product_id) <= 64
+                or type(quantity) is not int
+                or quantity < 1
+            ):
+                raise CombinationError(400, "VALIDATION_ERROR")
+            quantities[product_id] = quantities.get(product_id, 0) + quantity
+    else:
+        raise CombinationError(400, "VALIDATION_ERROR")
+    for item in context.items:
+        if item.excluded:
+            continue
+        if item.productId not in quantities:
+            raise CombinationError(400, "VALIDATION_ERROR")
+        if item.skuId is not None and len(item.skuId) > 64:
+            raise CombinationError(400, "VALIDATION_ERROR")
+    items = [
+        {
+            "productId": item.productId,
+            "skuId": item.skuId,
+            "quantity": quantities[item.productId],
+            "role": item.role,
+        }
+        for item in context.items
+        if not item.excluded
+    ]
+    if not items:
+        raise CombinationError(400, "VALIDATION_ERROR")
+    occurred_at = datetime.now(UTC).replace(microsecond=0)
+    event_id = str(uuid4())
+    payload = {
+        "eventId": event_id,
+        "userId": owner,
+        "combinationId": context.combinationId,
+        "action": "SAVE",
+        "version": context.version,
+        "situationKey": context.situationKey,
+        "mode": context.mode,
+        "servings": context.servings,
+        "title": context.title,
+        "imageUrl": context.imageUrl,
+        "items": items,
+        "occurredAt": occurred_at.isoformat().replace("+00:00", "Z"),
+    }
+    row = CombinationOutbox(
+        event_id=event_id,
+        event_type="CombinationSaveRequested",
+        aggregate_type="Combination",
+        aggregate_id=context.combinationId,
+        aggregate_revision=context.version,
+        schema_version="1",
+        payload=payload,
+        occurred_at=occurred_at,
+        published_at=None,
+        attempt_count=0,
+    )
+    db.add(row)
+    return row
+
+
+def save_combination(
+    db: Session,
+    combination_id: str,
+    owner: str,
+    key: str,
+    expected_version: int,
+    saved: bool,
+) -> dict:
+    row = db.scalar(
+        select(Combination)
+        .where(Combination.id == combination_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        db.rollback()
+        raise CombinationError(404, "COMBINATION_NOT_FOUND")
+    if row.owner != owner:
+        db.rollback()
+        raise CombinationError(403, "FORBIDDEN")
+
+    request_hash = save_request_hash(combination_id, expected_version, saved)
+    prior = db.get(CombinationSaveCommand, (owner, key))
+    if prior is not None:
+        if prior.request_hash != request_hash or prior.combination_id != combination_id:
+            db.rollback()
+            raise CombinationError(422, "COMMAND_PAYLOAD_MISMATCH")
+        replay = dict(prior.response)
+        db.rollback()
+        return replay
+    if not saved:
+        db.rollback()
+        raise CombinationError(400, "VALIDATION_ERROR")
+    if row.version != expected_version:
+        db.rollback()
+        raise CombinationError(409, "VERSION_CONFLICT")
+
+    try:
+        context = DetailContext.model_validate(row.context)
+    except ValidationError:
+        db.rollback()
+        raise CombinationError(400, "VALIDATION_ERROR") from None
+    context = context.model_copy(update={"saved": True})
+    response = {
+        "combinationId": combination_id,
+        "saved": True,
+        "version": row.version,
+    }
+    try:
+        outbox = append_save_outbox(db, owner, context, row.calculation)
+    except Exception:
+        db.rollback()
+        raise
+    event_id = outbox.event_id
+    response["eventId"] = event_id
+
+    row.context = context.model_dump(mode="json")
+    db.add(CombinationSaveCommand(
+        owner=owner,
+        key=key,
+        request_hash=request_hash,
+        combination_id=combination_id,
+        event_id=event_id,
+        response=response,
+    ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        prior = db.get(CombinationSaveCommand, (owner, key))
+        if prior is not None:
+            if prior.request_hash != request_hash or prior.combination_id != combination_id:
+                db.rollback()
+                raise CombinationError(422, "COMMAND_PAYLOAD_MISMATCH")
+            replay = dict(prior.response)
+            db.rollback()
+            return replay
+        raise
+    return response
+
+
+def combination_snapshot(
+    db: Session,
+    combination_id: str,
+    owner: str,
+) -> CombinationSnapshot:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", owner):
+        raise CombinationError(400, "VALIDATION_ERROR")
+    row = owned_combination(db, combination_id, owner)
+    try:
+        context = DetailContext.model_validate(row.context)
+    except ValidationError:
+        raise CombinationError(400, "VALIDATION_ERROR") from None
+
+    quantities: dict[str, int] = {}
+    if isinstance(row.calculation, dict) and isinstance(row.calculation.get("items"), list):
+        for calculation_item in row.calculation["items"]:
+            if not isinstance(calculation_item, dict):
+                raise CombinationError(400, "VALIDATION_ERROR")
+            product_id = calculation_item.get("productId")
+            quantity = calculation_item.get("quantity")
+            if (
+                isinstance(product_id, str)
+                and 1 <= len(product_id) <= 64
+                and type(quantity) is int
+                and quantity >= 1
+            ):
+                quantities[product_id] = quantities.get(product_id, 0) + quantity
+            else:
+                raise CombinationError(400, "VALIDATION_ERROR")
+    else:
+        raise CombinationError(400, "VALIDATION_ERROR")
+
+    warnings = {
+        review["productId"]: set(review.get("warnings") or [])
+        for review in row.product_reviews
+        if isinstance(review, dict) and isinstance(review.get("productId"), str)
+    }
+    items = []
+    allergy_count = 0
+    cannot_eat_count = 0
+    for item in context.items:
+        if item.excluded:
+            continue
+        if item.productId not in quantities:
+            raise CombinationError(400, "VALIDATION_ERROR")
+        if item.skuId is not None and len(item.skuId) > 64:
+            raise CombinationError(400, "VALIDATION_ERROR")
+        item_warnings = warnings.get(item.productId, set())
+        items.append(SnapshotItem(
+            productId=item.productId,
+            skuId=item.skuId,
+            quantity=quantities[item.productId],
+            role=item.role,
+        ))
+        if "ALLERGY" in item_warnings:
+            allergy_count += 1
+        if "CANNOT_EAT" in item_warnings:
+            cannot_eat_count += 1
+
+    if not items:
+        raise CombinationError(400, "VALIDATION_ERROR")
+
+    return CombinationSnapshot(
+        combinationId=row.id,
+        title=context.title,
+        imageUrl=context.imageUrl,
+        version=row.version,
+        situationKey=context.situationKey,
+        mode=context.mode,
+        servings=context.servings,
+        items=items,
+        allergyWarningCount=allergy_count,
+        cannotEatWarningCount=cannot_eat_count,
+    )
+
+
 def edit_combination(db: Session, row: Combination, change, products: list[CurrentProduct],
                      expected_version: int):
     if row.version != expected_version:
@@ -184,21 +468,50 @@ def edit_combination(db: Session, row: Combination, change, products: list[Curre
     context = DetailContext.model_validate(row.context)
     if change.sliderLevel is not None:
         context = select_level(context, change.sliderLevel)
+    if change.title is not None:
+        context = context.model_copy(update={"title": change.title})
+    return save_edit(db, row, context, products, row.calculation)
+
+
+def save_edit(db, row, context, products, calculation):
+    if not any(not item.excluded for item in context.items):
+        raise CombinationError(400, "VALIDATION_ERROR")
+    row_id, row_owner, expected_version = row.id, row.owner, row.version
+    latest = db.scalar(
+        select(Combination)
+        .where(Combination.id == row_id, Combination.owner == row_owner)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if latest is None:
+        db.rollback()
+        raise CombinationError(404, "COMBINATION_NOT_FOUND")
+    if latest.owner != row_owner or latest.version != expected_version:
+        db.rollback()
+        raise CombinationError(409, "VERSION_CONFLICT")
+    latest_context = DetailContext.model_validate(latest.context)
+    context = context.model_copy(update={"saved": latest_context.saved})
     context = context.model_copy(update={
-        "title": change.title if change.title is not None else context.title,
-        "version": row.version + 1,
+        "version": latest.version + 1,
         "draftSavedAt": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
     })
-    response = render(row.calculation, context, products)
+    try:
+        response = render(calculation, context, products)
+    except Exception:
+        db.rollback()
+        raise
     context = context.model_copy(update={"sliderLevels": response.sliderLevels})
     changed = db.execute(
-        update(Combination).where(Combination.id == row.id, Combination.owner == row.owner,
-                                  Combination.version == row.version)
-        .values(context=context.model_dump(mode="json"), version=context.version)
+        update(Combination).where(Combination.id == row_id, Combination.owner == row_owner,
+                                  Combination.version == expected_version)
+        .values(context=context.model_dump(mode="json"), version=context.version,
+                calculation=calculation,
+                product_reviews=[p.model_dump(mode="json") for p in products])
         .execution_options(synchronize_session=False)
     )
     if changed.rowcount != 1:
+        db.rollback()
         raise CombinationError(409, "VERSION_CONFLICT")
-    append_draft_outbox(db, row.owner, context, row.calculation)
+    append_draft_outbox(db, row_owner, context, calculation)
     db.commit()
     return response

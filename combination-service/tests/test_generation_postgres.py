@@ -1,0 +1,422 @@
+"""Real PostgreSQL tests: isolated schema per test, production DDL, concurrent sessions."""
+
+import asyncio
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier, Event
+from time import time
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
+
+from app.models.combination import (
+    Combination,
+    CombinationOutbox,
+    CombinationSaveCommand,
+)
+from app.models.generation_job import GenerationJob
+from app.models.shopping import Shopping
+from app.schemas.combination_detail import CombinationUpdate, DetailContext
+from app.services.card_jobs import Snapshot
+from app.services.combination_editor import (
+    edit_combination,
+    save_combination,
+    save_edit,
+    select_level,
+    store_completed_combination,
+)
+from app.services.event_runtime import EventRuntime
+from app.services.generation_input import CardSnapshots
+from app.services.generation_samples import sample_data
+from app.services.job_contracts import JobError
+from app.services.job_repository import JobRepository
+from app.services.job_worker import draft_payload, run_one
+from tests.test_generation_jobs import accept_sample, counts, provider
+
+
+@pytest.fixture
+def pg_repo():
+    url = os.environ.get("GENERATION_TEST_DATABASE_URL")
+    if not url:
+        if os.environ.get("GENERATION_REQUIRE_POSTGRES") == "1":
+            pytest.fail("GENERATION_TEST_DATABASE_URL is required in the PostgreSQL CI job")
+        pytest.skip("isolated PostgreSQL integration DB not configured")
+    schema = "generation_test_" + uuid4().hex
+    admin = create_engine(url)
+    if admin.dialect.name != "postgresql":
+        pytest.fail("PostgreSQL required; SQLite cannot validate locking")
+    with admin.begin() as db:
+        db.execute(text(f"CREATE SCHEMA {schema}"))
+    engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
+    migration_names = [
+        "001_shopping.sql",
+        "002_command.sql",
+        "004_combination_detail.sql",
+        "005_combination_generation_command.sql",
+        "006_combination_outbox.sql",
+        "007_event_cards.sql",
+        "008_generation_jobs.sql",
+        "009_combination_save_command.sql",
+    ]
+    migration_dir = Path(__file__).parents[1] / "migrations"
+    try:
+        with engine.begin() as db:
+            for name in migration_names:
+                ddl = (migration_dir / name).read_text(encoding="utf-8")
+                db.exec_driver_sql(ddl.replace("combination.", f"{schema}."))
+        yield JobRepository(sessionmaker(bind=engine, expire_on_commit=False), clock=lambda: 1000)
+    finally:
+        engine.dispose()
+        with admin.begin() as db:
+            db.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        admin.dispose()
+
+
+def test_concurrent_accept_creates_one_job(pg_repo):
+    key = str(uuid4())
+    barrier = Barrier(8)
+
+    def accept(_):
+        barrier.wait()
+        return accept_sample(pg_repo, key)["jobId"]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        job_ids = list(pool.map(accept, range(8)))
+    assert len(set(job_ids)) == 1
+    assert counts(pg_repo) == (1, 0, 0)
+
+
+def test_postgres_save_receipt_and_save_outbox(pg_repo, completed):
+    with pg_repo.sessions() as db:
+        store_completed_combination(db, "test-user", *completed)
+        db.commit()
+
+    key = str(uuid4())
+    barrier = Barrier(8)
+
+    def save(_):
+        barrier.wait()
+        with pg_repo.sessions() as db:
+            return save_combination(
+                db,
+                completed[1].combinationId,
+                "test-user",
+                key,
+                1,
+                True,
+            )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        responses = list(pool.map(save, range(8)))
+
+    assert len({response["eventId"] for response in responses}) == 1
+    with pg_repo.sessions() as db:
+        save_rows = db.query(CombinationOutbox).filter(
+            CombinationOutbox.payload["action"].as_string() == "SAVE"
+        ).all()
+        assert len(save_rows) == 1
+        assert save_rows[0].event_id == responses[0]["eventId"]
+
+
+def test_postgres_save_outbox_insert_failure_rolls_back_all(pg_repo, completed):
+    cid = completed[1].combinationId
+    with pg_repo.sessions() as db:
+        store_completed_combination(db, "test-user", *completed)
+        db.commit()
+        db.execute(text(
+            "ALTER TABLE outbox_event "
+            "ADD CONSTRAINT test_save_outbox_insert_failure "
+            "CHECK (false) NOT VALID"
+        ))
+        db.commit()
+
+    with pg_repo.sessions() as db, pytest.raises(IntegrityError) as exc_info:
+        save_combination(
+            db,
+            cid,
+            "test-user",
+            str(uuid4()),
+            1,
+            True,
+        )
+    orig = exc_info.value.orig
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    assert sqlstate == "23514"
+    assert getattr(getattr(orig, "diag", None), "constraint_name", None) == (
+        "test_save_outbox_insert_failure"
+    )
+
+    with pg_repo.sessions() as db:
+        row = db.get(Combination, cid)
+        assert row.version == 1
+        assert row.context["saved"] is False
+        assert db.query(CombinationSaveCommand).count() == 0
+        outbox = db.query(CombinationOutbox).all()
+        assert len(outbox) == 1
+        assert outbox[0].payload["action"] == "DRAFT"
+
+
+@pytest.mark.parametrize("edit_kind", ["patch", "item_edit"])
+def test_postgres_concurrent_edit_after_save_preserves_saved(pg_repo, completed, edit_kind):
+    cid = completed[1].combinationId
+    with pg_repo.sessions() as db:
+        store_completed_combination(db, "test-user", *completed)
+        db.commit()
+
+    edit_loaded = Event()
+    save_locked = Event()
+    release_save = Event()
+
+    def hold_save(session, _context):
+        if session.info.get("hold_save") and not save_locked.is_set():
+            save_locked.set()
+            assert release_save.wait(10)
+
+    def run_save():
+        assert edit_loaded.wait(10)
+        with pg_repo.sessions() as save_db:
+            save_db.info["hold_save"] = True
+            return save_combination(save_db, cid, "test-user", str(uuid4()), 1, True)
+
+    def run_edit():
+        with pg_repo.sessions() as edit_db:
+            # Keep stale saved=False row in this session's identity map to exercise
+            # FOR UPDATE + populate_existing=True under READ COMMITTED concurrency.
+            stale_row = edit_db.get(Combination, cid)
+            assert stale_row.context["saved"] is False
+            stale_context = select_level(DetailContext.model_validate(stale_row.context), 0)
+            edit_loaded.set()
+            assert save_locked.wait(10)
+            if edit_kind == "patch":
+                return edit_combination(
+                    edit_db,
+                    stale_row,
+                    CombinationUpdate(title="동시 PATCH"),
+                    completed[2],
+                    1,
+                )
+            return save_edit(
+                edit_db,
+                stale_row,
+                stale_context,
+                completed[2],
+                stale_row.calculation,
+            )
+
+    event.listen(pg_repo.sessions, "after_flush", hold_save)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            edit_future = pool.submit(run_edit)
+            save_future = pool.submit(run_save)
+            assert save_locked.wait(10)
+            with pytest.raises(TimeoutError):
+                edit_future.result(timeout=0.3)
+            release_save.set()
+            save_result = save_future.result(10)
+            edit_result = edit_future.result(10)
+    finally:
+        edit_loaded.set()
+        save_locked.set()
+        release_save.set()
+        event.remove(pg_repo.sessions, "after_flush", hold_save)
+
+    assert save_result["saved"] is True
+    assert save_result["version"] == 1
+    assert edit_result.version == 2
+    assert edit_result.saved is True
+
+    with pg_repo.sessions() as db:
+        row = db.get(Combination, cid)
+        assert row.version == 2
+        assert row.context["saved"] is True
+        if edit_kind == "patch":
+            assert row.context["title"] == "동시 PATCH"
+        else:
+            side = next(item for item in row.context["items"] if item["itemId"] == "item-side")
+            assert side["excluded"] is True
+        outbox_rows = db.query(CombinationOutbox).all()
+        assert sum(r.payload["action"] == "SAVE" for r in outbox_rows) == 1
+        assert sum(r.payload["action"] == "DRAFT" for r in outbox_rows) == 2
+
+
+def test_concurrent_workers_save_one_result_and_event(pg_repo):
+    job = accept_sample(pg_repo)
+    barrier = Barrier(6)
+
+    def execute(_):
+        barrier.wait()
+        return asyncio.run(run_one(pg_repo, provider()))
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(execute, range(6)))
+    assert sum(results) == 1
+    assert pg_repo.status("test-user", job["jobId"])["status"] == "SUCCEEDED"
+    with pg_repo.sessions() as db:
+        assert db.get(Combination, pg_repo.status("test-user", job["jobId"])["resultId"]) is not None
+    assert counts(pg_repo) == (1, 1, 1)
+
+
+def test_stale_worker_cannot_commit_after_reclaim(pg_repo):
+    accept_sample(pg_repo)
+    first = pg_repo.claim()
+    pg_repo.clock = lambda: 1061
+    second = pg_repo.claim()
+    from app.services.combination_calculator import calculate_combination
+    from app.services.combination_models import parse_calculation_input
+
+    calculation = parse_calculation_input(second.snapshot["calculationInput"])
+    result = asyncio.run(calculate_combination(calculation, provider()))
+    assert not pg_repo.complete(first, result, draft_payload(first, result))
+    assert pg_repo.complete(second, result, draft_payload(second, result))
+    assert not pg_repo.complete(second, result, draft_payload(second, result))
+    assert counts(pg_repo) == (1, 1, 1)
+
+
+def calculated(claim):
+    from app.services.combination_calculator import calculate_combination
+    from app.services.combination_models import parse_calculation_input
+
+    calculation = parse_calculation_input(claim.snapshot["calculationInput"])
+    result = asyncio.run(calculate_combination(calculation, provider()))
+    return result, draft_payload(claim, result)
+
+
+def try_cancel(repo, job_id):
+    try:
+        return repo.cancel("test-user", job_id)
+    except JobError as error:
+        return error.code
+
+
+@pytest.mark.parametrize("first", ["cancel", "complete"])
+def test_first_commit_decides_between_cancel_and_complete(pg_repo, first):
+    job_id = accept_sample(pg_repo)["jobId"]
+    claim = pg_repo.claim()
+    result, payload = calculated(claim)
+    actions = {
+        "cancel": lambda: try_cancel(pg_repo, job_id),
+        "complete": lambda: pg_repo.complete(claim, result, payload),
+    }
+    locked, release = Event(), Event()
+
+    def hold(session, _context):
+        # Pause the first writer after its UPDATE, while it still owns the row lock.
+        if not locked.is_set():
+            locked.set()
+            assert release.wait(10)
+
+    second = "complete" if first == "cancel" else "cancel"
+    event.listen(pg_repo.sessions, "after_flush", hold)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            winner = pool.submit(actions[first])
+            assert locked.wait(10)
+            loser = pool.submit(actions[second])
+            with pytest.raises(TimeoutError):
+                loser.result(timeout=0.5)
+            release.set()
+            assert winner.result(10) is True
+            assert loser.result(10) == (False if second == "complete" else "JOB_ALREADY_FINISHED")
+    finally:
+        release.set()
+        event.remove(pg_repo.sessions, "after_flush", hold)
+    status = pg_repo.status("test-user", job_id)["status"]
+    assert status == ("CANCELED" if first == "cancel" else "SUCCEEDED")
+    assert counts(pg_repo) == ((1, 0, 0) if first == "cancel" else (1, 1, 1))
+
+
+def test_concurrent_cancel_and_complete_leave_one_outcome(pg_repo):
+    for _ in range(10):
+        before = counts(pg_repo)
+        job_id = accept_sample(pg_repo)["jobId"]
+        claim = pg_repo.claim()
+        result, payload = calculated(claim)
+        barrier = Barrier(3)
+
+        def run(action, *args, barrier=barrier):
+            barrier.wait()
+            return action(*args)
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            completed = pool.submit(run, pg_repo.complete, claim, result, payload)
+            cancels = [pool.submit(run, try_cancel, pg_repo, job_id) for _ in range(2)]
+            outcomes = [completed.result(10), *(c.result(10) for c in cancels)]
+        assert outcomes.count(True) == 1, outcomes
+        saved = int(outcomes[0] is True)
+        assert pg_repo.status("test-user", job_id)["status"] == (
+            "SUCCEEDED" if saved else "CANCELED"
+        )
+        assert counts(pg_repo) == (before[0] + 1, before[1] + saved, before[2] + saved)
+
+
+def test_canceled_waiting_job_is_never_claimed(pg_repo):
+    job_id = accept_sample(pg_repo)["jobId"]
+    assert pg_repo.cancel("test-user", job_id)
+    assert pg_repo.claim() is None
+    assert not asyncio.run(run_one(pg_repo, provider()))
+    assert counts(pg_repo) == (1, 0, 0)
+
+
+def test_outbox_insert_failure_is_atomic_on_postgres(pg_repo):
+    job = accept_sample(pg_repo)
+
+    def fail(*args):
+        raise RuntimeError("outbox storage failure")
+
+    event.listen(CombinationOutbox, "before_insert", fail)
+    try:
+        asyncio.run(run_one(pg_repo, provider()))
+    finally:
+        event.remove(CombinationOutbox, "before_insert", fail)
+    assert pg_repo.status("test-user", job["jobId"])["status"] == "FAILED"
+    assert counts(pg_repo) == (1, 0, 0)
+
+
+def test_conditions_cannot_change_between_card_check_and_accept(pg_repo):
+    request_id, runtime = str(uuid4()), EventRuntime()
+    conditions = {
+        "situation": "집들이", "headcount": 2, "date": None, "dishes": [], "excludes": [],
+        "allergens": [], "cookingTime": "ANY", "budget": {"type": "ANY", "amountKrw": None},
+    }
+    payload = {"status": "CONFIRMED", "cookMode": "COOK", "conditions": conditions}
+    card_input = Snapshot("test-user", request_id, 1, conditions, "", "COOK")
+    with pg_repo.sessions.begin() as db:
+        db.add(Shopping(
+            id=request_id, owner="test-user", payload=payload, revision=1, expires=time() + 600
+        ))
+        db.flush()
+        card_job = runtime.start_cards(db, card_input, "")
+        db.get(Shopping, request_id).payload = {**payload, "_cardJob": str(card_job)}
+    runtime.execute(pg_repo.sessions.kw["bind"], card_job, card_input)
+    with pg_repo.sessions() as db:
+        card_id = runtime.read(db, card_job).cards[0].eventCardId
+
+    checked, release = Event(), Event()
+    source = CardSnapshots(runtime, sample_data())
+
+    def resolve(db):
+        snapshot = source.resolve(db, "test-user", request_id, card_id)
+        checked.set()
+        assert release.wait(10)
+        return snapshot
+
+    def edit():
+        with pg_repo.sessions.begin() as db:
+            row = db.get(Shopping, request_id, with_for_update=True)
+            row.revision += 1
+            return db.query(GenerationJob).count()
+
+    body = {"requestId": request_id, "eventCardId": card_id}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        accepted = pool.submit(pg_repo.accept_from, "test-user", str(uuid4()), body, resolve)
+        assert checked.wait(10)
+        edited = pool.submit(edit)
+        with pytest.raises(TimeoutError):
+            edited.result(timeout=0.5)
+        release.set()
+        assert accepted.result(10)["status"] == "RUNNING"
+        assert edited.result(10) == 1  # the edit only proceeds once the job is committed

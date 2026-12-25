@@ -15,9 +15,9 @@ import java.util.List;
 @FeignClient(name = "community-service", url = "${clients.community.url:}")
 public interface CommunityApi {
 
-    /** 응답 중 쓰는 필드만. */
+    /** 응답 중 쓰는 필드만. servings: 피드 인원 (없으면 null). */
     record FeedComposition(String feedId, String title, String imageUrl, String authorNickname,
-                           List<FeedItem> items) {}
+                           Integer servings, List<FeedItem> items) {}
 
     record FeedItem(String productId, Integer quantity) {}
 

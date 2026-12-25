@@ -46,7 +46,8 @@ public class CombinationSavedHandler {
      *    저장한 조합도 구성은 바로 바뀐다 [가정: 저장본 동기화 미정]
      * ④ 저장 여부: version과 관계없이 반영한다 (명세 "SAVE·UNSAVE의 저장 여부는 반영").
      *    편집(DRAFT)이 저장(SAVE)보다 늦게 와도 저장이 빠지지 않는다.
-     *    SAVE → 저장 (같은 상황의 다른 저장 조합은 임시 저장으로 [가정]), UNSAVE → 삭제(임시 저장으로 돌리지 않음), DRAFT → 그대로
+     *    SAVE → 저장, UNSAVE → 삭제(임시 저장으로 돌리지 않음), DRAFT → 그대로
+     *    같은 상황의 다른 조합은 건드리지 않는다 (12/24 팀 결정 C안). 같은 조합은 combinationId로 한 행만 둔다
      * ⑤ 임시 저장 개수 제한은 없다 (팀 결정, 명세 EVT-005의 5개 문장은 combination 담당이 고칠 예정).
      *    7일 지난 것은 1시간마다 removeExpiredDrafts가 삭제 상태로 바꾼다 (행은 지우지 않음, 팀 명세 ORD-023)
      *    삭제 상태인 임시 저장에 DRAFT가 와도 숨은 채로 구성만 갱신, SAVE가 오면 되살려 저장
@@ -114,9 +115,6 @@ public class CombinationSavedHandler {
                 saved.markDeleted(List.of(id));
                 what += ", 삭제";
             }
-        }
-        if (save) {
-            saved.unsaveOthersInSituation(e.userId(), id);
         }
         return what;
     }

@@ -184,7 +184,7 @@ public class ProductSearchService {
         });
     }
 
-    private void validateContext(Context context) {
+    void validateContext(Context context) {
         if (context == null || context.allergenCodes() == null || context.customAllergens() == null
                 || !context.customAllergens().isEmpty() || context.constraintVersion() == null
                 || !context.constraintVersion().matches("0|[1-9][0-9]*")
@@ -199,8 +199,12 @@ public class ProductSearchService {
 
     /** 검색용. 검색어와 정렬은 DB에서, 알레르기는 여기서 거른다. */
     private List<SearchProduct> searchMatches(String keyword, Context context, Sort sort) {
-        List<SearchProduct> products = searchQueries.search(keyword, sort);
-        // 검색된 상품에 검수 자료가 없으면 다른 상품에는 있는지 확인한다. 하나도 없으면 0건으로 확정할 수 없다.
+        return filterSafe(searchQueries.search(keyword, sort), context);
+    }
+
+    /** 검색과 지금 많이 찾는 상품이 같은 기준으로 알레르기 상품을 뺀다. */
+    List<SearchProduct> filterSafe(List<SearchProduct> products, Context context) {
+        // 넘어온 상품에 검수 자료가 없으면 다른 상품에는 있는지 확인한다. 하나도 없으면 0건으로 확정할 수 없다.
         if (!context.allergenCodes().isEmpty() && products.stream().noneMatch(this::reviewed)
                 && !searchQueries.existsReviewed(properties.allergenCodes())) {
             throw new BusinessException(SearchErrorCode.SAFETY_CONTEXT_NOT_READY);

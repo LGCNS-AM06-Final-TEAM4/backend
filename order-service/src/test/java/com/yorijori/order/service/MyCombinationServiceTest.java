@@ -142,7 +142,6 @@ class MyCombinationServiceTest {
         assertThat(res.status()).isEqualTo("DELETED");
         verify(saved).markDeleted(List.of("sc1"));
         verify(saved, never()).setSaved(any(), anyBoolean());
-        verify(saved, never()).unsaveOthersInSituation(anyString(), anyString());
     }
 
     @Test
@@ -166,14 +165,28 @@ class MyCombinationServiceTest {
     }
 
     @Test
-    void 저장은_그대로_저장하고_같은_상황의_다른_조합을_해제한다() {
+    void 저장은_그_조합만_저장하고_같은_상황의_다른_조합은_건드리지_않는다() {
         when(saved.lockMany(List.of("sc1"))).thenReturn(List.of(row("sc1", USER, false)));
 
         MyCombinationDto.SavedResponse res = service.setSaved(USER, "sc1", "SAVED", true);
 
         assertThat(res.status()).isEqualTo("SAVED");
         verify(saved).setSaved(List.of("sc1"), true);
-        verify(saved).unsaveOthersInSituation(USER, "sc1");
+        verify(saved, org.mockito.Mockito.times(1)).setSaved(any(), anyBoolean()); // 다른 조합의 저장 여부는 안 바꿈
+        verify(saved, never()).markDeleted(any());
+    }
+
+    @Test
+    void 결제한_조합을_저장해도_같은_상황의_다른_저장_조합은_그대로() {
+        // camping 결제 조합, 이어진 저장 조합 없음 → 새로 만든다. 다른 camping 조합은 지우거나 해제하지 않는다
+        when(purchased.find("pc1")).thenReturn(Optional.of(purchase("FEED", "feed_1")));
+
+        MyCombinationDto.SavedResponse res = service.setSaved(USER, "pc1", "PURCHASED", true);
+
+        assertThat(res.saved()).isTrue();
+        verify(saved).insertHead(anyString(), eq(USER), eq("pc1"), eq("camping"), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(),
+                eq(true));
+        verify(saved, never()).setSaved(any(), anyBoolean());
         verify(saved, never()).markDeleted(any());
     }
 
@@ -201,6 +214,27 @@ class MyCombinationServiceTest {
         service.setSaved(USER, "pc1", "PURCHASED", false);
 
         verify(saved, never()).markDeleted(any());
+    }
+
+    @Test
+    void 인원을_모르는_결제_조합을_저장하면_인원을_1명으로_지어내지_않고_비워_둔다() {
+        when(purchased.find("pc1")).thenReturn(Optional.of(new PurchasedCombinationRepository.PurchasedRow(
+                "pc1", USER, "피드 조합", null, null, null, T1, "g1", "FEED", "feed_1", null)));
+
+        service.setSaved(USER, "pc1", "PURCHASED", true);
+
+        verify(saved).insertHead(anyString(), eq(USER), eq("pc1"), eq(SavedCombinationRepository.NO_SITUATION),
+                eq("피드 조합"), eq("COOK"), org.mockito.ArgumentMatchers.isNull(), any(), eq(true));
+    }
+
+    @Test
+    void 인원이_있는_결제_조합은_그_인원으로_저장한다() {
+        when(purchased.find("pc1")).thenReturn(Optional.of(new PurchasedCombinationRepository.PurchasedRow(
+                "pc1", USER, "피드 조합", null, 4, null, T1, "g1", "FEED", "feed_1", null)));
+
+        service.setSaved(USER, "pc1", "PURCHASED", true);
+
+        verify(saved).insertHead(anyString(), eq(USER), eq("pc1"), any(), any(), any(), eq(4), any(), eq(true));
     }
 
     // ---------------------------------------------------------------- ORD-025·023 결제·공유 여부

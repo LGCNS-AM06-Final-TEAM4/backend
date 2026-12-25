@@ -174,6 +174,7 @@ gateway 응답 코드 읽는 법:
 | catalog-service | (안 엶) | `catalog` · `catalog_svc` | catalog |
 | preference-service | (안 엶) | `preference` · `preference_svc` | preference |
 | combination-service (Python) | (안 엶) | `combination` · `combination_svc` | combination |
+| combination-worker (Python) | - | `combination` · `combination_svc` | combination |
 | order-service | (안 엶) | `orders` · `orders_svc` | order |
 | community-service | (안 엶) | `community` · `community_svc` | community |
 
@@ -183,6 +184,7 @@ gateway 응답 코드 읽는 법:
 - 각 DB 계정은 **자기 스키마만** 읽고 쓸 수 있어요. 다른 스키마는 `permission denied`.
 - 시작 순서: postgres · valkey · config · eureka가 healthy → gateway · 업무 서비스. Config를 못 받으면 Java 서비스는 바로 멈춰요(fail-fast).
 - combination은 Config · Eureka를 쓰지 않아요. postgres · valkey가 healthy면 뜨고, gateway는 `COMBINATION_SERVICE_URI`로 찾아가요. 기본 `LLM_MODE=mock`이라 OpenAI 키 없이 떠요.
+- combination-worker는 접수된 조합 생성 작업을 처리해요. 이 컨테이너가 없으면 작업이 계속 `RUNNING`이에요. 로컬은 가상 레시피와 상품을 쓰고, 실제 레시피를 쓰는 방법은 [generation-data.md](../../combination-service/docs/generation-data.md)에 있어요. 실제 데이터 없이 `.env`에 `GENERATION_SAMPLE_DATA=false`를 넣으면 접수가 503이 되고 이 컨테이너는 바로 종료돼요(정상). 먼저 `combination-service/migrations/apply.psql`을 적용해야 해요.
 
 ## 6. 파일
 

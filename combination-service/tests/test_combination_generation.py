@@ -336,6 +336,34 @@ async def test_main_only_does_not_claim_llm_generation(engine, generation_reques
 
 
 @pytest.mark.asyncio
+async def test_generation_persists_category_ids_for_main_and_side_items(engine, generation_request):
+    request = generation_request.model_copy(
+        update={
+            "mainProducts": [
+                p.model_copy(update={"categoryId": "cat-main-" + p.productId})
+                for p in generation_request.mainProducts
+            ],
+            "sideCandidates": [
+                c.model_copy(update={"categoryId": "cat-side-" + c.product.productId})
+                for c in generation_request.sideCandidates
+            ],
+        }
+    )
+    settings = Settings(_env_file=None, db_password="test-only", llm_mode="mock")
+    with Session(engine) as db:
+        row = await generate_completed_combination(db, request, settings)
+        calc_by_pid = {item["productId"]: item for item in row.calculation["items"]}
+        assert calc_by_pid["0001002"]["categoryId"] == "cat-main-0001002"
+        assert calc_by_pid["0002001"]["categoryId"] == "cat-main-0002001"
+        assert calc_by_pid["0003001"]["categoryId"] == "cat-side-0003001"
+        assert calc_by_pid["0004001"]["categoryId"] == "cat-side-0004001"
+        review_by_pid = {r["productId"]: r for r in row.product_reviews}
+        assert review_by_pid["0001002"]["categoryId"] == "cat-main-0001002"
+        assert review_by_pid["0003001"]["categoryId"] == "cat-side-0003001"
+        db.rollback()
+
+
+@pytest.mark.asyncio
 async def test_postgresql_generation_retries_return_existing_result(generation_request):
     url = os.getenv("COMBINATION_TEST_POSTGRES_URL")
     if not url:
