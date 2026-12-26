@@ -92,11 +92,11 @@ data "aws_iam_policy_document" "github_ecs_deploy" {
     resources = [for s in aws_ecs_service.service : s.id]
   }
 
-  # 새 태스크 정의에 기존 실행 역할을 그대로 넘기려면 필요. ECS 태스크에만 넘길 수 있다
+  # 새 태스크 정의에 기존 실행 역할 · 태스크 역할을 그대로 넘기려면 필요. ECS 태스크에만 넘길 수 있다
   statement {
-    sid       = "PassEcsExecutionRoles"
+    sid       = "PassEcsRoles"
     actions   = ["iam:PassRole"]
-    resources = [for r in aws_iam_role.ecs_execution : r.arn]
+    resources = concat([for r in aws_iam_role.ecs_execution : r.arn], aws_iam_role.community_task[*].arn)
 
     condition {
       test     = "StringEquals"
