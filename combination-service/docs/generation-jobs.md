@@ -154,6 +154,7 @@ python -m pytest tests/test_generation_postgres.py -v
 
 일반 빌드에 PostgreSQL 주소가 없으면 해당 통합 테스트만 skip한다.
 전용 CI에서는 주소 누락이 실패이므로 통합 테스트가 조용히 생략되지 않는다.
+권한·멱등성·장애 복구·Order 연동까지 확인한 결과는 [테스트 결과서](integration-test-report.md)에 있다.
 
 2026-12-23 로컬 검증: 별도 Python 3.11.18 환경과 임시 PostgreSQL 17.2에서
 전체 pytest 109개 및 하위 검증 138건 통과(통합 테스트 4개 포함, skip 없음),
