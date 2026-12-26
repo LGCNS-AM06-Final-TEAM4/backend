@@ -232,7 +232,8 @@ RDS · NAT는 EventBridge가, ECS 태스크는 GitHub Actions(`morning-up`, `nig
 - 비밀값은 Terraform 변수 · 코드 · tfstate에 넣지 않아요. 비밀번호는 실행 중에만 만들어(ephemeral) RDS · Valkey · 금고에 쓰기 전용(`*_wo`)으로 보내요. 다시 만들려면 `secret_generation`을 1 올려요.
 - `OPENAI_API_KEY`(combination 금고)와 `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET`(identity 금고)은 Terraform이 넣지 않아요. 사람이 직접 추가해요.
 - 금고는 서비스가 봐도 되는 값끼리 묶어요: `common`(REDIS_PASSWORD, gateway도 엶) / `jwt`(JWT_SECRET, identity-service와 gateway만 엶) / `internal-api`(INTERNAL_API_KEY, 실제로 읽는 Java 업무 서비스 5개만 엶. gateway와 combination은 안 엶) / 서비스별(자기 DB_PASSWORD, catalog는 + SEARCH_TOKEN_KEY, identity는 + GOOGLE_*. 그 서비스만 엶).
-- GitHub Actions는 OIDC 역할 `yorijori-github-deploy`만 써요. 액세스 키를 만들지 않아요. backend 레포 `main` 브랜치에서만 쓸 수 있고, ECR에 이미지 올리기와 (③단계부터) 우리 클러스터의 ECS 서비스 배포 · 태스크 수 바꾸기, 태스크 · RDS · NAT 상태 조회만 할 수 있어요.
+- GitHub Actions는 액세스 키 없이 OIDC 역할로만 접근해요. backend 배포는 `yorijori-github-deploy`를 써요. backend 레포 `main` 브랜치에서만 쓸 수 있고, ECR에 이미지 올리기와 (③단계부터) 우리 클러스터의 ECS 서비스 배포 · 태스크 수 바꾸기, 태스크 · RDS · NAT 상태 조회만 할 수 있어요.
+- 프론트 배포는 따로 만든 `yorijori-github-frontend-deploy`를 써요. frontend 레포 `main` 브랜치에서만 쓸 수 있고, 앱 버킷의 `web/` 아래 목록 보기 · 올리기 · 지우기와 우리 CloudFront 캐시 비우기만 할 수 있어요. ③단계를 켤 때 생겨요.
 - ECS 실행 역할은 서비스마다 따로 있어요. JWT 금고는 identity-service · gateway만, 내부 공유 키 금고는 Java 업무 서비스 5개만, 서비스 금고는 그 서비스만 열 수 있어요.
 - RDS(③단계부터 NAT 인스턴스도) 켜기 · 끄기 기간은 `operation_periods`(`base/variables.tf`)에 있어요. 끝난 기간은 목록에서 빼요. 끝난 일정은 더 돌지 않지만, 남겨 두면 다시 만들거나 고칠 때 AWS가 지난 종료일을 거부할 수 있어요. 빼면 그 기간의 일정 2개(③단계부터 NAT까지 4개)가 plan에 삭제로 나와요.
 - 이미 시작한 기간은 시작일 없이 만들어요. 시작일이 지나면 plan에 그 일정의 `start_date`를 지우는 변경이 한 번 나오는데, 정상이에요.
