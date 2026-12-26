@@ -32,7 +32,11 @@ AWS에서만 확인할 수 있는 항목은 실행하지 않았고 [ECS 배포 �
 | `GET /internal/v1/combinations/{id}/snapshot?userId=` | 403 `FORBIDDEN` |
 
 `POST /ai-shopping/requests`와 `POST /ai-shopping/transcriptions`는 새로 만드는 API라 다른 소유자가 없다.
-로그인 없이 부를 수 있는 것은 상태 확인 3개(`/health`, `/actuator/health`, `/api/v1/combinations/health`)다.
+로그인 없이 열리는 경로는 다음과 같다. API 문서에 나오지 않는 경로도 같은 테스트가 확인한다.
+
+- 상태 확인: `/health`, `/actuator/health`, `/actuator/health/readiness`, `/api/v1/combinations/health`
+- 지표: `/metrics`
+- API 문서: `/docs`, `/docs/oauth2-redirect`, `/redoc`, `/openapi.json`
 
 ## 멱등성과 동시 요청
 

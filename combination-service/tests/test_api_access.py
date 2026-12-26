@@ -5,6 +5,7 @@ import re
 from uuid import uuid4
 
 import pytest
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
@@ -23,6 +24,14 @@ COMBINATION = "/api/v1/combinations/"
 ITEMS = "/api/v1/combinations/{combinationId}"
 
 PUBLIC = {("GET", "/health"), ("GET", "/actuator/health"), ("GET", COMBINATION + "health")}
+# Left out of the API document, but still open without a login.
+UNLISTED = {
+    ("GET", path)
+    for path in (
+        "/actuator/health/readiness", "/metrics",
+        "/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc",
+    )
+}
 INTERNAL = {
     ("POST", "/internal/v1/combinations"),
     ("GET", "/internal/v1/combinations/{combinationId}/snapshot"),
@@ -73,9 +82,13 @@ def filled(value, ids):
 
 
 def test_every_api_is_classified():
-    paths = app_for().openapi()["paths"]
-    found = {(method.upper(), path) for path, methods in paths.items() for method in methods}
-    assert found == PUBLIC | INTERNAL | OWN_ONLY | set(OWNED)
+    # Read the routes, not the API document: a route can be hidden from the document.
+    found = {
+        (method, route.path)
+        for route in iter_route_contexts(app_for().routes)
+        for method in route.methods - {"HEAD"}
+    }
+    assert found == PUBLIC | UNLISTED | INTERNAL | OWN_ONLY | set(OWNED)
 
 
 @pytest.mark.parametrize("method,path", sorted(OWN_ONLY | set(OWNED)))
