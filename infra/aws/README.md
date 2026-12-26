@@ -16,7 +16,7 @@
 |---|---|---|
 | ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 9개(빈 금고: 공통 1 + JWT 1 + 내부 공유 키 1 + 서비스별 6) · GitHub OIDC 역할 · 앱 S3 버킷 · Cloud Map(이름공간 1개 · 이름 5개) | ✅ 코드 · plan |
 | ② 데이터 | RDS PostgreSQL (db.t4g.small, 관리자 비밀번호는 RDS가 Secrets Manager에 직접 보관 → 10번째 비밀) · ElastiCache Valkey 8 (cache.t4g.micro, TLS + AUTH) · 비밀값 생성 · EventBridge RDS 시작·정지 (휴강일 제외 기간 3개). `data_stage_enabled = true`일 때만 생김 | ✅ 코드 · plan |
-| ③ 실행 | NAT 인스턴스(t4g.micro, 평일 시작·정지) · 비공개 ALB · ECS 클러스터 · 서비스 8개(태스크 0개로 시작) · CloudFront(VPC Origin + S3 OAC). `run_stage_enabled = true`일 때만 생기고 ②단계가 켜져 있어야 함. 상품 적재 작업은 정의만 만들고 사람이 돌림. 모니터링(1월)은 아직 안 만듦 | ✅ 코드 · plan |
+| ③ 실행 | NAT 인스턴스(t4g.micro, 평일 시작·정지) · 비공개 ALB · ECS 클러스터 · 서비스 8개(태스크 0개로 시작) · CloudFront(VPC Origin + S3 OAC). `run_stage_enabled = true`일 때만 생기고 ②단계가 켜져 있어야 함. 상품 적재 작업은 정의만 만들고 사람이 돌림. 모니터링과 CloudWatch 알림은 코드만 있고 꺼져 있음(아래 "모니터링과 알림") | ✅ 코드 · plan |
 
 ## 준비
 
@@ -224,6 +224,21 @@ RDS · NAT는 EventBridge가, ECS 태스크는 GitHub Actions(`morning-up`, `nig
 - **18:05 뒤에도 써야 할 때**: 매일 18:05에 꺼지고 `night-down`도 20:20까지 다시 꺼요. 늦게까지 켜 두려면 인프라 담당과 먼저 정해요.
 - **아침 예약이 빠졌을 때**: 태스크가 0개라 화면이 열리지 않아요. `morning-up`을 손으로 돌려요. 17:30부터는 시작되지 않아요. 그 전에 시작했어도 17:50이 지나면 남은 서비스를 켜지 않고 실패로 끝나요. 그때까지 켜진 서비스는 저녁 끄기가 꺼요.
 - **휴일 바꾸기**: `operation_periods`만 고쳐요. `apply`해야 RDS · NAT에, `main`까지 병합돼야 태스크에 반영돼요.
+
+### 모니터링과 알림 (기본 꺼짐)
+
+③단계가 켜져 있을 때만 켤 수 있고, 둘은 따로 켜요. 켤 때는 ②·③단계처럼 `variables.tf`의 기본값을 바꿔 커밋해요.
+
+| 스위치 | 만드는 것 | 요금 (서울, 부가세 제외) |
+|---|---|---|
+| `monitoring_enabled` | Prometheus + Grafana 태스크(1 vCPU / 2GB, 0개로 시작) · 보안 그룹 · 로그 그룹 · 17:55 끄기 예약 | 태스크를 켠 동안 시간당 약 0.057달러 |
+| `alarms_enabled` | CloudWatch 알림 8개 · SNS 주제 · 이메일 구독 | 월 최대 약 0.7달러 (지표 10개까지 무료) |
+
+- **아직 정하지 않은 것**: AWS에서 Grafana 화면을 보는 방법과 로그인이에요. 정하기 전에는 들어오는 길도 계정도 없어서 켜도 화면을 볼 수 없어요.
+- `monitoring_enabled`를 켜면 Java 서비스의 태스크 정의 7개가 새로 등록돼서 plan에 `7 to destroy`가 나와요. 옛 태스크 정의를 새것으로 바꾸는 것이라 정상이에요. 다른 것이 지워지면 멈춰요. `apply` 뒤에 deploy.yml을 `all`로 돌려야 지표 주소가 열려요.
+- 모니터링 태스크는 `morning-up`이 켜지 않아요. 필요한 날 인프라 담당이 ECS 콘솔에서 `monitoring` 서비스를 1로 바꾸고, 17:55에 EventBridge가 꺼요. 켜 둔 채로 `night-down`을 손으로 돌리면 남은 태스크가 있다고 실패하니 먼저 0으로 바꿔요.
+- 알림 이메일은 저장소에 적지 않아요. `base/alarm.auto.tfvars`(git이 무시함)에 `alarm_email = "주소"`를 적어요. 이 파일이 없는 컴퓨터에서 `apply`하면 구독이 지워지니, `apply`하는 사람 모두가 가지고 있어야 해요. 처음 온 확인 메일의 링크를 눌러야 알림을 받아요.
+- 밤 알림은 18:20부터 ECS 서비스에 태스크가 남았는지, 18:40부터 RDS와 NAT가 켜져 있는지 봐요. `run-task`로 띄운 1회성 작업은 이 알림에 안 잡혀요.
 
 ## 규칙
 

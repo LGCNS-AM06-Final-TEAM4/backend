@@ -1,0 +1,42 @@
+# Prometheus가 지표를 모으는 곳. 로컬(infra/local)과 AWS(infra/aws/base/monitoring.tf)가 이 파일 하나를 같이 쓴다.
+# 주소는 로컬 compose 이름이다. AWS에서는 Terraform이 세 주소를 Cloud Map 이름으로 바꾼다.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+
+scrape_configs:
+  # gateway와 Java 업무 서비스 5개는 Eureka 목록으로 찾는다
+  - job_name: java
+    metrics_path: /actuator/prometheus
+    eureka_sd_configs:
+      - server: http://eureka-server:8761/eureka
+        refresh_interval: 30s
+    relabel_configs:
+      # combination(Python)은 지표 경로가 달라 아래에서 따로 모은다. Eureka에 등록돼도 여기서는 뺀다
+      - source_labels: [__meta_eureka_app_name]
+        regex: COMBINATION-SERVICE
+        action: drop
+      - source_labels: [__meta_eureka_app_name]
+        action: lowercase
+        target_label: service
+      # gateway는 8080의 /actuator를 health만 빼고 막는다. 지표는 밖에서 닿지 않는 8089로 따로 준다 (GATEWAY_METRICS_PORT)
+      - source_labels: [__meta_eureka_app_name, __address__]
+        regex: "GATEWAY;(.+):[0-9]+"
+        replacement: "$1:8089"
+        target_label: __address__
+
+  # Eureka에 등록하지 않는 공통 서버 2개
+  - job_name: platform
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["eureka-server:8761"]
+        labels: { service: eureka-server }
+      - targets: ["config-server:8888"]
+        labels: { service: config-server }
+
+  # combination(Python)은 경로가 다르다. 작업 처리 프로세스(combination-worker)는 포트가 없어 모을 지표가 없다
+  - job_name: combination
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["combination-service:8085"]
+        labels: { service: combination-service }

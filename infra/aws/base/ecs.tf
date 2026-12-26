@@ -3,7 +3,7 @@
 #   ECS 서비스 9개 · 컨테이너 11개 · 합계 8 vCPU / 16GB (x86, 태스크 1개씩)
 #     gateway                      0.5 vCPU / 1GB    컨테이너 1
 #     platform (eureka + config)   1   vCPU / 2GB    컨테이너 2  ← 한 서비스 · 한 태스크
-#     monitoring (prometheus + grafana) 1 vCPU / 2GB 컨테이너 2  ← 1월 일정(3.10.3). 지금은 만들지 않고 몫만 남김
+#     monitoring (prometheus + grafana) 1 vCPU / 2GB 컨테이너 2  ← monitoring.tf. 기본은 꺼짐(monitoring_enabled), 몫은 항상 합계에 넣음
 #     identity · catalog · preference · order · community   각 1 vCPU / 2GB
 #     combination (Python)         0.5 vCPU / 1GB
 #   데이터 적재 Batch(1 vCPU / 2GB, 3시간)는 따로 실행하는 작업이라 catalog_load.tf에 있다.
@@ -42,6 +42,13 @@ locals {
     SPRING_CLOUD_INETUTILS_PREFERREDNETWORKS = "${join(".", slice(split(".", var.vpc_cidr), 0, 2))}."
   }
 
+  # 지표 주소(/actuator/prometheus)를 연다. gateway가 밖에서 오는 /actuator를 막고, 다른 서비스는 VPC 안에서만 닿는다.
+  # SLO는 응답 시간을 세는 구간이다. p95 계산에 쓰고, 기본 구간(약 70개)보다 훨씬 적게 쌓인다
+  metrics_env = var.monitoring_enabled ? {
+    MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE                = "health,info,prometheus"
+    MANAGEMENT_METRICS_DISTRIBUTION_SLO_HTTP_SERVER_REQUESTS = "10ms,25ms,50ms,100ms,250ms,500ms,1s,2500ms,5s,10s"
+  } : {}
+
   # ②단계 주소. run_stage_enabled는 data_stage_enabled가 켜져야만 켤 수 있어서 값이 항상 있다
   data_env = {
     DB_HOST    = one(aws_db_instance.main[*].address)
@@ -74,25 +81,28 @@ locals {
           # 도메인이 없어 CloudFront 기본 주소를 그대로 쓴다. TODO(team): 도메인을 정하면 바꾼다
           CORS_ALLOWED_ORIGINS    = local.run ? "https://${aws_cloudfront_distribution.main[0].domain_name}" : ""
           COMBINATION_SERVICE_URI = local.combination_uri
-        })
+          }, local.metrics_env,
+          # 8080의 /actuator는 막혀 있어 지표만 따로 여는 포트. infra/monitoring/prometheus.yml과 같은 값
+          var.monitoring_enabled ? { GATEWAY_METRICS_PORT = "8089" } : {},
+        )
         secrets = [local.secret_ref.jwt] # 없으면 기동 실패. INTERNAL_API_KEY는 넘기지 않는다 (밖의 요청을 받는 곳이라)
         health  = "curl -fsS http://localhost:${var.services["gateway"]}/actuator/health || exit 1"
       }
       "eureka-server" = {
         # 로컬은 false. AWS에서는 true로 켜라고 eureka-server/application.yml에 적혀 있다
-        env     = { EUREKA_SELF_PRESERVATION = "true" }
+        env     = merge({ EUREKA_SELF_PRESERVATION = "true" }, local.metrics_env)
         secrets = []
         health  = "curl -fsS http://localhost:${var.services["eureka-server"]}/actuator/health || exit 1"
       }
       "config-server" = {
         # AWS에서는 GitHub의 config 레포(공개)를 읽는다. 로컬은 native
-        env = {
+        env = merge({
           CONFIG_SERVER_PROFILE = "git"
           # 뜰 때 레포를 먼저 받는다. healthy가 되면 바로 설정을 줄 수 있다 (안 켜면 첫 요청이 약 11초)
           SPRING_CLOUD_CONFIG_SERVER_GIT_CLONE_ON_START = "true"
           # 헬스체크가 매번 GitHub에 다녀오지 않게 한다. 5초를 넘기면 같은 태스크의 eureka까지 다시 뜬다
           SPRING_CLOUD_CONFIG_SERVER_HEALTH_ENABLED = "false"
-        }
+        }, local.metrics_env)
         secrets = []
         health  = "curl -fsS http://localhost:${var.services["config-server"]}/actuator/health || exit 1"
       }
@@ -117,6 +127,7 @@ locals {
       for svc in local.java_business : svc => {
         env = merge(
           local.java_platform_env,
+          local.metrics_env,
           local.data_env,
           { REDIS_SSL_ENABLED = "true" }, # ElastiCache는 TLS 필수 (data.tf transit_encryption_mode = required)
           # order-service는 이 값이 없으면 기동하지 않는다
@@ -153,7 +164,7 @@ locals {
   container_cpu    = { "eureka-server" = 512, "config-server" = 512 }
   container_memory = { "eureka-server" = 1024, "config-server" = 1024 }
 
-  # 지금 만들지 않지만 합계에 넣는 몫 (1월 3.10.3 모니터링)
+  # 끄더라도 합계에 넣는 몫 (monitoring.tf)
   ecs_reserved = {
     "monitoring" = { cpu = 1024, memory = 2048, containers = 2 }
   }

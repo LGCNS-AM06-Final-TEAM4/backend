@@ -16,8 +16,15 @@ x-service-depends: &service-depends
   valkey:
     condition: service_healthy
 
+# Java 서버의 지표 주소(/actuator/prometheus)를 연다. compose 안에서만 닿고 gateway가 밖에서 오는 /actuator를 막는다.
+# monitoring 프로필을 켜지 않으면 읽는 곳이 없을 뿐이라 항상 열어 둔다. SLO는 응답 시간을 세는 구간(p95 계산용). AWS는 ecs.tf의 metrics_env
+x-metrics-env: &metrics-env
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,prometheus
+  MANAGEMENT_METRICS_DISTRIBUTION_SLO_HTTP_SERVER_REQUESTS: 10ms,25ms,50ms,100ms,250ms,500ms,1s,2500ms,5s,10s
+
 # 모든 업무 서비스가 같은 값. DB_PASSWORD만 서비스마다 다르게 각자 적는다.
 x-service-env: &service-env
+  <<: *metrics-env
   SPRING_PROFILES_ACTIVE: dev
   # 서비스 application.yml이 읽는 이름 CONFIG_SERVER_URI · EUREKA_URI
   CONFIG_SERVER_URI: http://config-server:8888
@@ -49,6 +56,7 @@ services:
         JAVA_VERSION: ${JAVA_VERSION:?versions.env에 JAVA_VERSION 필요}
         MODULE: config-server
     environment:
+      <<: *metrics-env
       # 로컬은 native 프로필로 폴더를 그대로 읽는다 (커밋 · push 전에도 바로 반영).
       # AWS에서는 git 프로필로 GitHub의 config 레포를 읽는다 (config-server/application.yml).
       CONFIG_SERVER_PROFILE: native
@@ -76,6 +84,7 @@ services:
       args:
         JAVA_VERSION: ${JAVA_VERSION:?versions.env에 JAVA_VERSION 필요}
         MODULE: eureka-server
+    environment: *metrics-env
     ports:
       - "127.0.0.1:8761:8761"
     healthcheck:
@@ -100,6 +109,9 @@ services:
       eureka-server:
         condition: service_healthy
     environment:
+      <<: *metrics-env
+      # 8080의 /actuator는 막혀 있어 지표만 따로 여는 포트. Mac에는 열지 않는다 (infra/monitoring/prometheus.yml과 같은 값)
+      GATEWAY_METRICS_PORT: "8089"
       # 로컬은 dev 프로필. 접속 정보는 아래 환경변수로 넘긴다
       SPRING_PROFILES_ACTIVE: dev
       # 팀 표준 이름 (gateway/application.yml이 읽는 이름)
@@ -337,7 +349,56 @@ services:
       timeout: 3s
       retries: 20
 
+  # ---------- 모니터링 (선택) ----------
+  # 평소 명령으로는 뜨지 않는다: docker compose --profile all --profile monitoring up -d
+  # 설정 파일은 infra/monitoring에 있고 AWS도 같은 파일을 쓴다
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v${PROMETHEUS_VERSION:?versions.env에 PROMETHEUS_VERSION 필요}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=1d
+      - --storage.tsdb.retention.size=512MB
+    mem_limit: 256m
+    cpus: 0.5
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      <<: *service-health
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9090/-/healthy"]
+
+  # 로그인 없이 바로 보인다. 내 컴퓨터(127.0.0.1)에서만 열린다
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:${GRAFANA_VERSION:?versions.env에 GRAFANA_VERSION 필요}
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+      DASHBOARD_DIR: /etc/yorijori-dashboards
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Editor
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    mem_limit: 384m
+    cpus: 0.5
+    volumes:
+      - ../monitoring/grafana/datasource.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ../monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/yorijori.yml:ro
+      - ../monitoring/grafana/yorijori.json:/etc/yorijori-dashboards/yorijori.json:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      <<: *service-health
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
+
 volumes:
   generation-data:
   pgdata:
   valkeydata:
+  promdata:
