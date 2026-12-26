@@ -307,6 +307,24 @@ def test_an_amount_no_package_can_be_compared_with_adds_one_package():
     assert (strict["items"], strict["totalAmount"]) == ([], None)
 
 
+def test_the_added_package_is_the_cheapest_product():
+    # 2,000 g costs less as one big package; the piece then needs only one small package.
+    value, supplied = data(KIMCHI_GRAMS, KIMCHI_PIECE), responses()
+    items = supplied["SEM-KIMCHI"]["body"]["data"]["items"]
+    items.append({**items[0], "productId": "0000203", "discountPrice": 20000})
+    value["packageSpecs"]["0000203"] = {
+        "semanticId": "SEM-KIMCHI", "quantity": "2000", "unit": "g", "verified": True,
+    }
+    result = asyncio.run(calculate_combination(
+        parse_calculation_input(value), SampleCandidateProvider(supplied)
+    ))
+    bought = {row["productId"]: (row["quantity"], row["quantityBasis"]) for row in result["items"]}
+    assert bought == {
+        "0000203": (1, "CALCULATED"), "0000201": (1, "ONE_SALES_UNIT_UNCONVERTED"),
+    }
+    assert result["totalAmount"] == 26000
+
+
 def test_an_unknown_line_only_marks_one_of_the_products():
     unknown = line(3, "김치", "KIMCHI")
     result = buy_kimchi(KIMCHI_GRAMS, KIMCHI_PIECE, unknown, piece_product=True)
