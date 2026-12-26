@@ -103,6 +103,7 @@ locals {
           TRUST_GATEWAY       = "true"
           CATALOG_SERVICE_URL = local.catalog_uri
           ORDER_SERVICE_URL   = local.order_uri
+          # HOUSEHOLD_READ_URL · HOUSEHOLD_WRITE_URL(preference)을 넣을 때는 service_callers에도 combination을 더한다 (security_groups.tf)
           # LLM_MODE는 넣지 않아 기본값 mock. TODO(team): live로 바꿀 때 OPENAI_API_KEY 금고 키를 먼저 넣고 연결
         })
         secrets = [
@@ -165,13 +166,11 @@ locals {
     memory_gb  = (sum([for s in local.ecs_services : s.memory]) + sum([for r in local.ecs_reserved : r.memory])) / 1024
   }
 
-  # combination은 전용 그룹만 쓰고, 부를 수 있는 gateway · order에는 "부르는 쪽" 그룹을 하나 더 붙인다 (security_groups.tf)
+  # 공용 그룹 + 자기 그룹. combination만 자기 그룹 하나를 쓴다. 누가 누구를 부르는지는 security_groups.tf의 service_callers
   ecs_security_groups = {
-    for svc in keys(local.ecs_services) : svc => (
-      svc == "combination-service" ? aws_security_group.combination[*].id : concat(
-        [aws_security_group.ecs.id],
-        contains(["gateway", "order-service"], svc) ? aws_security_group.combination_client[*].id : [],
-      )
+    for svc in keys(local.ecs_services) : svc => concat(
+      svc == "combination-service" ? [] : [aws_security_group.ecs.id],
+      [for name, id in local.service_sg_ids : id if name == svc],
     )
   }
 
@@ -391,8 +390,13 @@ resource "aws_ecs_service" "service" {
     ignore_changes = [desired_count, task_definition]
   }
 
-  # 태스크가 밖(ECR API · Secrets Manager · 로그)으로 나갈 경로가 먼저 있어야 한다
-  depends_on = [aws_route.app_nat, aws_lb_listener.http, aws_iam_role_policy.ecs_execution]
+  # 태스크가 밖(ECR API · Secrets Manager · 로그)으로 나갈 경로와 서로 부를 규칙이 먼저 있어야 한다
+  depends_on = [
+    aws_route.app_nat, aws_lb_listener.http, aws_iam_role_policy.ecs_execution,
+    aws_vpc_security_group_ingress_rule.service_call,
+    aws_vpc_security_group_ingress_rule.gateway_from_alb,
+    aws_vpc_security_group_ingress_rule.platform_from_ecs,
+  ]
 
   tags = { Service = each.key }
 }

@@ -2,6 +2,36 @@
 #
 #   CloudFront VPC Origin ─▶ ALB ─(8080)▶ gateway ─▶ 서비스들 ─▶ RDS(5432) · ElastiCache(6379)
 #                                                      └──────▶ NAT 인스턴스 ─▶ OpenAI 등 외부
+#
+# 태스크마다 그룹이 두 개 붙는다: 공용(ecs) + 자기 그룹(gateway, identity-service …). combination은 자기 그룹만 쓴다.
+#   공용 그룹: 밖으로 나가기, RDS · ElastiCache · platform(eureka · config)에 들어가기
+#   자기 그룹: 아래 service_callers에 적힌 서비스가 자기 포트로만 들어온다
+
+locals {
+  # 누가 누구를 부르나: 받는 쪽 = [부르는 쪽]. 새 호출을 만들면 받는 쪽 줄에 부르는 쪽 이름만 더한다.
+  # 서비스는 gateway가 넣은 X-User-Id를 그대로 믿는다. 그래서 실제로 부르는 서비스만 적는다.
+  # eureka · config는 여기에 적지 않는다 (공용 그룹이 붙은 태스크는 모두 부를 수 있다)
+  service_callers = {
+    "identity-service"    = ["gateway", "community-service"]
+    "catalog-service"     = ["gateway", "order-service", "preference-service", "combination-service"]
+    "preference-service"  = ["gateway", "identity-service", "catalog-service"] # combination은 HOUSEHOLD_*_URL을 넣을 때 더한다
+    "combination-service" = ["gateway", "order-service"]
+    "order-service"       = ["gateway", "combination-service"]
+    "community-service"   = ["gateway", "order-service"]
+  }
+
+  service_call_rules = var.run_stage_enabled ? merge([
+    for callee, callers in local.service_callers : {
+      for caller in callers : "${callee}-from-${caller}" => { callee = callee, caller = caller }
+    }
+  ]...) : {}
+
+  # 서비스 이름 → 자기 그룹 ID
+  service_sg_ids = merge(
+    { for svc, sg in aws_security_group.service : svc => sg.id },
+    { for sg in aws_security_group.combination : "combination-service" => sg.id },
+  )
+}
 
 # ---------- ALB ----------
 resource "aws_security_group" "alb" {
@@ -50,7 +80,7 @@ resource "aws_vpc_security_group_egress_rule" "alb_to_gateway" {
   description                  = "to gateway"
 }
 
-# ---------- ECS 태스크 (공통 서버 3개 + 업무 서비스 6개가 같이 씀) ----------
+# ---------- ECS 태스크 공용 (combination을 뺀 모든 태스크, DB 계정 만들기 같은 1회성 작업) ----------
 resource "aws_security_group" "ecs" {
   name        = "${var.name}-ecs"
   description = "ECS tasks: gateway, eureka, config, business services"
@@ -58,7 +88,10 @@ resource "aws_security_group" "ecs" {
   tags        = { Name = "${var.name}-ecs" }
 }
 
+# 넓은 규칙 1/5: ALB → 공용 그룹의 8080. gateway_from_alb가 대신한다
 resource "aws_vpc_security_group_ingress_rule" "ecs_from_alb" {
+  count = var.wide_service_rules_enabled ? 1 : 0
+
   security_group_id            = aws_security_group.ecs.id
   referenced_security_group_id = aws_security_group.alb.id
   ip_protocol                  = "tcp"
@@ -67,8 +100,10 @@ resource "aws_vpc_security_group_ingress_rule" "ecs_from_alb" {
   description                  = "ALB to gateway"
 }
 
-# 서비스끼리 (gateway → 서비스, 서비스 → eureka · config, Feign 호출). 로컬 compose의 같은 네트워크와 같은 역할
+# 넓은 규칙 2/5: 공용 그룹끼리 8080~8888을 모두 연다. service_call과 platform_from_ecs가 대신한다
 resource "aws_vpc_security_group_ingress_rule" "ecs_from_ecs" {
+  count = var.wide_service_rules_enabled ? 1 : 0
+
   security_group_id            = aws_security_group.ecs.id
   referenced_security_group_id = aws_security_group.ecs.id
   ip_protocol                  = "tcp"
@@ -85,11 +120,56 @@ resource "aws_vpc_security_group_egress_rule" "ecs_all" {
   description       = "outbound via NAT / S3 endpoint"
 }
 
-# ---------- combination (③단계) ----------
-# combination은 TRUST_GATEWAY=true라 X-User-Id 헤더를 그대로 믿는다. 그래서 다른 태스크가 헤더를 꾸며 부르지 못하게
-# 공용 그룹(ecs)에서 빼고, "부르는 쪽" 그룹이 붙은 gateway · order에서만 받는다. 보안 그룹은 무료다.
-resource "aws_security_group" "combination_client" {
+# ---------- 서비스마다 자기 그룹 (③단계). 보안 그룹은 무료다 ----------
+resource "aws_security_group" "service" {
+  for_each = var.run_stage_enabled ? toset([for svc in keys(local.ecs_services) : svc if svc != "combination-service"]) : []
+
+  name        = "${var.name}-${each.key}"
+  description = "${each.key} task. Only from its callers"
+  vpc_id      = aws_vpc.main.id
+  tags        = { Name = "${var.name}-${each.key}", Service = each.key }
+}
+
+# service_callers의 한 쌍마다 규칙 하나: 부르는 쪽 그룹 → 받는 쪽 포트
+resource "aws_vpc_security_group_ingress_rule" "service_call" {
+  for_each = local.service_call_rules
+
+  security_group_id            = local.service_sg_ids[each.value.callee]
+  referenced_security_group_id = local.service_sg_ids[each.value.caller]
+  ip_protocol                  = "tcp"
+  from_port                    = var.services[each.value.callee]
+  to_port                      = var.services[each.value.callee]
+  description                  = "${each.value.caller} to ${each.value.callee}"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "gateway_from_alb" {
   count = var.run_stage_enabled ? 1 : 0
+
+  security_group_id            = local.service_sg_ids["gateway"]
+  referenced_security_group_id = aws_security_group.alb.id
+  ip_protocol                  = "tcp"
+  from_port                    = var.services["gateway"]
+  to_port                      = var.services["gateway"]
+  description                  = "ALB to gateway"
+}
+
+# eureka · config는 Java 서비스가 모두 부르고, Eureka 등록을 확인하는 1회성 작업도 부른다
+resource "aws_vpc_security_group_ingress_rule" "platform_from_ecs" {
+  for_each = var.run_stage_enabled ? toset(["eureka-server", "config-server"]) : []
+
+  security_group_id            = local.service_sg_ids["platform"]
+  referenced_security_group_id = aws_security_group.ecs.id
+  ip_protocol                  = "tcp"
+  from_port                    = var.services[each.key]
+  to_port                      = var.services[each.key]
+  description                  = "ECS tasks to ${each.key}"
+}
+
+# ---------- combination (③단계) ----------
+# Eureka · Config를 쓰지 않아 공용 그룹을 붙이지 않는다. RDS · ElastiCache · 밖으로 가는 길은 아래에서 따로 연다.
+# 넓은 규칙 3/5 · 4/5: "부르는 쪽" 그룹과 그 규칙. service_call이 대신한다
+resource "aws_security_group" "combination_client" {
+  count = var.run_stage_enabled && var.wide_service_rules_enabled ? 1 : 0
 
   name        = "${var.name}-combination-client"
   description = "Attached to tasks that may call combination: gateway, order-service"
@@ -107,7 +187,7 @@ resource "aws_security_group" "combination" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "combination_from_client" {
-  count = var.run_stage_enabled ? 1 : 0
+  count = var.run_stage_enabled && var.wide_service_rules_enabled ? 1 : 0
 
   security_group_id            = aws_security_group.combination[0].id
   referenced_security_group_id = aws_security_group.combination_client[0].id
@@ -126,9 +206,9 @@ resource "aws_vpc_security_group_egress_rule" "combination_all" {
   description       = "outbound via NAT / S3 endpoint"
 }
 
-# 공용 그룹에서 빠지면서 끊기는 길을 다시 잇는다: 다른 서비스의 내부 API · RDS · ElastiCache
+# 넓은 규칙 5/5: combination → 공용 그룹의 8080~8888. service_call이 대신한다
 resource "aws_vpc_security_group_ingress_rule" "ecs_from_combination" {
-  count = var.run_stage_enabled ? 1 : 0
+  count = var.run_stage_enabled && var.wide_service_rules_enabled ? 1 : 0
 
   security_group_id            = aws_security_group.ecs.id
   referenced_security_group_id = aws_security_group.combination[0].id
@@ -138,6 +218,7 @@ resource "aws_vpc_security_group_ingress_rule" "ecs_from_combination" {
   description                  = "combination to services (8080-8888)"
 }
 
+# 공용 그룹을 붙이지 않아서 RDS · ElastiCache로 가는 길을 따로 연다
 resource "aws_vpc_security_group_ingress_rule" "rds_from_combination" {
   count = var.run_stage_enabled ? 1 : 0
 

@@ -85,7 +85,7 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - 태스크를 늘리기 전에 아래 "DB 계정 만들기"를 한 번 돌려요. 안 하면 Java 서비스 5개가 DB에 접속하지 못해 종료돼요.
 - 상품 검색은 DB의 `catalog.dictionary_release`에 `SEARCH_DICTIONARY_VERSION`과 같은 버전이 `PUBLISHED`로 있어야 돼요. 아래 "상품 데이터 넣기"가 상품과 함께 넣어요. 그 전에는 검색이 503이에요.
 - 값이 정해지지 않은 환경변수(재료 사전 `SEARCH_INGREDIENT_*`, 홈 추천 안전 기준)는 `service_extra_env`(`base/variables.tf`)에 이름만 적어 뒀어요. 비어 있는 동안 해당 기능은 닫혀 있어요.
-- combination은 전용 보안 그룹을 써서 gateway와 order만 부를 수 있어요 (`TRUST_GATEWAY=true`라 `X-User-Id`를 그대로 믿기 때문).
+- 서비스는 정해진 서비스만 부를 수 있어요. 새 호출을 만들면 아래 "서비스끼리 부르는 길"을 봐요.
 - CloudFront VPC Origin은 배포 완료까지 최대 15분 걸려요. ALB 보안 그룹은 VPC Origin이 만든 보안 그룹(`CloudFront-VPCOrigins-Service-SG`)에서만 받는데, 이 그룹은 VPC Origin이 생긴 뒤에 있어요. 처음 `apply`가 이 그룹을 못 찾아 멈추면 `apply`를 한 번 더 해요.
 - ECS 서비스는 태스크 0개로 만들어요. 이미지 태그 `bootstrap`은 ECR에 없어서, deploy.yml로 이미지를 올리기 전에 태스크를 늘리면 이미지를 못 받아 실패해요.
 - 태스크 수와 실행 중인 태스크 정의는 GitHub Actions가 바꿔서 Terraform은 무시해요. Terraform에서 환경변수를 바꾸면 다음 deploy.yml 실행 때 반영돼요.
@@ -206,6 +206,22 @@ aws ecs describe-task-definition --task-definition "$RUNNING" \
 ```
 
 `10.0.`이 나와야 해요. 비어 있으면 `apply`한 뒤 deploy.yml을 `all`로 다시 돌려요. 값이 있는데도 `169.254.`면 태스크를 끄고 원인을 찾아요.
+
+### 서비스끼리 부르는 길
+
+서비스는 gateway가 넣어 준 `X-User-Id`를 그대로 믿어요. 그래서 실제로 부르는 서비스만 들어오게 보안 그룹으로 막아요. 목록은 `base/security_groups.tf`의 `service_callers` 한 곳에 있어요.
+
+**새 호출을 만들 때는 받는 서비스 줄에 부르는 서비스 이름만 더해요.** 예를 들어 community가 catalog를 부르게 되면 이렇게 해요.
+
+```hcl
+"catalog-service" = ["gateway", "order-service", "preference-service", "combination-service", "community-service"]
+```
+
+- `apply`하면 바로 열려요. 태스크를 다시 띄울 필요는 없어요.
+- 빠뜨리면 로컬에서는 되는데 AWS에서만 연결 시간 초과가 나요.
+- Eureka, Config, RDS, Valkey로 가는 길은 이미 모두 열려 있어서 적지 않아요.
+
+예전의 넓은 규칙(서비스끼리 8080~8888 전부)은 `wide_service_rules_enabled`가 `true`인 동안 남아 있어요. **`false`로 바꾸기 전까지는 막히지 않아요.** 모든 태스크가 새 그룹으로 다시 뜬 것을 확인한 뒤 바꿔요. 연결이 안 되면 `true`로 되돌려 `apply`해요.
 
 ### 태스크 켜고 끄기
 

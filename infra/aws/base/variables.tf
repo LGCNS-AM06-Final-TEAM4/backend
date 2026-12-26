@@ -194,6 +194,12 @@ variable "run_stage_enabled" {
   }
 }
 
+variable "wide_service_rules_enabled" {
+  description = "서비스끼리 8080~8888을 넓게 여는 예전 규칙을 남겨 둘지. 새 그룹이 모든 태스크에 붙은 것을 확인한 뒤 false로 바꾼다 (README의 서비스끼리 부르는 길)"
+  type        = bool
+  default     = true
+}
+
 variable "nat_instance_type" {
   description = "사용신청서: NAT EC2 t4g.micro 1대 (arm64)"
   type        = string
