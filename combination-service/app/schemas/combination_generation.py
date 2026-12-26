@@ -32,6 +32,7 @@ class SideCandidate(DetailModel):
     categoryLeaf: Identifier
     department: Identifier
     quantity: Quantity
+    categoryId: Identifier | None = None
     tags: list[Identifier] = Field(default_factory=list, max_length=30)
     ingredientNames: list[Identifier] = Field(default_factory=list, max_length=50)
     allergenCodes: list[Identifier] = Field(default_factory=list, max_length=30)

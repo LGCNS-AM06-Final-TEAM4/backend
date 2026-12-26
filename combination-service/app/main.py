@@ -8,6 +8,9 @@ from fastapi import FastAPI, Request, Response
 from app.api import event_cards, shopping, voice
 from app.api.combination_details import router as combination_details_router
 from app.api.combination_generation import router as combination_generation_router
+from app.api.combination_items import router as combination_items_router
+from app.api.combination_save import internal_router as combination_internal_save_router
+from app.api.combination_save import router as combination_save_router
 from app.api.common import failure, install
 from app.api.generation_jobs import install_generation_jobs
 from app.api.routes import router as combinations_router
@@ -103,6 +106,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app.include_router(voice.router)
     app.include_router(combinations_router)
     app.include_router(combination_details_router)
+    app.include_router(combination_items_router)
+    app.include_router(combination_save_router)
+    app.include_router(combination_internal_save_router)
     app.include_router(combination_generation_router)
     install_generation_jobs(app)
     return app

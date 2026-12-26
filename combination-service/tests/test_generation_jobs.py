@@ -323,7 +323,7 @@ def test_actual_headers_accept_then_status_and_detail(repo):
     app.state.generation_repository = repo
 
     class Source:
-        def resolve(self, owner, request, card):
+        def resolve(self, db, owner, request, card):
             snapshot = sample_snapshot()
             snapshot["eventContext"]["lineRoles"]["chicken"] = "SIDE"
             return snapshot
@@ -391,7 +391,7 @@ def test_api_202_replay_status_and_private_query(repo):
     class Source:
         calls = 0
 
-        def resolve(self, owner, request, card):
+        def resolve(self, db, owner, request, card):
             self.calls += 1
             return sample_snapshot()
 

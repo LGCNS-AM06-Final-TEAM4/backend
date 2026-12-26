@@ -25,6 +25,7 @@ from app.services.combination_editor import (
     render,
 )
 from app.services.combination_products import CatalogProducts
+from app.services.generation_samples import SampleProducts
 
 router = APIRouter(prefix="/api/v1/combinations", tags=["combinations"])
 
@@ -33,7 +34,9 @@ def combination_owner(request: Request) -> str:
     return owner(request)
 
 
-async def current_products(request: Request) -> AsyncIterator[CatalogProducts]:
+async def current_products(
+    request: Request,
+) -> AsyncIterator[CatalogProducts | SampleProducts]:
     settings = (
         getattr(request.app.state, "settings", None)
         or getattr(request.app.state, "combination_settings", None)
@@ -42,7 +45,8 @@ async def current_products(request: Request) -> AsyncIterator[CatalogProducts]:
     async with httpx.AsyncClient(
         base_url=settings.catalog_service_url, timeout=5.0, trust_env=False,
     ) as client:
-        yield CatalogProducts(client, settings.internal_key)
+        catalog = CatalogProducts(client, settings.internal_key)
+        yield SampleProducts(catalog) if settings.generation_sample_data else catalog
 
 
 async def order_saved_status(request: Request, owner: str, combination_id: str,
@@ -76,6 +80,16 @@ async def order_saved_status(request: Request, owner: str, combination_id: str,
                             return value
                     last_error = "invalid response"
                     break
+                if response.status_code == 404:
+                    body = response.json()
+                    error = body.get("error") if isinstance(body, dict) else None
+                    if (
+                        isinstance(error, dict)
+                        and error.get("code") == "MY_COMBINATION_NOT_FOUND"
+                    ):
+                        return False
+                    last_error = "HTTP 404"
+                    break
                 if response.status_code < 500:
                     return fallback
                 last_error = f"HTTP {response.status_code}"
@@ -107,7 +121,7 @@ class UpdateEnvelope(DetailModel):
 
 Owner = Annotated[str, Depends(combination_owner)]
 Database = Annotated[Session, Depends(get_db)]
-Products = Annotated[CatalogProducts, Depends(current_products)]
+Products = Annotated[CatalogProducts | SampleProducts, Depends(current_products)]
 
 
 @router.get("/{combination_id}", response_model=DetailEnvelope, summary="CMB-011 조합 상세 조회")
@@ -126,16 +140,20 @@ async def combination_detail(
     return DetailEnvelope(data=detail)
 
 
+def expected_version(request: Request) -> int:
+    values = request.headers.getlist("If-Match")
+    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]{0,17}", values[0].strip()):
+        raise CombinationError(428, "PRECONDITION_REQUIRED")
+    return int(values[0].strip())
+
+
 @router.patch("/{combination_id}", response_model=UpdateEnvelope,
               summary="CMB-012 슬라이더 단계·조합 이름 변경")
 async def update_combination(
     combination_id: str, request: Request, change: CombinationUpdate,
     owner: Owner, db: Database, catalog: Products,
 ):
-    values = request.headers.getlist("If-Match")
-    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]*", values[0].strip()):
-        raise CombinationError(428, "PRECONDITION_REQUIRED")
-    version = int(values[0].strip())
+    version = expected_version(request)
     row = await run_in_threadpool(owned_combination_snapshot, db, combination_id, owner)
     if row.version != version:
         raise CombinationError(409, "VERSION_CONFLICT")

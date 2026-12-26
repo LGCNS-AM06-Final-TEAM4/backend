@@ -13,6 +13,7 @@ from app.main import create_app
 from app.models import combination as _combination_models  # noqa: F401
 from app.models import shopping as _shopping_models  # noqa: F401
 from app.services.combination_detail import parse_detail_inputs
+from app.services.job_repository import JobRepository
 
 
 @pytest.fixture
@@ -37,6 +38,7 @@ def shopping():
         )
     )
     app.dependency_overrides[get_db] = db
+    app.state.generation_repository = JobRepository(sessions)
     with TestClient(app, headers={"X-User-Id": "user-a"}) as client:
         yield client, sessions
     engine.dispose()

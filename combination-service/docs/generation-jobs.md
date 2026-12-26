@@ -1,4 +1,4 @@
-# 2.5.5 조합 생성 작업 접수·상태 조회
+# 2.5.5 조합 생성 작업 접수·상태 조회·취소
 
 이슈 #129의 CMB-010 접수와 CMB-006 상태 조회를 다룬다. 계산은 #128의 계산기를 사용한다.
 
@@ -33,13 +33,28 @@ GET /api/v1/ai-shopping/jobs/작업-UUID
 카드 실행이 실패했거나 실행 기한이 지나면 `FAILED / EVENT_CARD_GENERATION_FAILED`로 조회된다. 장보기 요청이 만료된 카드 작업은 404를 반환한다.
 처음 접수·대기 시에도 공개 상태는 명세에 맞춰 RUNNING이다. 내부 선점 여부는 토큰으로 구분한다.
 
-## 인증과 준비되지 않은 공급자
+작업 취소는 `DELETE /api/v1/ai-shopping/jobs/{jobId}`(CMB-007)다. 자세한 동작은 [취소 문서](event-cancel.md)에 있다.
+
+## 인증과 입력 공급자
 
 공통 API의 `owner(request)`, `command(request)`와 게이트웨이 신뢰 설정을 사용한다.
 
-카드/확정 조건 공급자는 `SnapshotProvider.resolve(owner_id, request_id, event_card_id)` 경계로 분리했다.
-기본 앱의 CMB-010 접수는 공급자 연결 전까지 503 GENERATION_INPUT_NOT_READY를 반환한다.
-후속 연동에서 #195의 `selected_card`와 계산 입력 공급을 `app.state.generation_snapshots`에 연결하고, 운영 후보 어댑터와 생성 워커를 배포한다.
+카드/확정 조건 공급자는 `SnapshotProvider.resolve(db, owner_id, request_id, event_card_id)` 경계로 분리했다.
+`CardSnapshots`(`app/services/generation_input.py`)가 접수와 같은 트랜잭션에서 `selected_card`로 요청 행을 잠그고
+소유자·확정 여부·현재 카드를 확인한 뒤 스냅샷을 만든다. 작업이 커밋될 때까지 조건을 바꿀 수 없다.
+
+레시피와 상품은 `RecipeInputs.build(card, conditions, mode)`가 공급한다. API와 워커는 `app/services/generation_sources.py`에서 같은 순서로 고른다.
+
+- `GENERATION_DATA_PATH`가 있으면 실제 레시피와 Catalog 상품을 쓴다. 자세한 내용은 [generation-data.md](generation-data.md)에 있다.
+- 없고 `GENERATION_SAMPLE_DATA=true`일 때만 `app/sample_data/generation.json`을 쓴다. 로컬 Compose는 기본으로 켠다.
+- 둘 다 없는 것이 기본값이고, 이때 CMB-010은 503 GENERATION_INPUT_NOT_READY를 반환한다. 배포 환경에서는 샘플을 켜지 않는다.
+- 샘플에서는 요청한 요리가 없거나 제외 조건 때문에 만들 수 없으면 다른 요리로 바꾸지 않고 같은 503을 반환한다.
+  요리를 말하지 않았으면 카드 유형별 기본 요리를 쓴다. 제외·알레르기와 일치하는 재료는 빼고,
+  제외한 요리는 고르지 않는다. 고를 수 있는 요리가 없으면 같은 503이다.
+- 예산과 조리 시간은 아직 계산에 반영하지 않는다. Preference 미연동으로 보유 조미료는 없는 것으로 본다.
+- 샘플 상품 ID는 `SAMPLE-`로 시작한다. CMB-011은 이 상품만 샘플 가격으로 보여 주고 나머지는 Catalog에서 조회한다.
+  EVT-005 DRAFT에도 이 ID가 들어가므로 order-service의 Catalog 조회에서는 없는 상품이다.
+
 클라이언트는 사용자, 가격, 포장 용량, 레시피 입력, 역할을 보내지 않는다. 본문에는 두 ID만 허용한다.
 
 공급자 스냅샷에는 소유자, 요청/카드 ID, 확정 여부, 양수 conditionRevision,
@@ -52,10 +67,10 @@ eventContext는 검증된 title, situationKey, mode(COOK/PREPARED), lineRoles(MA
 ## 영속성과 멱등성
 
 - 접수 트랜잭션에 작업, 사용자·작업 종류·멱등 키 유일 제약, 요청 본문, 확정 조건 버전 및 실행 스냅샷을 저장한다.
-- 같은 사용자·키·본문은 성공/실패 여부에 관계없이 기존 jobId와 **현재 상태**를 HTTP 202로 반환한다.
+- 같은 사용자·키·본문은 성공/실패/취소 여부에 관계없이 기존 jobId와 **현재 상태**를 HTTP 202로 반환한다.
   JSON 필드 순서는 무관하다. 재전송은 공급자를 다시 조회하지 않아 이후 조건 변경이나 카드 만료에도 영향을 받지 않는다.
 - 같은 키에 다른 본문은 HTTP 422 COMMAND_PAYLOAD_MISMATCH다(#107의 명령 계약과 일치).
-  실패 작업을 새로 실행하려면 새 멱등 키로 명시적인 새 요청을 보낸다.
+  실패하거나 취소한 작업을 새로 실행하려면 새 멱등 키로 명시적인 새 요청을 보낸다.
 - 공개 본문에 조건 버전 필드는 없다. 최초 접수 시 서버가 카드에 연결된 확정 버전을 고정한다.
   재전송을 새 조건으로 재해석하지 않는다. 새 버전 사용은 새 키로 접수한다.
 - 작업/멱등 기록의 자동 정리는 이번에 도입하지 않는다. 보존 중 같은 키 재사용은 항상 기존 작업이다.
@@ -85,7 +100,7 @@ SUCCEEDED 계산이며 구성 항목이 있을 때만 결과·EVT-005 DRAFT outb
 | 계산/저장 결과 | 작업 상태와 코드 |
 | --- | --- |
 | SUCCEEDED + 비어 있지 않은 items | SUCCEEDED, resultId=combinationId |
-| PARTIAL, 후보 0건·단위/수량 미확인·미매핑 포함 | FAILED / COMBINATION_INCOMPLETE |
+| PARTIAL, 후보 0건·미매핑, [수량 정책](quantity-policy.md)이 1개 구매를 막은 재료 포함 | FAILED / COMBINATION_INCOMPLETE |
 | 카탈로그 미준비·버전 불일치 등 FAILED | FAILED / 계산 error.code 보존 |
 | 모든 재료가 보유 조미료로 제외 | FAILED / COMBINATION_EMPTY |
 | 필수 역할·이벤트 한도 문제 | FAILED / DRAFT_CONTEXT_INVALID |
@@ -94,7 +109,8 @@ SUCCEEDED 계산이며 구성 항목이 있을 때만 결과·EVT-005 DRAFT outb
 
 PARTIAL/FAILED 계산의 상세 unresolved·제외 이유는 비공개 diagnostics에 보존한다.
 공개 상태 조회에는 오류 코드만 노출한다. 내부 예외 문자열은 노출하지 않는다.
-`allergyAssessment=NOT_PERFORMED`는 저장된 계산 결과에 유지한다. 알레르기 안전성 판정은 이 범위가 아니다.
+`allergyAssessment`는 저장된 계산 결과에 유지한다. 샘플은 `NOT_PERFORMED`, 실제 데이터에서 알레르기 조건이 있으면
+`DECLARED_LABELS_ONLY`다. 어느 쪽도 알레르기 안전성 판정이 아니다.
 
 ## DB와 실행
 
@@ -109,10 +125,12 @@ PARTIAL/FAILED 계산의 상세 unresolved·제외 이유는 비공개 diagnosti
 이미지의 app 디렉터리에 worker 진입점이 있으므로 동일 이미지에서 별도 프로세스/태스크로 실행할 수 있다.
 
 ```bash
-python -m app.workers.generation --candidate-factory your_adapter:create_candidates
+python -m app.workers.generation --candidate-factory app.services.generation_sources:create_candidates
 ```
 
-`your_adapter`는 실제 공급자 연결 후 정할 경로다. 가상 공급자를 운영 기본값으로 배포하지 않는다.
+로컬 Compose의 `combination-worker`도 같은 명령을 쓴다. 가상 공급자를 운영 기본값으로 배포하지 않는다.
+`GENERATION_DATA_PATH`가 비어 있고 `GENERATION_SAMPLE_DATA=false`면 이 워커는 작업을 가져가지 않고 오류를 남긴 뒤 바로 종료한다.
+경로만 확인하고 파일은 읽지 않는다. 계산에 필요한 값은 접수할 때 작업에 고정되어 있고, 파일을 읽지 못하면 API가 접수를 503으로 막는다.
 생성 worker는 `--once`를 지원한다.
 기존 공용 Dockerfile 및 ECR 배포 설정은 변경하지 않았다. worker 태스크 배포와 운영 공급자 연결은 별도 연동이 필요하다.
 
@@ -125,7 +143,7 @@ python -m pytest -v
 기능 테스트는 가상 카드·조건과 #128의 고정 후보 및 **실제 계산기**로 7,500원 조합을 검증한다.
 SQLite 기반 테스트만으로 PostgreSQL 동시성 검증을 통과했다고 보지 않는다.
 별도 PostgreSQL CI는 Python 3.11, 실제 V1 SQL, 서로 다른 세션의 동시 접수/실행,
-오래된 실행자 차단 및 outbox 저장 실패 롤백을 검증한다. 테스트마다 임시 스키마를 만들고 정리한다.
+오래된 실행자 차단, 취소와 완료의 경합 및 outbox 저장 실패 롤백을 검증한다. 테스트마다 임시 스키마를 만들고 정리한다.
 
 ```powershell
 # 테스트 전용 DB에만 설정. 생성/삭제 권한이 있는 별도 계정을 사용한다.
