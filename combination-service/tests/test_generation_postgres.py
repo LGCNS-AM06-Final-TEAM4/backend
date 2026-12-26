@@ -2,17 +2,23 @@
 
 import asyncio
 import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier, Event
-from time import time
+from time import monotonic, sleep, time
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, event, text
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
+from app.core.config import Settings
+from app.core.database import get_db
+from app.main import create_app
 from app.models.combination import (
     Combination,
     CombinationOutbox,
@@ -23,18 +29,24 @@ from app.models.shopping import Shopping
 from app.schemas.combination_detail import CombinationUpdate, DetailContext
 from app.services.card_jobs import Snapshot
 from app.services.combination_editor import (
+    CombinationError,
     edit_combination,
+    owned_combination_snapshot,
     save_combination,
     save_edit,
     select_level,
     store_completed_combination,
 )
+from app.services.combination_generation import generate_completed_combination
 from app.services.event_runtime import EventRuntime
 from app.services.generation_input import CardSnapshots
-from app.services.generation_samples import sample_data
+from app.services.generation_samples import create_candidates, sample_data
+from app.services.item_edit import change_items, commit_items
 from app.services.job_contracts import JobError
 from app.services.job_repository import JobRepository
 from app.services.job_worker import draft_payload, run_one
+from tests.test_combination_generation import generation_request  # noqa: F401
+from tests.test_confirmation import create
 from tests.test_generation_jobs import accept_sample, counts, provider
 
 
@@ -276,6 +288,49 @@ def test_stale_worker_cannot_commit_after_reclaim(pg_repo):
     assert counts(pg_repo) == (1, 1, 1)
 
 
+class StalledCandidates:
+    async def candidates(self, semantic_id, ingredient_name):
+        await asyncio.sleep(3600)
+
+
+def test_killed_worker_process_is_replaced_after_its_lease(pg_repo):
+    job_id = accept_sample(pg_repo)["jobId"]
+    bind = pg_repo.sessions.kw["bind"]
+    with bind.connect() as db:
+        schema = db.scalar(text("SELECT current_schema()"))
+    worker = subprocess.Popen(
+        [sys.executable, "-m", "app.workers.generation",
+         "--candidate-factory", "tests.test_generation_postgres:StalledCandidates"],
+        cwd=Path(__file__).parents[1],
+        env={
+            **os.environ, "DB_HOST": bind.url.host, "DB_PORT": str(bind.url.port or 5432),
+            "DB_NAME": bind.url.database, "DB_USERNAME": bind.url.username,
+            "DB_PASSWORD": bind.url.password, "DB_SCHEMA": schema,
+        },
+    )
+
+    def job():
+        with pg_repo.sessions() as db:
+            return db.get(GenerationJob, job_id)
+
+    try:
+        deadline = monotonic() + 30
+        while job().token is None:
+            assert worker.poll() is None and monotonic() < deadline
+            sleep(0.1)
+    finally:
+        worker.kill()
+        worker.wait(10)
+
+    assert (job().status, job().attempts) == ("RUNNING", 1)
+    pg_repo.clock = time
+    assert pg_repo.claim() is None  # the dead worker still holds its lease
+    pg_repo.clock = lambda: time() + pg_repo.lease_seconds
+    assert asyncio.run(run_one(pg_repo, provider()))
+    assert (job().status, job().attempts) == ("SUCCEEDED", 2)
+    assert counts(pg_repo) == (1, 1, 1)
+
+
 def calculated(claim):
     from app.services.combination_calculator import calculate_combination
     from app.services.combination_models import parse_calculation_input
@@ -420,3 +475,109 @@ def test_conditions_cannot_change_between_card_check_and_accept(pg_repo):
         release.set()
         assert accepted.result(10)["status"] == "RUNNING"
         assert edited.result(10) == 1  # the edit only proceeds once the job is committed
+
+
+def test_concurrent_item_edits_keep_only_one(pg_repo, completed):
+    calculation, context, products = completed
+    barrier = Barrier(2, timeout=10)
+    with pg_repo.sessions.begin() as db:
+        store_completed_combination(db, "me", calculation, context, products)
+
+    def edit(index):
+        with pg_repo.sessions() as db:
+            row = owned_combination_snapshot(db, context.combinationId, "me")
+            current = DetailContext.model_validate(row.context)
+            target = current.items[index].model_copy(update={"excluded": True})
+            barrier.wait()
+            try:
+                change = (change_items(current, target), products, calculation, target.itemId)
+                commit_items(db, row, change)
+                return 200
+            except CombinationError as error:
+                assert not db.in_transaction()
+                return error.status
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(edit, [0, 1])) == [200, 409]
+    with pg_repo.sessions() as db:
+        assert db.get(Combination, context.combinationId).version == 2
+        assert len(db.scalars(select(CombinationOutbox)).all()) == 2
+
+
+def test_concurrent_internal_generation_returns_one_result(pg_repo, generation_request):  # noqa: F811
+    settings = Settings(_env_file=None, db_password="test", llm_mode="mock")
+    barrier = Barrier(4, timeout=10)
+
+    def generate(_):
+        barrier.wait()
+        with pg_repo.sessions() as db:
+            row = asyncio.run(generate_completed_combination(db, generation_request, settings))
+            result = row.id
+            db.commit()
+            return result
+
+    with ThreadPoolExecutor(4) as pool:
+        assert len(set(pool.map(generate, range(4)))) == 1
+    with pg_repo.sessions() as db:
+        assert len(db.scalars(select(Combination)).all()) == 1
+        assert len(db.scalars(select(CombinationOutbox)).all()) == 1
+
+
+def test_repeated_http_requests_are_handled_once(pg_repo, monkeypatch):
+    """The same command sent eight times at once, for every step from conditions to saving."""
+    settings = Settings(
+        _env_file=None, db_password="test", trust_gateway=True, llm_mode="mock",
+        generation_sample_data=True,
+    )
+    app = create_app(settings)
+    app.state.generation_repository = pg_repo
+    defaults = []
+    monkeypatch.setattr("app.services.household.defaults", lambda *args: (4, 1))
+    monkeypatch.setattr(
+        "app.services.household.update_default",
+        lambda cfg, user, key, count, version: defaults.append(count) or version + 1,
+    )
+
+    def sessions():
+        with pg_repo.sessions() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = sessions
+    with TestClient(app, headers={"X-User-Id": "test-user"}) as client:
+
+        def at_once(method, url, status, **kwargs):
+            barrier = Barrier(8, timeout=10)
+            headers = {"Idempotency-Key": str(uuid4()), **kwargs.pop("headers", {})}
+
+            def send(_):
+                barrier.wait()
+                return client.request(method, url, headers=headers, **kwargs)
+
+            with ThreadPoolExecutor(8) as pool:
+                responses = list(pool.map(send, range(8)))
+            assert {response.status_code for response in responses} == {status}, responses[0].text
+            bodies = [response.json()["data"] for response in responses]
+            assert all(body == bodies[0] for body in bodies)
+            return bodies[0]
+
+        path = create(client, "집들이 4명")
+        at_once("PATCH", path + "/conditions", 200, json={
+            "confirm": True, "saveHeadcountAsDefault": True,
+        })
+        assert defaults == [4]
+        at_once("POST", path + "/event-cards", 202)
+        card = client.get(path + "/event-cards").json()["data"]["cards"][0]["eventCardId"]
+        job = at_once("POST", "/api/v1/combinations", 202, json={
+            "requestId": path.rsplit("/", 1)[1], "eventCardId": card,
+        })["jobId"]
+        assert counts(pg_repo) == (1, 0, 0)
+        assert asyncio.run(run_one(pg_repo, create_candidates(settings)))
+        result = client.get("/api/v1/ai-shopping/jobs/" + job).json()["data"]["resultId"]
+        saved = at_once(
+            "PUT", f"/api/v1/combinations/{result}/saved", 200,
+            json={"saved": True}, headers={"If-Match": "1"},
+        )
+    with pg_repo.sessions() as db:
+        events = db.scalars(select(CombinationOutbox)).all()
+        assert sorted(row.payload["action"] for row in events) == ["DRAFT", "SAVE"]
+        assert saved["eventId"] in {row.event_id for row in events}
