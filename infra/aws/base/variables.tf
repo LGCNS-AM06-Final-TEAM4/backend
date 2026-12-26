@@ -287,3 +287,44 @@ variable "cdn_blocked_prefixes" {
   type        = list(string)
   default     = ["community/tmp"]
 }
+
+# ---------- 보안 서비스 (사용신청서 v2.11에 없음. 운영자 승인을 받은 뒤에만 켠다) ----------
+variable "waf_enabled" {
+  description = "ALB 앞에 WAF를 둘지 여부 (waf.tf). 켜면 요금이 시작된다. false로 되돌리면 삭제되고 요금이 멈춘다"
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.waf_enabled || var.run_stage_enabled
+    error_message = "waf_enabled는 run_stage_enabled = true일 때만 켤 수 있어요. WAF를 붙일 ALB가 ③단계에 있어요."
+  }
+}
+
+variable "waf_block_enabled" {
+  description = "false = 기록만(Count), true = 차단. 기록을 보고 정상 요청이 걸리지 않는지 확인한 뒤에 켠다"
+  type        = bool
+  default     = false
+}
+
+variable "waf_rate_limit" {
+  description = "사용자 IP 하나가 5분 동안 보낼 수 있는 API 요청 수. 같은 와이파이를 쓰는 사람은 IP 하나로 합쳐 센다"
+  type        = number
+  default     = 10000
+
+  validation {
+    condition     = var.waf_rate_limit >= 10
+    error_message = "waf_rate_limit는 10 이상이어야 해요 (AWS 최솟값)."
+  }
+}
+
+variable "guardduty_enabled" {
+  description = "GuardDuty 기본 탐지를 켤지 여부 (threat_detection.tf). 처음 30일은 무료. false로 되돌리면 탐지 기록도 지워진다"
+  type        = bool
+  default     = false
+}
+
+variable "access_analyzer_enabled" {
+  description = "IAM Access Analyzer 외부 접근 분석기(무료)를 만들지 여부 (threat_detection.tf)"
+  type        = bool
+  default     = false
+}
