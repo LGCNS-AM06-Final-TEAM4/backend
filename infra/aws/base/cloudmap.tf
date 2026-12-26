@@ -2,7 +2,7 @@
 #
 #   platform    eureka · config. 둘이 한 태스크라 IP가 같아서 이름 하나로 두 포트를 쓴다
 #               http://platform.<name>.internal:8761/eureka/ , http://platform.<name>.internal:8888
-#   combination Python이라 Eureka에 등록하지 않는다. gateway · order가 이 주소로 부른다
+#   combination은 Eureka에 등록한다. gateway는 lb://combination-service를 쓰고, 필요하면 이 고정 주소도 유지한다
 #               http://combination.<name>.internal:8085
 #   preference  catalog의 상품 검색이 Eureka 대신 이 주소로 알레르기 정보를 묻는다. combination도 쓸 예정
 #               http://preference.<name>.internal:8084
