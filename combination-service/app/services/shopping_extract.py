@@ -9,7 +9,8 @@ from time import monotonic
 from openai import APITimeoutError, AsyncOpenAI
 
 from app.schemas.shopping import Budget, Conditions
-from app.services.situations import SITUATION_LABELS, choose_situation, find_situation
+from app.services.allergens import GROUP_TERM_TO_CODES, name_allergen_codes
+from app.services.situations import SITUATION_LABELS, SITUATIONS, choose_situation, find_situation
 
 PLACES = {
     "집에서": "HOME",
@@ -144,8 +145,25 @@ DIETS = {
     "비건": re.compile(rf"(?:비건|vegan){NOT_DIET}", re.IGNORECASE),
     "채식": re.compile(rf"(?>채식(?:주의자?)?){NOT_DIET}"),
 }
-EXCLUSION = r"(?:빼|제외|(?:못|안)\s*먹|먹지\s*않)"
+# "빼지 말고" keeps the food, and "빼빼로" is a snack.
+EXCLUSION = r"(?:빼(?!지|빼로|로)|제외(?!하지)|(?:못|안)\s*먹|먹지\s*않)"
 NON_TERMS = {"원", "만원", "천원", "건", "거", "거라", "것", "것은", "거는"}
+# Looser ways to turn a food down. They are also said about people, places and times, so
+# is_food() or NOT_FOOD decides what the word before them is.
+REJECTION = re.compile(GROUP + r"\s*(말고|싫|안\s*(?:돼|되|됩)|(?:먹으면|들어가면|넣으면)\s*안|대신|아니라|없이)")
+# "전은 사서 할 거라 빼고": a reason stands between the food and the verb.
+REASONED = re.compile(
+    rf"({TERM})(?:은|는)\s+[^.,!?#]{{1,15}}?(?:거라서?|라서|니까|어서|아서|해서|테니)\s*{EXCLUSION}"
+)
+MENU_WORDS = tuple({*FOODS, *(word for row in SITUATIONS for menu in row.menus for word in menu)})
+NOT_FOOD = re.compile(
+    r"저|나|너|우리|저희|제가|내가|이|그|저것|혼자|둘이|셋이|넷이|명|인분|분|주|월|일|시간|예산|가격|인원|사람|"
+    r"친구|가족|부모님|아이|집|집들이|밖|야외|불|오븐|전자레인지|에어프라이어|버너|설거지|배달|외식|주문|직접|"
+    r"요리|조리|요리모드|조리모드|밀키트|간편식|완제품|음식|메뉴|재료|한식|양식|중식|일식|분식|비건|채식|채식주의자|"
+    r"아침|점심|저녁|밤|오늘|내일|모레|주말|평일|지금|나중|그냥|별로|"
+    # "이렇게 말고", "비싼거 말고", "나가기 싫어", "맵지 말고"
+    r".+(?:요일|에서|으로|(?<!버)거|것|(?<!꽃)(?<!대)게|(?<!고)기|(?<!묵은)(?<!단무)(?<!소시)(?<!돼)(?<!오렌)지)"
+)
 
 
 def split_terms(chunk):
@@ -157,6 +175,39 @@ def split_terms(chunk):
     )
     for word in re.split(r"\s*[,/]\s*|(?:와|과|랑)\s+", chunk):
         yield re.sub(r"(?:은|는|을|를|예요|입니다)$", "", word)
+
+
+def is_food(word):
+    return bool(
+        word in GROUP_TERM_TO_CODES
+        or word.endswith(tuple(x for x in MENU_WORDS if len(x) > 1))
+        or name_allergen_codes([word])
+    )
+
+
+def rejected_foods(text):
+    """Foods and dishes turned down without "빼" or "제외": "김밥 말고 샌드위치", "멸치육수도 안 돼"."""
+    found = [match[1] for match in REASONED.finditer(text)]
+    for match in REJECTION.finditer(text):
+        cue, words = match[2], list(split_terms(match[1]))
+        # "안 돼" alone also ends "시간 안 돼". A food has a particle there or is a known one.
+        marked = match[1].endswith(("도", "은", "는")) or "면" in cue
+        for word in words:
+            word = re.sub(r"(?<!포)도$", "", word) if "안" in cue or cue == "싫" else word
+            if cue == "아니라" and not is_food(word):
+                word = re.sub(r"[이가]$", "", word)
+            strict = cue in ("대신", "아니라", "없이") or cue.startswith("안") and not marked
+            if strict and not is_food(word):
+                continue
+            # "김밥 말고 참치김밥" still asks for 김밥.
+            if cue in ("말고", "대신", "아니라") and word in text[match.end():]:
+                continue
+            found.append(word)
+    return [
+        word for word in found
+        if word and word not in NON_TERMS and word not in PLACES and not NOT_FOOD.fullmatch(word)
+        and (is_food(word) or not find_situation(word))
+    ]
 
 
 def allergy_items(word):
@@ -232,17 +283,27 @@ def extract_rules(text, today):
     elif re.search(r"(?:1\s*시간|60\s*분)", text):
         c.cookingTime = "WITHIN_1H"
     text = re.sub(r"\d[\d,.\s만천]*원", " # ", text)
+    # "고기 빼고, 새우 빼줘" is two requests, not a list that starts with "빼고".
+    text = re.sub(r"(빼고|제외하고|말고|않고|못\s*먹고|안\s*먹고)\s*[,/]", r"\1.", text)
     c.allergens, _ = allergy_mentions(text)
     text = re.sub(
         rf"(?:이|가)\s*들어간\s*(?:건|것은|음식은|거는|거|것)?\s*(?={EXCLUSION})", " ", text
     )
-    text = re.sub(rf"매운\s*(?:건|거|것은|음식은|음식)\s*(?={EXCLUSION})", "매운음식 ", text)
+    text = re.sub(
+        rf"매운\s*(?:건|거|것은|음식은|음식)\s*(?={EXCLUSION}|말고|싫)", "매운음식 ", text
+    )
     c.excludes = list(
         dict.fromkeys(
             "매운 음식" if word == "매운음식" else word
-            for chunk in re.findall(GROUP + rf"\s*{EXCLUSION}", text)
-            for word in split_terms(chunk)
-            if word not in NON_TERMS
+            for word in [
+                *(
+                    word
+                    for chunk in re.findall(GROUP + rf"\s*{EXCLUSION}", text)
+                    for word in split_terms(chunk)
+                ),
+                *rejected_foods(text),
+            ]
+            if word not in NON_TERMS and not word.endswith(("니까", "거라", "라서"))
         )
     )
     diets = [word for word, pattern in DIETS.items() if pattern.search(text)]
@@ -381,6 +442,8 @@ async def extract(text, settings, metrics=None):
                         "인원 범위와 존재하지 않는 날짜는 확정하지 않는다. "
                         "알러지와 알레르기는 같은 뜻이다. 재료를 각각 분리하고 부정된 항목은 제외한다. "
                         "못 먹는 음식은 excludes에 넣고 건, 없어요 등은 재료로 넣지 않는다. "
+                        "빼 달라거나 말고, 대신, 싫다, 안 된다고 한 재료와 요리도 excludes에 넣는다. "
+                        "김밥 말고 참치김밥처럼 원하는 요리 이름에 들어 있는 말은 넣지 않는다. "
                         "비건, 채식, 글루텐 프리는 풀어 쓰지 말고 그 말 그대로 excludes에 넣는다. "
                         f"situation은 뜻이 맞으면 다음 중 하나로 쓴다: {SITUATION_LABELS}. "
                         "회식처럼 지난 일을 말한 것은 situation이 아니다. "

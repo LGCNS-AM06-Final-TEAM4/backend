@@ -184,3 +184,56 @@ def test_cards_name_the_dish_they_lead_to():
     ready = snapshot("PREPARED")
     assert with_menus(plain, lambda kind: KITCHEN.menu(kind, ready.conditions, "PREPARED")) == plain
     assert EventRuntime().recipes() is None
+
+
+@pytest.mark.parametrize(("text", "excludes", "dishes"), [
+    ("도시락 싸 줘. 김밥 말고 샌드위치로", ["김밥"], ["샌드위치"]),
+    ("김밥말고 샌드위치", ["김밥"], ["샌드위치"]),
+    ("김밥이 아니라 샌드위치야", ["김밥"], ["샌드위치"]),
+    ("김밥 대신 샌드위치", ["김밥"], ["샌드위치"]),
+    ("크림파스타 말고 토마토파스타", ["크림파스타"], ["파스타"]),
+    ("고기 빼고, 멸치육수도 안 돼", ["고기", "멸치육수"], []),
+    ("돼지고기 빼고, 새우 빼줘", ["돼지고기", "새우"], []),
+    ("전은 사서 할 거라 빼고 차려 줘", ["전"], []),
+    ("고수는 싫어", ["고수"], []),
+    ("포도도 안 돼", ["포도"], []),
+    ("땅콩 먹으면 안 돼", ["땅콩"], []),
+    ("고기 없이 만들어 줘", ["고기"], []),
+    ("매운 거 말고", ["매운 음식"], []),
+    ("묵은지 말고", ["묵은지"], []),
+    ("햄버거 말고", ["햄버거"], []),
+    ("고기는 좋은데 새우 빼줘", ["새우"], []),
+])
+def test_foods_and_dishes_turned_down(text, excludes, dishes):
+    found = extract_rules(text, TODAY)
+    assert (found.excludes, found.dishes or []) == (excludes, dishes)
+
+
+@pytest.mark.parametrize("text", [
+    "김밥 말고 참치김밥으로", "고기 빼지 말고 넣어 줘", "4명 말고 6명", "월요일 말고 수요일",
+    "3만원 말고 5만원", "집에서 말고 공원에서", "캠핑 말고 집들이", "이렇게 말고", "맵지 말고 순하게",
+    "비싼거 말고 싼거", "시간은 안 돼", "불도 안 되는 곳이야", "조리 안 해도 되는 걸로", "속이 안 좋아",
+    "나가기 싫어", "5만원 넘으면 안 돼", "양식 말고 한식", "부담 없이", "엄마 대신 내가 차려",
+    "저는 바쁘니까 빼주세요", "친구랑 빼빼로 만들 거야",
+])
+def test_other_refusals_are_not_foods(text):
+    assert extract_rules(text, TODAY).excludes == []
+
+
+def test_an_excluded_dish_is_not_offered_but_its_ingredients_are():
+    menu = kitchen(
+        ("불고기", ["불고기용소고기"], {}), ("잡채", ["당면", "불고기용소고기"], {}),
+        ("김치전", ["김치"], {}), ("동그랑땡", ["두부"], {}), ("나물", ["시금치"], {}),
+        ("바나나팬케익", ["바나나"], {}),
+    )
+    assert "불고기" not in cards("추석", ["불고기"], kitchen=menu)
+    assert "잡채" in cards("추석", ["불고기"], kitchen=menu)
+    assert not {"김치전", "동그랑땡"} & set(cards("추석", ["전"], kitchen=menu))
+    assert "바나나팬케익" not in cards("생일", ["케이크"], kitchen=menu)
+
+
+def test_chuseok_offers_other_dishes_without_songpyeon():
+    dishes = [("잡채", ["당면"], {}), ("소갈비찜", ["소고기"], {}), ("육전", ["달걀"], {}), ("나물", ["시금치"], {})]
+    assert cards("추석", kitchen=kitchen(*dishes)) == ["잡채", "소갈비찜", "육전", "나물"]
+    # It takes its card as soon as a recipe exists.
+    assert "송편" in cards("추석", kitchen=kitchen(*dishes[:3], ("송편", ["쌀가루"], {})))

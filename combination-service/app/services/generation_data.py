@@ -30,7 +30,7 @@ from app.services.allergens import (
 from app.services.card_jobs import TYPES
 from app.services.combination_catalog import CatalogCandidateProvider
 from app.services.quantity_policy import CONTAINER, DEFAULT_POLICY, one_unit_allowed
-from app.services.situations import MADE_OF, find_situation
+from app.services.situations import DISH_ENDING, DISH_KINDS, MADE_OF, find_situation
 
 ID = Field(min_length=1, pattern=r"^\S(?:.*\S)?$")
 AMOUNT = r"^[0-9]+(?:\.[0-9]+)?$"
@@ -130,6 +130,7 @@ class GenerationData:
             )
             for recipe in self.recipes
         }
+        self.food_names = {compact(x) for i in source.ingredients.values() for x in (i.name, *i.words)}
         self.names, self.named, self.codes = {}, {}, {}
         for semantic_id, row in source.ingredients.items():
             self.names[semantic_id] = {compact(word) for word in (row.name, *row.words)}
@@ -193,6 +194,13 @@ class GenerationData:
     def _product_words(excludes, allergens):
         codes = normalize_allergy_codes(allergens) | exclusion_codes(excludes)
         return {word for word in product_name_terms(excludes | allergens, codes) if len(word) > 1}
+
+    def _dishes_out(self, excludes):
+        """Excluded words that name a dish. "불고기 말고" must not rule out beef cut for 불고기."""
+        return {
+            term for term in excludes
+            if term in DISH_KINDS or DISH_ENDING.search(term) and term not in self.food_names
+        }
 
     def _candidates(self, excludes, allergens, blocked, units):
         terms = (excludes | allergens) - DIET_WORDS
@@ -270,9 +278,19 @@ class GenerationData:
             return None
         excludes = {compact(term) for term in conditions["excludes"]}
         allergens = {compact(term) for term in conditions["allergens"]}
+        dishes_out = self._dishes_out(excludes)
+        # "떡", "빵" and "면" are a dish and an ingredient at once, so they count as both.
+        excludes = {term for term in excludes if term not in dishes_out or term in self.food_names}
         blocked, rejected = self._blocked(excludes, allergens)
         units = self.package_units(rejected)
-        recipes = self._candidates(excludes, allergens, blocked, units)
+        recipes = [
+            recipe for recipe in self._candidates(excludes, allergens, blocked, units)
+            if not any(
+                compact(recipe.name).endswith(DISH_KINDS.get(term, term))
+                or len(term) > 1 and term in compact(recipe.name)
+                for term in dishes_out
+            )
+        ]
         turn = TYPES.index(card_type)
         dishes = list(dict.fromkeys(compact(dish) for dish in conditions["dishes"]))
         if dishes:
