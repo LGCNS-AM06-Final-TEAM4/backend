@@ -224,8 +224,17 @@ class GenerationData:
             [r for r in recipes if dish in compact(r.name)],
         ):
             if matches:
-                return self._turn(self._ranked(matches), turn)
+                # "짜장면" means the plain one, and one without noodles only when nothing else is left.
+                complete = [r for r in matches if self._made_of(dish, r)] or matches
+                plain_first = sorted(self._ranked(complete), key=lambda r: compact(r.name) != dish)
+                return self._turn(plain_first, turn)
         return None
+
+    @staticmethod
+    def _made_of(word, recipe):
+        """False when the source left out the food that makes the dish, like noodles in 짜장면."""
+        needed = [re.compile(food) for dish, food in MADE_OF.items() if dish in word]
+        return all(any(food.search(compact(line.name)) for line in recipe.lines) for food in needed)
 
     def _for_situation(self, situation, recipes, turn):
         """The dishes of one card, or None. A card has one dish unless the situation asks for more."""
@@ -258,11 +267,9 @@ class GenerationData:
 
     def _for_menu(self, word, recipes):
         """Recipes for a dish of the situation: the plain one, then the ones fit to be suggested."""
-        needed = [re.compile(food) for dish, food in MADE_OF.items() if dish in word]
         found = [
             recipe for recipe in self._ranked(recipes)
-            if compact(recipe.name).endswith(word)
-            and all(any(food.search(compact(line.name)) for line in recipe.lines) for food in needed)
+            if compact(recipe.name).endswith(word) and self._made_of(word, recipe)
         ]
         return sorted(found, key=lambda r: (compact(r.name) != word, not r.autoPick))
 

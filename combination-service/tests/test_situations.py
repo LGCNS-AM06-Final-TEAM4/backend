@@ -315,6 +315,28 @@ def test_first_home_skips_a_tuna_dish_without_tuna():
     }, "COOK").startswith("계란말이")
 
 
+def test_rice_written_as_white_or_brown_rice_counts_as_rice():
+    rice = kitchen(("청국장볶음밥", ["백미", "현미"], {}), ("두부볶음밥", ["두부"], {"popularity": 9.0}))
+    asked = {"situation": "일상 식사", "excludes": [], "allergens": [], "dishes": ["볶음밥"]}
+    shown = {rice.menu(card, asked, "COOK") for card in ("DUDU_PICK", "SEASON", "PERSONAL", "DEFAULT")}
+    assert shown == {"청국장볶음밥"}
+
+
+def test_a_named_dish_gives_the_plain_recipe_first():
+    noodles = kitchen(
+        ("고추장짜장면", ["돼지고기", "고추장"], {"popularity": 9.0}),
+        ("해물짜장면", ["중화면", "오징어"], {"popularity": 5.0}),
+        ("짜장면", ["중화면", "춘장"], {"popularity": 0.0}),
+    )
+    asked = {"situation": "일상 식사", "excludes": [], "allergens": [], "dishes": ["짜장면"]}
+    assert noodles.menu("DUDU_PICK", asked, "COOK") == "짜장면"
+    shown = {noodles.menu(card, asked, "COOK") for card in ("DUDU_PICK", "SEASON", "PERSONAL", "DEFAULT")}
+    assert shown == {"짜장면", "해물짜장면"}
+    # An incomplete recipe is still better than no answer to what was asked.
+    only = kitchen(("고추장짜장면", ["돼지고기", "고추장"], {}))
+    assert only.menu("DUDU_PICK", asked, "COOK") == "고추장짜장면"
+
+
 def test_model_cannot_turn_a_pets_birthday_into_a_persons():
     text = "강아지 생일이라 케이크 만들 거야"
     assert choose_situation(text, "생일") is None
