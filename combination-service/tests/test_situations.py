@@ -253,3 +253,26 @@ def test_fewer_dishes_mean_fewer_cards(dishes):
     assert [card.title.split(" · ")[-1] for card in named] == ["공갈빵", "복숭아화채"]
     for card in named:
         assert card.title.endswith(menu.build(card, conditions, "COOK")["recipe"]["recipeId"])
+
+
+@pytest.mark.parametrize(("text", "count"), [
+    ("친구 둘이랑 나랑 셋이 캠핑 갈 거야", 3),
+    ("친구 두 명 초대해서 나까지 셋이 브런치 먹어", 3),
+    ("다섯 명이 와서 나까지 여섯이야", 6),
+    ("아이 둘이랑 나랑 셋이서 쿠키 구울 거야", 3),
+    ("친구 세 명이랑 나랑 캠핑 가", 4),
+    ("친구 세 명이랑 나랑 가는데 한 명은 땅콩 알레르기야", 4),
+    ("나까지 여덟 명", 8),
+    ("누나랑 둘이", 2),
+    ("나랑 한 번 먹어 보자", None),
+    ("나랑 열 시에 만나", None),
+    ("부모님이랑 친구 세 명이랑 나랑 집들이", None),  # how many parents is not said
+    ("친구 세 명이랑 나랑 동생", None),
+    ("부모님 모시고 집들이", None),
+])
+def test_headcount_includes_the_speaker(text, count):
+    rules = extract_rules(text, TODAY)
+    assert rules.headcount == count
+    if count:  # A model that forgets the speaker does not win.
+        merged = merge_conditions(text, rules, '{"headcount": 2}', today=TODAY)
+        assert merged.headcount == count

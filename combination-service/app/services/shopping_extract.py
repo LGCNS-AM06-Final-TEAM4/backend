@@ -242,8 +242,35 @@ def allergy_mentions(text):
 GROUP_COUNT = re.compile(rf"(어른|성인|아이|어린이|아동)\s*{COUNT.pattern}")
 
 
+BARE_COUNTS = {
+    "둘": 2, "셋": 3, "넷": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10,
+}
+BARE = rf"({'|'.join(BARE_COUNTS)})(?=이(?:[서야고]|에요|\s|[,.!?]|$)|[,.!?]|$)"
+# "친구 둘이랑 나랑 셋이", "나까지 여섯이야": the number after the speaker is everyone.
+WITH_ME = re.compile(
+    rf"(?<![가-힣])[나저](?:까지|랑|하고|\s*포함(?:해서|하면|해)?)\s*(?:{COUNT.pattern}|{BARE})"
+)
+PERSON = r"(?:친구|동생|누나|언니|오빠|형|엄마|아빠|부모님|남편|아내|아이|아들|딸|동료|가족|애인|커플|부부)"
+# "친구 세 명이랑 나랑": the speaker is one more.
+AND_ME = re.compile(
+    rf"(?:{COUNT.pattern}|({'|'.join(BARE_COUNTS)}))\s*(?:이랑|랑|하고|과|와)\s*[나저](?:랑|하고)?(?![가-힣])(\s*{PERSON})?"
+)
+
+
 def count_value(token):
-    return COUNTS[token] if token in COUNTS else int(token)
+    return COUNTS[token] if token in COUNTS else BARE_COUNTS.get(token) or int(token)
+
+
+def headcount_with_speaker(text):
+    """(is the speaker counted next to a number, everyone or None when others are not counted)."""
+    if together := WITH_ME.search(text):
+        return True, count_value(together[1] or together[2])
+    if added := AND_ME.search(text):
+        before = text[:added.start()]
+        if added[3] or re.search(rf"{PERSON}[가-힣]{{0,3}}(?:이랑|랑|하고|과|와)\s", before):
+            return True, None
+        return True, count_value(added[1] or added[2]) + 1
+    return False, None
 
 
 def extract_headcount(text):
@@ -251,6 +278,9 @@ def extract_headcount(text):
         return None
     if total := re.search(rf"(?:총|전체|모두)\s*{COUNT.pattern}", text):
         return count_value(total[1])
+    counted, everyone = headcount_with_speaker(text)
+    if counted:
+        return everyone
     groups = GROUP_COUNT.findall(text)
     if len(groups) == 2 and sum(label in ("어른", "성인") for label, _ in groups) == 1:
         return sum(count_value(token) for _, token in groups)
