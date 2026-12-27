@@ -78,7 +78,8 @@ def test_requested_dish_and_situation_choose_the_recipe():
     assert picked(dishes=["김치 찌개"]) == "R-STEW"
     assert picked(dishes=["없는요리"]) is None
     # The situation list includes a jam, which is never suggested on its own.
-    assert picked(situation="집들이") == "R-SALMON"
+    assert picked(situation="비 오는 날") == "R-SALMON"
+    assert picked(situation="집들이") == "R-PASTA"  # on the menu of situations.py
     assert picked(situation="처음 듣는 상황") == "R-STEW"
     four = [picked(card=card) for card in CARDS]
     assert four == ["R-STEW", "R-SALMON", "R-PASTA", "R-TOFU-STEW"]

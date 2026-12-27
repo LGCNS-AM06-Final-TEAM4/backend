@@ -6,9 +6,11 @@ and build steps: docs/generation-data.md. Products and prices always come from C
 
 import json
 import math
+import re
 from collections import defaultdict
 from decimal import Decimal
 from functools import lru_cache
+from itertools import zip_longest
 from pathlib import Path
 from typing import Literal
 
@@ -28,6 +30,7 @@ from app.services.allergens import (
 from app.services.card_jobs import TYPES
 from app.services.combination_catalog import CatalogCandidateProvider
 from app.services.quantity_policy import CONTAINER, DEFAULT_POLICY, one_unit_allowed
+from app.services.situations import MADE_OF, find_situation
 
 ID = Field(min_length=1, pattern=r"^\S(?:.*\S)?$")
 AMOUNT = r"^[0-9]+(?:\.[0-9]+)?$"
@@ -213,28 +216,56 @@ class GenerationData:
             [r for r in recipes if dish in compact(r.name)],
         ):
             if matches:
-                return self._turn(matches, turn)
+                return self._turn(self._ranked(matches), turn)
         return None
 
     def _for_situation(self, situation, recipes, turn):
+        known = find_situation(situation)
+        # A cake is never suggested on its own (autoPick), but a birthday asks for one.
+        options = [
+            [row for word in menu for row in self._for_menu(word, recipes)]
+            for menu in (known.menus if known else ())
+        ]
+        # One dish per entry first, then the next best of the same entries.
+        chosen = [row for place in zip_longest(*options) for row in place if row is not None]
+        if known and known.baking:  # A meal is no answer to "I want to bake".
+            return self._turn(chosen, turn) if chosen else None
         automatic = [recipe for recipe in recipes if recipe.autoPick]
+        title = compact(situation)
         pool = {
             key for row in self.source.situations
-            if situation and situation in compact(row.title) for key in row.recipeIds
+            if title and title in compact(row.title) for key in row.recipeIds
         }
-        matches = [recipe for recipe in automatic if recipe.recipeId in pool] or automatic
-        return self._turn(matches, turn) if matches else None
+        chosen += self._ranked(recipe for recipe in automatic if recipe.recipeId in pool)
+        chosen += self._ranked(automatic)
+        return self._turn(chosen, turn) if chosen else None
+
+    def _for_menu(self, word, recipes):
+        """Recipes for a dish of the situation: the plain one, then the ones fit to be suggested."""
+        needed = re.compile(MADE_OF.get(word, ""))
+        found = [
+            recipe for recipe in self._ranked(recipes)
+            if compact(recipe.name).endswith(word)
+            and any(needed.search(compact(line.name)) for line in recipe.lines)
+        ]
+        return sorted(found, key=lambda r: (compact(r.name) != word, not r.autoPick))
 
     @staticmethod
-    def _turn(recipes, turn):
-        """The four cards of a request get different recipes when there are enough of them."""
-        ranked = sorted(
+    def _ranked(recipes):
+        return sorted(
             recipes, key=lambda r: (r.servingsBasis != "SOURCE", -r.popularity, r.recipeId)
         )
-        distinct = list({compact(recipe.name): recipe for recipe in reversed(ranked)}.values())[::-1]
-        return distinct[turn % min(len(distinct), len(TYPES))]
 
-    def build(self, card, conditions, mode):
+    @staticmethod
+    def _turn(ranked, turn):
+        """The four cards of a request get different recipes when there are enough of them."""
+        distinct = {}
+        for recipe in ranked:
+            distinct.setdefault(compact(recipe.name), recipe)
+        return list(distinct.values())[turn % min(len(distinct), len(TYPES))]
+
+    def _selected(self, card_type, conditions, mode):
+        """The recipes behind one card and the conditions used, or None."""
         if mode != "COOK":  # Ready meals are not in the recipe data.
             return None
         excludes = {compact(term) for term in conditions["excludes"]}
@@ -242,12 +273,12 @@ class GenerationData:
         blocked, rejected = self._blocked(excludes, allergens)
         units = self.package_units(rejected)
         recipes = self._candidates(excludes, allergens, blocked, units)
-        turn = TYPES.index(card.type)
+        turn = TYPES.index(card_type)
         dishes = list(dict.fromkeys(compact(dish) for dish in conditions["dishes"]))
         if dishes:
             selected = [self._for_dish(dish, recipes, turn) for dish in dishes]
         else:
-            selected = [self._for_situation(compact(conditions["situation"]), recipes, turn)]
+            selected = [self._for_situation(conditions["situation"], recipes, turn)]
         # Never silently drop or replace a dish the user asked for.
         if any(recipe is None for recipe in selected):
             return None
@@ -255,6 +286,18 @@ class GenerationData:
         # Dishes that can be computed alone may not be together, except under the default policy.
         if not self.countable([line for recipe in selected for line in recipe.lines], units):
             return None
+        return selected, excludes, allergens
+
+    def menu(self, card_type, conditions, mode):
+        """Dish names for the card text. build() picks the same recipes for the same card."""
+        found = self._selected(card_type, conditions, mode)
+        return ", ".join(recipe.name for recipe in found[0]) if found else None
+
+    def build(self, card, conditions, mode):
+        found = self._selected(card.type, conditions, mode)
+        if found is None:
+            return None
+        selected, excludes, allergens = found
         servings = math.lcm(*(recipe.baseServings for recipe in selected))
         ingredients, linked = [], defaultdict(list)
         for recipe in selected:

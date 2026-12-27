@@ -66,7 +66,19 @@ def generate_cards(snapshot: Snapshot) -> tuple[Card, ...]:
     )
 
 
+def with_menus(cards, menu_of):
+    """Say which dish a card leads to. Without recipe data the cards keep their general text."""
+    named = ((card, menu_of(card.type)) for card in cards)
+    return tuple(
+        card.model_copy(update={"title": f"{card.title} · {menu}"}) if menu else card
+        for card, menu in named
+    )
+
+
 class EventRuntime:
+    def __init__(self, recipes=lambda: None):
+        self.recipes = recipes  # Read when cards are made, so startup needs no recipe data.
+
     def start_cards(self, db, snapshot, key):
         job_id = uuid4()
         db.add(
@@ -117,6 +129,10 @@ class EventRuntime:
     def execute(self, engine, job_id: UUID, snapshot: Snapshot):
         try:
             cards = generate_cards(snapshot)
+            if menu := getattr(self.recipes(), "menu", None):
+                cards = with_menus(
+                    cards, lambda kind: menu(kind, snapshot.conditions, snapshot.cook_mode)
+                )
             with Session(engine) as db, db.begin():
                 row = db.get(Shopping, snapshot.request_id, with_for_update=True)
                 if (

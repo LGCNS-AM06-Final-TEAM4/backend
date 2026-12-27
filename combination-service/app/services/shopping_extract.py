@@ -9,27 +9,8 @@ from time import monotonic
 from openai import APITimeoutError, AsyncOpenAI
 
 from app.schemas.shopping import Budget, Conditions
+from app.services.situations import SITUATION_LABELS, choose_situation, find_situation
 
-SITUATIONS = [
-    "집들이",
-    "생일파티",
-    "생일",
-    "캠핑",
-    "홈파티",
-    "소풍",
-    "피크닉",
-    "데이트",
-    "회식",
-    "가족모임",
-    "손님맞이",
-    "야식",
-    "혼밥",
-    "파티",
-    "브런치",
-    "아침",
-    "점심",
-    "저녁",
-]
 PLACES = {
     "집에서": "HOME",
     "집에": "HOME",
@@ -233,7 +214,8 @@ def extract_headcount(text):
 def extract_rules(text, today):
     text = corrected_text(text)
     c = Conditions()
-    c.situation = next((w for w in SITUATIONS if w in text), None)
+    situation = find_situation(text)
+    c.situation = situation.label if situation else None
     c.place = next((v for k, v in PLACES.items() if k in text), None)
     c.date = parse_date(text, today)
     for k, v in zip(["아침", "점심", "저녁", "밤"], ["MORNING", "LUNCH", "DINNER", "NIGHT"]):
@@ -348,7 +330,8 @@ def merge_conditions(text, rules, content, *, today=None):
         candidates = {count_value(token) for token in COUNT.findall(text)}
         if candidates and parsed.headcount not in candidates:
             parsed.headcount = None
-    for key in rules.model_fields_set:
+    parsed.situation = choose_situation(text, parsed.situation)
+    for key in rules.model_fields_set - {"situation"}:
         value = getattr(rules, key)
         if key in ("excludes", "allergens", "dishes"):
             value = list(dict.fromkeys(value + getattr(parsed, key)))
@@ -358,7 +341,7 @@ def merge_conditions(text, rules, content, *, today=None):
                 if len(value) > 40:
                     raise TooManyTerms
         elif model_resolves_choice(key, parsed, text, today) or (
-            key in ("place", "situation", "timeOfDay", "cookingTime")
+            key in ("place", "timeOfDay", "cookingTime")
             and key in parsed.model_fields_set
             and getattr(parsed, key) not in (None, "ANY")
         ):
@@ -399,6 +382,8 @@ async def extract(text, settings, metrics=None):
                         "알러지와 알레르기는 같은 뜻이다. 재료를 각각 분리하고 부정된 항목은 제외한다. "
                         "못 먹는 음식은 excludes에 넣고 건, 없어요 등은 재료로 넣지 않는다. "
                         "비건, 채식, 글루텐 프리는 풀어 쓰지 말고 그 말 그대로 excludes에 넣는다. "
+                        f"situation은 뜻이 맞으면 다음 중 하나로 쓴다: {SITUATION_LABELS}. "
+                        "회식처럼 지난 일을 말한 것은 situation이 아니다. "
                         + str(Conditions.model_json_schema()),
                     },
                     {"role": "user", "content": text},
