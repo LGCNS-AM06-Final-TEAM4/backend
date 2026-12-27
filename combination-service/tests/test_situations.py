@@ -237,3 +237,19 @@ def test_chuseok_offers_other_dishes_without_songpyeon():
     assert cards("추석", kitchen=kitchen(*dishes)) == ["잡채", "소갈비찜", "육전", "나물"]
     # It takes its card as soon as a recipe exists.
     assert "송편" in cards("추석", kitchen=kitchen(*dishes[:3], ("송편", ["쌀가루"], {})))
+
+
+@pytest.mark.parametrize("dishes", [[], ["케이크"]])
+def test_fewer_dishes_mean_fewer_cards(dishes):
+    menu = kitchen(
+        ("케이크", ["박력분", "달걀"], {"auto": False}), ("공갈빵", ["박력분"], {"auto": False}),
+        ("복숭아화채", ["복숭아"], {"auto": False}), ("두부조림", ["두부"], {}),
+    )
+    conditions = snapshot().conditions | {
+        "situation": "생일 홈베이킹", "excludes": ["비건"], "dishes": dishes,
+    }
+    snap = Snapshot("user-a", "request", 1, conditions, "비건 생일 케이크를 만들 거야", "COOK")
+    named = with_menus(generate_cards(snap), lambda kind: menu.menu(kind, conditions, "COOK"))
+    assert [card.title.split(" · ")[-1] for card in named] == ["공갈빵", "복숭아화채"]
+    for card in named:
+        assert card.title.endswith(menu.build(card, conditions, "COOK")["recipe"]["recipeId"])

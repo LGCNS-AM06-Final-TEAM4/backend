@@ -81,8 +81,11 @@ def test_selection(cards_api):
         )
         for t, s in zip(TYPES, ("PENDING", "READY", "FAILED", "PENDING"))
     )
-    store.rows[jid] = replace(job, status="SUCCEEDED", cards=cards[:3])
+    store.rows[jid] = replace(job, status="SUCCEEDED", cards=(cards[0], cards[0]))
     assert c.get(path).status_code == 404
+    # Conditions can leave fewer than four dishes.
+    store.rows[jid] = replace(job, status="SUCCEEDED", cards=cards[1::-1])
+    assert c.get(path).json()["data"]["cards"] == [x.model_dump(mode="json") for x in cards[:2]]
     store.rows[jid] = replace(job, status="SUCCEEDED", cards=cards[::-1])
     data = c.get(path).json()["data"]
     assert data["utterance"] == "집들이 4명"

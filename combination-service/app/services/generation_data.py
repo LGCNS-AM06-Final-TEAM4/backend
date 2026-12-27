@@ -295,6 +295,10 @@ class GenerationData:
         dishes = list(dict.fromkeys(compact(dish) for dish in conditions["dishes"]))
         if dishes:
             selected = [self._for_dish(dish, recipes, turn) for dish in dishes]
+            known = find_situation(conditions["situation"])
+            if None in selected and known and known.baking:
+                # No vegan cake exists: offer what can be baked. The card title names the dish.
+                selected = [self._for_situation(conditions["situation"], recipes, turn)]
         else:
             selected = [self._for_situation(conditions["situation"], recipes, turn)]
         # Never silently drop or replace a dish the user asked for.

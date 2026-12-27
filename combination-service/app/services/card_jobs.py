@@ -99,10 +99,7 @@ def current_cards(db, backend, row):
     ):
         return ()
     indexed = {card.type: card for card in job.cards}
-    if (
-        len(job.cards) != 4
-        or set(indexed) != set(TYPES)
-        or len({card.eventCardId for card in job.cards}) != 4
-    ):
+    # There can be fewer than four cards when the conditions leave fewer dishes.
+    if not len(job.cards) == len(indexed) == len({card.eventCardId for card in job.cards}):
         return ()
-    return tuple(indexed[k] for k in TYPES)
+    return tuple(indexed[k] for k in TYPES if k in indexed)

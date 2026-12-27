@@ -67,12 +67,19 @@ def generate_cards(snapshot: Snapshot) -> tuple[Card, ...]:
 
 
 def with_menus(cards, menu_of):
-    """Say which dish a card leads to. Without recipe data the cards keep their general text."""
-    named = ((card, menu_of(card.type)) for card in cards)
+    """Say which dish a card leads to, with one card for each dish.
+
+    Strict conditions can leave fewer than four dishes. Fewer cards are shown then, not the same
+    dish again. Without recipe data the cards keep their general text.
+    """
+    dishes = {}
+    for card in cards:
+        if menu := menu_of(card.type):
+            dishes.setdefault(menu, card)
     return tuple(
-        card.model_copy(update={"title": f"{card.title} · {menu}"}) if menu else card
-        for card, menu in named
-    )
+        card.model_copy(update={"title": f"{card.title} · {menu}"})
+        for menu, card in dishes.items()
+    ) or cards
 
 
 class EventRuntime:
