@@ -66,7 +66,7 @@ for tens, prefix in enumerate(
     for unit in ("한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉"):
         COUNTS[prefix + unit] = tens * 10 + COUNTS[unit]
 COUNTS["스무"] = 20
-COUNT_UNIT = r"(?:명|인분|사람|인(?![가-힣]))"
+COUNT_UNIT = r"(?:명|인분|사람|식구|인(?![가-힣]))"
 RANGE = re.compile(rf"\d+\s*[-~–]\s*\d+\s*{COUNT_UNIT}")
 COUNT = re.compile(rf"(-?\d+|{'|'.join(sorted(COUNTS, key=len, reverse=True))})\s*{COUNT_UNIT}")
 
@@ -80,6 +80,17 @@ DATE_CORRECTION = re.compile(rf"(?:{DATE_TOKEN}){CORRECTION}(?={DATE_TOKEN})")
 
 MONEY_TOKEN = r"\d[\d,.]*(?:\s*만)?(?:\s*\d+)?(?:\s*천)?\s*원"
 MONEY_CORRECTION = re.compile(rf"{MONEY_TOKEN}{CORRECTION}(?={MONEY_TOKEN})")
+DIGITS = {"": 0, **{word: number for number, word in enumerate("일이삼사오육칠팔구", 1)}}
+# "만 원", "만오천 원", "이십만원". "얼마만 원" is not money.
+WORD_MONEY = re.compile(
+    r"(?<![\d가-힣])(?:([이삼사오육칠팔구]?)(십))?([일이삼사오육칠팔구]?)만\s*(?:([이삼사오육칠팔구]?)(천))?\s*원"
+)
+
+
+def money_in_digits(match):
+    tens, ten, ones, thousands, thousand = match.groups()
+    man = (DIGITS[tens or ""] or 1) * 10 * bool(ten) + DIGITS[ones]
+    return f"{(man or 1) * 10000 + (DIGITS[thousands or ''] or 1) * 1000 * bool(thousand)}원"
 
 
 def corrected_text(text):
@@ -89,7 +100,7 @@ def corrected_text(text):
         r"\1",
         text,
     )
-    text = MONEY_CORRECTION.sub("", text)
+    text = MONEY_CORRECTION.sub("", WORD_MONEY.sub(money_in_digits, text))
     return DATE_CORRECTION.sub("", COUNT_CORRECTION.sub("", text))
 
 
@@ -145,8 +156,15 @@ DIETS = {
     "비건": re.compile(rf"(?:비건|vegan){NOT_DIET}", re.IGNORECASE),
     "채식": re.compile(rf"(?>채식(?:주의자?)?){NOT_DIET}"),
 }
+# "여섯 명인데 한 명은 비건이야": one guest's way of eating does not change everyone's menu.
+ONE_OF_THEM = re.compile(rf"{COUNT.pattern}(?:은|이|만|도)\s+(?:(?!{COUNT_UNIT})[^.!?,]){{0,8}}?(?:비건|채식|vegan)", re.IGNORECASE)
+# "애가 채소를 안 먹어" is picky eating, which is not a request to leave vegetables out.
+PICKY = re.compile(
+    r"(?<![가-힣])(?:우리\s*)?(?:애|아이|아기|아들|딸|조카)(?:들)?(?:이|가|은|는)?\s*"
+    r"(채소|야채|과일|나물|반찬|밥)(?:를|을|은|는|도)?\s*(?:잘\s*)?(?:안\s*먹|먹지\s*않|싫어)[가-힣]*"
+)
 # "빼지 말고" keeps the food, and "빼빼로" is a snack.
-EXCLUSION = r"(?:빼(?!지|빼로|로)|제외(?!하지)|(?:못|안)\s*먹|먹지\s*않)"
+EXCLUSION = r"(?:빼(?!지|빼로|로)|제외(?!하지)|(?:못|안)\s*(?:먹|드시|드셔|드신|드세)|먹지\s*않)"
 NON_TERMS = {"원", "만원", "천원", "건", "거", "거라", "것", "것은", "거는"}
 # Looser ways to turn a food down. They are also said about people, places and times, so
 # is_food() or NOT_FOOD decides what the word before them is.
@@ -239,12 +257,24 @@ def allergy_mentions(text):
     return list(dict.fromkeys(items)), denied
 
 
-GROUP_COUNT = re.compile(rf"(어른|성인|아이|어린이|아동)\s*{COUNT.pattern}")
-
-
 BARE_COUNTS = {
-    "둘": 2, "셋": 3, "넷": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10,
+    "하나": 1, "둘": 2, "셋": 3, "넷": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10,
 }
+ADULTS = ("어른", "성인")
+# "어른 여섯에 아기 하나", "성인 2명, 아이 1명". Babies count too.
+GROUP_COUNT = re.compile(
+    rf"(?<![가-힣])(어른|성인|아이|애|아기|어린이|아동)(?:들)?\s*(?:{COUNT.pattern}|({'|'.join(BARE_COUNTS)})(?![가-힣]*째))"
+)
+# One guest among the others: "한 명은 견과류 알레르기야".
+PART = re.compile(
+    rf"{COUNT.pattern}(?:은|이|만)\s+(?:(?!{COUNT_UNIT})[^.!?,]){{0,20}}?"
+    rf"(?:{ALLERGY}|비건|채식|못\s*먹|안\s*먹)",
+    re.IGNORECASE,
+)
+# "선생님 세 분께 드릴 선물". "10분" and "부모님 두 분" are not everyone.
+GIFT = re.compile(
+    rf"({'|'.join(sorted(COUNTS, key=len, reverse=True))})\s*분\s*(?:께|한테|에게)"
+)
 BARE = rf"({'|'.join(BARE_COUNTS)})(?=이(?:[서야고]|에요|\s|[,.!?]|$)|[,.!?]|$)"
 # "친구 둘이랑 나랑 셋이", "나까지 여섯이야": the number after the speaker is everyone.
 WITH_ME = re.compile(
@@ -273,6 +303,11 @@ def headcount_with_speaker(text):
     return False, None
 
 
+def everyone_counts(text):
+    """Numbers of people said about the whole group, not about one guest of it."""
+    return {count_value(token) for token in COUNT.findall(PART.sub(" ", text))}
+
+
 def extract_headcount(text):
     if RANGE.search(text):
         return None
@@ -281,15 +316,19 @@ def extract_headcount(text):
     counted, everyone = headcount_with_speaker(text)
     if counted:
         return everyone
-    groups = GROUP_COUNT.findall(text)
-    if len(groups) == 2 and sum(label in ("어른", "성인") for label, _ in groups) == 1:
-        return sum(count_value(token) for _, token in groups)
-    counts = {count_value(token) for token in COUNT.findall(text)}
+    groups = {label: count_value(token or bare) for label, token, bare in GROUP_COUNT.findall(text)}
+    if len(groups) > 1 and sum(label in ADULTS for label in groups) == 1:
+        return sum(groups.values())
+    if "선물" in text and (gift := GIFT.search(text)):
+        return count_value(gift[1])
+    counts = everyone_counts(text)
     if counts:
         return next(iter(counts)) if len(counts) == 1 else None
     if m := re.search(r"(다섯|여섯|일곱|여덟|아홉|열)이서", text):
         return COUNTS[m[1]]
-    return next((COUNTS[k] for k in ("혼자", "둘이", "셋이", "넷이") if k in text), None)
+    said = next((COUNTS[k] for k in ("혼자", "둘이", "셋이", "넷이") if k in text), None)
+    # A proposal is for two. The confirmation screen lets the user change it.
+    return said or (2 if re.search(r"프로포즈|프러포즈", text) and not COUNT.search(text) else None)
 
 
 def extract_rules(text, today):
@@ -316,6 +355,7 @@ def extract_rules(text, today):
     # "고기 빼고, 새우 빼줘" is two requests, not a list that starts with "빼고".
     text = re.sub(r"(빼고|제외하고|말고|않고|못\s*먹고|안\s*먹고)\s*[,/]", r"\1.", text)
     c.allergens, _ = allergy_mentions(text)
+    text = PICKY.sub(" ", text)
     text = re.sub(
         rf"(?:이|가)\s*들어간\s*(?:건|것은|음식은|거는|거|것)?\s*(?={EXCLUSION})", " ", text
     )
@@ -336,7 +376,7 @@ def extract_rules(text, today):
             if word not in NON_TERMS and not word.endswith(("니까", "거라", "라서"))
         )
     )
-    diets = [word for word, pattern in DIETS.items() if pattern.search(text)]
+    diets = [word for word, pattern in DIETS.items() if pattern.search(ONE_OF_THEM.sub(" ", text))]
     if diets:
         c.excludes = list(dict.fromkeys(c.excludes + diets))
     if len(c.excludes) > 40 or len(c.allergens) > 40:
@@ -405,6 +445,11 @@ def merge_conditions(text, rules, content, *, today=None):
             for x in parsed.excludes
         )
     )
+    # The rules decide these two: one guest's diet, and a child who is picky.
+    ours = {match[1] for match in PICKY.finditer(text)}
+    if ONE_OF_THEM.search(text):
+        ours |= {"비건", "채식"}
+    parsed.excludes = [x for x in parsed.excludes if x not in ours or x in rules.excludes]
     # A model can echo a denied item or an unsplit list. Keep explicit positives.
     _, denied = allergy_mentions(text)
     parsed.allergens = [
@@ -417,10 +462,11 @@ def merge_conditions(text, rules, content, *, today=None):
     if not rules.allergens and re.match(rf"^\s*{ALLERGY}{NEGATION}", text):
         # Prevent an explicit food exclusion from becoming an allergy.
         parsed.allergens = [x for x in parsed.allergens if x not in rules.excludes]
-    if rules.headcount is None and parsed.headcount is not None:
-        candidates = {count_value(token) for token in COUNT.findall(text)}
-        if candidates and parsed.headcount not in candidates:
-            parsed.headcount = None
+    if (
+        rules.headcount is None and parsed.headcount is not None
+        and COUNT.search(text) and parsed.headcount not in everyone_counts(text)
+    ):
+        parsed.headcount = None
     parsed.situation = choose_situation(text, parsed.situation)
     for key in rules.model_fields_set - {"situation"}:
         value = getattr(rules, key)
@@ -475,6 +521,9 @@ async def extract(text, settings, metrics=None):
                         "빼 달라거나 말고, 대신, 싫다, 안 된다고 한 재료와 요리도 excludes에 넣는다. "
                         "김밥 말고 참치김밥처럼 원하는 요리 이름에 들어 있는 말은 넣지 않는다. "
                         "비건, 채식, 글루텐 프리는 풀어 쓰지 말고 그 말 그대로 excludes에 넣는다. "
+                        "여러 명 중 일부만 비건이나 채식이면 excludes에 넣지 않는다. "
+                        "아이가 채소를 안 먹는다는 편식 이야기는 excludes에 넣지 않는다. "
+                        "아이와 아기, 선물을 받는 사람도 인원에 넣는다. 2박 3일 같은 기간은 인원이 아니다. "
                         f"situation은 뜻이 맞으면 다음 중 하나로 쓴다: {SITUATION_LABELS}. "
                         "회식처럼 지난 일을 말한 것은 situation이 아니다. "
                         + str(Conditions.model_json_schema()),

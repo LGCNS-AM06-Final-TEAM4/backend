@@ -1,5 +1,6 @@
 """From the occasion in a sentence to the dishes on the four cards."""
 
+import json
 from datetime import date
 
 import pytest
@@ -276,3 +277,51 @@ def test_headcount_includes_the_speaker(text, count):
     if count:  # A model that forgets the speaker does not win.
         merged = merge_conditions(text, rules, '{"headcount": 2}', today=TODAY)
         assert merged.headcount == count
+
+
+@pytest.mark.parametrize(("text", "count"), [
+    ("아이 여섯에 어른 둘이야", 8),
+    ("어른 여섯에 아기 하나야", 7),
+    ("선물할 쿠키야. 선생님 세 분께 드릴 거야", 3),
+    ("부모님 두 분 모시고 저녁", None),
+    ("10분 안에 되는 저녁", None),
+    ("세 식구 먹을 거야", 3),
+    ("집에서 프로포즈하려고 해", 2),
+    ("일곱 명이고 2박 3일 먹을 거", 7),
+    ("2박 3일 여행 가", None),
+    ("여섯 명이 모이는데 한 명은 비건이야", 6),
+    ("네 명이서 가고 한 명은 견과류 알레르기야", 4),
+    ("친구 한 명은 비건이야", None),
+])
+def test_headcount_counts_everyone_once(text, count):
+    rules = extract_rules(text, TODAY)
+    assert rules.headcount == count
+    if count is None and "한 명" in text:
+        assert merge_conditions(text, rules, '{"headcount": 1}', today=TODAY).headcount is None
+
+
+@pytest.mark.parametrize(("text", "excludes"), [
+    ("여섯 명인데 한 명은 비건이야", []),
+    ("둘이 비건 브런치", ["비건"]),
+    ("비건 친구 두 명 초대해서 나까지 셋이", ["비건"]),
+    ("애가 채소를 안 먹어", []),
+    ("나는 채소 안 먹어", ["채소"]),
+    ("우리 아이가 새우를 안 먹어", ["새우"]),
+    ("아이들이 매운 건 못 먹어", ["매운 음식"]),
+    ("인삼은 못 드셔", ["인삼"]),
+])
+def test_one_guests_diet_and_picky_eating_are_not_exclusions(text, excludes):
+    rules = extract_rules(text, TODAY)
+    assert rules.excludes == excludes
+    if not excludes:  # A model that adds them anyway does not win.
+        word = "비건" if "비건" in text else "채소"
+        answer = json.dumps({"excludes": [word]})
+        assert merge_conditions(text, rules, answer, today=TODAY).excludes == []
+
+
+@pytest.mark.parametrize(("text", "won"), [
+    ("간식 만원어치만", 10000), ("만 원 안쪽으로", 10000), ("만오천 원", 15000), ("이십만 원", 200000),
+    ("십오만원", 150000), ("그것만 원해", None), ("5만원", 50000),
+])
+def test_money_said_in_words(text, won):
+    assert extract_rules(text, TODAY).budget.amountKrw == won
