@@ -14,48 +14,23 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.services.allergens import (
+    BROAD_WORDS,
+    DIET_WORDS,
+    NAME_ONLY_EXCLUSIONS,
+    compact,
+    exclusion_codes,
+    name_allergen_codes,
+    normalize_allergy_codes,
+    product_name_terms,
+    term_in,
+)
 from app.services.card_jobs import TYPES
 from app.services.combination_catalog import CatalogCandidateProvider
-from app.services.edit_catalog import ALLERGEN_TERM_TO_CODES, normalize_allergy_codes
 from app.services.quantity_policy import CONTAINER, DEFAULT_POLICY, one_unit_allowed
 
 ID = Field(min_length=1, pattern=r"^\S(?:.*\S)?$")
 AMOUNT = r"^[0-9]+(?:\.[0-9]+)?$"
-# Shared by unrelated foods ("생크림" and "아이스크림"): only an exact match excludes them.
-GENERIC_WORDS = frozenset({"고기", "크림", "가루", "소스"})
-# "파" means scallion, never onion. Other one-letter names match the end of a name ("무", "김").
-ONE_LETTER_EXCEPTIONS = {"파": ("양파",), "배": ("담배",)}
-# Names that hide an allergen: neither the word a user would say nor a reliable product label.
-NAME_ALLERGENS = {
-    "SOY": (
-        "간장", "된장", "청국장", "고추장", "쌈장", "춘장", "콩", "백태", "서리태", "낫토", "두반장",
-        "쯔유", "유부", "데리야키", "돈가스소스",
-    ),
-    "SESAME": ("참기름", "깨", "흑임자"),
-    "WHEAT": (
-        "간장", "고추장", "쌈장", "춘장", "쯔유", "파스타", "스파게티", "국수", "소면", "중면",
-        "우동", "라면", "만두", "수제비", "빵", "바게트", "또띠아", "부침가루", "튀김가루", "어묵",
-        "카스텔라", "크래커", "케이크", "박력분", "강력분", "중력분", "전립분", "푸실리",
-        "데리야키", "돈가스소스",
-    ),
-    "EGG": ("마요네즈", "메추리알", "카스텔라", "머랭", "케이크"),
-    "MILK": ("요거트", "요구르트", "크림", "카스텔라", "초콜릿", "케이크", "페스토"),
-    "PORK": ("베이컨", "소시지", "햄", "살라미", "프로슈토", "삼겹", "족발", "순대", "스팸", "젤라틴"),
-    "BEEF": ("사골", "차돌", "양지", "우둔", "우삼겹", "육포", "A갈비"),
-    "CHICKEN": ("치킨", "닭"),
-    "SQUID": ("한치", "꼴뚜기", "진미채"),
-    "SHRIMP": ("대하", "젓갈", "김치"),
-    "CRAB": ("꽃게", "대게", "게살", "맛살", "크래미"),
-    "SHELLFISH": (
-        "바지락", "홍합", "꼬막", "가리비", "관자", "모시조개", "소라", "골뱅이", "재첩", "굴소스", "해물",
-    ),
-    "OYSTER": ("굴소스",),
-    "MUSSEL": ("홍합",),
-    "PEACH": ("황도", "백도"),
-    "TOMATO": ("케첩",),
-}
-# "돼지호박" is a zucchini. Perilla is not sesame, as in ALLERGEN_TERM_TO_CODES.
-NOT_ALLERGENS = ("호박", "들깨", "들깨가루")
 
 
 class Strict(BaseModel):
@@ -137,20 +112,6 @@ class Source(Strict):
         return self
 
 
-def compact(text):
-    return "".join(text.split())
-
-
-def term_in(term, names):
-    if len(term) == 1:
-        safe = ONE_LETTER_EXCEPTIONS.get(term, ())
-        return any(name.endswith(term) and not name.endswith(safe) for name in names)
-    return any(
-        term in name or (len(name) > 1 and name not in GENERIC_WORDS and term.endswith(name))
-        for name in names
-    )
-
-
 class GenerationData:
     """RecipeInputs backed by the private file."""
 
@@ -159,26 +120,26 @@ class GenerationData:
         units = self.package_units(frozenset())
         self.recipes = [recipe for recipe in source.recipes if self.countable(recipe.lines, units)]
         self.by_id = {recipe.recipeId: recipe for recipe in self.recipes}
-        self.names, self.codes = {}, {}
+        # Some sources leave out an ingredient that the dish name gives away ("꼬막무침").
+        self.recipe_codes = {
+            recipe.recipeId: name_allergen_codes(
+                [recipe.name, *recipe.notPurchased, *(line.name for line in recipe.lines)]
+            )
+            for recipe in self.recipes
+        }
+        self.names, self.named, self.codes = {}, {}, {}
         for semantic_id, row in source.ingredients.items():
             self.names[semantic_id] = {compact(word) for word in (row.name, *row.words)}
-            self.codes[semantic_id] = self.allergens(semantic_id)
+            self.named[semantic_id] = name_allergen_codes(self.names[semantic_id] - BROAD_WORDS)
+            self.codes[semantic_id] = self.named[semantic_id] | self.labeled(semantic_id)
 
-    def allergens(self, semantic_id):
-        """What the ingredient itself is: from its name, or on half of its product labels."""
-        names = {name for name in self.names[semantic_id] if not name.endswith(NOT_ALLERGENS)}
-        codes = set()
-        for term, values in ALLERGEN_TERM_TO_CODES.items():
-            if not term.isascii() and term_in(term, names):
-                codes.update(values)
-        for code, words in NAME_ALLERGENS.items():
-            if any(word in name for word in words for name in names):
-                codes.add(code)
+    def labeled(self, semantic_id):
+        """Allergens on at least half of the ingredient's product labels."""
         products = [
             set(self.source.products[key].allergenCodes)
             for key in self.source.ingredients[semantic_id].productIds
         ]
-        return codes | {
+        return {
             code for code in set().union(*products)
             if 2 * sum(code in labels for labels in products) >= len(products)
         }
@@ -209,8 +170,9 @@ class GenerationData:
     def _blocked(self, excludes, allergens):
         """Ingredients that cannot be used under the conditions, and the products ruled out."""
         terms, allergy_codes = excludes | allergens, normalize_allergy_codes(allergens)
-        codes = allergy_codes | normalize_allergy_codes(excludes)
-        words = {term for term in terms if len(term) > 1}
+        excluded = exclusion_codes(excludes)
+        codes = allergy_codes | excluded - NAME_ONLY_EXCLUSIONS
+        words = self._product_words(excludes, allergens)
         rejected = {
             key for key, product in self.source.products.items()
             if allergy_codes & set(product.allergenCodes)
@@ -219,15 +181,23 @@ class GenerationData:
         return {
             semantic_id for semantic_id, row in self.source.ingredients.items()
             if codes & self.codes[semantic_id]
-            or any(term_in(term, self.names[semantic_id]) for term in terms)
+            or excluded & self.named[semantic_id]
+            or any(term_in(term, self.names[semantic_id]) for term in terms - DIET_WORDS)
             or rejected.issuperset(row.productIds)
         }, rejected
 
+    @staticmethod
+    def _product_words(excludes, allergens):
+        codes = normalize_allergy_codes(allergens) | exclusion_codes(excludes)
+        return {word for word in product_name_terms(excludes | allergens, codes) if len(word) > 1}
+
     def _candidates(self, excludes, allergens, blocked, units):
-        terms = excludes | allergens
+        terms = (excludes | allergens) - DIET_WORDS
+        codes = normalize_allergy_codes(allergens) | exclusion_codes(excludes)
         return [
             recipe for recipe in self.recipes
             if not any(line.semanticId in blocked for line in recipe.lines)
+            and not codes & self.recipe_codes[recipe.recipeId]
             and self.countable(recipe.lines, units)
             and not any(
                 term_in(term, {compact(line.name) for line in recipe.lines}
@@ -321,7 +291,7 @@ class GenerationData:
             "quantityPolicy": self.policy,
             "avoid": {
                 "allergenCodes": sorted(normalize_allergy_codes(allergens)),
-                "terms": sorted(term for term in excludes | allergens if len(term) > 1),
+                "terms": sorted(self._product_words(excludes, allergens)),
             },
         }
 

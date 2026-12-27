@@ -149,14 +149,22 @@ ALLERGY = r"알(?:레르기|러기|러지)"
 NEGATION = r"(?:는|은|가|이)?\s*(?:전혀\s*)?(?:없|아니)[가-힣]*"
 # Only split fully recognized lists. 과 can also be part of 사과 or 밀과자.
 ALLERGY_NAME = (
-    r"(?:우유|아몬드|땅콩|두부|오이|사과|밀|대두|콩|달걀|계란|새우|게|호두|잣|복숭아|메밀|고등어|"
-    r"오징어|조개|토마토|돼지고기|소고기|닭고기|견과류|캐슈넛|치즈|버터|두유|연어|키위)"
+    r"(?:우유|아몬드|땅콩|두부|오이|사과|밀가루|밀|대두|콩|달걀|계란|새우|게|호두|잣|복숭아|메밀|"
+    r"고등어|오징어|조개류|조개|토마토|돼지고기|소고기|닭고기|견과류|견과|캐슈넛|치즈|버터|두유|연어|키위|"
+    r"참깨|갑각류|생선|해산물|해물|수산물|어패류|글루텐)"
 )
 COMPACT_LIST = re.compile(rf"{ALLERGY_NAME}(?:(?:와|과|이랑|랑){ALLERGY_NAME})+")
 
 
+# A way of eating is stored as one exclusion. allergens.py knows the foods it covers.
+NOT_DIET = r"(?!\s*(?:은|는|이|가)?\s*(?:아니|아닌|말고|안\s))"
+DIETS = {
+    "글루텐": re.compile(rf"글루텐\s*(?:프리|free){NOT_DIET}", re.IGNORECASE),
+    "비건": re.compile(rf"(?:비건|vegan){NOT_DIET}", re.IGNORECASE),
+    "채식": re.compile(rf"(?>채식(?:주의자?)?){NOT_DIET}"),
+}
 EXCLUSION = r"(?:빼|제외|(?:못|안)\s*먹|먹지\s*않)"
-NON_TERMS = {"원", "만원", "천원", "건", "거", "것", "것은", "거는"}
+NON_TERMS = {"원", "만원", "천원", "건", "거", "거라", "것", "것은", "거는"}
 
 
 def split_terms(chunk):
@@ -255,6 +263,9 @@ def extract_rules(text, today):
             if word not in NON_TERMS
         )
     )
+    diets = [word for word, pattern in DIETS.items() if pattern.search(text)]
+    if diets:
+        c.excludes = list(dict.fromkeys(c.excludes + diets))
     if len(c.excludes) > 40 or len(c.allergens) > 40:
         raise TooManyTerms
     remaining = text
@@ -315,6 +326,12 @@ def merge_conditions(text, rules, content, *, today=None):
             continue
         setattr(parsed, key, getattr(field, key))
     text = corrected_text(text)
+    parsed.excludes = list(
+        dict.fromkeys(
+            next((word for word, pattern in DIETS.items() if pattern.fullmatch(x)), x)
+            for x in parsed.excludes
+        )
+    )
     # A model can echo a denied item or an unsplit list. Keep explicit positives.
     _, denied = allergy_mentions(text)
     parsed.allergens = [
@@ -381,6 +398,7 @@ async def extract(text, settings, metrics=None):
                         "인원 범위와 존재하지 않는 날짜는 확정하지 않는다. "
                         "알러지와 알레르기는 같은 뜻이다. 재료를 각각 분리하고 부정된 항목은 제외한다. "
                         "못 먹는 음식은 excludes에 넣고 건, 없어요 등은 재료로 넣지 않는다. "
+                        "비건, 채식, 글루텐 프리는 풀어 쓰지 말고 그 말 그대로 excludes에 넣는다. "
                         + str(Conditions.model_json_schema()),
                     },
                     {"role": "user", "content": text},
