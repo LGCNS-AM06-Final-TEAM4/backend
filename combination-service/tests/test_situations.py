@@ -279,6 +279,40 @@ def test_headcount_includes_the_speaker(text, count):
         assert merged.headcount == count
 
 
+@pytest.mark.parametrize(("text", "label"), [
+    ("12월 25일에 둘이 저녁 먹을 거야", "크리스마스"),
+    ("12/25에 쿠키 구울래", "크리스마스 홈베이킹"),
+    ("10월 마지막 날 애들이랑 디저트 만들 거야", "할로윈 홈베이킹"),
+    ("12월 31일에 먹을 안주", "연말 모임"),
+    ("12월 25일 내 생일이야", "생일"),
+    ("12월 25일에 집들이해", "집들이"),
+    ("2월 25일에 둘이 저녁", "일상 식사"),
+    ("1/2인분만", None),
+    ("우리 강아지 생일이라 강아지가 먹을 케이크 만들래", None),
+    ("친구 생일에 강아지도 와", "생일"),
+    ("강아지랑 한강 피크닉", "피크닉"),
+    ("여자친구랑 100일이라 스테이크", "데이트"),
+    ("100일 동안 다이어트 저녁", "일상 식사"),
+    ("추석에 차 타고 가면서 먹을 간식", "귀성길"),
+    ("추석 상차림", "추석"),
+    ("아이 도시락 싸 줄 거야", "아이 도시락"),
+    ("아이랑 한강 피크닉 도시락", "피크닉"),
+    ("아이 돌봐주는데 점심", "일상 식사"),
+    ("처음 자취방 집들이", "집들이"),
+    ("비 오는데 캠핑", "캠핑"),
+    ("중복 없이 추천해줘", None),
+    ("공연히 배고파", None),
+])
+def test_dates_pets_and_more_situations(text, label):
+    found = find_situation(text)
+    assert (found and found.label) == label
+
+
+def test_model_cannot_turn_a_pets_birthday_into_a_persons():
+    text = "강아지 생일이라 케이크 만들 거야"
+    assert choose_situation(text, "생일") is None
+
+
 @pytest.mark.parametrize(("text", "count"), [
     ("아이 여섯에 어른 둘이야", 8),
     ("어른 여섯에 아기 하나야", 7),
