@@ -308,9 +308,24 @@ def test_dates_pets_and_more_situations(text, label):
     assert (found and found.label) == label
 
 
+def test_first_home_skips_a_tuna_dish_without_tuna():
+    tuna = kitchen(("참치계란말이", ["달걀"], {"popularity": 9.0}), ("계란말이", ["달걀", "당근"], {}))
+    assert tuna.menu("DUDU_PICK", {
+        "situation": "자취 시작", "excludes": [], "allergens": [], "dishes": [],
+    }, "COOK").startswith("계란말이")
+
+
 def test_model_cannot_turn_a_pets_birthday_into_a_persons():
     text = "강아지 생일이라 케이크 만들 거야"
     assert choose_situation(text, "생일") is None
+
+
+def test_first_home_cards_hold_two_easy_dishes_each():
+    names = ("계란볶음밥", "김치볶음밥", "카레라이스", "계란밥", "계란말이", "감자조림", "두부조림", "계란국")
+    easy = kitchen(*((name, ["달걀", "쌀"], {}) for name in names))
+    assert cards("자취 시작", kitchen=easy) == [
+        "계란볶음밥, 계란말이", "김치볶음밥, 감자조림", "카레라이스, 두부조림", "계란밥, 계란국",
+    ]
 
 
 @pytest.mark.parametrize(("text", "count"), [

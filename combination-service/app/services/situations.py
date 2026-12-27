@@ -18,6 +18,7 @@ class Situation(NamedTuple):
     # Endings of recipe names, one entry per card and best first. Entries after the fourth are
     # spares for conditions that rule an earlier one out. Empty: any popular dish.
     menus: tuple[tuple[str, ...], ...] = ()
+    dishes_per_card: int = 1
 
     @property
     def baking(self) -> bool:
@@ -47,6 +48,7 @@ MADE_OF = {
     "닭강정": "닭",
     "주먹밥": "밥|쌀",
     "볶음밥": "밥|쌀",
+    "참치": "참치",
     "칼국수": "면$|국수|밀가루",
     "비빔국수": "면|국수",
     "짜장면": "면",
@@ -167,6 +169,15 @@ SITUATIONS = (
     Situation(
         "집들이", "집들이",
         (("스테이크",), ("파스타",), ("샐러드",), ("밀푀유나베", "월남쌈")),
+    ),
+    # Beginners buy basics that go into several easy dishes, so each card holds two of them.
+    Situation(
+        "자취 시작", both("자취", r"처음|시작|첫|기본\s*(?:식재료|재료|양념)"),
+        (
+            ("계란볶음밥", "달걀볶음밥"), ("참치김치볶음밥", "참치두부주먹밥", "김치볶음밥"), ("카레라이스",), ("간장계란밥", "계란밥"),
+            ("참치계란말이", "계란말이"), ("감자조림",), ("두부조림",), ("계란국",),
+        ),
+        dishes_per_card=2,
     ),
     Situation("백패킹", "백패킹|비박", LUNCH_BOX),
     Situation(
