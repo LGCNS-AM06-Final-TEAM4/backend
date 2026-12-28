@@ -111,6 +111,7 @@ public class UserController {
 
     @Operation(summary = "API-ID-007 회원 탈퇴",
             description = "탈퇴 동의를 확인하고 계정을 바로 막습니다. 모든 기기의 로그인이 끊기고 refresh_token 쿠키가 만료됩니다. "
+                    + "직접 올린 프로필 사진 파일도 지웁니다. 사진을 지우지 못해도 탈퇴는 성공으로 응답합니다. "
                     + "다른 서비스의 데이터는 응답한 뒤에 처리되므로 202는 탈퇴 접수를 뜻합니다. "
                     + "같은 소셜 계정으로 다시 로그인하면 예전 계정을 복구하지 않고 새 회원으로 가입됩니다.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "202", description = "탈퇴 접수",

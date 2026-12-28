@@ -2,13 +2,18 @@ package com.yorijori.identity.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import com.yorijori.common.security.TestJwtProperties;
 import com.yorijori.identity.client.GoogleOAuthClient;
 import com.yorijori.identity.client.OAuthUserInfo;
 import com.yorijori.identity.client.OnboardingStatusClient;
+import com.yorijori.identity.client.ProfileImageStorage;
 import com.yorijori.identity.domain.OAuthProvider;
 import java.time.Duration;
 import java.time.Instant;
@@ -48,7 +53,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** API-ID-007과 EVT-001 발행을 실제 서버·PostgreSQL·Valkey로 확인합니다. 구글과 취향 서비스 호출만 가짜입니다. */
+/** API-ID-007과 EVT-001 발행을 실제 서버·PostgreSQL·Valkey로 확인합니다. 구글, 취향 서비스, 사진 저장소만 가짜입니다. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"events.enabled=true", "events.outbox.poll-delay=100ms"})
 @ActiveProfiles("pgtest")
@@ -80,6 +85,8 @@ class WithdrawalTest extends TestJwtProperties {
     private GoogleOAuthClient google;
     @MockitoBean
     private OnboardingStatusClient onboardingStatusClient;
+    @MockitoBean
+    private ProfileImageStorage imageStorage;
 
     private String me;
     private String refreshToken;
@@ -128,6 +135,25 @@ class WithdrawalTest extends TestJwtProperties {
         assertThat(payload.get("lifecycleKey").asString()).isEqualTo(me);
         assertThat(Instant.parse(payload.get("withdrawnAt").asString())).isEqualTo(
                 jdbc.queryForObject("SELECT requested_at FROM withdrawal_task", OffsetDateTime.class).toInstant());
+    }
+
+    /** 사진을 먼저 지우면 탈퇴가 실패했을 때 되돌릴 수 없으므로, 탈퇴가 저장된 뒤에 지워야 한다. */
+    @Test
+    void deletesProfileImageAfterWithdrawalIsSaved() {
+        setProfileImage("https://img/me.png");
+        List<String> statusesAtDelete = new ArrayList<>();
+        willAnswer(invocation -> statusesAtDelete.add(status(me))).given(imageStorage).delete("https://img/me.png");
+
+        assertThat(withdraw(me, AGREED).status()).isEqualTo(202);
+
+        assertThat(statusesAtDelete).containsExactly("WITHDRAWN");
+    }
+
+    @Test
+    void withdrawsWithoutProfileImage() {
+        assertThat(withdraw(me, AGREED).status()).isEqualTo(202);
+
+        verify(imageStorage, never()).delete(any());
     }
 
     @Test
@@ -199,6 +225,7 @@ class WithdrawalTest extends TestJwtProperties {
     /** 이벤트를 남기지 못하면 계정도 그대로여서 다시 시도할 수 있어야 한다. */
     @Test
     void failureKeepsAccountAndCanBeRetried() {
+        setProfileImage("https://img/me.png");
         jdbc.execute("ALTER TABLE outbox_event ADD CONSTRAINT block_insert CHECK (event_type <> 'UserWithdrawn')");
         try {
             expectRejected(withdraw(me, AGREED), 500, "WITHDRAWAL_FAILED");
@@ -278,6 +305,11 @@ class WithdrawalTest extends TestJwtProperties {
                 Integer.class)).isZero();
         assertThat(count("withdrawal_task")).isZero();
         assertThat(count("outbox_event")).isZero();
+        verify(imageStorage, never()).delete(any());
+    }
+
+    private void setProfileImage(String url) {
+        jdbc.update("UPDATE user_account SET profile_image_url = ? WHERE user_id = ?", url, me);
     }
 
     private int count(String table) {
