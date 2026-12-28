@@ -25,6 +25,7 @@ class CombinationCandidate:
     category_id: str | None = None
     name: str = ''
     allergen_codes: frozenset[str] | None = None  # None: the response had no allergen field
+    ingredient_names: tuple[str, ...] = ()
 
 
 class CandidateProvider(Protocol):
@@ -104,7 +105,10 @@ def parse_cat_i02_response(http_status, body):
         result.append(CombinationCandidate(product_id, frozenset(semantic_ids), row['saleStatus'], sold_out,
             price, _identifier(row['catalogVersion']), revision, category_id=category_id,
             name=row['name'] if isinstance(row.get('name'), str) else '',
-            allergen_codes=_allergen_codes(row.get('allergens'))))
+            allergen_codes=_allergen_codes(row.get('allergens')),
+            ingredient_names=tuple(
+                i['name'] for i in row['ingredients'] if isinstance(i.get('name'), str)
+            )))
     return tuple(result)
 
 

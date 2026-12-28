@@ -22,9 +22,9 @@ from app.services.allergens import (
     NAME_ONLY_EXCLUSIONS,
     compact,
     exclusion_codes,
-    in_product_name,
     name_allergen_codes,
     normalize_allergy_codes,
+    product_has,
     term_in,
 )
 from app.services.card_jobs import TYPES
@@ -134,8 +134,16 @@ class GenerationData:
         self.names, self.named, self.codes = {}, {}, {}
         for semantic_id, row in source.ingredients.items():
             self.names[semantic_id] = {compact(word) for word in (row.name, *row.words)}
-            self.named[semantic_id] = name_allergen_codes(self.names[semantic_id] - BROAD_WORDS)
+            # As written: the spaces show where one food ends ("비건면과 새우소스").
+            self.named[semantic_id] = name_allergen_codes(
+                word for word in (row.name, *row.words) if compact(word) not in BROAD_WORDS
+            )
             self.codes[semantic_id] = self.named[semantic_id] | self.labeled(semantic_id)
+
+        self.linked = {key: [] for key in source.products}
+        for row in source.ingredients.values():
+            for key in row.productIds:
+                self.linked[key].append(row.name)
 
     def labeled(self, semantic_id):
         """Allergens on at least half of the ingredient's product labels."""
@@ -180,7 +188,7 @@ class GenerationData:
         rejected = {
             key for key, product in self.source.products.items()
             if allergy_codes & set(product.allergenCodes)
-            or in_product_name(product.name, said, name_codes)
+            or product_has(product.name, self.linked[key], said, name_codes)
         } if terms else set()
         return {
             semantic_id for semantic_id, row in self.source.ingredients.items()

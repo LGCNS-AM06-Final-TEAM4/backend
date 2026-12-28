@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services.allergens import compact, name_allergen_codes
+from app.services.allergens import compact, in_product_name, name_allergen_codes
 from app.services.combination_calculator import avoid_exclusions
 from app.services.edit_catalog import Candidate, normalize_allergy_codes
 from app.services.generation_data import GenerationData, Source
@@ -162,6 +162,15 @@ def test_gluten_free_products_are_kept():
     ("닭 소스", {"excludes": ["고기"]}, False),
     ("[시험] 통밀 소스", {"allergens": ["밀"]}, False),
     ("대파 소스", {"excludes": ["파"]}, False),
+    ("게추출물 소스", {"allergens": ["게"]}, False),
+    ("게농축액 소스", {"allergens": ["갑각류"]}, False),
+    ("닭육수팩", {"allergens": ["닭고기"]}, False),
+    ("닭칼국수 소스", {"allergens": ["닭"]}, False),
+    ("굴엑기스 소스", {"allergens": ["굴"]}, False),
+    ("게와 버섯 소스", {"allergens": ["게"]}, False),
+    ("멍게추출물 소스", {"allergens": ["게"]}, True),
+    ("성게알 소스", {"allergens": ["게"]}, True),
+    ("메밀추출물 소스", {"allergens": ["밀"]}, True),
     ("맛있게 매운 소스", {"allergens": ["게"]}, True),
     ("멍게 소스", {"allergens": ["게"]}, True),
     ("굴비 소스", {"allergens": ["굴"]}, True),
@@ -179,7 +188,7 @@ def test_product_name_is_searched_for_every_food_of_a_group(product, conditions,
     request = SimpleNamespace(
         avoid_allergen_codes=frozenset(), avoid_terms=said, avoid_name_codes=codes
     )
-    assert (avoid_exclusions(SimpleNamespace(name=product), request) == []) == sold
+    assert (avoid_exclusions(SimpleNamespace(name=product, ingredient_names=("소스",)), request) == []) == sold
     warned = warnings(
         product, allergies=conditions.get("allergens", ()), exclusions=conditions.get("excludes", ())
     )
@@ -216,6 +225,41 @@ def test_skirt_steak_is_beef_and_not_crab_stick(food):
 ])
 def test_cuts_and_other_spellings_are_known(food, code):
     assert code in name_allergen_codes([food])
+
+
+@pytest.mark.parametrize(("food", "conditions", "sold"), [
+    ("비건면과 새우소스", {"allergens": ["갑각류"]}, False),
+    ("비건면 + 새우소스", {"allergens": ["새우"]}, False),
+    ("비건면과 새우소스", {"excludes": ["해산물"]}, False),
+    ("비건면과 새우소스", {"allergens": ["우유"]}, True),
+    ("게추출물", {"allergens": ["게"]}, False),
+    ("닭육수팩", {"excludes": ["고기"]}, False),
+    ("멍게", {"allergens": ["게"]}, True),
+    ("보리새우", {"allergens": ["새우"]}, False),
+    ("보리새우", {"excludes": ["글루텐"]}, True),
+])
+def test_linked_ingredient_is_judged_alike_by_all_steps(food, conditions, sold):
+    data = pantry((food, [], "혼합 상품"), ("채소", [], "다른 상품"))
+    # The product is also bought for an ingredient that is fine.
+    data["ingredients"]["SEM-P2"]["productIds"].append("P1")
+    supplier = GenerationData(Source.model_validate(data))
+    excludes, allergens = (set(conditions.get(key, ())) for key in ("excludes", "allergens"))
+    blocked, rejected = supplier._blocked(excludes, allergens)
+    assert ("SEM-P1" not in blocked, "P1" not in rejected) == (sold, sold)
+    said, codes = supplier._in_names(excludes, allergens)
+    candidate = SimpleNamespace(name="혼합 상품", ingredient_names=("채소", food))
+    request = SimpleNamespace(
+        avoid_allergen_codes=frozenset(), avoid_terms=said, avoid_name_codes=codes
+    )
+    assert (avoid_exclusions(candidate, request) == []) == sold
+    assert (warnings("혼합 상품", food, allergies=allergens, exclusions=excludes) == []) == sold
+
+
+def test_long_repeated_name_is_judged_quickly():
+    # Exponential matching would not finish within any test run.
+    for name in ("게" + "추출액" * 200 + "비", "게" + "농축액" * 200 + "비", "국산" * 200 + "비"):
+        assert not in_product_name(name, {"게"}, {"CRAB"})
+    assert in_product_name("국산 게추출액농축액", {"게"}, {"CRAB"})
 
 
 def test_names_that_end_like_a_one_letter_allergen():

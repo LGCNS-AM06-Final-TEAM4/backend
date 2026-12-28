@@ -14,8 +14,8 @@ from app.services.allergens import (
     compact,
     exclusion_codes,
     in_product_name,
-    name_allergen_codes,
     normalize_allergy_codes,
+    product_has,
 )
 from app.services.combination_editor import CombinationError, owned_combination_snapshot
 
@@ -99,11 +99,8 @@ class Candidate(BaseModel):
     def review(self, safety):
         allergies, exclusions = safety
         allergy_codes, exclude_codes = normalize_allergy_codes(allergies), exclusion_codes(exclusions)
-        names = [self.name, self.semanticId or ""]
-        linked = [i.get("name") or "" for i in self.ingredients]
-        names += linked
         # Fresh food carries no allergen label, but its linked ingredient says what it is.
-        named_codes = name_allergen_codes(linked)
+        linked = [i.get("name") or "" for i in self.ingredients]
         codes = {
             a["allergenCode"].strip().upper()
             for a in self.allergens
@@ -112,9 +109,9 @@ class Candidate(BaseModel):
             and a.get("relationType") in (None, "CONTAINS", "MAY_CONTAIN")
         }
         warnings = []
-        if (codes | named_codes) & allergy_codes or self._named(allergies, allergy_codes, names):
+        if codes & allergy_codes or self._named(allergies, allergy_codes, linked):
             warnings.append("ALLERGY")
-        if named_codes & exclude_codes or self._named(exclusions, exclude_codes, names):
+        if self._named(exclusions, exclude_codes, linked):
             warnings.append("CANNOT_EAT")
         return {
             "productId": self.productId,
@@ -130,10 +127,11 @@ class Candidate(BaseModel):
             "categoryId": self.categoryId,
         }
 
-    @staticmethod
-    def _named(terms, codes, names):
+    def _named(self, terms, codes, linked):
         said = {compact(term) for term in terms} - DIET_WORDS - {""}
-        return any(in_product_name(name, said, codes) for name in names)
+        return product_has(self.name, linked, said, codes) or in_product_name(
+            self.semanticId or "", said, codes
+        )
 
     def display(self, safety):
         review = self.review(safety)

@@ -221,7 +221,7 @@ NAME_ALLERGENS = {
     ),
     "SQUID": ("한치", "꼴뚜기", "진미채", "해물"),
     "SHRIMP": ("대하", "젓갈", "김치", "해물", "다시팩"),
-    "CRAB": ("꽃게", "대게", "홍게", "참게", "킹크랩", "게장", "게살", "맛살", "크래미", "해물"),
+    "CRAB": ("꽃게", "대게", "홍게", "참게", "킹크랩", "게장", "게딱지", "게다리", "게살", "맛살", "크래미", "해물"),
     "CRUSTACEAN": ("랍스터", "로브스터", "가재"),
     "SHELLFISH": (
         "바지락", "홍합", "꼬막", "가리비", "관자", "모시조개", "소라", "골뱅이", "재첩", "우렁", "굴소스", "해물",
@@ -251,10 +251,15 @@ UNCLEAR_IN_PRODUCT_NAMES = frozenset(
 
 
 # "게 소스" and "게소스" are crab, but "맛있게", "멍게", "굴비" and "메밀" only share a letter with it.
-LETTER_BEFORE = r"(?:생|통|햇|참|국산|국내산|냉동|냉장|자숙|손질|볶은|볶음|우리)*"
+# "*+" never tries another split of the same text ("추출액" is also "추출" + "액"), which would take
+# exponential time on a long name.
+LETTER_BEFORE = (
+    r"(?:생|통|햇|참|국산|국내산|냉동|냉장|자숙|손질|볶은|볶음|우리|훈제|구운|말린|찐|삶은|유기농)*+"
+)
 LETTER_AFTER = (
-    r"(?:소스|가루|분말|기름|오일|죽|살|고기|육수|찜|탕|튀김|구이|볶음|무침|조림|전|칩|스낵|즙|잼|페이스트|떡|면|빵|"
-    r"크림|버터|드레싱|쿠키|맛|향)*"
+    r"(?:소스|가루|분말|파우더|기름|오일|죽|살|고기|육수|국물|찜|탕|튀김|구이|볶음|무침|조림|전|칩|스낵|즙|잼|"
+    r"페이스트|스프레드|떡|면|칼국수|만두|빵|크림|버터|드레싱|쿠키|맛|향|추출물|추출액|추출|농축액|농축|엑기스|진액|액|"
+    r"시즈닝|베이스|스톡|플레이크|스프|수프|볼|까스|가스|너겟|완자|패티|포|팩|알|내장|껍질|껍데기|와|과|으로)*+"
 )
 SCALLIONS = ("대파", "쪽파", "실파")
 
@@ -323,6 +328,7 @@ def name_allergen_codes(names) -> set[str]:
 def _codes_in_name(name) -> frozenset[str]:
     if name.endswith(NOT_ALLERGENS):
         return frozenset()
+    name = name.replace("보리새우", "새우")  # a shrimp, not barley
     codes = {code for code, words in NAME_ALLERGENS.items() if any(word in name for word in words)}
     # Perilla ("들깨") is not sesame, as in ALLERGEN_TERM_TO_CODES. "홍두깨" is beef.
     plain = name.replace("들깨", "").replace("홍두깨", "")
@@ -330,7 +336,9 @@ def _codes_in_name(name) -> frozenset[str]:
         codes.discard("SESAME")
     name = plain
     for term, values in ALLERGEN_TERM_TO_CODES.items():
-        if not term.isascii() and term_in(term, {name}):
+        if not term.isascii() and (
+            term_in(term, {name}) or len(term) == 1 and _letter_in(term, name)
+        ):
             codes.update(values)
     return frozenset(codes)
 
@@ -370,4 +378,21 @@ def in_product_name(name, terms, codes) -> bool:
     joined = compact(name)
     return any(_word_in(compact(term), name, joined) for term in terms) or not (
         _product_codes(name).isdisjoint(codes)
+    )
+
+
+@lru_cache(maxsize=10_000)
+def _linked_codes(linked) -> frozenset[str]:
+    return frozenset(name_allergen_codes(linked))
+
+
+def product_has(name, linked, terms, codes) -> bool:
+    """Whether a product's name or an ingredient it is linked to is one of the foods to avoid.
+
+    Recommendation, the worker and item editing all ask here, with names as they are written: the
+    spaces show where one food ends ("비건면과 새우소스").
+    """
+    linked = tuple(linked)
+    return not _linked_codes(linked).isdisjoint(codes) or any(
+        in_product_name(each, terms, codes) for each in (name, *linked)
     )
