@@ -193,23 +193,31 @@ FISH_WORDS = (
 NAME_ALLERGENS = {
     "SOY": (
         "간장", "된장", "청국장", "고추장", "쌈장", "춘장", "콩", "백태", "서리태", "낫토", "두반장",
-        "쯔유", "유부", "데리야키", "돈가스소스", "굴소스",
+        "쯔유", "유부", "데리야키", "돈가스소스", "돈까스소스", "돈카츠소스", "굴소스",
     ),
     "SESAME": ("참기름", "깨", "흑임자"),
     "WHEAT": (
         "간장", "고추장", "쌈장", "춘장", "쯔유", "파스타", "스파게티", "국수", "소면", "중면",
         "우동", "라면", "만두", "수제비", "빵", "바게트", "또띠아", "부침가루", "튀김가루", "어묵",
         "카스텔라", "크래커", "케이크", "박력분", "강력분", "중력분", "전립분", "푸실리",
-        "데리야키", "돈가스소스", "굴소스", "토스트", "핫도그",
+        "데리야키", "돈가스소스", "돈까스소스", "돈카츠소스", "굴소스", "토스트", "핫도그",
     ),
     # Gluten without wheat. Only the word "글루텐" asks for it.
     "BARLEY": ("보리", "호밀", "맥아", "엿기름", "식혜", "미숫가루"),
-    "EGG": ("마요네즈", "메추리알", "카스텔라", "머랭", "케이크"),
-    "MILK": ("요거트", "요구르트", "크림", "카스텔라", "초콜릿", "케이크", "페스토", "식빵", "연유"),
+    "EGG": (
+        "마요네즈", "메추리알", "카스텔라", "머랭", "케이크", "에그", "난백", "유정란", "등급란", "특란", "대란",
+        "구운란", "반숙란", "훈제란", "요리란",
+    ),
+    "MILK": (
+        "요거트", "요구르트", "크림", "카스텔라", "초콜릿", "케이크", "페스토", "식빵", "연유", "분유", "라떼", "카페라테",
+        "모짜렐라", "모차렐라", "체다", "리코타", "부라타", "까망베르", "카망베르", "파마산", "파르메산", "그라나파다노",
+        "고르곤졸라", "그뤼에르",
+    ),
+    "PEANUT": ("피넛",),
     "PORK": ("베이컨", "소시지", "햄", "살라미", "프로슈토", "삼겹", "족발", "순대", "스팸", "젤라틴", "한돈",
-             "돈육", "돈등심", "돈안심", "돈민찌", "등갈비"),
+             "돈육", "돈등심", "돈안심", "돈민찌", "등갈비", "돈까스", "돈가스", "돈카츠", "하몽", "탕수육"),
     "BEEF": ("사골", "차돌", "양지", "우둔", "우삼겹", "육포", "A갈비", "찜갈비", "부챗", "한우", "치마살",
-             "홍두깨", "소등심", "소안심", "우목심"),
+             "홍두깨", "소등심", "소안심", "우목심", "비프", "갈비탕"),
     "CHICKEN": (
         "치킨", "닭", "삼계탕", "통닭", "토종닭", "닭가슴", "닭다리", "닭안심", "닭날개", "닭봉", "닭발", "닭볶음", "닭갈비",
         "닭강정",
@@ -220,8 +228,8 @@ NAME_ALLERGENS = {
         "라면",
     ),
     "SQUID": ("한치", "꼴뚜기", "진미채", "해물"),
-    "SHRIMP": ("대하", "젓갈", "김치", "해물", "다시팩"),
-    "CRAB": ("꽃게", "대게", "홍게", "참게", "킹크랩", "게장", "게딱지", "게다리", "게살", "맛살", "크래미", "해물"),
+    "SHRIMP": ("대하", "쉬림프", "슈림프", "감바스", "젓갈", "김치", "해물", "다시팩"),
+    "CRAB": ("꽃게", "대게", "홍게", "참게", "크랩", "게장", "게딱지", "게다리", "게살", "맛살", "크래미", "해물"),
     "CRUSTACEAN": ("랍스터", "로브스터", "가재"),
     "SHELLFISH": (
         "바지락", "홍합", "꼬막", "가리비", "관자", "모시조개", "소라", "골뱅이", "재첩", "우렁", "굴소스", "해물",
@@ -235,6 +243,18 @@ NAME_ALLERGENS = {
     # Not in FISH_WORDS: product names also use them for a city, "early" and other foods.
     "OTHER_FISH": (*FISH_WORDS, "대구", "조기", "맛살"),
     "OTHER_SEAFOOD": ("문어", "낙지", "주꾸미", "쭈꾸미", "멍게", "미더덕", "해삼", "성게", "해물"),
+}
+# Other foods in which a word above turns up. Names are searched without spaces, so "베이비 프로틴" has
+# "비프" in it. "돈까스소스" is a sauce for pork, but "돈까스 소스포함" is pork sold with a sauce.
+LOOKALIKES = {
+    "EGG": re.compile("에그레히오|에그플랜트|(?:품절|가격|구매|주문)대란"),
+    "MILK": re.compile("성분유"),
+    "BEEF": re.compile("베이비프|돼지갈비탕"),
+    "PORK": re.compile(
+        "돈(?:까스|가스|카츠)소스(?!포함|동봉|증정|세트)"
+        "|(?:두부|버섯|가지|고구마|연근|가슴살|닭|닭고기|치킨|소고기|쇠고기|새우|생선|황태|북어|동태|명태|오징어)탕수육"
+        "|(?:소고기|쇠고기|한우|소)등갈비"
+    ),
 }
 NOT_ALLERGENS = ("호박",)  # "돼지호박" is a zucchini.
 # What a name promises to leave out: a "비건 케이크" has no egg or milk, unlike other cakes. The
@@ -307,6 +327,11 @@ def _word_in(word, name, joined) -> bool:
     return _letter_in(word, name) if len(word) == 1 else word in joined
 
 
+def _without_lookalikes(code, joined) -> str:
+    # The space keeps the text around a removed word from forming a new one.
+    return LOOKALIKES[code].sub(" ", joined) if code in LOOKALIKES else joined
+
+
 def term_in(term, names):
     if len(term) == 1:
         safe = ONE_LETTER_EXCEPTIONS.get(term, ())
@@ -329,7 +354,10 @@ def _codes_in_name(name) -> frozenset[str]:
     if name.endswith(NOT_ALLERGENS):
         return frozenset()
     name = name.replace("보리새우", "새우")  # a shrimp, not barley
-    codes = {code for code, words in NAME_ALLERGENS.items() if any(word in name for word in words)}
+    codes = {
+        code for code, words in NAME_ALLERGENS.items()
+        if any(word in _without_lookalikes(code, name) for word in words)
+    }
     # Perilla ("들깨") is not sesame, as in ALLERGEN_TERM_TO_CODES. "홍두깨" is beef.
     plain = name.replace("들깨", "").replace("홍두깨", "")
     if not any(word in plain for word in NAME_ALLERGENS["SESAME"]):
@@ -364,7 +392,8 @@ def _product_codes(name) -> frozenset[str]:
     """Allergens a product name gives away, without what it promises to leave out."""
     return frozenset(
         code for part, promised in _promises(name) for code, words in PRODUCT_WORDS.items()
-        if code not in promised and any(_word_in(word, part, compact(part)) for word in words)
+        if code not in promised
+        and any(_word_in(word, part, _without_lookalikes(code, compact(part))) for word in words)
     )
 
 

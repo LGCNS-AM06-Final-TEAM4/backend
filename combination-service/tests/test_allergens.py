@@ -195,6 +195,65 @@ def test_product_name_is_searched_for_every_food_of_a_group(product, conditions,
     assert (warned == []) == sold
 
 
+# Words found in names of unlabeled products, and other foods in which the same letters turn up.
+@pytest.mark.parametrize(("product", "allergen", "sold"), [
+    ("[시험] 쉬림프투움바파스타", "새우", False),
+    ("[시험] 갈릭 감바스", "새우", False),
+    ("[시험] 로얄크랩 100g*2", "게", False),
+    ("[시험] 유기농 자유방목 유정란 10구", "계란", False),
+    ("[시험] 무항생제 1+등급란 L(대란) 20구", "계란", False),
+    ("[시험] XL(특란) 10구", "계란", False),
+    ("[시험] 요리란 (난백)", "계란", False),
+    ("[시험] 촉촉한 반숙란", "계란", False),
+    ("[시험] 구운란 20구", "계란", False),
+    ("[시험] 훈제란 20구", "계란", False),
+    ("[시험] 에그 샌드위치", "계란", False),
+    ("[시험] 모짜렐라 돈카츠 450g", "우유", False),
+    ("[시험] 체다 슬라이스", "우유", False),
+    ("[시험] 분유 1단계 750g", "우유", False),
+    ("[시험] 리코타 샐러드", "우유", False),
+    ("[시험] 부라타 125g", "우유", False),
+    ("[시험] 까망베르 2종", "우유", False),
+    ("[시험] 파마산 150g", "우유", False),
+    ("[시험] 그라나 파다노 200g", "우유", False),
+    ("[시험] 고르곤졸라 피칸테", "우유", False),
+    ("[시험] 그뤼에르 200g", "우유", False),
+    ("[시험] 바닐라 라떼", "우유", False),
+    ("[시험] 피넛버터 473mL", "땅콩", False),
+    ("[시험] 치즈 돈까스", "돼지고기", False),
+    ("[시험] 더티 돈가스", "돼지고기", False),
+    ("[시험] 등심 돈카츠 2입 (소스포함)", "돼지고기", False),
+    ("[시험] 등심 돈까스 소스포함", "돼지고기", False),
+    ("[시험] 하몽 슬라이스", "돼지고기", False),
+    ("[시험] 찹쌀탕수육", "돼지고기", False),
+    ("[시험] 비프 카레", "소고기", False),
+    ("[시험] 왕갈비탕", "소고기", False),
+    ("[시험] 돈까스 소스", "대두", False),
+    ("[시험] 에그레히오 올리브오일", "계란", True),
+    ("[시험] 식물성분유래 추출물", "우유", True),
+    ("[시험] 비건 모짜렐라 슈레드", "우유", True),
+    ("[시험] 멜라테닌 정", "우유", True),
+    ("[시험] 베이비 프로바이오틱스", "소고기", True),
+    ("[시험] 돈까스 소스", "돼지고기", True),
+    ("[시험] 두부 탕수육", "돼지고기", True),
+    ("[시험] 통가슴살 탕수육", "돼지고기", True),
+    ("[시험] 황태 탕수육", "돼지고기", True),
+    ("[시험] 소고기 등갈비 500g", "돼지고기", True),
+    ("[시험] 등갈비 500g", "돼지고기", False),
+    ("[시험] 돼지 등갈비", "돼지고기", False),
+    ("[시험] 품절대란 쌀 10kg", "계란", True),
+    ("[시험] 칼라브리아 페퍼", "우유", True),
+    ("[시험] 현미소면", "대두", True),
+])
+def test_everyday_product_words_give_the_allergen_away(product, allergen, sold):
+    data = pantry(("시험 재료", [], product))
+    assert left(data, allergens=[allergen]) == ({"시험 재료"} if sold else set())
+    assert (warnings(product, allergies=[allergen]) == []) == sold
+    # Linked ingredients and dishes are read by their own names.
+    codes = normalize_allergy_codes([allergen])
+    assert name_allergen_codes([product]).isdisjoint(codes) == sold
+
+
 def test_names_that_only_sound_like_an_allergen_are_kept():
     data = pantry(
         ("김", [], "구운 곱창김"), ("건새우", [], "국산 보리새우"), ("주키니", [], "돼지호박"),
