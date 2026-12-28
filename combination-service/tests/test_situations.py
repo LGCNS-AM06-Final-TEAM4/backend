@@ -507,6 +507,10 @@ def test_living_alone_is_no_age():
     ("네 명 중 두 명 채식", 4, [], []),
     ("우리 중 한 명 비건이야", None, [], []),
     ("친구들 중 비건 한 명 있어", None, [], []),
+    ("우리 중에서 한 명 비건이야", None, [], []),
+    ("친구들 중에 비건 한 명 있어", None, [], []),
+    ("우리 세 명은 비건이야", 3, ["비건"], []),
+    ("저희 두 명은 채식주의자예요", 2, ["채식"], []),
     ("비건 네 명이 먹을 저녁", 4, ["비건"], []),
     ("세 명 모두 비건", 3, ["비건"], []),
     ("네 명인데 아이 한 명은 채소를 안 먹어", 4, [], []),
@@ -519,6 +523,13 @@ def test_some_guests_diets_and_everyones_allergies(text, count, excludes, allerg
     said = [word for word in ("비건", "채식", "채소") if word in text]
     merged = merge_conditions(text, rules, json.dumps({"headcount": count, "excludes": said}), today=TODAY)
     assert (merged.headcount, merged.excludes, merged.allergens) == (count, excludes, allergens)
+
+
+@pytest.mark.parametrize("text", ["우리 둘 비건인데 4인분 해줘", "비건 둘이서 먹을 3인분"])
+def test_serving_size_does_not_make_a_group_diet_partial(text):
+    rules = extract_rules(text, TODAY)
+    assert rules.excludes == ["비건"]
+    assert merge_conditions(text, rules, '{"excludes": ["비건"]}', today=TODAY).excludes == ["비건"]
 
 
 @pytest.mark.parametrize(("text", "count"), [
@@ -714,6 +725,11 @@ def test_leaving_an_ingredient_out_keeps_the_dish():
     ("미역국은 꼭 있어야 해", {"dishes": ["미역국"]}, [], ["미역국"]),
     ("연어는 못 먹는 친구가 있어", {"excludes": ["연어"]}, ["연어"], []),
     ("된장은 있어. 두부는 빼줘", {"excludes": ["된장", "두부"]}, ["두부"], []),
+    ("카레에 새우가 들어 있으니 빼줘", {"excludes": ["새우"]}, ["새우"], ["카레"]),
+    ("새우가 있어서 못 먹겠어", {"excludes": ["새우"]}, ["새우"], []),
+    ("새우가 있어서 안 먹어", {"excludes": ["새우"]}, ["새우"], []),
+    ("새우가 있어서 싫어", {"excludes": ["새우"]}, ["새우"], []),
+    ("땅콩 넣어 만든 소스는 못 먹어", {"excludes": ["땅콩"]}, ["땅콩"], []),
     ("불도 못 써", {"excludes": ["불"]}, [], []),
     ("추석에 명절 음식 조금", {"dishes": ["명절 음식"]}, [], []),
     ("담백한 한식으로 저녁", {"dishes": ["담백한 한식", "저녁 메뉴"]}, [], []),

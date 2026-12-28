@@ -73,9 +73,11 @@ for tens, prefix in enumerate(
     for unit in ("한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉"):
         COUNTS[prefix + unit] = tens * 10 + COUNTS[unit]
 COUNTS["스무"] = 20
-COUNT_UNIT = r"(?:명|인분|사람|식구|인(?![가-힣]))"
+PERSON_UNIT = r"(?:명|사람|식구|인(?![가-힣]))"
+COUNT_UNIT = rf"(?:인분|{PERSON_UNIT})"
 RANGE = re.compile(rf"\d+\s*[-~–]\s*\d+\s*{COUNT_UNIT}")
-COUNT = re.compile(rf"(-?\d+|{'|'.join(sorted(COUNTS, key=len, reverse=True))})\s*{COUNT_UNIT}")
+COUNT_NUMBER = rf"(-?\d+|{'|'.join(sorted(COUNTS, key=len, reverse=True))})\s*"
+COUNT = re.compile(rf"{COUNT_NUMBER}{COUNT_UNIT}")
 
 
 CORRECTION = r"(?:이|가|은|는)?\s*[,，]?\s*(?:말고|아니라|아니고|아니)\s*[,，]?\s*"
@@ -176,7 +178,8 @@ DIETS = {
 ALL_OF_THEM = r"(?!\s*(?:모두|다|전부|전원)\s)"  # "세 명이 모두 비건이야" is about everyone.
 ONE_OF_THEM = re.compile(rf"{COUNT.pattern}(?:은|이|만|도)\s+{ALL_OF_THEM}(?:(?!{COUNT_UNIT})[^.!?,]){{0,8}}?(?:비건|채식|vegan)", re.IGNORECASE)
 # "우리 중 한 명 비건" and "네 명인데 비건 한 명" describe only some guests.
-SOMEONE = rf"(?:{COUNT.pattern}|(하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열)(?![가-힣]*째))"
+SOMEONE = rf"(?:{COUNT_NUMBER}{PERSON_UNIT}|(하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열)(?![가-힣]*째))"
+OUR_GROUP = re.compile(r"(?<![가-힣])(?:우리|저희)\s*$")
 SOME_DIET = re.compile(
     rf"{SOMEONE}(?:은|는|이|만|도)?\s*(?:비건|채식|vegan)|(?:비건|채식|vegan)(?:이|은|인)?\s*{SOMEONE}", re.IGNORECASE
 )
@@ -195,6 +198,8 @@ PICKY = re.compile(
 )
 # "빼지 말고" keeps the food, and "빼빼로" is a snack. "3일 동안 먹을" is a length of time, "우동안 먹어" is not.
 EXCLUSION = r"(?:빼(?!지|빼로|로)|제외(?!하지)|(?:못|(?<!(?<!우)동)안)\s*(?:먹|드시|드셔|드신|드세)|먹지\s*않)"
+FOOD_REFUSAL = rf"(?:{EXCLUSION}|싫)"
+MADE_WITH_INGREDIENT = r"(?:만든|만드는)[^.!?,]{0,20}?"
 NON_TERMS = {"원", "만원", "천원", "건", "거", "거라", "것", "것은", "거는"}
 # Looser ways to turn a food down. They are also said about people, places and times, so
 # is_food() or NOT_FOOD decides what the word before them is.
@@ -426,14 +431,20 @@ def count_value(token):
     return COUNTS[token] if token in COUNTS else BARE_COUNTS.get(token) or int(token)
 
 
+def remove_partial_counts(pattern, text):
+    return pattern.sub(lambda match: match[0] if OUR_GROUP.search(text, 0, match.start()) else " ", text)
+
+
 def without_some_diets(text):
     """The text without the diet of only some guests, which does not change everyone's menu."""
-    text = ONE_OF_THEM.sub(" ", text)
+    text = remove_partial_counts(ONE_OF_THEM, text)
 
     def left(match):
         before = text[:match.start()]
-        if before.rstrip().endswith("중"):
+        if before.rstrip().endswith(("중", "중에서", "중에")):
             return " "
+        if OUR_GROUP.search(before):
+            return match[0]
         some = count_value(next(filter(None, match.groups())))
         others = SOMEONE_ELSE.findall(before + " " + text[match.end():])
         return " " if any(count_value(token or bare) > some for token, bare in others) else match[0]
@@ -462,7 +473,8 @@ EITHER_COUNT = re.compile(rf"{COUNT.pattern}(?:이?나|에서|\s*(?:또는|혹�
 
 
 def everyone_said(text):
-    return [count_value(token) for token in COUNT.findall(PART.sub(" ", without_some_diets(PICKY.sub(" ", text))))]
+    text = without_some_diets(PICKY.sub(" ", text))
+    return [count_value(token) for token in COUNT.findall(remove_partial_counts(PART, text))]
 
 
 def headcount_of_couples(text):
@@ -546,6 +558,11 @@ def extract_rules(text, today):
     text = re.sub(
         rf"(?:이|가)\s*들어간\s*(?:건|것은|음식은|거는|거|것)?\s*(?={EXCLUSION})", " ", text
     )
+    # Keep the named ingredient in "새우가 있어서 못 먹어" and "땅콩 넣어 만든 소스는 못 먹어".
+    text = re.sub(
+        rf"(?:(?:이|가|은|는)\s*(?:들어\s*)?있(?:어서|으니까|으니)"
+        rf"|\s+넣어\s+{MADE_WITH_INGREDIENT})\s*[,，]?\s*(?={FOOD_REFUSAL})", " ", text
+    )
     text = re.sub(
         rf"매운\s*(?:건|거|것은|음식은|음식)\s*(?={EXCLUSION}|말고|싫)", "매운음식 ", text
     )
@@ -611,7 +628,7 @@ def model_resolves_choice(key, parsed, text, today):
 
 # "집에 있어", "챙겨 갈게", "냉장고에 남았는데". "꼭 있어야 해" asks for the food instead.
 OWNED = (
-    r"(?:있(?:어(?!야|도)|고|으니|음|습니다|거든|지(?!\s*않)|는데|네|다)|챙겨|챙길|가져\s*[가갈간]|들고\s*[가갈간]|"
+    r"(?:있(?:어서|으니까|어(?!야|도)|고|으니|음|습니다|거든|지(?!\s*않)|는데|네|다)|챙겨|챙길|가져\s*[가갈간]|들고\s*[가갈간]|"
     r"남(?:았|아\s*있|은\s*게)|사\s*(?:뒀|놨|놓았|두었)|(?:따|캐)\s*(?:왔|온))"
 )
 # Between the food and "있어": someone with an allergy, another clause, "만들 수 있어" or "맛있어".
@@ -619,6 +636,7 @@ NOT_OWNED = re.compile(
     rf"{ALLERGY}|{EXCLUSION}|(?<![가-힣])(?:사람|친구|손님|애|아이|분|동생|동료)(?:들)?(?:이|가|은|는|도)?(?![가-힣])|[가-힣](?<!냉장)(?<!냉동)(?<!창)(?<!^하)고\s|"
     r"(?<![가-힣])(?:수|시간|여유)(?:이|가|는|도)?\s*$|(?:맛|멋|재미)$"
 )
+AFTER_OWNED_EXCLUSION = re.compile(rf"\s*[,，]?\s*{FOOD_REFUSAL}")
 # Kinds of food and moments to eat. No recipe is called that, so as a dish it would leave no card.
 KIND_OF_FOOD = re.compile(
     r"음식|요리|식사|메뉴|먹거리|먹을\s*(?:거|것|거리)|한\s*(?:상|끼)|상차림|간식|안주|도시락|브런치|야식|다과|디저트|"
@@ -633,8 +651,8 @@ def is_owned(word, text):
     """Whether the user has this food at home, so it is neither unwanted nor asked for."""
     name = r"\s*".join(map(re.escape, re.sub(r"\s", "", word)))
     return any(
-        not NOT_OWNED.search(match[1])
-        for match in re.finditer(rf"(?<![가-힣]){name}(?=((?:이랑|랑|하고|와|과|은|는|이|가|도|을|를)?(?:[\s,][^.!?]{{0,20}}?)?)\s*{OWNED})", text)
+        not NOT_OWNED.search(match[1]) and not AFTER_OWNED_EXCLUSION.match(text, match.end(2))
+        for match in re.finditer(rf"(?<![가-힣]){name}(?=((?:이랑|랑|하고|와|과|은|는|이|가|도|을|를)?(?:[\s,][^.!?]{{0,20}}?)?)\s*({OWNED}))", text)
     )
 
 
@@ -651,7 +669,8 @@ def is_wanted(word, text):
     """"전복은 꼭 넣고 싶어" asks for the food."""
     return bool(re.search(
         rf"{re.escape(word)}(?:은|는|을|를|이|가|도)?\s*(?:(?:꼭|반드시|많이)\s*)?(?:넣(?:고|어|을|자|되)|있어야|들어가야|들어갔으면)"
-        r"(?!\s*(?:싶지|필요[가-힣]?\s*없|싫|(?:주|두)?지\s*(?:않|마|말)))", text
+        r"(?!\s*(?:싶지|필요[가-힣]?\s*없|싫|(?:주|두)?지\s*(?:않|마|말)))"
+        rf"(?!\s*{MADE_WITH_INGREDIENT}{FOOD_REFUSAL})", text
     ))
 
 
