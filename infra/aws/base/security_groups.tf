@@ -195,6 +195,8 @@ resource "aws_vpc_security_group_ingress_rule" "cache_from_ecs" {
 }
 
 # ---------- NAT 인스턴스 (인스턴스는 nat.tf, ③단계) ----------
+# 밖으로는 HTTPS(443)만 보낸다. OpenAI · 소셜 로그인 · AWS API · 이미지 받기 · NAT 패키지 설치가 모두 443이다.
+# VPC 안 통신과 DNS는 NAT를 거치지 않아 영향이 없다. 주소까지 가리지는 못한다 (443으로 나가는 곳은 모두 허용).
 resource "aws_security_group" "nat" {
   name        = "${var.name}-nat"
   description = "NAT instance. From private app subnets only"
@@ -206,13 +208,17 @@ resource "aws_vpc_security_group_ingress_rule" "nat_from_app" {
   for_each          = toset(var.app_subnet_cidrs)
   security_group_id = aws_security_group.nat.id
   cidr_ipv4         = each.value
-  ip_protocol       = "-1"
-  description       = "from private app subnet"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  description       = "HTTPS from private app subnet"
 }
 
 resource "aws_vpc_security_group_egress_rule" "nat_all" {
   security_group_id = aws_security_group.nat.id
   cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "-1"
-  description       = "to internet"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  description       = "HTTPS to internet"
 }
