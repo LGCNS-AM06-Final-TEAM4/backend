@@ -1,5 +1,6 @@
 dependencies {
     implementation project(':common')
+    implementation project(':common-event')
 
     implementation libs.spring.boot.starter.webmvc
     implementation libs.spring.boot.starter.data.jpa
@@ -17,6 +18,15 @@ dependencies {
     implementation libs.spring.cloud.starter.circuitbreaker.resilience4j
 
     implementation libs.springdoc.openapi.starter.webmvc.api
+
+    // 프로필 사진 업로드(S3). 동기 호출만 쓰므로 기본 HTTP 클라이언트(Apache, Netty) 대신 JDK 것을 씁니다.
+    implementation platform('software.amazon.awssdk:bom:2.61.7')
+    implementation('software.amazon.awssdk:s3') {
+        exclude group: 'software.amazon.awssdk', module: 'apache-client'
+        exclude group: 'software.amazon.awssdk', module: 'apache5-client'
+        exclude group: 'software.amazon.awssdk', module: 'netty-nio-client'
+    }
+    implementation 'software.amazon.awssdk:url-connection-client'
 
     compileOnly libs.lombok
     annotationProcessor libs.lombok

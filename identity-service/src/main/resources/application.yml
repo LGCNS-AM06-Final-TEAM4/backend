@@ -1,9 +1,17 @@
 server:
   port: ${SERVER_PORT:8081}
+  tomcat:
+    # 용량을 넘긴 사진도 이만큼은 받아서 버려야 연결이 끊기지 않고 413 응답이 전달됩니다
+    max-swallow-size: 20MB
 
 spring:
   application:
     name: identity-service
+  servlet:
+    multipart:
+      # 프로필 사진 한 장 기준. 요청 전체는 닉네임과 multipart 구분자만큼 여유를 둡니다
+      max-file-size: 5MB
+      max-request-size: 6MB
   config:
     import: optional:configserver:${CONFIG_SERVER_URI:http://localhost:8888}
   datasource:
@@ -56,6 +64,11 @@ identity:
     # 서비스 간 API(/internal/**)의 공유 키. 받을 때 확인하고, 다른 서비스를 부를 때도 보냅니다.
     # 비어 있으면 받은 호출을 모두 401로 거절하고, 기존 회원의 로그인도 503으로 실패합니다.
     api-key: ${INTERNAL_API_KEY:}
+  profile-image:
+    # 버킷이 비어 있으면(로컬) 사진 변경만 503이고 닉네임 변경은 됩니다
+    bucket: ${PROFILE_IMAGE_BUCKET:}
+    prefix: ${PROFILE_IMAGE_PREFIX:images/profile}
+    public-base-url: ${PROFILE_IMAGE_PUBLIC_BASE_URL:}
   auth:
     google:
       # 값은 환경변수로만 넣습니다. 코드에 적지 않습니다.
@@ -72,6 +85,12 @@ identity:
       # [미정] 숫자 자릿수와 재시도 횟수는 명세에 없는 임시값입니다
       suffix-digits: 4
       max-attempts: 5
+
+# 스트림·이벤트 이름은 common-event/README.md 6절에서 정한 값입니다
+events:
+  outbox:
+    streams:
+      ProfileChanged: identity-events # EVT-004
 
 eureka:
   instance:
