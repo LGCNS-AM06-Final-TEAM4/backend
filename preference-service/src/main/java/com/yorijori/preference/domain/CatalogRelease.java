@@ -9,8 +9,12 @@ public record CatalogRelease(String version, String hash, String dictionary,
                              Map<String,Definition> definitions, List<JsonNode> items) {
     public record Definition(String scope, String kind, String value, boolean eligible) {}
 
+    public static final class ValidationFailure extends IllegalStateException {
+        private ValidationFailure(String reason) { super(reason); }
+    }
+
     public static void check(boolean valid, String reason) {
-        if (!valid) throw new IllegalStateException(reason);
+        if (!valid) throw new ValidationFailure(reason);
     }
 
     public static String required(JsonNode node, String key) {

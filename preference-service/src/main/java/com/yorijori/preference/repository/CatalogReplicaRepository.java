@@ -18,6 +18,11 @@ public class CatalogReplicaRepository {
 
     public record Applied(String version,String hash,String dictionary) {}
 
+    public boolean lockCurrent(String version) {
+        return !db.queryForList("SELECT catalog_version FROM preference.catalog_replica_state "
+                +"WHERE singleton AND catalog_version=? FOR SHARE",String.class,version).isEmpty();
+    }
+
     public Optional<Applied> current() {
         return db.query("SELECT catalog_version,manifest_hash,dictionary_version FROM preference.catalog_replica_state WHERE singleton",
                 (r,i)->new Applied(r.getString(1),r.getString(2).trim(),r.getString(3))).stream().findFirst();

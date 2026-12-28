@@ -11,6 +11,7 @@ import com.yorijori.preference.repository.HomeRepository;
 import com.yorijori.preference.repository.SwipeRepository;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +55,7 @@ class CatalogSyncPostgresTest {
     private ObjectNode copy;
     private ObjectNode item;
     private String hash;
+    private Runnable duringDisplay = () -> {};
 
     @BeforeEach
     void prepare() throws Exception {
@@ -103,6 +105,9 @@ class CatalogSyncPostgresTest {
                 .thenReturn(ApiResponse.ok(json.createObjectNode().put("status","UNCHANGED")
                         .put("catalogVersion","rec-a").put("manifestHash",hash)));
         when(api.display(eq("test-only"),any())).thenAnswer(invocation->{
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isActualTransactionActive()).isFalse();
+            duringDisplay.run();
             var response=json.createObjectNode();
             response.putArray("missingProductIds");
             var rows=response.putArray("items");
@@ -158,6 +163,12 @@ class CatalogSyncPostgresTest {
         assertThat(result.at("/cards/0/productId").asString()).isEqualTo("001");
         assertThat(result.at("/cards/1/productId").asString()).isEqualTo("2");
         assertThat(result.at("/cards/0/discountPrice").asLong()).isEqualTo(900);
+        var query=new com.yorijori.preference.dto.HomeCommand.Products(result.get("sessionId").asString(),
+                result.get("scopeGeneration").asString(),result.get("epoch").asString(),
+                result.get("snapshotVersion").asString(),"meat_egg",null,null,true,20);
+        assertThat(homeService.products("u",query).get("items").size()).isEqualTo(2);
+        assertThat(homeService.command("u","SCOPE",scope)).isEqualTo(json.readTree(json.writeValueAsString(result)));
+        verify(api,times(2)).display(anyString(),any());
         index.publish(null);
         assertThatThrownBy(()->homeService.command("u","SCOPE",new com.yorijori.preference.dto.HomeCommand.Scope(
                 UUID.randomUUID().toString(),null,null,null,null,"POPULAR",null,"CARD",null,null,null,null)))
@@ -332,13 +343,84 @@ class CatalogSyncPostgresTest {
     }
 
     @Test
-    void outageBlocksPreviouslyLoadedViewWithoutDeletingData() {
+    void outageRetainsVerifiedView() {
         sync.refresh();
         assertThat(index.current()).isNotNull();
         doThrow(new IllegalStateException("unavailable")).when(api).snapshot(anyString(),anyMap());
         sync.refresh();
-        assertThat(index.current()).isNull();
+        assertThat(index.allows("rec-a")).isTrue();
         assertThat(replicas.current()).isPresent();
-        assertThat(supply.load(query(null,null))).isEmpty();
+        assertThat(supply.load(query(null,null))).isPresent();
+    }
+
+    @Test
+    void newerCopyAfterPublicationDoesNotDisplaceVerifiedView() {
+        sync.refresh();
+        var active=index.current();
+        first.put("catalogVersion","rec-b");
+        second.put("catalogVersion","rec-b");
+        var changed=json.createObjectNode().put("hasNext",false);
+        changed.putArray("items").add(copy.deepCopy().put("sourceRevision","4").put("discountPrice",950))
+                .add(copy.deepCopy().put("productId","2"));
+        doAnswer(call->{
+            assertThat(index.current()).isSameAs(active);
+            return ApiResponse.ok(changed);
+        }).when(api).copies("test-only",Map.of("size","500"));
+        doReturn(ApiResponse.ok(first)).when(api).snapshot("test-only",
+                Map.of("knownVersion","rec-a","knownManifestHash",hash));
+        sync.refresh();
+        verify(api,times(2)).copies(anyString(),anyMap());
+        assertThat(index.current()).isSameAs(active);
+        assertThat(replicas.current()).contains(active.state());
+    }
+
+    @Test
+    void changedConstraintsDuringDisplayCannotOpenSession() {
+        sync.refresh();
+        var state=home.state("u");
+        var scope=new com.yorijori.preference.dto.HomeCommand.Scope(UUID.randomUUID().toString(),
+                null,null,null,null,"POPULAR","meat_egg","CARD",null,null,null,null);
+        duringDisplay=()->db.update("UPDATE preference.user_preference SET constraint_version=constraint_version+1 WHERE user_id='u'");
+        assertThatThrownBy(()->homeService.command("u","SCOPE",scope))
+                .isInstanceOf(com.yorijori.common.exception.BusinessException.class);
+        assertThat(home.state("u").constraints()).isEqualTo(state.constraints()+1);
+        assertThat(home.state("u").generation()).isEqualTo(state.generation());
+        assertThat(swipes.receipt("u",scope.commandId())).isEmpty();
+    }
+
+    @Test
+    void twelveWaitingDisplaysLeaveConnectionsAndUserLockAvailable() throws Exception {
+        sync.refresh();
+        var scope=new com.yorijori.preference.dto.HomeCommand.Scope(UUID.randomUUID().toString(),
+                null,null,null,null,"POPULAR","meat_egg","CARD",null,null,null,null);
+        var result=homeService.command("u","SCOPE",scope);
+        var query=new com.yorijori.preference.dto.HomeCommand.Products(result.get("sessionId").asString(),
+                result.get("scopeGeneration").asString(),result.get("epoch").asString(),
+                result.get("snapshotVersion").asString(),"meat_egg",null,null,true,20);
+        var waiting=new CountDownLatch(12);
+        var release=new CountDownLatch(1);
+        duringDisplay=()->{
+            waiting.countDown();
+            try {
+                assertThat(release.await(20,TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        };
+        var pool=Executors.newFixedThreadPool(13);
+        List<Future<JsonNode>> pages=new ArrayList<>();
+        try {
+            for (int i=0;i<12;i++) pages.add(pool.submit(()->homeService.products("u",query)));
+            assertThat(waiting.await(10,TimeUnit.SECONDS)).isTrue();
+            var categories=pool.submit(()->homeService.categories("u"));
+            assertThat(categories.get(3,TimeUnit.SECONDS).get("items").size()).isEqualTo(2);
+            release.countDown();
+            for (var page:pages) assertThat(page.get(10,TimeUnit.SECONDS).get("items").size()).isEqualTo(2);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+            pool.awaitTermination(10,TimeUnit.SECONDS);
+        }
     }
 }

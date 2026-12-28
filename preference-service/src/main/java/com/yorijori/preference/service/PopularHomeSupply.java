@@ -27,6 +27,13 @@ class PopularHomeSupply implements HomeSupply {
     private final JsonMapper json;
 
     @Override
+    public void verifyCurrent(Batch batch) {
+        if (!index.allows(batch.catalog()) || !replicas.lockCurrent(batch.catalog())) {
+            throw new BusinessException(CARDS_NOT_READY);
+        }
+    }
+
+    @Override
     public Optional<Batch> load(Query q) {
         var view=index.current();
         if (!"POPULAR".equals(q.mode()) || view==null || replicas.current().filter(view.state()::equals).isEmpty()) {

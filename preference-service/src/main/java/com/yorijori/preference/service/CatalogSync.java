@@ -38,10 +38,10 @@ public class CatalogSync {
                 synchronize();
             }
         } catch (Exception failure) {
-            index.publish(null);
             // Feign 예외 메시지에는 전체 URL 및 응답 본문이 들어갈 수 있다.
             log.warn("Catalog recommendation unavailable: {}",failure instanceof FeignException f
-                    ? "HTTP "+f.status() : failure.getClass().getSimpleName());
+                    ? "HTTP "+f.status() : failure instanceof ValidationFailure ? failure.getMessage()
+                    : failure.getClass().getSimpleName());
         }
     }
 
@@ -49,8 +49,9 @@ public class CatalogSync {
         try {
             return request.get();
         } catch (FeignException.Conflict conflict) {
-            index.publish(null);
             if (version!=null && "SNAPSHOT_REVOKED".equals(errorCode(conflict))) {
+                var active=index.current();
+                if (active!=null && version.equals(active.state().version())) index.publish(null);
                 repository.revoke(version);
             }
             throw conflict;
@@ -69,7 +70,6 @@ public class CatalogSync {
         var first=ready ? readSnapshot(active.state().version(),
                 ()->reader.first(active.state().version(),active.state().hash())) : reader.first(null,null);
         if (ready && unchanged(first,active.state().version(),active.state().hash())) return;
-        index.publish(null);
         var version=required(first,"catalogVersion");
         var release=verifier.verify(version,first.path("manifest"),readSnapshot(version,()->reader.items(first)));
         var copies=reader.copies();
