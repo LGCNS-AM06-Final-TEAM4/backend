@@ -112,12 +112,13 @@ public class HomeRepository {
                 """,session);
     }
 
-    public void invalidateTail(String user) {
-        db.update("""
+    public boolean invalidateTail(String user, boolean personalOnly) {
+        return db.update("""
                 UPDATE preference.swipe_session
                 SET navigation_state=navigation_state || '{"refreshTail": true}'::jsonb
                 WHERE user_id=? AND status='ACTIVE' AND navigation_state IS NOT NULL
-                """,user);
+                  AND (NOT ? OR mode='PERSONAL')
+                """,user,personalOnly)>0;
     }
 
     public void navigate(String session, ObjectNode nav) {

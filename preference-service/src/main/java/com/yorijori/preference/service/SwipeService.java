@@ -96,7 +96,8 @@ public class SwipeService {
             if (next == null && !exclude) {
                 if (!s.nav().path("refreshTail").asBoolean(false)
                         && (s.nav().path("exhausted").asBoolean(false)
-                        || s.nav().path("tailExhausted").asBoolean(false) && home.validExhaustion(s,profile.constraintVersion()))) {
+                        || !s.nav().hasNonNull("nextSlotNo") && s.nav().path("tailExhausted").asBoolean(false)
+                        && home.validExhaustion(s,profile.constraintVersion()))) {
                     throw new BusinessException(NO_NEXT_CARD);
                 }
                 throw new BusinessException(op == ADVANCE ? CARDS_NOT_READY : CARD_NOT_READY);
@@ -113,7 +114,7 @@ public class SwipeService {
                 if (exclude || op == ADVANCE) repository.promote(id, next.no());
                 else repository.insert(s, current, c, id, "PENDING", payload(s, current, c, next));
                 repository.move(s, current, next, false);
-                promoteNext(s,safety);
+                promoteNext(s,next,safety);
                 body.put("pendingActionId", id);
             }
             body.put("refetchRequired", exclude || op == ADVANCE || next.exposed()
@@ -141,8 +142,9 @@ public class SwipeService {
             s.nav().remove("safetyActionId");
             home.navigate(s.id(),s.nav());
         }
-        if (exclude || (confirmed && "PERSONAL".equals(s.mode())) || op == UNDO) recommendations.changed(s.user());
-        else if (!s.nav().hasNonNull("nextSlotNo") || s.nav().path("refreshTail").asBoolean(false)) {
+        if (exclude || ((confirmed || op == UNDO) && "PERSONAL".equals(s.mode()))) {
+            recommendations.changed(s.user(),exclude);
+        } else if (!s.nav().hasNonNull("nextSlotNo") || s.nav().path("refreshTail").asBoolean(false)) {
             recommendations.request(s.user());
         }
         if (exclude) profiles.publishSafety(s.user(), safety.codes(), safety.ingredients());
@@ -230,14 +232,21 @@ public class SwipeService {
     }
 
     // 현재 카드가 이동한 뒤 바로 뒤의 한 장만 보호한다. 공백을 건너뛰지 않는다.
-    private void promoteNext(Session s, ProfileService.Safety safety) {
+    private void promoteNext(Session s, Slot current, ProfileService.Safety safety) {
         int no = s.nav().path("nextSlotNo").asInt(-1);
         if (no < 0) return;
         var candidate = repository.slot(s,no).orElse(null);
-        if (candidate == null || !"READY".equals(candidate.state())) return;
-        if (s.nav().path("refreshTail").asBoolean(false) || !assigned(s,candidate,"MUTABLE")
+        // 갱신 요청은 기존 판의 철회가 아니다. 같은 순서의 안전한 예약은 계속 승격한다.
+        if (candidate != null && "PREPARING".equals(candidate.state())) return;
+        if (candidate != null && "FROZEN".equals(candidate.state()) && assigned(s,candidate,"NEXT")
+                && safe(candidate,safety)) return;
+        if (candidate == null || !"READY".equals(candidate.state()) || !assigned(s,candidate,"MUTABLE")
+                || !"READY".equals(candidate.context().path("gateEvidence").asString(""))
                 || !safe(candidate,safety)) {
-            s.nav().putNull("nextSlotNo");
+            // Undo 후 다시 이 카드로 복귀할 때도 차단된 연결을 복원하지 않는다.
+            current.context().remove("nextSlotNo");
+            repository.saveSlot(s,current,current.exposed() ? "EXPOSED" : "FROZEN");
+            s.nav().putNull("nextSlotNo").put("tailExhausted",false);
             home.navigate(s.id(),s.nav());
             return;
         }

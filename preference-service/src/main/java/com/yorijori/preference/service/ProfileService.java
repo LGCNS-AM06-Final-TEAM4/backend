@@ -82,7 +82,7 @@ public class ProfileService {
             var after = safety(next, current);
             boolean changed = !before.equals(after);
             profiles.save(user, key, hash, next, changed);
-            recommendations.changed(user);
+            recommendations.changed(user,changed);
             if (changed) {
                 profiles.invalidate(user, after.ready(), after.codes(), after.ingredients(), after.products());
             }

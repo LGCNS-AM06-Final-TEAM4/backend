@@ -28,6 +28,7 @@ import tools.jackson.databind.node.ObjectNode;
 @RequiredArgsConstructor
 class HomeNavigation {
     private final HomeRepository home;
+    private final RecommendationQueue recommendations;
     private final ActivityService activity;
     private final SwipeRepository swipes;
     private final SwipeService swipe;
@@ -93,6 +94,11 @@ class HomeNavigation {
             while (recent.size()>9) recent.remove(0);
         }
         home.expose(s,slot);
+        // 노출로 예약/실제 이력이 바뀌면 진행 중인 계획이 폐기될 수 있다.
+        if (nav.path("refreshTail").asBoolean(false)
+                || (!nav.hasNonNull("nextSlotNo") && !nav.path("tailExhausted").asBoolean(false))) {
+            recommendations.request(s.user());
+        }
     }
 
     Query productsQuery(State u, Products q) {
@@ -237,7 +243,7 @@ class HomeNavigation {
         home.finish(s,c.commandId(),pending!=null);
         if (pending != null) {
             activity.refresh(u.user());
-            s.nav().put("refreshTail",true);
+            if ("PERSONAL".equals(s.mode())) s.nav().put("refreshTail",true);
         }
         return s;
     }

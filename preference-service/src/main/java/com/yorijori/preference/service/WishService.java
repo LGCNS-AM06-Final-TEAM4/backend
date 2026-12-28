@@ -99,7 +99,7 @@ public class WishService {
             contributions.wishes(user,c.key(),u.epoch());
             wishes.journal(u,c);
             activity.refresh(user);
-            recommendations.changed(user);
+            recommendations.changed(user,false);
         }
         body.put("authorityRevision",Long.toString(u.revision()+(changed ? 1 : 0)));
         body.put("wishCount",wishes.count(user));

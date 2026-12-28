@@ -26,6 +26,7 @@ class HomeCards {
     // 현재 및 다음 슬롯과 최대 두 페이지까지 선취한다.
     static final int WINDOW = 2 + 2 * Cards.MAX_SIZE;
     private final HomeRepository home;
+    private final RecommendationQueue recommendations;
     private final SwipeRepository swipes;
     private final HomeNavigation navigation;
     private final SwipeService swipe;
@@ -33,6 +34,18 @@ class HomeCards {
 
     record Plan(Query query, String snapshot, int current, int last, String staged) {}
     record Page(Plan plan, JsonNode response) {}
+
+    boolean finished(Session s, long constraints) {
+        var nav = s.nav();
+        if (nav.hasNonNull("nextSlotNo") || nav.path("refreshTail").asBoolean(false)
+                || !home.validExhaustion(s,constraints)) return false;
+        if (nav.path("exhausted").asBoolean(false)) return true;
+        // 선취 끝과 실제 탐색 끝은 다르다. 마지막 카드의 표시 수락까지 기다린다.
+        return nav.path("tailExhausted").asBoolean(false)
+                && swipes.slot(s,nav.path("currentSlotNo").asInt(-1))
+                .filter(slot -> swipe.assigned(s,slot,"CURRENT") && slot.exposed() && "EXPOSED".equals(slot.state()))
+                .isPresent();
+    }
 
     // 잠금 안에서는 현재 연결된 슬롯만 읽는다. 선취 커서는 해당 연결의 한 카드 바로 뒤를 가리킨다.
     Page read(State u, Cards request, boolean background) {
@@ -56,7 +69,8 @@ class HomeCards {
         var safety = navigation.safety(u);
         while (no>=0 && slots.size()<WINDOW) {
             int i = slots.size();
-            if (dirty && i>=2) break;
+            // 발행 계획은 두 보호 슬롯 뒤부터 다시 계산한다. 조회는 이전 판의 안전한 예약도 사용한다.
+            if (background && dirty && i>=2) break;
             var slot = swipes.slot(s,no).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
             boolean source = i==0 && staged!=null;
             String role = i==0 ? "CURRENT" : i==1 ? "NEXT" : "MUTABLE";
@@ -66,14 +80,30 @@ class HomeCards {
                 end = false;
                 break;
             }
+            // 이미 저장된 무효 연결도 복구한다. 준비 중인 직후 슬롯은 건너뛰지 않는다.
+            if (!source && ("INVALIDATED".equals(slot.state()) || "CANCELLED".equals(slot.state()))) {
+                end = false;
+                break;
+            }
+            if (i>0 && "PREPARING".equals(slot.state())) {
+                waiting = true;
+                end = false;
+                break;
+            }
+            if (!source && !swipe.safe(slot,safety)) {
+                end = false;
+                break;
+            }
+            if (i==1 && swipe.assigned(s,slot,"MUTABLE") && ready(slot,2)) {
+                // PREPARING 동안 이동을 보류한 같은 슬롯만 복구한다.
+                slot.context().put("frozenRole","NEXT");
+                swipes.saveSlot(s,slot,"FROZEN");
+                slot = swipes.slot(s,no).orElseThrow();
+            }
             if (!swipe.assigned(s,slot,role)) throw new BusinessException(CARDS_NOT_READY);
             if (!slot.context().hasNonNull("after")) {
                 slot.context().put("after",UUID.randomUUID().toString());
                 swipes.saveSlot(s,slot,slot.state());
-            }
-            if (!source && (!swipe.safe(slot,safety) || "INVALIDATED".equals(slot.state()))) {
-                end = false;
-                break;
             }
             if (!source && !ready(slot,i)) {
                 // 아직 준비 중인 슬롯 뒤를 먼저 노출하지 않는다.
@@ -87,10 +117,12 @@ class HomeCards {
         }
         int start = background ? 0 : offset(slots,request.cursor());
         int limit = background ? 10 : request.limit();
-        boolean refill = !waiting && !end && (background ? dirty || slots.size()<2 :
-                start==slots.size() || slots.size()<2 || dirty && start+limit>slots.size());
+        // 보호 범위 밖의 커서를 기준으로 새 판을 덧붙이면 예약 중복이 생긴다.
+        boolean atTail = start==slots.size() && (!dirty || slots.size()<=2);
+        boolean refill = !waiting && !end && (slots.size()<2 || (background ? dirty : atTail));
         Plan plan = refill && slots.size()<WINDOW ? plan(u,s,slots,staged,limit) : null;
         if (background) return new Page(plan,null);
+        if (dirty && !waiting && plan==null) recommendations.request(u.user());
         var out = json.createObjectNode().put("sessionId",s.id()).put("epoch",Long.toString(s.epoch()))
                 .put("scopeGeneration",Long.toString(s.generation())).put("snapshotVersion",Long.toString(s.snapshot()))
                 .put("authorityRevision",Long.toString(s.revision())).putNull("nextCursor").putNull("stagedSafety")

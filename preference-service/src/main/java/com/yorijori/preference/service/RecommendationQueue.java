@@ -29,10 +29,8 @@ class RecommendationQueue {
             new ArrayBlockingQueue<>(256));
     private final Map<String,Boolean> running = new HashMap<>();
 
-    void changed(String user) {
-        if (!enabled) return;
-        home.invalidateTail(user);
-        request(user);
+    void changed(String user, boolean safetyChanged) {
+        if (enabled && home.invalidateTail(user,!safetyChanged)) request(user);
     }
 
     void request(String user) {
@@ -67,6 +65,10 @@ class RecommendationQueue {
 
     private synchronized void complete(String user) {
         if (Boolean.TRUE.equals(running.remove(user))) submit(user);
+    }
+
+    synchronized boolean idle() {
+        return running.isEmpty();
     }
 
     @PreDestroy

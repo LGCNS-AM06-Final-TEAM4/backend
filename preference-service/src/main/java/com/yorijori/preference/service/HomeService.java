@@ -70,8 +70,8 @@ public class HomeService {
         var start = today.atStartOfDay(zone).toInstant();
         var result = locked(user, u -> {
             var session = swipes.active(user).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
-            if (!"PERSONAL".equals(session.mode()) || !session.nav().path("exhausted").asBoolean(false)
-                    || !home.validExhaustion(session,u.constraints()) || home.hasStaged(u)) throw new BusinessException(CARDS_NOT_READY);
+            if (!"PERSONAL".equals(session.mode()) || home.hasStaged(u)
+                    || !cards.finished(session,u.constraints())) throw new BusinessException(CARDS_NOT_READY);
             return json.createObjectNode().put("date",today.toString())
                     .put("viewedCount",home.viewed(u,start,today.plusDays(1).atStartOfDay(zone).toInstant()))
                     .putNull("cartAddedCount").putNull("currentCartCount");
