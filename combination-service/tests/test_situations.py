@@ -425,10 +425,10 @@ def test_dates_pets_and_more_situations(text, label):
 
 
 def test_first_home_skips_a_tuna_dish_without_tuna():
-    tuna = kitchen(("참치계란말이", ["달걀"], {"popularity": 9.0}), ("계란말이", ["달걀", "당근"], {}))
+    tuna = kitchen(("참치계란말이", ["달걀"], {"popularity": 9.0}), ("계란말이", ["달걀", "당근"], {}), ("감자조림", ["감자"], {}))
     assert tuna.menu("DUDU_PICK", {
         "situation": "자취 시작", "excludes": [], "allergens": [], "dishes": [],
-    }, "COOK").startswith("계란말이")
+    }, "COOK") == "계란말이, 감자조림"
 
 
 def test_rice_written_as_white_or_brown_rice_counts_as_rice():
@@ -464,6 +464,27 @@ def test_first_home_cards_hold_two_easy_dishes_each():
     assert cards("자취 시작", kitchen=easy) == [
         "계란볶음밥, 계란말이", "김치볶음밥, 감자조림", "카레라이스, 두부조림", "계란밥, 계란국",
     ]
+
+
+@pytest.mark.parametrize(("dishes", "expected"), [
+    (1, []),
+    (2, ["요리1, 요리2"]),
+    (4, ["요리1, 요리3", "요리2, 요리4"]),
+    (5, ["요리1, 요리3", "요리2, 요리4"]),
+    (7, ["요리1, 요리4", "요리2, 요리5", "요리3, 요리6"]),
+])
+def test_first_home_shows_only_cards_with_two_dishes(dishes, expected):
+    few = kitchen(*(
+        (f"요리{n}", ["달걀", "쌀"], {"popularity": 10.0 - n}) for n in range(1, dishes + 1)
+    ))
+    conditions = {**snapshot().conditions, "situation": "자취 시작", "excludes": [], "allergens": [], "dishes": []}
+    shown = with_menus(generate_cards(snapshot()), lambda kind: few.menu(kind, conditions, "COOK"))
+    assert [card.title.split(" · ")[-1] for card in shown] == expected
+
+
+def test_a_named_dish_needs_the_food_of_its_own_name():
+    menu = kitchen(("참치계란말이", ["달걀"], {"popularity": 9.0}), ("김치계란말이", ["달걀", "김치"], {}))
+    assert set(cards(None, dishes=["계란말이"], kitchen=menu)) == {"김치계란말이"}
 
 
 @pytest.mark.parametrize(("text", "count"), [

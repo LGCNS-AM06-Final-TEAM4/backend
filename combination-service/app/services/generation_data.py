@@ -236,7 +236,7 @@ class GenerationData:
         named = [r for r in recipes if dish in compact(r.name)]
         ending = [r for r in named if compact(r.name).endswith(dish)]
         # "짜장면" means the plain one, and one without noodles only when nothing else is left.
-        complete = [[r for r in matches if self._made_of(dish, r)] for matches in (ending, named)]
+        complete = [[r for r in matches if self._complete(dish, r)] for matches in (ending, named)]
         for matches in (*complete, ending, named):
             if matches:
                 plain_first = sorted(self._ranked(matches), key=lambda r: compact(r.name) != dish)
@@ -244,12 +244,14 @@ class GenerationData:
         return None
 
     def _for_situation(self, situation, recipes, turn):
-        """The dishes of one card, or None. A card has one dish unless the situation asks for more."""
+        """The dishes of one card, or None. A card has one dish unless the situation asks for more.
+
+        Then there are only as many different cards as full sets of dishes.
+        """
         known, rows = find_situation(situation), self._distinct(self._situation_recipes(situation, recipes))
-        if not rows:
-            return None
-        first = turn % min(len(rows), len(TYPES))
-        return rows[first :: len(TYPES)][: known.dishes_per_card if known else 1]
+        size = known.dishes_per_card if known else 1
+        count = min(len(rows) // size, len(TYPES))
+        return rows[turn % count :: count][:size] if count else None
 
     def _situation_recipes(self, situation, recipes):
         """Recipes that fit the situation, best first."""
@@ -279,9 +281,13 @@ class GenerationData:
         """Recipes for a dish of the situation: the plain one, then the ones fit to be suggested."""
         found = [
             recipe for recipe in self._ranked(recipes)
-            if compact(recipe.name).endswith(word) and self._made_of(word, recipe)
+            if compact(recipe.name).endswith(word) and self._complete(word, recipe)
         ]
         return sorted(found, key=lambda r: (compact(r.name) != word, not r.autoPick))
+
+    def _complete(self, dish, recipe):
+        """Has the food of the dish asked for and of its own name: 참치계란말이 needs 참치 too."""
+        return self._made_of(dish, recipe) and self._made_of(compact(recipe.name), recipe)
 
     @staticmethod
     def _made_of(dish, recipe):
