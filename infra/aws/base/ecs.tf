@@ -32,7 +32,7 @@ locals {
 
   # 컨테이너 공통값 (업무 Java 서비스 · gateway가 Config Server · Eureka를 쓴다)
   java_platform_env = {
-    SPRING_PROFILES_ACTIVE        = "prod" # CLAUDE.md 5절: AWS = prod. TODO(team): config 레포에 application-prod.yml 없음
+    SPRING_PROFILES_ACTIVE        = "prod" # 로컬은 dev, AWS는 prod 프로필을 쓴다. TODO(team): config 레포에 application-prod.yml 없음
     CONFIG_SERVER_URI             = "http://${local.platform_host}:${var.services["config-server"]}"
     SPRING_CLOUD_CONFIG_FAIL_FAST = "true"
     EUREKA_URI                    = "http://${local.platform_host}:${var.services["eureka-server"]}/eureka/"

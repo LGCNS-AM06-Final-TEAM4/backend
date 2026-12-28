@@ -97,7 +97,7 @@ resource "aws_elasticache_replication_group" "main" {
   auth_token_wo              = ephemeral.aws_secretsmanager_random_password.redis[0].random_password
   auth_token_wo_version      = var.secret_generation
 
-  snapshot_retention_limit = 0                     # 스냅샷 안 함 (원본은 항상 PostgreSQL, CLAUDE.md 5-4)
+  snapshot_retention_limit = 0                     # 스냅샷 안 함 (원본은 항상 PostgreSQL에 있고, 여기에는 캐시와 스트림만 둔다)
   maintenance_window       = "sun:18:00-sun:19:00" # 한국 월요일 03:00~04:00 (상시 가동이라 새벽에)
 
   apply_immediately = true
