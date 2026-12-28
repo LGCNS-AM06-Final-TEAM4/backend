@@ -1,7 +1,7 @@
-# 비밀값은 변수로 받지 않는다. 비밀값은 Secrets Manager에만 둔다 (CLAUDE.md 6절).
+# 비밀값은 변수로 받지 않는다. 비밀값은 Secrets Manager에만 둔다. 코드와 tfstate에 값이 남지 않게 하려는 것이다.
 
 variable "region" {
-  description = "AWS 리전. 서울만 쓴다 (CLAUDE.md 7절)"
+  description = "AWS 리전. 서울(ap-northeast-2)만 쓴다"
   type        = string
   default     = "ap-northeast-2"
 
@@ -51,7 +51,7 @@ variable "data_subnet_cidrs" {
 }
 
 variable "services" {
-  description = "ECS에 올릴 서비스 = ECR 저장소. 포트는 CLAUDE.md 4절 표"
+  description = "ECS에 올릴 서비스 = ECR 저장소. 값은 컨테이너 포트이고, 각 서비스 설정의 server.port 기본값과 같아야 한다"
   type        = map(number)
   default = {
     "config-server"       = 8888

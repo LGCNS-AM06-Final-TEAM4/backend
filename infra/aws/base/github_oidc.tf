@@ -1,4 +1,4 @@
-# GitHub Actions → AWS: 액세스 키 없이 OIDC 역할로 접근한다 (CLAUDE.md 6절)
+# GitHub Actions → AWS: 액세스 키 없이 OIDC 역할로만 접근한다. 액세스 키를 만들거나 GitHub Secrets에 넣지 않는다
 # GitHub가 "이 워크플로는 이 레포 · 이 브랜치에서 돌고 있다"는 토큰을 주면, AWS가 그걸 보고 역할을 빌려준다.
 
 resource "aws_iam_openid_connect_provider" "github" {
