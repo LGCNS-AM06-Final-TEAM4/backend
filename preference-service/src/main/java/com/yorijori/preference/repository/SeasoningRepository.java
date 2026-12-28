@@ -13,6 +13,7 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class SeasoningRepository {
     private final JdbcTemplate db;
+    static final String SELECTABLE = "p.active AND p.category IN ('BASIC','PASTE','POWDER_SAUCE')";
 
     // 보관함 표시와 AI 전달에서 동일한 검수 기준을 사용한다.
     static final String REVIEWED = """
@@ -23,15 +24,15 @@ public class SeasoningRepository {
                 WHERE jsonb_typeof(e.mapping_evidence->field) IS DISTINCT FROM 'string'
                    OR btrim(e.mapping_evidence->>field)=''
             )
-            AND p.active AND p.dictionary_version=e.dictionary_version
-            """;
+            AND p.dictionary_version=e.dictionary_version AND %s
+            """.formatted(SELECTABLE);
 
     public List<Standard> standards(boolean lock) {
         return db.query("""
-                SELECT pantry_item_id,name,category FROM preference.pantry_item
-                WHERE active AND category IN ('BASIC','PASTE','POWDER_SAUCE')
+                SELECT pantry_item_id,name,category FROM preference.pantry_item p
+                WHERE %s
                 ORDER BY category,name,pantry_item_id
-                """ + (lock ? " FOR SHARE" : ""),
+                """.formatted(SELECTABLE) + (lock ? " FOR SHARE" : ""),
                 (r,n) -> new Standard(r.getString(1), r.getString(2), r.getString(3)));
     }
 
@@ -42,10 +43,19 @@ public class SeasoningRepository {
     }
 
     public List<Item> items(String user) {
+        return items(user, false);
+    }
+
+    // 전체 교체 시 화면에서 제외된 표준 항목도 기존 보유분에 포함해야 owned=false로 해제된다.
+    public List<Item> itemsForReplacement(String user) {
+        return items(user, true);
+    }
+
+    private List<Item> items(String user, boolean includeRetired) {
         return db.query("""
                 SELECT p.pantry_item_id,p.name,p.category,NULL AS entry_id,'MAPPED',p.dictionary_version
                 FROM preference.user_pantry_item h JOIN preference.pantry_item p USING(pantry_item_id)
-                WHERE h.user_id=? AND h.owned
+                WHERE h.user_id=? AND h.owned AND (? OR (%s))
                 UNION ALL
                 SELECT p.pantry_item_id,e.raw_text,p.category,e.entry_id,
                        CASE WHEN e.mapping_status='MAPPED' AND p.pantry_item_id IS NULL THEN 'STALE'
@@ -54,8 +64,9 @@ public class SeasoningRepository {
                 LEFT JOIN preference.pantry_item p ON p.pantry_item_id=e.pantry_item_id AND %s
                 WHERE e.user_id=? AND e.owned
                 ORDER BY entry_id NULLS FIRST,category,name,pantry_item_id
-                """.formatted(REVIEWED), (r,n) -> new Item(r.getString(1), r.getString(2), r.getString(3),
-                r.getString(4), r.getString(5), r.getString(6)), user, user);
+                """.formatted(SELECTABLE, REVIEWED),
+                (r,n) -> new Item(r.getString(1), r.getString(2), r.getString(3),
+                        r.getString(4), r.getString(5), r.getString(6)), user, includeRetired, user);
     }
 
     public void setStandard(String user, String id, boolean owned) {

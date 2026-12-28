@@ -94,7 +94,7 @@ public class SeasoningService {
         }
         var oldIds = new HashSet<String>();
         var oldCustom = new HashMap<String, Item>();
-        for (var item : pantry.items(user)) {
+        for (var item : pantry.itemsForReplacement(user)) {
             if (item.entryId() == null) oldIds.add(item.pantryItemId());
             else oldCustom.put(normalize(item.name()), item);
         }

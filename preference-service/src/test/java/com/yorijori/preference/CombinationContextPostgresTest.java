@@ -202,7 +202,12 @@ class CombinationContextPostgresTest {
         assertThat(body.at("/pantry/items/0/seasoningId").asString()).isEqualTo("0007");
         assertThat(body.at("/versions/referencedDictionaryVersions").toString()).isEqualTo("[\"d1\",\"p1\"]");
         db.update("INSERT INTO preference.user_pantry_item(user_id,pantry_item_id) VALUES (?,'unknown')",user);
+        // 허용 분류 밖의 보유분은 제외하되, 유효한 표준 항목에 AI 대응표가 없으면 계속 차단한다.
+        assertThat(read().at("/pantry/items").size()).isEqualTo(1);
+        db.update("UPDATE preference.pantry_item SET category='BASIC' WHERE pantry_item_id='unknown'");
         failure(request(user),503,"CONTEXT_NOT_READY");
+        db.update("UPDATE preference.pantry_item SET active=false WHERE pantry_item_id='unknown'");
+        assertThat(read().at("/pantry/items/0/seasoningId").asString()).isEqualTo("0007");
         mvc.perform(pantry(1,"[]","[\"집 소금\"]")).andExpect(status().isOk());
         assertThat(read().at("/pantry/items").size()).isZero();
         db.update("""
@@ -224,6 +229,12 @@ class CombinationContextPostgresTest {
         assertThat(read().at("/pantry/items/0/seasoningId").asString()).isEqualTo("0007");
         mvc.perform(pantry(2,"[\"salt\"]","[\"집 소금\"]")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.code").value("DUPLICATE_SEASONING"));
+        db.update("UPDATE preference.pantry_item SET category='ETC' WHERE pantry_item_id='salt'");
+        assertThat(read().at("/pantry/items").size()).isZero();
+        mvc.perform(get("/api/v1/preferences/me/seasonings").header("X-User-Id",user))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].name").value("집 소금"))
+                .andExpect(jsonPath("$.data.items[0].mappingStatus").value("STALE"))
+                .andExpect(jsonPath("$.data.items[0].pantryItemId").isEmpty());
         mvc.perform(pantry(2,"[]","[]")).andExpect(status().isOk());
         assertThat(read().at("/pantry/items").size()).isZero();
     }

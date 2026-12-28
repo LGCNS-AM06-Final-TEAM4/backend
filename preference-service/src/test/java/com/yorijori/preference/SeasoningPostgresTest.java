@@ -6,7 +6,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.util.UUID;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -20,6 +19,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -147,20 +147,56 @@ class SeasoningPostgresTest {
     }
 
     @Test
+    void retiredStandardsAreHiddenAndReleasedOnReplacement() throws Exception {
+        db.update("""
+                INSERT INTO preference.pantry_item(pantry_item_id,name,category,dictionary_version)
+                VALUES ('retired','구 양념','BASIC','p1'),('reclassified','구 소스','POWDER_SAUCE','p1')
+                """);
+        String initial = BODY.replace("\"salt\"", "\"salt\",\"retired\",\"reclassified\"");
+        mvc.perform(save(key,0,initial)).andExpect(status().isOk()).andExpect(jsonPath("$.data.totalCount").value(4));
+        db.update("UPDATE preference.pantry_item SET active=false WHERE pantry_item_id='retired'");
+        db.update("UPDATE preference.pantry_item SET category='ETC' WHERE pantry_item_id='reclassified'");
+
+        mvc.perform(get(MINE).header("X-User-Id",user)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalCount").value(2))
+                .andExpect(jsonPath("$.data.items[0].pantryItemId").value("salt"))
+                .andExpect(jsonPath("$.data.items[1].name").value("  집  된장 "));
+        mvc.perform(save(key,0,initial)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalCount").value(2));
+        mvc.perform(save(UUID.randomUUID().toString(),1,BODY.replace("\"salt\"", "\"salt\",\"paste\"")))
+                .andExpect(status().isOk()).andExpect(header().string("ETag","\"2\""))
+                .andExpect(jsonPath("$.data.totalCount").value(3));
+        assertThat(db.queryForList("""
+                SELECT pantry_item_id FROM preference.user_pantry_item WHERE user_id=? AND NOT owned
+                """,String.class,user)).containsExactlyInAnyOrder("retired","reclassified");
+    }
+
+    @Test
     void concurrentEditorsCannotOverwriteEachOther() throws Exception {
         var pool = Executors.newFixedThreadPool(2);
         var barrier = new CyclicBarrier(2);
-        Callable<Integer> edit = () -> {
-            barrier.await(5,TimeUnit.SECONDS);
-            return mvc.perform(save(UUID.randomUUID().toString(),0,BODY)).andReturn().getResponse().getStatus();
-        };
         try {
-            var first = pool.submit(edit);
-            var second = pool.submit(edit);
-            assertThat(java.util.List.of(first.get(10,TimeUnit.SECONDS),second.get(10,TimeUnit.SECONDS)))
-                    .containsExactlyInAnyOrder(200,409);
+            var first = pool.submit(() -> edit(barrier, BODY));
+            var second = pool.submit(() -> edit(barrier, BODY.replace("salt","paste")));
+            var salt = first.get(60,TimeUnit.SECONDS);
+            var paste = second.get(60,TimeUnit.SECONDS);
+            boolean saltWon = salt.andReturn().getResponse().getStatus() == 200;
+            (saltWon ? salt : paste).andExpect(status().isOk()).andExpect(header().string("ETag","\"1\""));
+            (saltWon ? paste : salt).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error.code").value("VERSION_CONFLICT"));
+            mvc.perform(get(MINE).header("X-User-Id",user)).andExpect(status().isOk())
+                    .andExpect(header().string("ETag","\"1\""))
+                    .andExpect(jsonPath("$.data.totalCount").value(2))
+                    .andExpect(jsonPath("$.data.items[0].pantryItemId").value(saltWon ? "salt" : "paste"));
+            assertThat(db.queryForObject("SELECT count(*) FROM preference.command_receipt WHERE user_id=?",
+                    Integer.class,user)).isEqualTo(1);
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    private ResultActions edit(CyclicBarrier barrier, String body) throws Exception {
+        barrier.await();
+        return mvc.perform(save(UUID.randomUUID().toString(),0,body));
     }
 }

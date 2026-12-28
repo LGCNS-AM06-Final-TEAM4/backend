@@ -50,6 +50,12 @@ Idempotency-Key: 31843426-0f6f-4992-81a0-a5ca292b9788
 
 ## 사전과 AI 연동
 
+검색, 보관함 조회, 저장 검증과 PREF-I01은 활성 상태이며 BASIC, PASTE, POWDER_SAUCE 중 하나인 표준 항목만 사용한다. 사전에서 비활성화되거나 다른 분류로 이동한 항목은 다음과 같이 처리한다.
+
+- 표준 보유 항목은 조회와 재시도 응답에서 제외한다. 조회만으로 DB를 변경하지 않는다. 다음 전체 교체 저장이 성공하면 제외된 보유 관계도 `owned=false`로 해제한다. 해당 ID를 다시 선택해 보내면 400 INVALID_SEASONING이다.
+- 직접 입력한 항목은 원문과 entryId를 유지한다. 검수된 연결이 더 이상 유효하지 않으면 조회 시 STALE로 표시하고 표준 ID·분류·사전 버전은 null로 반환한다. 해당 연결은 AI 구매 제외에 사용하지 않는다.
+- 사전 변경 작업에서도 영향받는 사용자의 보관함 판을 갱신해야 한다. 사전 변경 자체는 이 API의 범위 밖이다.
+
 기존 preference 스키마를 사용한다. 운영용 사전과 ID 대응표는 포함하지 않는다. 표준 목록은 pantry_item 적재 전에는 비어 있다. 직접 입력은 개인 보관함에만 저장하며 관리자 검수나 사전 발행 기능은 이 API에 포함하지 않는다.
 
 개인 항목은 MAPPED, 양수 mapping_revision, 일치하는 활성 사전 쌍, 검수 근거를 모두 확인한다. 근거에는 method(EXACT_DICTIONARY, APPROVED_ALIAS, REVIEWED_MANUAL 중 하나), mappingPolicyVersion, evidenceRef, reasonCode가 필요하다. 검수 작업에서도 사용자 잠금과 보관함 판 갱신이 필요하다.
