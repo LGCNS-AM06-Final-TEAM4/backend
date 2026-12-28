@@ -6,9 +6,11 @@
 #               http://combination.<name>.internal:8085
 #   preference  catalog의 상품 검색이 Eureka 대신 이 주소로 알레르기 정보를 묻는다. combination도 쓸 예정
 #               http://preference.<name>.internal:8084
-#   catalog     combination이 상품 후보를 물을 때 쓸 주소 (아직 쓰는 코드 없음)
+#   catalog     combination이 상품 후보·현재가를 물을 때 쓰는 주소
 #               http://catalog.<name>.internal:8082
-# preference · catalog는 Eureka에도 그대로 등록한다. 위에 적지 않은 호출은 Eureka로 찾는다.
+#   order       combination이 조합 저장 상태(ORD-I05)를 물을 때 쓰는 주소
+#               http://order.<name>.internal:8086
+# preference · catalog · order는 Eureka에도 그대로 등록한다. 위에 적지 않은 호출은 Eureka로 찾는다.
 #
 # 여기서는 이름만 만든다. 태스크 IP는 ③단계에서 ECS 서비스가 뜰 때 ECS가 등록하므로, 그 전에는 조회해도 답이 없다.
 # 요금은 사설 호스팅 영역 1개 몫뿐이다 (이름 · ECS가 등록하는 태스크 · 사설 DNS 조회는 무료).
@@ -21,6 +23,7 @@ locals {
     "combination-service" = "combination"
     "preference-service"  = "preference"
     "catalog-service"     = "catalog"
+    "order-service"       = "order"
   }
 }
 

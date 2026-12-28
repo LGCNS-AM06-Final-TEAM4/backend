@@ -5,10 +5,11 @@
   "headcount": 3,
   "catalogVersion": "sample-catalog-v1",
   "selectionPolicy": "MIN_PURCHASE_COST_THEN_PRODUCT_ID_V1",
+  "quantityPolicy": "ONE_SALES_UNIT",
   "status": "SUCCEEDED",
   "items": [
-    {"productId": "0001002", "semanticId": "SEM-SAMPLE-RICE", "recipeLineIds": ["rice"], "requiredQuantity": "600", "requiredUnit": "g", "quantity": 3, "unitPrice": 1000, "amount": 3000, "catalogVersion": "sample-catalog-v1", "sourceRevision": "1"},
-    {"productId": "0002001", "semanticId": "SEM-SAMPLE-CHICKEN", "recipeLineIds": ["chicken"], "requiredQuantity": "450", "requiredUnit": "g", "quantity": 1, "unitPrice": 4500, "amount": 4500, "catalogVersion": "sample-catalog-v1", "sourceRevision": "1"}
+    {"productId": "0001002", "semanticId": "SEM-SAMPLE-RICE", "recipeLineIds": ["rice"], "requiredQuantity": "600", "requiredUnit": "g", "quantity": 3, "quantityBasis": "CALCULATED", "doseVerified": true, "unitPrice": 1000, "amount": 3000, "catalogVersion": "sample-catalog-v1", "sourceRevision": "1"},
+    {"productId": "0002001", "semanticId": "SEM-SAMPLE-CHICKEN", "recipeLineIds": ["chicken"], "requiredQuantity": "450", "requiredUnit": "g", "quantity": 1, "quantityBasis": "CALCULATED", "doseVerified": true, "unitPrice": 4500, "amount": 4500, "catalogVersion": "sample-catalog-v1", "sourceRevision": "1"}
   ],
   "itemCount": 2,
   "totalAmount": 7500,

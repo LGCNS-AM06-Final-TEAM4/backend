@@ -2,7 +2,6 @@ package com.yorijori.identity.service;
 
 import com.yorijori.identity.config.AuthProperties;
 import java.security.SecureRandom;
-import java.text.Normalizer;
 import java.util.function.Predicate;
 import org.springframework.stereotype.Component;
 
@@ -10,8 +9,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class NicknameGenerator {
 
-    private static final int MIN_LENGTH = 2;
-    private static final int MAX_LENGTH = 10;
     private static final String DEFAULT_NAME = "요리사";
 
     private final SecureRandom random = new SecureRandom();
@@ -25,7 +22,7 @@ public class NicknameGenerator {
 
     public String generate(String name, Predicate<String> isTaken) {
         String base = sanitize(name);
-        if (base.length() < MIN_LENGTH) {
+        if (base.length() < NicknamePolicy.MIN_LENGTH) {
             base = DEFAULT_NAME;
         } else if (!isTaken.test(base)) {
             return base;
@@ -43,8 +40,8 @@ public class NicknameGenerator {
         if (name == null) {
             return "";
         }
-        String cleaned = Normalizer.normalize(name, Normalizer.Form.NFC).replaceAll("[^가-힣a-zA-Z0-9]", "");
-        return truncate(cleaned, MAX_LENGTH);
+        String cleaned = NicknamePolicy.removeDisallowed(NicknamePolicy.normalize(name));
+        return truncate(cleaned, NicknamePolicy.MAX_LENGTH);
     }
 
     private String withRandomSuffix(String base) {
@@ -52,7 +49,7 @@ public class NicknameGenerator {
         for (int i = 0; i < suffixDigits; i++) {
             suffix.append(random.nextInt(10));
         }
-        return truncate(base, MAX_LENGTH - suffixDigits) + suffix;
+        return truncate(base, NicknamePolicy.MAX_LENGTH - suffixDigits) + suffix;
     }
 
     private static String truncate(String value, int maxLength) {

@@ -87,11 +87,24 @@ public class HomeService {
     }
 
     public JsonNode products(String user, Products query) {
-        return locked(user, u -> navigation.products(u,query));
+        var request = locked(user, u -> navigation.productsQuery(u,query));
+        var batch = navigation.fetch(request);
+        return locked(user, u -> navigation.products(u,query,request,batch));
     }
+
+    private record Step(HomeSupply.Query request, JsonNode response) {}
 
     public JsonNode command(String user, String op, HomeCommand c) {
         String hash = OnboardingService.requestHash(List.of("HOME",op,c));
+        var first = commandStep(user,op,c,hash,null,null);
+        if (first.request()==null) return first.response();
+        // Release both advisory locks before I06. Reclaim and check the receipt again on return.
+        var batch = navigation.fetch(first.request());
+        return commandStep(user,op,c,hash,first.request(),batch).response();
+    }
+
+    private Step commandStep(String user, String op, HomeCommand c, String hash,
+                             HomeSupply.Query expected, HomeSupply.Batch batch) {
         return transactions.write(() -> {
             if (!swipes.claim(user,c.commandId())) throw new BusinessException(CommonErrorCode.COMMAND_IN_PROGRESS);
             users.lockUser(user);
@@ -102,11 +115,13 @@ public class HomeService {
                 var saved = receipt.get();
                 if (saved.epoch() != u.epoch()) throw new BusinessException(STALE_EPOCH);
                 if (!hash.equals(saved.hash())) throw new BusinessException(CommonErrorCode.COMMAND_PAYLOAD_MISMATCH);
-                return saved.response().body();
+                return new Step(null,saved.response().body());
             }
             JsonNode body = json.nullNode();
             if (c instanceof Scope scope) {
-                Session s = navigation.switchScope(u,scope);
+                var plan = navigation.plan(u,scope,expected==null ? UUID.randomUUID().toString() : expected.session());
+                if (expected==null && plan.query()!=null) return new Step(plan.query(),null);
+                Session s = navigation.switchScope(u,scope,plan,expected,batch);
                 body = navigation.response(u,s,claim(s));
                 home.navigate(s.id(),s.nav());
             } else if (c instanceof Impression display) {
@@ -115,7 +130,7 @@ public class HomeService {
                 record(u,op,guide);
             } else throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
             home.receipt(u,c.commandId(),hash,op,body);
-            return body;
+            return new Step(null,body);
         });
     }
 

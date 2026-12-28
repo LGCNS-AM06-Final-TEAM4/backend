@@ -1,5 +1,6 @@
 package com.yorijori.catalog.repository;
 
+import com.yorijori.catalog.domain.ProductImages;
 import com.yorijori.catalog.domain.ProductPrice;
 import com.yorijori.catalog.domain.SaleStatus;
 import com.yorijori.catalog.dto.ProductBatchResponse;
@@ -24,6 +25,18 @@ public class ProductBatchRepository {
     // 목록별로 일괄 조회해 이미지 × 재료 × 속성의 행 증폭을 피한다.
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ProductBatchResponse find(List<String> ids) {
+        var found = items(ids, false);
+        return new ProductBatchResponse(ids.stream().filter(found::containsKey).map(found::get).toList(),
+                ids.stream().filter(id -> !found.containsKey(id)).toList());
+    }
+
+    /** 상품 사본 순회(API-CAT-I03)용. 삭제된 상품도 같은 형식으로 준다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Item> findIncludingDeleted(List<String> ids) {
+        return items(ids, true);
+    }
+
+    private Map<String, Item> items(List<String> ids, boolean includeDeleted) {
         var images = grouped(ids, """
                 SELECT product_id, image_url FROM catalog.product_image
                 WHERE product_id IN (:ids) AND image_kind = 'GALLERY' AND sort_order >= 0
@@ -58,14 +71,10 @@ public class ProductBatchRepository {
                 LEFT JOIN catalog.ingredient i ON i.semantic_id = p.semantic_id AND i.active
                 LEFT JOIN catalog.dictionary_release d ON d.dictionary_version = i.dictionary_version
                     AND d.status = 'PUBLISHED'
-                WHERE p.product_id IN (:ids) AND p.deleted_at IS NULL
-                """).param("ids", ids).query((rs, n) -> {
+                WHERE p.product_id IN (:ids) AND (:includeDeleted OR p.deleted_at IS NULL)
+                """).param("ids", ids).param("includeDeleted", includeDeleted).query((rs, n) -> {
             String id = rs.getString("product_id");
-            var gallery = new LinkedHashSet<String>();
-            gallery.add(rs.getString("image_url"));
-            gallery.addAll(images.getOrDefault(id, List.of()));
-            gallery.removeIf(url -> url == null || url.isBlank());
-
+            var gallery = ProductImages.of(rs.getString("image_url"), images.getOrDefault(id, List.of()));
             var price = ProductPrice.from(rs.getBigDecimal("list_price_krw"), rs.getBigDecimal("price_krw"));
             Boolean soldOut = rs.getObject("is_sold_out", Boolean.class);
             var parts = ingredients.getOrDefault(id, List.of());
@@ -82,7 +91,7 @@ public class ProductBatchRepository {
             if (revision < 0) {
                 throw new IllegalStateException("Invalid catalog source revision");
             }
-            return new Item(id, rs.getString("name"), rs.getString("brand"), List.copyOf(gallery), null,
+            return new Item(id, rs.getString("name"), rs.getString("brand"), gallery.urls(), gallery.version(),
                     price.listPrice(), price.salePrice(), price.discountRate(), rs.getBigDecimal("source_average_rating"),
                     rs.getObject("source_review_count", Long.class), rs.getObject("popularity_score", Double.class),
                     SaleStatus.from(soldOut), soldOut, rs.getString("category_id"),
@@ -91,8 +100,7 @@ public class ProductBatchRepository {
                     matching(parts, version), matching(tags, version), version, rs.getString("catalog_version"),
                     Long.toString(revision));
         }).list().forEach(item -> found.put(item.productId(), item));
-        return new ProductBatchResponse(ids.stream().filter(found::containsKey).map(found::get).toList(),
-                ids.stream().filter(id -> !found.containsKey(id)).toList());
+        return found;
     }
 
     private record Versioned<T>(String version, T value) {}

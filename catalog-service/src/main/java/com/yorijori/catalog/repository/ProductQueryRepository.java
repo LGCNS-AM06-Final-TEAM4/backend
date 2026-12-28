@@ -1,6 +1,7 @@
 package com.yorijori.catalog.repository;
 
 import com.yorijori.catalog.domain.Product;
+import com.yorijori.catalog.dto.ProductReviewsResponse;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -48,6 +49,22 @@ public class ProductQueryRepository {
                 """)
                 .param("id", productId)
                 .query(Product.Option.class)
+                .list();
+    }
+
+    /** afterReviewId 다음 리뷰부터 읽습니다. 처음이면 빈 문자열을 넣습니다. 원천 날짜는 형식이 정해져 있지 않아 정렬에 쓰지 않습니다. */
+    public List<ProductReviewsResponse.Review> findReviews(String productId, String afterReviewId, int limit) {
+        return jdbc.sql("""
+                SELECT review_id, rating, body AS content, author_display, source_review_date AS review_date, source_name
+                  FROM catalog.product_review
+                 WHERE product_id = :id AND review_id > :after
+                 ORDER BY review_id
+                 LIMIT :limit
+                """)
+                .param("id", productId)
+                .param("after", afterReviewId)
+                .param("limit", limit)
+                .query(ProductReviewsResponse.Review.class)
                 .list();
     }
 }

@@ -57,6 +57,8 @@ def test_actual_calculator_fixture_produces_7500_detail(inputs):
         "soldOutCount": 0,
         "sliderLevel": 0,
         "sliderLevels": inputs[1]["sliderLevels"],
+        "sideRecommendations": [],
+        "recommendationGeneration": None,
         "mainItems": [
             {
                 "itemId": "item-rice",

@@ -96,6 +96,7 @@ class FeedDetailTest {
                   "author":{"nickname":"옛이름","profileImageUrl":"https://img/me.png"},
                   "hashtags":["와인","집들이"],"situation":"HOUSEWARMING","servings":null,
                   "likeCount":7,"likedByMe":false,"bookmarkedByMe":false,"isMine":false,
+                  "purchaseCombinationId":null,
                   "items":[
                     {"productId":"p1","name":"게시 때 이름 p1","imageUrl":"https://img/p1.png","quantity":3,
                      "price":3000,"discountPrice":2500,"soldOut":false},
@@ -206,7 +207,8 @@ class FeedDetailTest {
         getDetail(userId)
                 .andExpect(jsonPath("$.data.likedByMe").value(liked))
                 .andExpect(jsonPath("$.data.bookmarkedByMe").value(bookmarked))
-                .andExpect(jsonPath("$.data.isMine").value(mine));
+                .andExpect(jsonPath("$.data.isMine").value(mine))
+                .andExpect(jsonPath("$.data.purchaseCombinationId").value(mine ? "pc-f1" : null));
     }
 
     private void expectNoProfileImage() throws Exception {

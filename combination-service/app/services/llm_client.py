@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from typing import Literal
 
 from openai import AsyncOpenAI
@@ -6,7 +7,7 @@ from openai import AsyncOpenAI
 from app.core.config import Settings, get_settings
 
 LLMMode = Literal["mock", "live"]
-LLMTask = Literal["default", "extract", "concept"]
+LLMTask = Literal["default", "extract", "concept", "recommendation"]
 
 
 class OpenAILLMClient:
@@ -45,6 +46,8 @@ class OpenAILLMClient:
             return settings.resolved_extract_model
         if task == "concept":
             return settings.resolved_concept_model
+        if task == "recommendation":
+            return settings.resolved_recommendation_model
         if task == "default":
             return settings.openai_model
         raise ValueError(f"Unsupported LLM task: {task}")
@@ -114,3 +117,29 @@ class OpenAILLMClient:
             input=prompt,
         )
         return response.output_text
+
+    async def generate_json(
+        self, prompt: str, system_prompt: str, schema: dict, *, mock_response: dict,
+        timeout: float = 60.0, max_output_tokens: int = 4000,
+    ) -> dict:
+        """One structured Responses request; no automatic retries or live fallback."""
+        if self._llm_mode == "mock":
+            return deepcopy(mock_response)
+        client = self._get_client().with_options(max_retries=0, timeout=timeout)
+        response = await client.responses.create(
+            model=self._model, instructions=system_prompt, input=prompt, store=False,
+            max_output_tokens=max_output_tokens,
+            text={"format": {"type": "json_schema", "name": "side_reasons",
+                             "strict": True, "schema": schema}},
+        )
+        if response.status != "completed" or not response.output_text:
+            raise ValueError("Recommendation response incomplete or refused")
+        value = json.loads(response.output_text)
+        if not isinstance(value, dict):
+            raise TypeError("Expected a structured object")
+        return value
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.close()
+            self._client = None

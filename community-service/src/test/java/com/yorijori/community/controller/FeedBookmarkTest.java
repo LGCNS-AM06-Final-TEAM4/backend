@@ -1,6 +1,7 @@
 package com.yorijori.community.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -187,8 +188,18 @@ class FeedBookmarkTest {
     }
 
     @Test
+    void databaseErrorShowsConstraintWithoutUserId() throws Exception {
+        save("f1", "viewer");
+
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO post_bookmark (user_id, post_id) VALUES (?, ?)", "viewer", "f1"))
+                .hasMessageContaining("pk_post_bookmark")
+                .hasMessageNotContaining("viewer");
+    }
+
+    @Test
     void apiDocsShowCommunityApis() throws Exception {
         mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/v1/feeds'].get.summary").value("API-COM-001 피드 목록 조회"))
                 .andExpect(jsonPath("$.paths['/api/v1/feeds/{feedId}'].get.summary").value("API-COM-002 피드 상세 조회"))
                 .andExpect(jsonPath("$.paths['/api/v1/feeds/{feedId}/bookmark'].put.summary").value("API-COM-005 피드 저장"))
                 .andExpect(jsonPath("$.paths['/api/v1/feeds/{feedId}/bookmark'].delete.summary")

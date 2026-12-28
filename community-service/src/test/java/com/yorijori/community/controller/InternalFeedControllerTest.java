@@ -51,6 +51,7 @@ class InternalFeedControllerTest {
 
     @Test
     void returnsCompositionSavedWhenPosted() throws Exception {
+        jdbc.update("UPDATE post SET servings = 4 WHERE post_id = 'f1'");
         jdbc.update("INSERT INTO post_photo VALUES ('ph2', 'f1', 2, 'https://img/2.png'), ('ph1', 'f1', 1, 'https://img/1.png')");
         jdbc.update("INSERT INTO post_product (post_id, position, product_id, quantity, product_name_snapshot) "
                 + "VALUES ('f1', 2, 'sold-out', 1, '품절 상품'), ('f1', 1, 'p1', 3, '상품'), ('f1', 3, 'not-received', 2, '복사본 없음')");
@@ -61,15 +62,17 @@ class InternalFeedControllerTest {
         getComposition("f1", "test-key").andExpect(status().isOk()).andExpect(content().json("""
                 {"success":true,"error":null,"data":{
                   "feedId":"f1","title":"집들이 한상","imageUrl":"https://img/1.png","authorNickname":"작성자",
+                  "servings":4,
                   "items":[{"productId":"p1","quantity":3},{"productId":"sold-out","quantity":1},
                            {"productId":"not-received","quantity":2}]}}""", JsonCompareMode.STRICT));
     }
 
     @Test
-    void imageUrlIsNullWithoutPhoto() throws Exception {
+    void imageUrlAndServingsAreNullWhenMissing() throws Exception {
         getComposition("f1", "test-key").andExpect(status().isOk()).andExpect(content().json("""
                 {"success":true,"error":null,"data":{
-                  "feedId":"f1","title":"집들이 한상","imageUrl":null,"authorNickname":"작성자","items":[]}}""",
+                  "feedId":"f1","title":"집들이 한상","imageUrl":null,"authorNickname":"작성자",
+                  "servings":null,"items":[]}}""",
                 JsonCompareMode.STRICT));
     }
 

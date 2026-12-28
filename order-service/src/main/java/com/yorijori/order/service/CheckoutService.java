@@ -620,9 +620,11 @@ public class CheckoutService {
                     image = p.get().imageUrl();
                 }
             }
-            case "FEED" -> { // 커뮤니티 API-COM-I01 imageUrl. 없으면 첫 줄 상품 이미지
+            case "FEED" -> { // 커뮤니티 API-COM-I01 imageUrl·servings. 이미지가 없으면 첫 줄 상품 이미지
                 try {
-                    image = community.getFeedComposition(e.sourcePostId()).imageUrl();
+                    Composition f = community.getFeedComposition(e.sourcePostId());
+                    image = f.imageUrl();
+                    servings = f.headcount();
                 } catch (BusinessException ignored) {
                     // 피드 삭제·커뮤니티 장애
                 }

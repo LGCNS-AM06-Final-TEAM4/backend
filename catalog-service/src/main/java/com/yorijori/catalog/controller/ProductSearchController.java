@@ -2,8 +2,11 @@ package com.yorijori.catalog.controller;
 
 import com.yorijori.catalog.dto.AutocompleteResponse;
 import com.yorijori.catalog.dto.CandidateResponse;
+import com.yorijori.catalog.dto.PopularSearchResponse;
 import com.yorijori.catalog.dto.RecentKeywordsResponse;
 import com.yorijori.catalog.dto.SearchResponse;
+import com.yorijori.catalog.dto.SearchSelectionRequest;
+import com.yorijori.catalog.service.PopularSearchService;
 import com.yorijori.catalog.service.ProductCandidateService;
 import com.yorijori.catalog.service.ProductSearchService;
 import com.yorijori.common.exception.BusinessException;
@@ -11,12 +14,15 @@ import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.common.response.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import com.yorijori.common.security.ServiceRequestAuth;
+import jakarta.validation.Valid;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -26,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class ProductSearchController {
     private final ProductSearchService search;
     private final ProductCandidateService candidates;
+    private final PopularSearchService popular;
     private final ServiceRequestAuth auth;
 
     @GetMapping("/api/v1/products/search/recent-keywords")
@@ -56,6 +63,17 @@ public class ProductSearchController {
     public ResponseEntity<ApiResponse<AutocompleteResponse>> autocomplete(HttpServletRequest request, @RequestParam String keyword,
             @RequestHeader(value = "Search-Request-Id", required = false) String requestId) {
         return response(search.autocomplete(ServiceRequestAuth.member(request), keyword, requestId(requestId)));
+    }
+
+    @GetMapping("/api/v1/products/search/popular")
+    public ResponseEntity<ApiResponse<PopularSearchResponse>> popular(HttpServletRequest request) {
+        return response(popular.popular(ServiceRequestAuth.member(request)));
+    }
+
+    @PostMapping("/api/v1/products/search/selections")
+    public ResponseEntity<ApiResponse<Void>> select(HttpServletRequest request, @Valid @RequestBody SearchSelectionRequest body) {
+        popular.select(ServiceRequestAuth.member(request), body);
+        return response(null);
     }
 
     @GetMapping("/internal/v1/products/candidates")

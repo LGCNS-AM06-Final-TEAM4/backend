@@ -46,6 +46,8 @@ async def verify_candidate(evidence, batch, calculation_data):
         http_status, body = response["httpStatus"], response["body"]
     except (KeyError, TypeError):
         raise LoadEvidenceError("Invalid candidate evidence shape") from None
+    # This check is about package supply, so an unknown amount must not become one unit here.
+    calculation_data = {**calculation_data, "quantityPolicy": "CALCULATED_ONLY"}
     calculation = parse_calculation_input(calculation_data)
     if (
         calculation.catalog_version != identity["catalogVersion"]

@@ -46,6 +46,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
         "INTERNAL_API_KEY=test-only", "spring.cloud.config.enabled=false", "eureka.client.enabled=false",
         "spring.data.redis.password=test-only-not-used", "management.health.redis.enabled=false",
         "catalog.search.token-key=dGVzdC1vbmx5LXJhbmRvbS1rZXktMzItYnl0ZXMtbG9uZyEh",
+        "catalog.recommendation.publish-schedule-enabled=false",
         "catalog.search.dictionary-version=d1", "catalog.search.allergen-codes=MILK,SOY"
 })
 @AutoConfigureMockMvc

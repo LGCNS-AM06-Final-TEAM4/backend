@@ -10,6 +10,7 @@ from app.schemas.combination_detail import (
     CombinationItem,
     CurrentProduct,
     DetailContext,
+    RecommendedSide,
 )
 
 
@@ -166,6 +167,23 @@ def assemble_combination_detail(
         seen_lines.add(line_id)
         labels.append(context.pantryLabels[line_id])
     included = main + side
+    all_items = {item.itemId: item for item in main + side + excluded}
+    side_ids = {item.itemId for item in assignments if item.role == "SIDE"}
+    reasons = context.sideRecommendations
+    if (reasons or context.recommendationGeneration is not None) and (
+        len({row.itemId for row in reasons}) != len(reasons)
+        or not {row.itemId for row in reasons} <= side_ids
+    ):
+        raise DetailAssemblyError("SIDE_RECOMMENDATIONS_INVALID")
+    recommendations = []
+    for reason in reasons:
+        added_at = min((level.level for level in context.sliderLevels
+                        if reason.itemId in level.includedItemIds), default=0)
+        if added_at < 1:
+            raise DetailAssemblyError("SIDE_RECOMMENDATIONS_INVALID")
+        recommendations.append(RecommendedSide(
+            **reason.model_dump(), addedAtLevel=added_at, item=all_items[reason.itemId],
+        ))
     response = CombinationDetail(
         combinationId=context.combinationId,
         title=context.title,
@@ -182,6 +200,8 @@ def assemble_combination_detail(
         sideItems=side,
         excludedItems=excluded,
         pantryExcludedIngredients=labels,
+        sideRecommendations=recommendations,
+        recommendationGeneration=context.recommendationGeneration,
     )
     return DetailAssembly(response, tuple(reviews))
 

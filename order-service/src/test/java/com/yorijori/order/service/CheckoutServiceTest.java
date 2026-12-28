@@ -123,6 +123,27 @@ class CheckoutServiceTest {
     }
 
     @Test
+    void 피드_조합을_결제하면_COM_I01_인원을_구매_조합에_남긴다() {
+        CommunityClient community = mock(CommunityClient.class);
+        CheckoutService feedService = new CheckoutService(carts, selection, orders,
+                mock(SavedCombinationRepository.class), receipts, outbox, catalog, mock(CombinationClient.class),
+                community, tx, JsonMapper.builder().build(), Optional.empty());
+        CartRepository.EntryRow feedEntry = new CartRepository.EntryRow("e2", "FEED", null, "feed_1", "캠핑 피드", true);
+        CartRepository.ItemRow feedItem = new CartRepository.ItemRow("ci3", "e2", "FEED", "pA", "pA", 2, null, null);
+        when(selection.resolve(eq(CART), any(), any()))
+                .thenReturn(new CartSelection.Selected(List.of("e2"), List.of(feedItem), List.of(feedEntry)));
+        when(carts.findItems(CART)).thenReturn(List.of(feedItem));
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of("pA", product("pA", 1000, false)));
+        when(community.getFeedComposition("feed_1")).thenReturn(new com.yorijori.order.client.Composition(
+                "캠핑 피드", "https://img/feed.jpg", "작성자", 0, null, null, null, 4, List.of()));
+
+        feedService.checkoutCart(USER, KEY, new CartDto.SelectionRequest(List.of("ci3"), List.of()));
+
+        verify(orders).insertPurchasedCombination(anyString(), anyString(), eq(USER), eq("캠핑 피드"), eq(4),
+                eq("https://img/feed.jpg"), any(), any());
+    }
+
+    @Test
     void 판매가를_모르면_503_CHECKOUT_NOT_READY이고_주문을_만들지_않는다() {
         when(catalog.findMany(anyCollection())).thenReturn(Map.of(
                 "pA", product("pA", 1000, false),

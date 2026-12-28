@@ -14,7 +14,7 @@ public record Composition(
         Integer version,            // 조합 최종 수정 버전 (AI만). cart_entry에는 자리가 없어 저장하지 않는다
         String situationKey,        // AI 조합만
         String cookMode,            // AI 조합만
-        Integer headcount,          // AI 조합만
+        Integer headcount,          // AI 조합·피드 인원 (모르면 null)
         List<Item> items
 ) {
     /** skuId: 조합이 고른 SKU (없으면 null → 상품 기본 SKU). role: MAIN | SIDE. 피드는 둘 다 null. */

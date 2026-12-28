@@ -2,8 +2,10 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.services.quantity_policy import DEFAULT_POLICY, POLICIES
 
 
 class Settings(BaseSettings):
@@ -27,6 +29,14 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     app_env: str = "local"
     server_port: int = 8085
+    catalog_service_url: str = "http://catalog-service:8082"
+    order_service_url: str = ""
+    # Local only: accept CMB-010 with fictional recipes and products. Keep off when deployed.
+    generation_sample_data: bool = False
+    # Private recipe file for real generation (docs/generation-data.md). Used before the samples.
+    generation_data_path: str = ""
+    # Experiments only: the service uses the default (docs/quantity-policy.md).
+    generation_quantity_policy: str = DEFAULT_POLICY
 
     db_host: str = "localhost"
     db_port: int = 5432
@@ -40,12 +50,18 @@ class Settings(BaseSettings):
     redis_ssl: bool = False
     redis_password: str | None = None
     redis_url: str | None = None
+    event_outbox_stream: str = "combination-events"
+    event_outbox_event_type: str = "CombinationSaveRequested"
+    event_outbox_poll_seconds: float = 1.0
 
     llm_mode: Literal["mock", "live"] = "mock"
     openai_api_key: str = ""
     openai_model: str = "gpt-5.4-mini"
     openai_extract_model: str | None = None
     openai_concept_model: str | None = None
+    openai_recommendation_model: str | None = None
+    openai_timeout_seconds: float = Field(default=60.0, gt=0, le=180)
+    openai_max_output_tokens: int = Field(default=4000, ge=256, le=16000)
 
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
@@ -54,6 +70,13 @@ class Settings(BaseSettings):
     whisper_model_size: str = "medium"
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
+
+    @field_validator("generation_quantity_policy")
+    @classmethod
+    def known_quantity_policy(cls, value: str) -> str:
+        if value not in POLICIES:
+            raise ValueError("GENERATION_QUANTITY_POLICY must be one of " + ", ".join(POLICIES))
+        return value
 
     @model_validator(mode="after")
     def validate_live_llm_credentials(self) -> "Settings":
@@ -72,6 +95,10 @@ class Settings(BaseSettings):
     @property
     def resolved_concept_model(self) -> str:
         return (self.openai_concept_model or "").strip() or self.openai_model
+
+    @property
+    def resolved_recommendation_model(self) -> str:
+        return (self.openai_recommendation_model or "").strip() or self.openai_model
 
     @property
     def database_url(self) -> str:

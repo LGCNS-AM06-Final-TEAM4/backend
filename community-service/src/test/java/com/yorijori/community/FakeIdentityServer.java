@@ -14,6 +14,7 @@ public class FakeIdentityServer {
 
     /** "메서드 경로 내부키 본문" */
     public final List<String> requests = new CopyOnWriteArrayList<>();
+    /** 0이면 응답하지 않고 연결을 끊는다. */
     public volatile int status;
     public volatile String body;
     public volatile long delayMillis;
@@ -59,6 +60,9 @@ public class FakeIdentityServer {
                 exchange.getRequestHeaders().getFirst("X-Internal-Key"), request));
         try (exchange) {
             Thread.sleep(delayMillis);
+            if (responseStatus == 0) {
+                return;
+            }
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(responseStatus, response.length);
             exchange.getResponseBody().write(response);

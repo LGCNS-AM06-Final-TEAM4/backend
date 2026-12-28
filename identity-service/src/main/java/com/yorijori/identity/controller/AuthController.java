@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "인증", description = "API-ID-001~002 · 소셜 로그인, 토큰 재발급")
+@Tag(name = "인증", description = "API-ID-001~003 · 소셜 로그인, 토큰 재발급, 로그아웃")
 @RestController
 @RequestMapping(ApiPaths.AUTH)
 @RequiredArgsConstructor
@@ -82,5 +82,26 @@ public class AuthController {
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, refreshTokenCookie.create(result.refreshToken()).toString())
                 .body(ApiResponse.ok(result.response()));
+    }
+
+    @Operation(summary = "API-ID-003 로그아웃",
+            description = "refresh_token 쿠키의 로그인 세션을 끊고 쿠키를 만료시킵니다. 다른 기기의 로그인은 유지됩니다. "
+                    + "쿠키가 없거나 이미 끊긴 세션이어도 200으로 응답합니다. 요청 본문은 없습니다. "
+                    + "저장 조합과 취향 기록은 지우지 않습니다.",
+            security = @SecurityRequirement(name = SwaggerConfig.REFRESH_TOKEN_SCHEME))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "로그아웃 성공 (data는 null)",
+            headers = @Header(name = HttpHeaders.SET_COOKIE, description = "refresh_token 쿠키 만료 (Max-Age=0)", schema = @Schema(type = "string")))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "UNAUTHORIZED (로그인하지 않았거나 access token 만료. 만료됐으면 재발급한 뒤 다시 호출)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "500", description = "INTERNAL_ERROR (예상하지 못한 서버 오류)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @PostMapping("/logout")
+    public ResponseEntity<ApiResponse<Void>> logout(
+            @Parameter(hidden = true)
+            @CookieValue(name = RefreshTokenCookie.NAME, required = false) String refreshToken) {
+        authService.logout(refreshToken);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, refreshTokenCookie.expire().toString())
+                .body(ApiResponse.ok());
     }
 }

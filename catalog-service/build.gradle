@@ -19,6 +19,9 @@ dependencies {
     annotationProcessor 'io.github.openfeign.querydsl:querydsl-apt:7.8:jpa'
     annotationProcessor libs.jakarta.persistence.api
 
+    // 추천용 발행판 해시를 RFC 8785 형식으로 계산한다. 받는 서비스와 숫자·문자 표기가 같아야 한다.
+    implementation 'io.github.erdtman:java-json-canonicalization:1.1'
+
     compileOnly libs.lombok
     annotationProcessor libs.lombok
     runtimeOnly libs.postgresql

@@ -52,7 +52,7 @@ done
 **④ 쓰던 업무 서비스만 다시 띄우기.** 아래에서 필요 없는 이름은 빼요. DB와 Valkey는 다시 만들지 않아요.
 
 ```bash
-docker compose --profile all up -d --build identity-service catalog-service preference-service combination-service order-service community-service
+docker compose --profile all up -d --build identity-service catalog-service preference-service combination-service combination-worker order-service community-service
 ```
 
 `gateway`, `eureka-server`, `config-server`, `common`, `infra/local`도 바뀌었으면 서비스 이름을 빼고 `docker compose --profile all up -d --build`로 띄워요. 확인 방법과 자주 막히는 것은 [infra/local/README.md](infra/local/README.md) 4절과 7절에 있어요.
@@ -64,7 +64,7 @@ docker compose --profile all up -d --build identity-service catalog-service pref
 - **회원 ID**: gateway가 토큰을 확인하고 `X-User-Id`를 넣어요. 밖에서 온 `X-User-Id`는 gateway가 지워요. 서비스에서 토큰을 다시 풀지 않아요.
 - **내부 API**: `/internal/**`는 gateway가 막아요. 서비스끼리는 `X-Internal-Key` 헤더에 `INTERNAL_API_KEY` 값을 넣어 불러요.
 - **이벤트**: 새로 만드는 발행과 구독은 `common-event` 모듈을 써요. 스트림과 eventType 이름은 새로 짓지 말고 [common-event/README.md](common-event/README.md) 6절과 각 서비스 `application.yml`을 봐요. 둘이 다르거나 아직 정하지 않은 이름이면 사용자에게 물어봐요.
-- **AWS 내부 주소**: eureka와 config는 `platform.yorijori.internal`, combination은 `combination.yorijori.internal`이에요. 포트는 [infra/aws/README.md](infra/aws/README.md)에 있어요.
+- **AWS 내부 주소**: `<이름>.yorijori.internal`이에요. 이름과 포트는 [infra/aws/README.md](infra/aws/README.md)의 "서비스 내부 주소" 표를 봐요.
 - **버전**: 이미지 버전(Java, Python, PostgreSQL, Valkey)은 `infra/local/versions.env`만 기준이에요. 여기서 다루지 않는 Spring과 Gradle 버전의 위치는 그 파일의 주석에 있어요.
 
 ## 3. 하지 말 것

@@ -10,6 +10,51 @@ from starlette.exceptions import HTTPException
 
 from app.core.config import get_settings
 
+ERROR_MESSAGES = {
+    "ITEM_NOT_FOUND": "조합 상품을 찾을 수 없습니다.",
+    "PRODUCT_NOT_FOUND": "상품을 찾을 수 없습니다.",
+    "PRODUCT_SOLD_OUT": "선택한 상품은 품절되었습니다.",
+    "ALREADY_IN_COMBINATION": "이미 조합에 포함된 상품입니다.",
+    "UNAUTHORIZED": "로그인이 필요합니다.",
+    "JOB_NOT_FOUND": "작업을 찾을 수 없습니다.",
+    "JOB_ALREADY_FINISHED": "이미 종료된 작업입니다.",
+    "FORBIDDEN": "다른 사용자의 조합에는 접근할 수 없습니다.",
+    "PRECONDITION_REQUIRED": "현재 조합 버전을 확인한 뒤 다시 시도해 주세요.",
+    "VERSION_CONFLICT": "다른 기기에서 조합이 변경되었습니다. 최신 내용을 불러왔어요.",
+    "INVALID_SLIDER_LEVEL": "슬라이더 범위를 벗어난 단계입니다.",
+    "VALIDATION_ERROR": "입력값을 확인해 주세요.",
+    "STALE_CURSOR": "검색 조건이 변경되었습니다. 처음부터 다시 검색해 주세요.",
+    "SEARCH_QUERY_EXPIRED": "검색이 만료되었습니다. 다시 검색해 주세요.",
+    "COMBINATION_NOT_FOUND": "조합을 찾을 수 없습니다.",
+    "COMBINATION_GENERATION_CONFLICT": "같은 생성 요청이 다른 내용으로 이미 접수되었습니다.",
+    "RECOMMENDATION_GENERATION_FAILED": "추천 이유를 생성하지 못했어요. 다시 시도해 주세요.",
+    "CURRENT_PRODUCT_UNAVAILABLE": "현재 상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
+    "SERVICE_UNAVAILABLE": "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+    "MAIN_COMPOSITION_INVALID": "메인 조합이 올바르지 않습니다.",
+    "SIDE_CANDIDATES_INSUFFICIENT": "추천할 수 있는 간식 또는 음료가 부족합니다.",
+    "COMMAND_PAYLOAD_MISMATCH": "멱등성 요청 내용이 기존 요청과 다릅니다.",
+    "EVENT_CARD_NOT_FOUND": "선택한 카드나 확정 조건을 찾을 수 없습니다.",
+    "CONDITIONS_NOT_CONFIRMED": "카드의 확정 조건이 변경되었거나 아직 확정되지 않았습니다.",
+    "GENERATION_INPUT_NOT_READY": "조합 생성 준비가 완료되지 않았습니다.",
+    "GENERATION_INPUT_INVALID": "조합 생성 입력 스냅샷이 올바르지 않습니다.",
+}
+
+
+def failure(status, code, *, headers=None, **details):
+    return JSONResponse(
+        {
+            "success": False,
+            "data": None,
+            "error": {
+                "code": code,
+                "message": ERROR_MESSAGES.get(code, code.replace("_", " ").lower()),
+                **details,
+            },
+        },
+        status_code=status,
+        headers=headers,
+    )
+
 
 def ok(data):
     return {"success": True, "data": data, "error": None}
@@ -19,7 +64,8 @@ class Problem(Exception):
     def __init__(self, status, code, *, headers=None, **details):
         self.status = status
         self.headers = headers
-        self.error = {"code": code, "message": code.replace("_", " ").lower(), **details}
+        self.code = code
+        self.details = details
 
 
 def settings(request: Request):
@@ -37,7 +83,7 @@ def owner(request: Request):
     return headers[0]
 
 
-def command(request):
+def command(request: Request):
     try:
         keys = request.headers.getlist("Idempotency-Key")
         if len(keys) == 1:
@@ -50,11 +96,7 @@ def command(request):
 def install(app):
     @app.exception_handler(Problem)
     async def problem(request, exc):
-        return JSONResponse(
-            {"success": False, "data": None, "error": exc.error},
-            status_code=exc.status,
-            headers=exc.headers,
-        )
+        return failure(exc.status, exc.code, headers=exc.headers, **exc.details)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):

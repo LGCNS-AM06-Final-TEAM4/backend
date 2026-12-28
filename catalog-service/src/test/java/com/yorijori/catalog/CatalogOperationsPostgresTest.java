@@ -83,7 +83,8 @@ class CatalogOperationsPostgresTest {
                 .andExpect(jsonPath(ITEM + ".discountRate").value(21))
                 .andExpect(jsonPath(ITEM + ".sourceRevision").value("17"))
                 .andExpect(jsonPath(ITEM + ".categoryPath", contains("food","milk")))
-                .andExpect(jsonPath(ITEM + ".imageVersion", nullValue()))
+                .andExpect(jsonPath(ITEM + ".imageVersion", notNullValue()))
+                .andExpect(jsonPath("$.data.items[1].imageVersion", nullValue()))
                 .andExpect(jsonPath("$.data.items[1].soldOut", nullValue()))
                 .andExpect(jsonPath("$.data.items[1].discountPrice", nullValue()))
                 .andExpect(jsonPath("$.data.items[1].imageUrls", empty()));

@@ -31,6 +31,7 @@ public class CommunityClient {
                 .filter(i -> i.productId() != null && i.quantity() != null && i.quantity() > 0)
                 .map(i -> new Composition.Item(i.productId(), null, i.quantity(), null))
                 .toList();
-        return new Composition(f.title(), f.imageUrl(), f.authorNickname(), 0, null, null, null, null, items);
+        Integer servings = f.servings() != null && f.servings() >= 1 ? f.servings() : null;
+        return new Composition(f.title(), f.imageUrl(), f.authorNickname(), 0, null, null, null, servings, items);
     }
 }

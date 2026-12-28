@@ -1,6 +1,7 @@
 package com.yorijori.identity.config;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.hasKey;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -19,7 +20,10 @@ class SwaggerTest extends TestJwtProperties {
 
     private static final String LOGIN = "$.paths['/api/v1/auth/oauth/{provider}/login'].post";
     private static final String REFRESH = "$.paths['/api/v1/auth/token/refresh'].post";
+    private static final String LOGOUT = "$.paths['/api/v1/auth/logout'].post";
     private static final String USER_BATCH = "$.paths['/internal/v1/users/batch'].post";
+    private static final String MY_PROFILE = "$.paths['/api/v1/users/me'].get";
+    private static final String NICKNAME = "$.paths['/api/v1/users/nickname-availability'].get";
 
     @Nested
     @SpringBootTest(properties = "SWAGGER_ENABLED=true")
@@ -65,6 +69,18 @@ class SwaggerTest extends TestJwtProperties {
         }
 
         @Test
+        void documentsLogout() throws Exception {
+            mockMvc.perform(get("/v3/api-docs"))
+                    .andExpect(jsonPath(LOGOUT + ".summary").value("API-ID-003 로그아웃"))
+                    .andExpect(jsonPath(LOGOUT + ".security[0]", hasKey("refreshToken")))
+                    // 쿠키는 브라우저가 보내므로 문서에 입력 칸을 만들지 않는다
+                    .andExpect(jsonPath(LOGOUT + ".parameters").doesNotExist())
+                    .andExpect(jsonPath(LOGOUT + ".responses['200'].headers", hasKey("Set-Cookie")))
+                    .andExpect(jsonPath(LOGOUT + ".responses['401'].description", containsString("UNAUTHORIZED")))
+                    .andExpect(jsonPath(LOGOUT + ".responses['500'].description", containsString("INTERNAL_ERROR")));
+        }
+
+        @Test
         void documentsUserBatchWithInternalKey() throws Exception {
             mockMvc.perform(get("/v3/api-docs"))
                     .andExpect(jsonPath(USER_BATCH + ".summary").value("API-ID-I01 사용자 프로필 일괄 조회"))
@@ -76,6 +92,33 @@ class SwaggerTest extends TestJwtProperties {
                             containsString("VALIDATION_ERROR")))
                     .andExpect(jsonPath(USER_BATCH + ".responses['401'].description", containsString("UNAUTHORIZED")))
                     .andExpect(jsonPath(USER_BATCH + ".responses['500'].description",
+                            containsString("INTERNAL_ERROR")));
+        }
+
+        @Test
+        void documentsMyProfile() throws Exception {
+            mockMvc.perform(get("/v3/api-docs"))
+                    .andExpect(jsonPath(MY_PROFILE + ".summary").value("API-ID-004 내 프로필 조회"))
+                    // 사용자 ID는 Gateway가 넣으므로 문서에 입력 칸을 만들지 않는다
+                    .andExpect(jsonPath(MY_PROFILE + ".parameters").doesNotExist())
+                    .andExpect(jsonPath(MY_PROFILE + ".responses['401'].description", containsString("UNAUTHORIZED")))
+                    .andExpect(jsonPath(MY_PROFILE + ".responses['500'].description",
+                            containsString("INTERNAL_ERROR")));
+        }
+
+        @Test
+        void documentsNicknameAvailability() throws Exception {
+            mockMvc.perform(get("/v3/api-docs"))
+                    .andExpect(jsonPath(NICKNAME + ".summary").value("API-ID-005 닉네임 사용 가능 여부 확인"))
+                    .andExpect(jsonPath(NICKNAME + ".parameters.length()").value(1))
+                    .andExpect(jsonPath(NICKNAME + ".parameters[0].name").value("nickname"))
+                    .andExpect(jsonPath(NICKNAME + ".parameters[0].required").value(true))
+                    .andExpect(jsonPath("$.components.schemas.NicknameAvailabilityResponse.properties.reason.enum",
+                            hasItems("INVALID_FORMAT", "DUPLICATED")))
+                    .andExpect(jsonPath(NICKNAME + ".responses['400'].description",
+                            containsString("VALIDATION_ERROR")))
+                    .andExpect(jsonPath(NICKNAME + ".responses['401'].description", containsString("UNAUTHORIZED")))
+                    .andExpect(jsonPath(NICKNAME + ".responses['500'].description",
                             containsString("INTERNAL_ERROR")));
         }
     }

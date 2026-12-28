@@ -26,6 +26,7 @@ COPY ${MODULE}/pyproject.toml .
 COPY ${MODULE}/app ./app
 COPY ${MODULE}/tests ./tests
 COPY ${MODULE}/scripts ./scripts
+COPY ${MODULE}/migrations ./migrations
 COPY ${MODULE}/data/curated/ingredient_synonyms.json \
      ${MODULE}/data/curated/recipe_review_policy.json \
      ${MODULE}/data/curated/recipe_manual_classification_decisions.json ./data/curated/
@@ -42,6 +43,7 @@ ARG MODULE
 WORKDIR /app
 COPY --from=build /venv /venv
 COPY --from=build /src/${MODULE}/app ./app
+COPY --from=build /src/${MODULE}/migrations ./migrations
 COPY --from=build /src/${MODULE}/data/curated/ingredient_synonyms.json ./data/curated/ingredient_synonyms.json
 ENV PATH="/venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER app

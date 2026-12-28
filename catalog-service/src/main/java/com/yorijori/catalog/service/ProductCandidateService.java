@@ -1,6 +1,7 @@
 package com.yorijori.catalog.service;
 
 import com.yorijori.catalog.config.SearchProperties;
+import com.yorijori.catalog.domain.ProductImages;
 import com.yorijori.catalog.domain.ProductPrice;
 import com.yorijori.catalog.domain.SaleStatus;
 import com.yorijori.catalog.domain.SearchProduct;
@@ -10,7 +11,6 @@ import com.yorijori.catalog.exception.SearchErrorCode;
 import com.yorijori.catalog.repository.SearchRepository;
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.common.exception.CommonErrorCode;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -72,12 +72,10 @@ public class ProductCandidateService {
 
     private CandidateResponse.Item item(SearchProduct p, String dictionary, List<String> gallery,
             List<CandidateResponse.Ingredient> ingredients, List<CandidateResponse.Attribute> attributes) {
-        LinkedHashSet<String> images = new LinkedHashSet<>();
-        if (ProductSearchService.blankToNull(p.imageUrl()) != null) { images.add(p.imageUrl()); }
-        gallery.stream().filter(url -> !url.isBlank()).forEach(images::add);
+        ProductImages images = ProductImages.of(p.imageUrl(), gallery);
         ProductPrice price = ProductPrice.from(p.listPriceKrw(), p.priceKrw());
         List<String> path = p.categoryPath() == null ? List.of() : JSON.readValue(p.categoryPath(), new TypeReference<List<String>>() {});
-        return new CandidateResponse.Item(p.productId(), p.name(), p.brand(), List.copyOf(images), null,
+        return new CandidateResponse.Item(p.productId(), p.name(), p.brand(), images.urls(), images.version(),
                 price.listPrice(), price.salePrice(), price.discountRate(), p.rating(), p.reviewCount(),
                 p.popularityScore() != null && Double.isFinite(p.popularityScore()) ? p.popularityScore() : null,
                 SaleStatus.from(p.soldOut()), p.soldOut(), p.categoryId(), path, p.modeScope(), p.semanticId(), p.allergens(),
