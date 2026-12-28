@@ -52,4 +52,8 @@ public class UserAccount extends BaseTimeEntity {
             this.profileImageUrl = profileImageUrl;
         }
     }
+
+    public void withdraw() {
+        this.status = UserStatus.WITHDRAWN;
+    }
 }

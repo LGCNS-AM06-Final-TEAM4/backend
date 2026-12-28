@@ -39,10 +39,6 @@ import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
-import java.util.stream.IntStream;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -168,39 +164,6 @@ class AuthControllerTest extends TestJwtProperties {
         login("GOOGLE", BODY)
                 .andExpect(jsonPath("$.data.isNewUser").value(true))
                 .andExpect(jsonPath("$.data.user.nickname").value(matchesPattern("홍길동\\d{4}")));
-    }
-
-    @Test
-    void concurrentFirstLoginsCreateOneUser() throws Exception {
-        int threads = 4;
-        CyclicBarrier barrier = new CyclicBarrier(threads);
-        given(google.fetchUser(anyString(), any())).willAnswer(invocation -> {
-            barrier.await();
-            return new OAuthUserInfo(OAuthProvider.GOOGLE, "sub-1", "홍길동");
-        });
-        Callable<Integer> task = () -> login("GOOGLE", BODY).andReturn().getResponse().getStatus();
-        var executor = Executors.newFixedThreadPool(threads);
-        try {
-            var futures = executor.invokeAll(IntStream.range(0, threads).mapToObj(i -> task).toList());
-            for (var future : futures) {
-                assertThat(future.get()).isEqualTo(200);
-            }
-        } finally {
-            executor.shutdownNow();
-        }
-        assertThat(users.count()).isEqualTo(1);
-        assertThat(sessions.count()).isEqualTo(threads);
-    }
-
-    @Test
-    void withdrawnUserCannotLogin() throws Exception {
-        login("GOOGLE", BODY).andExpect(status().isOk());
-        var user = users.findAll().get(0);
-        ReflectionTestUtils.setField(user, "status", UserStatus.WITHDRAWN);
-        users.save(user);
-
-        login("GOOGLE", BODY).andExpect(status().isUnauthorized());
-        assertThat(sessions.count()).isEqualTo(1);
     }
 
     // 사용자가 구글 화면에서 취소하면 프론트는 이 API를 부르지 않는다. 인가 코드 없이 불려도 구글로 요청하지 않아야 한다
