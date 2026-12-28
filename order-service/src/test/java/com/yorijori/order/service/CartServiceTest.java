@@ -299,6 +299,34 @@ class CartServiceTest {
         verify(repository, never()).updateQuantity(anyString(), anyInt());
     }
 
+    @Test
+    void 수량을_1로_바꾸면_장바구니를_잠그고_저장한_뒤_버전을_올린다() {
+        when(repository.findItemOwner("ci1"))
+                .thenReturn(Optional.of(new CartRepository.ItemOwner("ci1", "e1", CART, "p1", 5)));
+        when(repository.findItemsInEntry("e1")).thenReturn(List.of(row("ci1", "e1", "PRODUCT", "p1", 1)));
+        prices(Map.of("p1", shown(3000, 2500, false)));
+
+        CartDto.ChangeQuantityResponse res = service.changeQuantity(USER, "ci1", new CartDto.ChangeQuantityRequest(1));
+
+        verify(repository).lockCart(CART, USER);
+        verify(repository).updateQuantity("ci1", 1);
+        verify(repository).bumpVersion(CART);
+        assertThat(res.quantity()).isEqualTo(1);
+        assertThat(res.amount()).isEqualTo(2_500L);
+    }
+
+    @Test
+    void 남의_장바구니_상품_수량은_403이고_바꾸지_않는다() {
+        when(repository.findItemOwner("ci1"))
+                .thenReturn(Optional.of(new CartRepository.ItemOwner("ci1", "e1", Ids.cartId("someone_else"), "p1", 5)));
+
+        assertThatThrownBy(() -> service.changeQuantity(USER, "ci1", new CartDto.ChangeQuantityRequest(3)))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(OrderErrorCode.FORBIDDEN);
+        verify(repository, never()).updateQuantity(anyString(), anyInt());
+        verify(repository, never()).bumpVersion(anyString());
+    }
+
     // ---------------------------------------------------------------- 3.11.1 장바구니 금액 (ORD-004·006·007)
 
     private static ProductLookup.Shown shown(Integer price, Integer discount, boolean soldOut) {
