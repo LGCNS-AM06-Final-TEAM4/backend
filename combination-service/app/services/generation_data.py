@@ -19,10 +19,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.services.allergens import (
     BROAD_WORDS,
     DIET_WORDS,
+    MEAT,
     NAME_ONLY_EXCLUSIONS,
     compact,
+    dish_allergen_codes,
     exclusion_codes,
+    is_unnamed_cut,
     name_allergen_codes,
+    names_animal,
     normalize_allergy_codes,
     product_has,
     term_in,
@@ -125,8 +129,8 @@ class GenerationData:
         self.by_id = {recipe.recipeId: recipe for recipe in self.recipes}
         # Some sources leave out an ingredient that the dish name gives away ("꼬막무침").
         self.recipe_codes = {
-            recipe.recipeId: name_allergen_codes(
-                [recipe.name, *recipe.notPurchased, *(line.name for line in recipe.lines)]
+            recipe.recipeId: dish_allergen_codes(recipe.name) | name_allergen_codes(
+                [*recipe.notPurchased, *(line.name for line in recipe.lines)]
             )
             for recipe in self.recipes
         }
@@ -135,22 +139,21 @@ class GenerationData:
         for semantic_id, row in source.ingredients.items():
             self.names[semantic_id] = {compact(word) for word in (row.name, *row.words)}
             # As written: the spaces show where one food ends ("비건면과 새우소스").
-            self.named[semantic_id] = name_allergen_codes(
-                word for word in (row.name, *row.words) if compact(word) not in BROAD_WORDS
-            )
-            self.codes[semantic_id] = self.named[semantic_id] | self.labeled(semantic_id)
+            words = [word for word in (row.name, *row.words) if compact(word) not in BROAD_WORDS]
+            self.named[semantic_id] = name_allergen_codes(words)
+            if is_unnamed_cut(words):  # "등심": only its products tell which meat it is.
+                unnamed = [key for key in row.productIds if not names_animal(source.products[key].name)]
+                self.named[semantic_id] |= self.labeled(unnamed) & set(MEAT)
+            self.codes[semantic_id] = self.named[semantic_id] | self.labeled(row.productIds)
 
         self.linked = {key: [] for key in source.products}
         for row in source.ingredients.values():
             for key in row.productIds:
                 self.linked[key].append(row.name)
 
-    def labeled(self, semantic_id):
-        """Allergens on at least half of the ingredient's product labels."""
-        products = [
-            set(self.source.products[key].allergenCodes)
-            for key in self.source.ingredients[semantic_id].productIds
-        ]
+    def labeled(self, product_ids):
+        """Allergens on at least half of the product labels."""
+        products = [set(self.source.products[key].allergenCodes) for key in product_ids]
         return {
             code for code in set().union(*products)
             if 2 * sum(code in labels for labels in products) >= len(products)
@@ -188,7 +191,9 @@ class GenerationData:
         rejected = {
             key for key, product in self.source.products.items()
             if allergy_codes & set(product.allergenCodes)
-            or product_has(product.name, self.linked[key], said, name_codes)
+            or product_has(
+                product.name, self.linked[key], said, name_codes, product.allergenCodes
+            )
         } if terms else set()
         return {
             semantic_id for semantic_id, row in self.source.ingredients.items()

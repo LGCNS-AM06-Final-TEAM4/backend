@@ -43,7 +43,10 @@ def avoid_exclusions(candidate, request):
         elif candidate.allergen_codes & request.avoid_allergen_codes:
             reasons.append('ALLERGEN_CONFLICT')
     terms = {compact(term) for term in request.avoid_terms}
-    if product_has(candidate.name, candidate.ingredient_names, terms, request.avoid_name_codes):
+    if product_has(
+        candidate.name, candidate.ingredient_names, terms, request.avoid_name_codes,
+        getattr(candidate, 'allergen_codes', None),
+    ):
         reasons.append('EXCLUDED_TERM')
     return reasons
 

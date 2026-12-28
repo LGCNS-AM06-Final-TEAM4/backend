@@ -109,9 +109,9 @@ class Candidate(BaseModel):
             and a.get("relationType") in (None, "CONTAINS", "MAY_CONTAIN")
         }
         warnings = []
-        if codes & allergy_codes or self._named(allergies, allergy_codes, linked):
+        if codes & allergy_codes or self._named(allergies, allergy_codes, linked, codes):
             warnings.append("ALLERGY")
-        if self._named(exclusions, exclude_codes, linked):
+        if self._named(exclusions, exclude_codes, linked, codes):
             warnings.append("CANNOT_EAT")
         return {
             "productId": self.productId,
@@ -127,9 +127,9 @@ class Candidate(BaseModel):
             "categoryId": self.categoryId,
         }
 
-    def _named(self, terms, codes, linked):
+    def _named(self, terms, codes, linked, labels):
         said = {compact(term) for term in terms} - DIET_WORDS - {""}
-        return product_has(self.name, linked, said, codes) or in_product_name(
+        return product_has(self.name, linked, said, codes, labels) or in_product_name(
             self.semanticId or "", said, codes
         )
 

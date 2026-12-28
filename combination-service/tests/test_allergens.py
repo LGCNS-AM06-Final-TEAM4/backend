@@ -396,3 +396,96 @@ def test_group_words_reach_catalog_labels():
     assert {"FISH", "CRUSTACEAN", "SHRIMP", "MOLLUSC", "SQUID"} <= normalize_allergy_codes(["해산물"])
     assert normalize_allergy_codes(["견과"]) == normalize_allergy_codes(["견과류"])
     assert "WHEAT" in normalize_allergy_codes(["글루텐"])
+
+
+def labeled(*foods):
+    """pantry() with a meat label on each product: (ingredient, product, labels)."""
+    data = pantry(*((food, [], product) for food, product, _ in foods))
+    for product, (_, _, codes) in zip(data["products"].values(), foods, strict=True):
+        product["allergenCodes"] = codes
+    return data
+
+
+@pytest.mark.parametrize(("food", "labels", "term", "sold"), [
+    # The name does not say which animal it is, so the label does.
+    ("목살", ["PORK"], "돼지고기", False),
+    ("등심", ["PORK"], "돼지고기", False),
+    ("안심", ["BEEF"], "소고기", False),
+    ("앞다리살", ["PORK"], "돼지고기", False),
+    ("만두", ["PORK"], "돼지고기", False),
+    ("잠봉", ["PORK"], "돼지고기", False),
+    ("페퍼로니", ["PORK"], "돼지고기", False),
+    ("소시지", ["PORK", "BEEF"], "소고기", False),
+    ("슬라이스햄", ["PORK", "CHICKEN"], "닭고기", False),
+    ("미트볼", ["BEEF"], "소고기", False),
+    ("등심", ["BEEF"], "돼지고기", True),
+    # Without a label the usual meat is assumed.
+    ("목살", [], "돼지고기", False),
+    ("앞다리살", [], "돼지고기", False),
+    ("만두", [], "돼지고기", False),
+    ("새우만두", [], "돼지고기", False),
+    ("채끝", [], "소고기", False),
+    ("국거리", [], "소고기", False),
+    ("등심", [], "고기", False),
+    ("미트볼", [], "채식", False),
+    ("두부 동그랑땡", [], "고기", True),
+    # The name tells the animal: a label of the same factory adds nothing.
+    ("닭목살", ["PORK"], "돼지고기", True),
+    ("닭목살", [], "닭고기", False),
+    ("한우 등심", ["PORK", "BEEF"], "돼지고기", True),
+    ("한우 앞다리살", ["PORK"], "돼지고기", True),
+    ("소고기 국거리", ["PORK"], "돼지고기", True),
+    ("돼지고기 앞다리살", ["BEEF"], "소고기", True),
+    ("연어 스테이크", ["BEEF"], "소고기", True),
+    ("미역국거리", [], "소고기", True),
+    ("만두피", ["PORK"], "돼지고기", True),
+    ("비건 만두", ["PORK"], "돼지고기", True),
+    ("식물성 만두", [], "돼지고기", True),
+    ("햄프씨드", ["PORK"], "돼지고기", True),
+    ("돈까스소스", ["PORK"], "돼지고기", True),
+    ("돈까스 소스포함", ["BEEF"], "소고기", False),
+    ("돈까스 소스(포함)", ["PORK"], "돼지고기", False),
+    ("국거리용 미역", [], "소고기", True),
+    ("국거리 300g + 버섯 100g 세트", [], "소고기", False),
+    ("식물성 만두 + 새우만두 세트", [], "돼지고기", False),
+    ("식물성 만두 새우만두 세트", [], "돼지고기", False),
+    ("쌀가루", ["PORK"], "돼지고기", True),
+    ("곤약", ["BEEF"], "소고기", True),
+])
+def test_meat_label_counts_where_the_name_leaves_the_animal_open(food, labels, term, sold):
+    data = labeled((food, f"[시험] {food} 300g", labels))
+    assert left(data, excludes=[term]) == ({food} if sold else set())
+    said, codes = GenerationData._in_names({term}, set())
+    candidate = SimpleNamespace(
+        name=f"[시험] {food} 300g", ingredient_names=(food,), allergen_codes=frozenset(labels)
+    )
+    request = SimpleNamespace(
+        avoid_allergen_codes=frozenset(), avoid_terms=said, avoid_name_codes=codes
+    )
+    assert (avoid_exclusions(candidate, request) == []) == sold
+    review = Candidate(
+        productId="1", name=candidate.name, saleStatus="ON_SALE", soldOut=False,
+        ingredients=[{"name": food}], allergens=[{"allergenCode": code} for code in labels],
+    ).review((set(), {term}))
+    assert (review["warnings"] == []) == sold
+
+
+def test_unlabeled_cut_is_not_bought_when_the_others_say_pork():
+    data = labeled(("등심", "시험 등심 1", ["PORK"]), ("쌀", "시험 등심 2", []))
+    data["ingredients"]["SEM-P1"]["productIds"].append("P2")
+    assert "등심" not in left(data, excludes=["돼지고기"])
+    assert "등심" in left(data, excludes=["소고기"])
+
+
+def test_factory_label_does_not_make_a_named_product_pork():
+    data = labeled(("등심", "시험 한우 등심", ["PORK", "BEEF"]))
+    assert left(data, excludes=["돼지고기"]) == {"등심"}
+    data = labeled(("등심", "시험 구이용", ["PORK"]))
+    data["ingredients"]["SEM-P1"]["words"] = ["고기", "한우 등심"]
+    assert "PORK" not in GenerationData(Source.model_validate(data)).named["SEM-P1"]
+
+
+def test_homemade_dumplings_are_judged_by_their_ingredients():
+    data = pantry(("호박", [], "시험 호박"), ("다진돼지고기", [], "시험 다짐육"),
+                  dishes={"호박": "호박만두", "다진돼지고기": "고기만두"})
+    assert left(data, excludes=["돼지고기"]) == {"호박"}

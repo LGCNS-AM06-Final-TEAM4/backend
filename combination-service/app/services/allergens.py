@@ -215,9 +215,11 @@ NAME_ALLERGENS = {
     ),
     "PEANUT": ("피넛",),
     "PORK": ("베이컨", "소시지", "햄", "살라미", "프로슈토", "삼겹", "족발", "순대", "스팸", "젤라틴", "한돈",
-             "돈육", "돈등심", "돈안심", "돈민찌", "등갈비", "돈까스", "돈가스", "돈카츠", "하몽", "탕수육"),
+             "돈육", "돈등심", "돈안심", "돈민찌", "등갈비", "돈까스", "돈가스", "돈카츠", "하몽", "탕수육",
+             "잠봉", "페퍼로니", "이베리코", "흑돼지", "암퇘지", "항정살"),
     "BEEF": ("사골", "차돌", "양지", "우둔", "우삼겹", "육포", "A갈비", "찜갈비", "부챗", "한우", "치마살",
-             "홍두깨", "소등심", "소안심", "우목심", "비프", "갈비탕"),
+             "홍두깨", "소등심", "소안심", "우목심", "비프", "갈비탕", "채끝", "부채살",
+             "살치살", "토시살", "안창살", "업진살"),
     "CHICKEN": (
         "치킨", "닭", "삼계탕", "통닭", "토종닭", "닭가슴", "닭다리", "닭안심", "닭날개", "닭봉", "닭발", "닭볶음", "닭갈비",
         "닭강정",
@@ -251,11 +253,36 @@ LOOKALIKES = {
     "MILK": re.compile("성분유"),
     "BEEF": re.compile("베이비프|돼지갈비탕"),
     "PORK": re.compile(
-        "돈(?:까스|가스|카츠)소스(?!포함|동봉|증정|세트)"
+        r"만두피|햄프|돈(?:까스|가스|카츠)소스(?!\W*(?:포함|동봉|증정|세트))"
         "|(?:두부|버섯|가지|고구마|연근|가슴살|닭|닭고기|치킨|소고기|쇠고기|새우|생선|황태|북어|동태|명태|오징어)탕수육"
         "|(?:소고기|쇠고기|한우|소)등갈비"
     ),
 }
+# Cuts and dishes that do not say which animal they are from. A name with no animal in it gets the usual
+# one: "목살" is pork, "닭목살" is not. OTHER_MEAT means "some meat", for people who eat none.
+USUAL_MEAT = {
+    "PORK": re.compile("목살|앞다리|뒷다리"),
+    "BEEF": re.compile(
+        "(?<!미역)(?<!시래기)(?<!우거지)(?<!배추)(?<!나물)(?<!채소)(?<!야채)(?<!버섯)국거리"
+        "(?!용?(?:미역|시래기|우거지|배추|나물|콩나물|채소|야채|버섯))"
+    ),
+    "OTHER_MEAT": re.compile(
+        "등심|갈비살|다진고기|다짐육|고기완자|"
+        "(?<!두부)(?<!콩)(?<!버섯)(?:함박|함바그|미트볼|떡갈비|동그랑땡)"
+    ),
+}
+# Dumplings have pork in them even when the name says shrimp or kimchi.
+DUMPLING = re.compile("만두(?!피)")
+PLANT_DUMPLING = re.compile("식물성[가-힣]*?만두")  # only this one, not another in the same set
+# Meat labels also stand on flour and on beef cut in the same factory, so an exclusion reads them only
+# where they tell something the name does not: on a cut without an animal, and on mixed meat.
+UNNAMED_CUT = re.compile(
+    "고기|목살|등심|안심|앞다리|뒷다리|갈비|사태|국거리|채끝|스테이크|정육|수육|보쌈|다짐육|다진육"
+)
+MIXED_MEAT = re.compile(
+    "만두(?!피)|교자|햄(?!프)|소시지|비엔나|잠봉|페퍼로니|살라미|미트(?:볼|소스|파스타|피자|로프)|런천미트|"
+    "떡갈비|함박|함바그|패티|핫도그|완자|동그랑땡|너겟|카츠|까스|가스|탕수육|베이컨|스팸|순대"
+)
 NOT_ALLERGENS = ("호박",)  # "돼지호박" is a zucchini.
 # What a name promises to leave out: a "비건 케이크" has no egg or milk, unlike other cakes. The
 # ingredients are still judged by their own names.
@@ -343,14 +370,41 @@ def term_in(term, names):
 
 
 def name_allergen_codes(names) -> set[str]:
-    """Allergens an ingredient or dish has going by its names. No code does not mean it is safe."""
+    """Allergens an ingredient has going by its names. No code does not mean it is safe."""
     return set().union(*(
         _codes_in_name(compact(part)) - promised for name in names for part, promised in _promises(name)
     ))
 
 
+def dish_allergen_codes(name) -> set[str]:
+    """Allergens a dish name gives away. Its ingredients are listed, so the usual meat is not assumed:
+    "호박만두" made at home has no pork."""
+    return set().union(*(
+        _named_codes(compact(part)) - promised for part, promised in _promises(name)
+    ))
+
+
+ANIMALS = frozenset(with_allergen_groups({*MEAT, *SEAFOOD}))
+
+
 @lru_cache(maxsize=10_000)  # Words from users come here too, so it has a limit.
 def _codes_in_name(name) -> frozenset[str]:
+    return _named_codes(name) | _usual_meat(name)
+
+
+def _usual_meat(name) -> frozenset[str]:
+    """The meat a cut or a dumpling usually is, when the name has no animal in it."""
+    known = _named_codes(name)
+    codes = set()
+    if known.isdisjoint(ANIMALS):
+        codes = {code for code, words in USUAL_MEAT.items() if words.search(name)}
+    if known.isdisjoint(MEAT) and DUMPLING.search(PLANT_DUMPLING.sub(" ", name)):
+        codes.add("PORK")
+    return frozenset(codes)
+
+
+@lru_cache(maxsize=10_000)
+def _named_codes(name) -> frozenset[str]:
     if name.endswith(NOT_ALLERGENS):
         return frozenset()
     name = name.replace("보리새우", "새우")  # a shrimp, not barley
@@ -394,7 +448,7 @@ def _product_codes(name) -> frozenset[str]:
         code for part, promised in _promises(name) for code, words in PRODUCT_WORDS.items()
         if code not in promised
         and any(_word_in(word, part, _without_lookalikes(code, compact(part))) for word in words)
-    )
+    ).union(*(_usual_meat(compact(part)) - promised for part, promised in _promises(name)))
 
 
 def in_product_name(name, terms, codes) -> bool:
@@ -415,13 +469,35 @@ def _linked_codes(linked) -> frozenset[str]:
     return frozenset(name_allergen_codes(linked))
 
 
-def product_has(name, linked, terms, codes) -> bool:
+def names_animal(name) -> bool:
+    return not _named_codes(compact(name)).isdisjoint(ANIMALS)
+
+
+def is_unnamed_cut(names) -> bool:
+    """Whether this is meat, but no name says from which animal."""
+    return any(UNNAMED_CUT.search(compact(name)) for name in names) and not any(map(names_animal, names))
+
+
+@lru_cache(maxsize=10_000)
+def _reads_meat_label(names) -> bool:
+    parts = [
+        part for name in names for part, promised in _promises(name) if not promised.issuperset(MEAT)
+    ]
+    return is_unnamed_cut(parts) or any(
+        MIXED_MEAT.search(_without_lookalikes("PORK", compact(part))) for part in parts
+    )
+
+
+def product_has(name, linked, terms, codes, labels=()) -> bool:
     """Whether a product's name or an ingredient it is linked to is one of the foods to avoid.
 
     Recommendation, the worker and item editing all ask here, with names as they are written: the
-    spaces show where one food ends ("비건면과 새우소스").
+    spaces show where one food ends ("비건면과 새우소스"). Of the labels only meat counts here, and only
+    on food whose name leaves the animal open ("등심", "소시지"). Allergies check every label themselves.
     """
     linked = tuple(linked)
+    if not codes.isdisjoint(set(labels or ()) & set(MEAT)) and _reads_meat_label((name, *linked)):
+        return True
     return not _linked_codes(linked).isdisjoint(codes) or any(
         in_product_name(each, terms, codes) for each in (name, *linked)
     )
