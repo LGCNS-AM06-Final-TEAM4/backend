@@ -10,4 +10,8 @@ public interface SocialAccountRepository extends JpaRepository<SocialAccount, St
 
     @EntityGraph(attributePaths = "user")
     Optional<SocialAccount> findByProviderAndProviderSubject(OAuthProvider provider, String providerSubject);
+
+    /** 회원과 가입할 때 쓴 소셜 계정을 한 번에 조회합니다. */
+    @EntityGraph(attributePaths = "user")
+    Optional<SocialAccount> findFirstByUserUserIdOrderByCreatedAt(String userId);
 }
