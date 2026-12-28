@@ -432,7 +432,12 @@ def count_value(token):
 
 
 def remove_partial_counts(pattern, text):
-    return pattern.sub(lambda match: match[0] if OUR_GROUP.search(text, 0, match.start()) else " ", text)
+    def keep_group(match):
+        if OUR_GROUP.search(text, 0, match.start()) and count_value(match[1]) > 1:
+            return match[0]
+        return " "
+
+    return pattern.sub(keep_group, text)
 
 
 def without_some_diets(text):
@@ -443,9 +448,9 @@ def without_some_diets(text):
         before = text[:match.start()]
         if before.rstrip().endswith(("중", "중에서", "중에")):
             return " "
-        if OUR_GROUP.search(before):
-            return match[0]
         some = count_value(next(filter(None, match.groups())))
+        if OUR_GROUP.search(before):
+            return match[0] if some > 1 else " "
         others = SOMEONE_ELSE.findall(before + " " + text[match.end():])
         return " " if any(count_value(token or bare) > some for token, bare in others) else match[0]
 

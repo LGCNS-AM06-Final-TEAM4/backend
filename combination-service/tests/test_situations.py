@@ -511,6 +511,7 @@ def test_living_alone_is_no_age():
     ("친구들 중에 비건 한 명 있어", None, [], []),
     ("우리 세 명은 비건이야", 3, ["비건"], []),
     ("저희 두 명은 채식주의자예요", 2, ["채식"], []),
+    ("혼자 먹을 비건 저녁", 1, ["비건"], []),
     ("비건 네 명이 먹을 저녁", 4, ["비건"], []),
     ("세 명 모두 비건", 3, ["비건"], []),
     ("네 명인데 아이 한 명은 채소를 안 먹어", 4, [], []),
@@ -523,6 +524,18 @@ def test_some_guests_diets_and_everyones_allergies(text, count, excludes, allerg
     said = [word for word in ("비건", "채식", "채소") if word in text]
     merged = merge_conditions(text, rules, json.dumps({"headcount": count, "excludes": said}), today=TODAY)
     assert (merged.headcount, merged.excludes, merged.allergens) == (count, excludes, allergens)
+
+
+@pytest.mark.parametrize(("text", "diet"), [
+    ("우리 한 명은 비건이야", "비건"),
+    ("저희 한 명이 채식이에요", "채식"),
+    ("우리 비건 한 명 있어", "비건"),
+])
+def test_one_person_in_our_group_does_not_set_the_group_diet_or_size(text, diet):
+    rules = extract_rules(text, TODAY)
+    assert (rules.headcount, rules.excludes) == (None, [])
+    merged = merge_conditions(text, rules, json.dumps({"headcount": 1, "excludes": [diet]}), today=TODAY)
+    assert (merged.headcount, merged.excludes) == (None, [])
 
 
 @pytest.mark.parametrize("text", ["우리 둘 비건인데 4인분 해줘", "비건 둘이서 먹을 3인분"])
