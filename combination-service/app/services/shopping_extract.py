@@ -182,6 +182,13 @@ SENTENCE_START = re.compile(r"(?:^|[,.!?#]|[요야줘다까래]\s)\s*$")
 STAY = re.compile(r"\s*(?:그냥\s*)?(?:집|여기|밖)")
 
 
+# What can follow a food that is turned down, so that "김치" does not match in "김치찌개".
+AFTER_FOOD = (
+    r"(?=(?:이랑|랑|이나|나|와|과|도|은|는|이|가|을|를)?(?:말고|빼|제외|대신|아니라|없이|싫|안|못|먹지|먹으면|들어가면|넣으면)|"
+    r"(?:이랑|랑|이나|나|와|과|도|은|는|이|가|을|를)?(?![가-힣]))"
+)
+
+
 def split_terms(chunk):
     # 받침 뒤의 이랑만 정규화한다. 오이랑의 이는 재료명의 일부다.
     chunk = re.sub(
@@ -383,11 +390,21 @@ def extract_rules(text, today):
         c.excludes = list(dict.fromkeys(c.excludes + diets))
     if len(c.excludes) > 40 or len(c.allergens) > 40:
         raise TooManyTerms
+    # "참치김밥 말고 샌드위치" does not ask for 김밥. "김치 빼고 김치찌개" still asks for the stew.
     remaining = text
+    # "김밥 말고 참치김밥" asks for that 김밥, not for any.
+    instead = {
+        food: match[1] for food in FOODS
+        if (match := re.search(
+            rf"(?<![가-힣]){food}(?:이|가)?\s*(?:말고|대신|아니라).*?([가-힣]+{food})(?=으로|로|이|을|를|\W|$)", text
+        ))
+    }
+    for word in sorted(c.excludes, key=len, reverse=True):
+        remaining = re.sub(rf"(?<![가-힣]){re.escape(word)}{AFTER_FOOD}", " ", remaining)
     dishes = []
     for food in FOODS:
         if food in remaining and food not in c.excludes + c.allergens:
-            dishes.append(food)
+            dishes.append(instead.get(food, food))
             remaining = remaining.replace(food, "")
     if dishes:
         c.dishes = dishes
