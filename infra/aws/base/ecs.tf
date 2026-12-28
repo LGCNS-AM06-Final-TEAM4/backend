@@ -104,7 +104,7 @@ locals {
           CATALOG_SERVICE_URL = local.catalog_uri
           ORDER_SERVICE_URL   = local.order_uri
           # LLM_MODE는 넣지 않아 기본값 mock. TODO(team): live로 바꿀 때 OPENAI_API_KEY 금고 키를 먼저 넣고 연결
-        })
+        }, local.image_upload_env)
         secrets = [
           { name = "DB_PASSWORD", arn = aws_secretsmanager_secret.service["combination-service"].arn },
           local.secret_ref.redis,
@@ -217,7 +217,7 @@ resource "aws_cloudwatch_log_group" "ecs" {
 # ---------- 실행 역할 (서비스마다 따로) ----------
 # ECS가 태스크를 띄울 때 쓰는 역할: 자기 ECR 저장소에서 이미지 받기, 자기 로그 그룹에 쓰기, 자기 금고 읽기.
 # 서비스마다 나눠서 JWT 금고는 identity-service · gateway만, DB 비밀번호 금고는 그 서비스만 열 수 있게 한다.
-# 앱 코드가 AWS API를 부르는 태스크 역할(task role)은 아직 만들지 않는다 (S3 presigned 등은 별도 PR).
+# 앱 코드가 AWS API를 부르는 태스크 역할(task role)은 ECS 서비스 중 combination-service만 있다 (image_upload.tf).
 data "aws_iam_policy_document" "ecs_task_execution_trust" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -293,6 +293,7 @@ resource "aws_ecs_task_definition" "service" {
   cpu                      = each.value.cpu
   memory                   = each.value.memory
   execution_role_arn       = aws_iam_role.ecs_execution[each.key].arn
+  task_role_arn            = each.key == "combination-service" ? aws_iam_role.combination_task[0].arn : null
 
   # 이미지를 GitHub의 x86 러너에서 만들고, 사용신청서 금액도 x86 Fargate 단가 기준
   runtime_platform {
