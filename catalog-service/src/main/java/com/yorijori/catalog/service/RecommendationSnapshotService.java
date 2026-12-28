@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class RecommendationSnapshotService {
-    /** 첫 페이지를 받은 뒤 이어 받을 수 있는 시간. 이전 발행판도 이만큼 보관한다. preference 담당자 확인 전 값이다. */
+    /** 첫 페이지를 받은 뒤 이어 받을 수 있는 시간. 이전 발행판도 이만큼 보관한다. */
     static final int CURSOR_HOURS = 24;
 
     private final RecommendationReleaseRepository releases;
@@ -55,7 +55,8 @@ public class RecommendationSnapshotService {
             throw invalid();
         }
         Release release = releases.current().filter(found -> "PUBLISHED".equals(found.status()))
-                .orElseThrow(() -> new BusinessException(RecommendationErrorCode.SNAPSHOT_NOT_READY));
+                .orElseThrow(() -> new BusinessException(revoked(knownVersion)
+                        ? RecommendationErrorCode.SNAPSHOT_REVOKED : RecommendationErrorCode.SNAPSHOT_NOT_READY));
         String hash = release.manifest().get("manifestHash").asString();
         if (release.version().equals(knownVersion) && hash.equals(knownManifestHash)) {
             return new Unchanged("UNCHANGED", release.version(), hash);
@@ -77,6 +78,13 @@ public class RecommendationSnapshotService {
             throw new BusinessException(RecommendationErrorCode.SNAPSHOT_CURSOR_EXPIRED);
         }
         return page(release, cursor);
+    }
+
+    /** 줄 발행판이 없을 때 받는 쪽이 가진 판의 사용을 멈춰야 하는지 구분한다. 철회한 판은 지우지 않아 나중에도 찾을 수 있다. */
+    private boolean revoked(String knownVersion) {
+        return knownVersion != null && knownVersion.startsWith(RecommendationReleaseRepository.PREFIX)
+                && knownVersion.indexOf(0) < 0
+                && releases.find(knownVersion).filter(found -> "REVOKED".equals(found.status())).isPresent();
     }
 
     private Available page(Release release, Cursor cursor) {
