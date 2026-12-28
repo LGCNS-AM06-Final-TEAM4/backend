@@ -10,6 +10,9 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -45,5 +48,20 @@ public class WithdrawalTask {
         this.user = user;
         this.status = WithdrawalTaskStatus.PENDING;
         this.requestedAt = requestedAt;
+    }
+
+    /** @param participants 결과를 보내야 하는 서비스. 아직 결과가 없으면 끝나지 않은 것으로 봅니다 */
+    public void refreshStatus(Collection<WithdrawalAck> acks, Set<String> participants, Instant now) {
+        Set<String> done = acks.stream().filter(WithdrawalAck::isDone).map(WithdrawalAck::getServiceName)
+                .collect(Collectors.toSet());
+        if (done.size() == acks.size() && done.containsAll(participants)) {
+            if (status != WithdrawalTaskStatus.COMPLETED) {
+                this.status = WithdrawalTaskStatus.COMPLETED;
+                this.completedAt = now;
+            }
+            return;
+        }
+        this.status = acks.stream().anyMatch(WithdrawalAck::isGivenUp)
+                ? WithdrawalTaskStatus.FAILED : WithdrawalTaskStatus.PENDING;
     }
 }
