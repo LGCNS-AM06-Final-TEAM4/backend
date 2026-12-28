@@ -363,12 +363,38 @@ def test_first_home_cards_hold_two_easy_dishes_each():
     ("여섯 명이 모이는데 한 명은 비건이야", 6),
     ("네 명이서 가고 한 명은 견과류 알레르기야", 4),
     ("친구 한 명은 비건이야", None),
+    ("우리 부부랑 친구 네 명이 먹을 거야. 손님 한 명이 새우 알레르기가 있어", 6),
+    ("우리 부부랑 부모님이랑 친구 네 명 집들이", None),
+    ("부모님 네 분 모시고 우리 부부까지 여섯 명이서", 6),
+    ("우리 부부 포함 여섯 명", 6),
+    ("우리 부부 집들이", None),
+    ("친구 커플이랑 우리 커플이랑 홈파티", 4),
+    ("여자친구랑 한강 피크닉", 2),
+    ("여자친구 생일이라 여자친구랑 저녁", 2),
+    ("여자친구랑 셋이 저녁", 3),
+    ("여자친구랑 친구들이랑 캠핑", None),
+    ("여자친구랑 집들이", None),
+    ("여자친구랑 헤어져서 야식", None),
+    ("여자친구 생일", None),
+    ("남편이랑 아들 둘 데리고 캠핑", 4),
+    ("남편이랑 아들 둘이 먹을 저녁", 2),
+    ("남편이랑 아이 여섯 살이랑 저녁", None),
+    ("시부모님 모시고 남편이랑 집들이", None),
+    ("아내랑 장모님이랑 저녁", None),
+    ("우리 부부랑 친구 부부 두 쌍 초대", None),
+    ("남편이랑 둘 다 과음했어", 2),
+    ("언니랑 오빠랑 둘 다 못 먹어", None),
+    ("김밥이랑 떡볶이 둘 다 좋아", None),
+    ("여덟 명이서 하려다가 다섯 명이서 하기로 했어", 5),
+    ("두 명이 먹으려다가 세 명 더 와", None),
 ])
 def test_headcount_counts_everyone_once(text, count):
     rules = extract_rules(text, TODAY)
     assert rules.headcount == count
     if count is None and "한 명" in text:
         assert merge_conditions(text, rules, '{"headcount": 1}', today=TODAY).headcount is None
+    if count is None and "친구 네 명" in text:
+        assert merge_conditions(text, rules, '{"headcount": 4}', today=TODAY).headcount is None
 
 
 @pytest.mark.parametrize(("text", "excludes"), [
@@ -393,6 +419,7 @@ def test_one_guests_diet_and_picky_eating_are_not_exclusions(text, excludes):
 @pytest.mark.parametrize(("text", "won"), [
     ("간식 만원어치만", 10000), ("만 원 안쪽으로", 10000), ("만오천 원", 15000), ("이십만 원", 200000),
     ("십오만원", 150000), ("그것만 원해", None), ("5만원", 50000),
+    ("10만원에서 7만원으로 줄일게", 70000), ("5만원에서 8만원 정도로 올려줘", 80000), ("십만원에서 칠만원으로 바꿔줘", 70000),
 ])
 def test_money_said_in_words(text, won):
     assert extract_rules(text, TODAY).budget.amountKrw == won

@@ -74,12 +74,20 @@ COUNT = re.compile(rf"(-?\d+|{'|'.join(sorted(COUNTS, key=len, reverse=True))})\
 CORRECTION = r"(?:이|가|은|는)?\s*[,，]?\s*(?:말고|아니라|아니고|아니)\s*[,，]?\s*"
 DATE_TOKEN = r"(?:(?:다음|이번)\s*주\s*)?[월화수목금토일]요일|오늘|내일|모레|(?:\d{4}년\s*)?\d{1,2}월\s*\d{1,2}일"
 COUNT_TOKEN = rf"{RANGE.pattern}|{COUNT.pattern}"
+# "여덟 명이서 하려다가 다섯 명이서 하기로 했어": only the last number is the plan.
+COUNT_CHANGE = re.compile(
+    rf"(?:{COUNT_TOKEN})(?:이서|이|으로)?\s*[가-힣]*려(?:다가?|고\s*했는데|했는데)\s*(?=(?:{COUNT_TOKEN})(?!\s*더))"
+)
 COUNT_CORRECTION = re.compile(rf"(?:{COUNT_TOKEN}){CORRECTION}(?={COUNT_TOKEN})")
 DATE_CORRECTION = re.compile(rf"(?:{DATE_TOKEN}){CORRECTION}(?={DATE_TOKEN})")
 
 
 MONEY_TOKEN = r"\d[\d,.]*(?:\s*만)?(?:\s*\d+)?(?:\s*천)?\s*원"
 MONEY_CORRECTION = re.compile(rf"{MONEY_TOKEN}{CORRECTION}(?={MONEY_TOKEN})")
+# "10만원에서 7만원으로 줄일게". "5만원에서 7만원 사이" is a range, not a change.
+MONEY_CHANGE = re.compile(
+    rf"{MONEY_TOKEN}\s*에서\s*(?={MONEY_TOKEN}\s*(?:정도|쯤)?\s*으?로\s*(?:줄|늘|바꾸|바꿔|바꿀|변경|올리|올려|올릴|낮추|낮춰|낮출|내리|내려|내릴))"
+)
 DIGITS = {"": 0, **{word: number for number, word in enumerate("일이삼사오육칠팔구", 1)}}
 # "만 원", "만오천 원", "이십만원". "얼마만 원" is not money.
 WORD_MONEY = re.compile(
@@ -101,6 +109,7 @@ def corrected_text(text):
         text,
     )
     text = MONEY_CORRECTION.sub("", WORD_MONEY.sub(money_in_digits, text))
+    text = COUNT_CHANGE.sub("", MONEY_CHANGE.sub("", text))
     return DATE_CORRECTION.sub("", COUNT_CORRECTION.sub("", text))
 
 
@@ -286,6 +295,24 @@ AND_ME = re.compile(
     rf"(?:{COUNT.pattern}|({'|'.join(BARE_COUNTS)}))\s*(?:이랑|랑|하고|과|와)\s*[나저](?:랑|하고)?(?![가-힣])(\s*{PERSON})?"
 )
 
+WITH = r"(?:이랑|랑|하고|과|와)"
+PARTNER = r"(?:(?:여자|남자)\s*친구|여친|남친|남편|신랑|아내|와이프|애인)"
+WITH_PARTNER = re.compile(rf"{PARTNER}\s*{WITH}(?![가-힣])|(?<![가-힣])[나저]랑\s*{PARTNER}")
+OUR_COUPLE = re.compile(r"(?:우리|저희)\s*(?:커플|부부)")
+OTHER_COUPLE = re.compile(r"(?:친구|동생|누나|언니|오빠|형|동료)네?\s*(?:커플|부부)")
+# "아들 둘 데리고". "아들 둘이" can mean two in all, and "여섯 살" is an age.
+OTHERS_COUNT = re.compile(
+    rf"(?:친구|동생|동료|손님|아이|애|아들|딸|조카)(?:들)?\s*"
+    rf"(?:{COUNT.pattern}|({'|'.join(BARE_COUNTS)})(?!\s*살|째|이(?!랑)))"
+)
+UNCOUNTED = re.compile(
+    r"부모|시댁|친정|처가|친구|동생|누나|언니|오빠|(?<![가-힣])형|엄마|아빠|어머니|아버지|아이|아기|애기|"
+    r"(?<![가-힣])애(?:들|가|랑|도)|아들|딸|조카|동료|가족|식구|손님|친척|사람|"
+    r"장모|장인어른|처제|처남|처형|시누이|시동생|도련님|아주버님|아가씨|형님|이모|고모|삼촌|할머니|할아버지|룸메이트|이웃|쌍(?![가-힣])"
+)
+GUESTS = re.compile(r"집들이|파티|모임|초대|부르|불러|부를")
+APART = re.compile(r"헤어|이별|싸우|싸웠|통화")
+
 
 def count_value(token):
     return COUNTS[token] if token in COUNTS else BARE_COUNTS.get(token) or int(token)
@@ -308,6 +335,30 @@ def everyone_counts(text):
     return {count_value(token) for token in COUNT.findall(PART.sub(" ", text))}
 
 
+def headcount_of_couples(text):
+    """(were others counted besides the speaker's couple, everyone or None when that is not said)."""
+    text = re.sub(rf"(?:손님|친구|그)?\s*(?:중\s*)?{PART.pattern}", " ", text, flags=re.IGNORECASE)
+    ours, partner = OUR_COUPLE.search(text), WITH_PARTNER.search(text)
+    if bool(ours) == bool(partner) or APART.search(text):
+        return False, None
+    rest = re.sub(PARTNER, " ", OUR_COUPLE.sub(" ", text))
+    couples = len(OTHER_COUPLE.findall(rest))
+    rest = OTHER_COUPLE.sub(" ", rest)
+    counted = [count_value(token or bare) for token, bare in OTHERS_COUNT.findall(rest)]
+    rest = OTHERS_COUNT.sub(" ", rest)
+    if UNCOUNTED.search(rest) or COUNT.search(rest):
+        return bool(counted), None
+    if GUESTS.search(rest) and not couples and not counted:
+        return False, None
+    return bool(counted), 2 + 2 * couples + sum(counted)
+
+
+def both_of_us(text):
+    """"남편이랑 둘 다" is two people. "언니랑 오빠랑 둘 다" is about two others."""
+    said = re.search(rf"{PERSON}{WITH}\s*둘\s*다(?![가-힣])", text)
+    return bool(said) and len(re.findall(rf"{PERSON}{WITH}", text)) == 1
+
+
 def extract_headcount(text):
     if RANGE.search(text):
         return None
@@ -321,6 +372,9 @@ def extract_headcount(text):
         return sum(groups.values())
     if "선물" in text and (gift := GIFT.search(text)):
         return count_value(gift[1])
+    others_counted, couples = headcount_of_couples(text)
+    if others_counted:  # "우리 부부랑 친구 네 명" is six, not four.
+        return couples
     counts = everyone_counts(text)
     if counts:
         return next(iter(counts)) if len(counts) == 1 else None
@@ -328,7 +382,7 @@ def extract_headcount(text):
         return COUNTS[m[1]]
     said = next((COUNTS[k] for k in ("혼자", "둘이", "셋이", "넷이") if k in text), None)
     # A proposal is for two. The confirmation screen lets the user change it.
-    return said or (2 if re.search(r"프로포즈|프러포즈", text) and not COUNT.search(text) else None)
+    return said or (2 if both_of_us(text) else couples) or (2 if re.search(r"프로포즈|프러포즈", text) and not COUNT.search(text) else None)
 
 
 def extract_rules(text, today):
@@ -466,6 +520,9 @@ def merge_conditions(text, rules, content, *, today=None):
         rules.headcount is None and parsed.headcount is not None
         and COUNT.search(text) and parsed.headcount not in everyone_counts(text)
     ):
+        parsed.headcount = None
+    # "우리 부부랑 부모님이랑 친구 네 명": four is only a part of them.
+    if rules.headcount is None and headcount_of_couples(text) == (True, None):
         parsed.headcount = None
     parsed.situation = choose_situation(text, parsed.situation)
     for key in rules.model_fields_set - {"situation"}:
