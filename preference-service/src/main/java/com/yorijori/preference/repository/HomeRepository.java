@@ -38,10 +38,10 @@ public class HomeRepository {
     public List<Category> categories() {
         return db.query("""
                 WITH categories AS (
-                    SELECT coalesce(p.source_payload->'recommendationV2'->>'categoryId',
-                                    p.source_payload->>'categoryId') AS id,
-                           coalesce(p.source_payload->'categoryPath'->>0,p.category_leaf) AS name
-                      FROM preference.product_snapshot p JOIN preference.catalog_replica_state r USING(catalog_version)
+                    SELECT p.source_payload->'recommendationV2'->>'categoryId' AS id,
+                           p.source_payload->'recommendationV2'->>'categoryName' AS name
+                      FROM preference.product_snapshot p JOIN preference.catalog_replica_state r
+                        ON r.catalog_version=p.source_payload->'recommendationV2'->>'catalogVersion'
                      WHERE p.deleted_at IS NULL
                 )
                 SELECT id,min(name) FROM categories
@@ -179,8 +179,10 @@ public class HomeRepository {
     public List<Product> products(List<String> ids, String catalog) {
         return db.query("""
                 SELECT p.product_id,r.dictionary_version,p.source_payload->'recommendationV2'
-                FROM preference.product_snapshot p JOIN preference.catalog_replica_state r USING(catalog_version)
-                WHERE p.catalog_version=? AND p.product_id IN (SELECT jsonb_array_elements_text(?::jsonb))
+                FROM preference.product_snapshot p JOIN preference.catalog_replica_state r
+                  ON r.catalog_version=p.source_payload->'recommendationV2'->>'catalogVersion'
+                WHERE r.catalog_version=? AND p.product_id IN (SELECT jsonb_array_elements_text(?::jsonb))
+                  AND p.source_revision::text=p.source_payload->'recommendationV2'->>'productVersion'
                   AND p.deleted_at IS NULL AND p.is_sold_out IS NOT TRUE AND p.recommendable IS NOT FALSE
                   AND p.source_payload->'recommendationV2' IS NOT NULL
                 """,(r,i) -> new Product(r.getString(1),r.getString(2),json.readTree(r.getString(3))),

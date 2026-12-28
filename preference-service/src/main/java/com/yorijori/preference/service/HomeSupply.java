@@ -10,5 +10,6 @@ public interface HomeSupply {
                  long personalPosition, List<String> recentProducts, boolean list) {}
     record Batch(long version, String catalog, String policy, List<ObjectNode> cards, String nextCursor,
                  boolean exhausted) {}
+    void verifyCurrent(Batch batch);
     java.util.Optional<Batch> load(Query query);
 }

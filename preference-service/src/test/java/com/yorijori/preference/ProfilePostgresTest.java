@@ -186,6 +186,7 @@ class ProfilePostgresTest {
         jdbc.update("""
                 INSERT INTO preference.product_snapshot(product_id,name,catalog_version,source_revision,source_payload)
                 SELECT 'p'||i,'상품','c1',1,jsonb_build_object('recommendationV2',jsonb_build_object(
+                    'catalogVersion','c1','productVersion','1','ingredientInfoStatus','COMPLETE',
                     'safetyInfoStatus','COMPLETE','safetyMetadataVersion','safety-01',
                     'productId','p'||i,'recommendable',true,'saleStatus','ON_SALE',
                     'ingredientIds','[]'::jsonb,'allergenIds',CASE WHEN i=1 THEN '["EGG"]'::jsonb ELSE '[]'::jsonb END))

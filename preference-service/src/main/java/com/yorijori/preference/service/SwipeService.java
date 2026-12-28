@@ -36,6 +36,7 @@ public class SwipeService {
     private final HomeRepository home;
     private final ProfileRepository profiles;
     private final ProfileService profileService;
+    private final CatalogIndex catalogIndex;
     private final JsonMapper json;
 
     @Value("${preference.home.approved-dictionary:}")
@@ -228,11 +229,16 @@ public class SwipeService {
     }
 
     boolean safeProduct(String product, String version, JsonNode item, ProfileService.Safety safety) {
+        return catalogIndex.allows(item.path("catalogVersion").asString("")) && eligible(product,version,item,safety);
+    }
+
+    boolean eligible(String product, String version, JsonNode item, ProfileService.Safety safety) {
         return safety.ready() && !dictionary.isBlank() && dictionary.equals(version) && !metadata.isBlank()
                 && metadata.equals(item.path("safetyMetadataVersion").asString(""))
                 && product.equals(item.path("productId").asString(""))
                 && item.path("recommendable").asBoolean(false) && "ON_SALE".equals(item.path("saleStatus").asString(""))
                 && "COMPLETE".equals(item.path("safetyInfoStatus").asString(""))
+                && (safety.ingredients().isEmpty() || "COMPLETE".equals(item.path("ingredientInfoStatus").asString("")))
                 && !safety.products().contains(product) && clear(item.path("ingredientIds"), safety.ingredients())
                 && clear(item.path("allergenIds"), safety.codes());
     }

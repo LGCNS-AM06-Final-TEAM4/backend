@@ -74,15 +74,19 @@ class HomeNavigation {
         home.expose(s,slot);
     }
 
-    JsonNode products(State u, Products q) {
+    Query productsQuery(State u, Products q) {
         var s = current(u,q.sessionId(),q.epoch(),q.scopeGeneration());
         if (!"POPULAR".equals(s.mode())) throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
         if (!s.scope().equals(q.categoryId()==null ? "ALL" : q.categoryId())) throw new BusinessException(STALE_SCOPE);
         if (s.snapshot()!=Long.parseLong(q.snapshotVersion()))
             throw new BusinessException(q.cursor()!=null ? CURSOR_INVALID : ANCHOR_UNAVAILABLE);
         int limit = q.size()==null ? 20 : q.size();
-        var batch = load(u,new Query(s.user(),s.id(),s.epoch(),s.generation(),s.revision(),u.constraints(),
-                s.mode(),q.categoryId(),s.snapshot(),q.anchorProductId(),q.cursor(),limit,0,List.of(),true));
+        return new Query(s.user(),s.id(),s.epoch(),s.generation(),s.revision(),u.constraints(),
+                s.mode(),q.categoryId(),s.snapshot(),q.anchorProductId(),q.cursor(),limit,0,List.of(),true);
+    }
+
+    JsonNode products(State u, Products q, Query expected, Batch supplied) {
+        var batch = validate(u,productsQuery(u,q),expected,supplied);
         var out = json.createObjectNode().put("snapshotVersion",q.snapshotVersion()).put("anchorFallback",false)
                 .put("nextCursor",batch.nextCursor()).put("hasNext",batch.nextCursor()!=null);
         var items = out.putArray("items");
@@ -95,9 +99,14 @@ class HomeNavigation {
         return out;
     }
 
-    private Batch load(State u, Query q) {
+    Batch fetch(Query q) {
+        return supply.flatMap(provider -> provider.load(q)).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
+    }
+
+    private Batch validate(State u, Query q, Query expected, Batch b) {
+        if (!q.equals(expected)) throw new BusinessException(STALE_REVISION);
+        supply.orElseThrow().verifyCurrent(b);
         var safety = safety(u);
-        var b = supply.flatMap(provider -> provider.load(q)).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
         if (q.version()!=null && b.version()!=q.version())
             throw new BusinessException(q.cursor()!=null ? CURSOR_INVALID : ANCHOR_UNAVAILABLE);
         if (b.cards()==null || b.version()<0 || b.catalog()==null || b.policy()==null || b.policy().isBlank()
@@ -128,9 +137,10 @@ class HomeNavigation {
                 && card.path("relaxationLevel").asInt(-1)>=0 && card.path("relaxationLevel").asInt(-1)<=4;
     }
 
-    Session switchScope(State u, Scope c) {
+    record ScopePlan(Session old, boolean changed, boolean staged, Query query) {}
+
+    ScopePlan plan(State u, Scope c, String sessionId) {
         boolean create = c.sessionId()==null;
-        boolean takeover = Boolean.TRUE.equals(c.takeover());
         boolean restart = Boolean.TRUE.equals(c.restart());
         Session old = create ? null : current(u,c.sessionId(),c.epoch(),c.scopeGeneration());
         if (!create && u.revision()!=Long.parseLong(c.expectedAuthorityRevision()))
@@ -145,8 +155,31 @@ class HomeNavigation {
             throw new BusinessException(ANCHOR_UNAVAILABLE);
         if (!create && !changed && "LIST".equals(nav.path("view").asString("")) && !c.list()
                 && !restart && c.anchorProductId()==null) throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
-        String id = create ? uuid() : old.id();
+        String id = create ? sessionId : old.id();
         long generation = u.generation()+(create || changed ? 1 : 0);
+        boolean newBatch = create || changed || restart || c.anchorProductId()!=null && !sameAnchor(old,c.anchorProductId());
+        Query query = null;
+        if (newBatch) {
+            List<String> recent = new ArrayList<>();
+            nav.path("recentProducts").forEach(item -> recent.add(item.asString()));
+            query = new Query(u.user(),id,u.epoch(),generation,u.revision(),u.constraints(),c.mode(),
+                    c.categoryId(),c.snapshotVersion()==null ? null : Long.valueOf(c.snapshotVersion()),
+                    c.anchorProductId(),null,20,nav.path("personalPosition").asLong(0),recent,false);
+        }
+        return new ScopePlan(old,changed,staged,query);
+    }
+
+    Session switchScope(State u, Scope c, ScopePlan plan, Query expected, Batch supplied) {
+        var old = plan.old();
+        boolean create = old==null;
+        boolean changed = plan.changed();
+        boolean takeover = Boolean.TRUE.equals(c.takeover());
+        boolean newBatch = plan.query()!=null;
+        if (newBatch != (expected!=null)) throw new BusinessException(STALE_REVISION);
+        Batch batch = newBatch ? validate(u,plan.query(),expected,supplied) : null;
+        String id = create ? expected.session() : old.id();
+        long generation = newBatch ? expected.generation() : old.generation();
+        var nav = create ? json.createObjectNode() : old.nav();
         if (create || takeover) {
             nav.put("writerId",uuid());
             nav.remove("guideToken");
@@ -154,19 +187,10 @@ class HomeNavigation {
         nav.put("view",c.list() ? "LIST" : "CARD");
         nav.remove("safetyActionId");
         nav.remove("confirmedActionId");
-        if (staged) {
+        if (plan.staged()) {
             var action = swipes.action(old,"STAGED_SAFETY").orElseThrow();
             if (!old.id().equals(action.session())) throw new BusinessException(SAFETY_ADVANCE_REQUIRED);
             nav.put("safetyActionId",action.id());
-        }
-        boolean newBatch = create || changed || restart || c.anchorProductId()!=null && !sameAnchor(old,c.anchorProductId());
-        Batch batch = null;
-        if (newBatch) {
-            List<String> recent = new ArrayList<>();
-            nav.path("recentProducts").forEach(item -> recent.add(item.asString()));
-            batch = load(u,new Query(u.user(),id,u.epoch(),generation,u.revision(),u.constraints(),c.mode(),
-                    c.categoryId(),c.snapshotVersion()==null ? null : Long.valueOf(c.snapshotVersion()),
-                    c.anchorProductId(),null,20,nav.path("personalPosition").asLong(0),recent,false));
         }
         // 공급 검증이 실패하거나 실제 소진된 경우 기존 Pending을 확정하지 않는다.
         var pending = changed && !batch.exhausted() ? swipes.action(old,"PENDING")

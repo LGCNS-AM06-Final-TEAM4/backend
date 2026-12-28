@@ -105,13 +105,17 @@ public class ProfileRepository {
                    AND s.slot_state NOT IN ('INVALIDATED', 'CANCELLED', 'CONSUMED')
                    AND NOT EXISTS (
                        SELECT 1 FROM preference.product_snapshot p
-                       JOIN preference.catalog_replica_state r ON r.catalog_version = p.catalog_version
+                       JOIN preference.catalog_replica_state r
+                         ON r.catalog_version = p.source_payload->'recommendationV2'->>'catalogVersion'
                        JOIN preference.recommendation_snapshot n ON n.catalog_version = r.catalog_version
                        CROSS JOIN LATERAL (SELECT p.source_payload->'recommendationV2' AS item) v
                        WHERE n.snapshot_id = s.snapshot_id AND n.session_id = h.session_id AND n.user_id = h.user_id
                          AND p.product_id = s.product_id AND p.deleted_at IS NULL AND ?
                          AND r.dictionary_version = ?
                          AND v.item->>'productId' = s.product_id
+                         AND v.item->>'productVersion' = p.source_revision::text
+                         AND p.is_sold_out IS NOT TRUE AND p.recommendable IS NOT FALSE
+                         AND (? OR v.item->>'ingredientInfoStatus' = 'COMPLETE')
                          AND v.item->>'recommendable' = 'true' AND v.item->>'saleStatus' = 'ON_SALE'
                          AND v.item->>'safetyInfoStatus' = 'COMPLETE'
                          AND v.item->>'safetyMetadataVersion' = ?
@@ -123,7 +127,7 @@ public class ProfileRepository {
                    )
                 RETURNING s.product_id
                 """, String.class, user, ready && !approvedMetadata.isBlank() && !approvedDictionary.isBlank(),
-                approvedDictionary, approvedMetadata,
+                approvedDictionary, ingredients.isEmpty(), approvedMetadata,
                 codes.toArray(String[]::new), ingredients.toArray(String[]::new),
                 products.toArray(String[]::new));
         return invalidated.stream().distinct().sorted().toList();
