@@ -52,8 +52,7 @@ spring:
               predicates:
                 - Path=/api/v1/onboarding/**, /api/v1/allergens/**, /api/v1/preferences/**, /api/v1/home/**, /api/v1/wishes/**, /api/v1/seasonings/**
             - id: combination-service
-              # Python FastAPI service (port 8085), added in AI phase
-              uri: ${COMBINATION_SERVICE_URI:http://localhost:8085}
+              uri: ${COMBINATION_SERVICE_URI:lb://combination-service}
               predicates:
                 - Path=/api/v1/ai-shopping/**, /api/v1/combinations/**
             - id: order-service
