@@ -489,3 +489,9 @@ def test_homemade_dumplings_are_judged_by_their_ingredients():
     data = pantry(("호박", [], "시험 호박"), ("다진돼지고기", [], "시험 다짐육"),
                   dishes={"호박": "호박만두", "다진돼지고기": "고기만두"})
     assert left(data, excludes=["돼지고기"]) == {"호박"}
+
+
+def test_cold_noodles_hold_wheat_and_buckwheat():
+    assert {"WHEAT", "BUCKWHEAT"} <= name_allergen_codes(["냉면사리"])
+    assert "BEEF" in name_allergen_codes(["냉면육수"])
+    assert "BEEF" not in name_allergen_codes(["냉면사리"])
