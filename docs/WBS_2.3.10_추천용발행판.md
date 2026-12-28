@@ -57,6 +57,19 @@ UPDATE catalog.catalog_release SET status = 'REVOKED'
  WHERE catalog_version = (SELECT catalog_version FROM catalog.recommendation_publication);
 ```
 
+10분마다 발행하므로 같은 오류가 이전 발행판에도 있을 수 있다. 이전 판을 적용한 쪽은 그 판까지 철회해야 409를 받는다. 오류가 있는 상품으로 남아 있는 판을 확인하고, 같은 오류가 있는 버전을 모두 철회한다.
+
+```sql
+SELECT r.catalog_version, r.status, r.published_at, i.payload
+  FROM catalog.catalog_release r JOIN catalog.catalog_release_item i USING (catalog_version)
+ WHERE starts_with(r.catalog_version, 'rec-') AND i.product_id = '상품 ID'
+ ORDER BY r.published_at DESC;
+
+UPDATE catalog.catalog_release SET status = 'REVOKED' WHERE catalog_version IN ('rec-…', 'rec-…');
+```
+
+다음 판이 나온 지 24시간이 지나 지운 판은 철회할 수 없어 503으로 응답한다. 그 판을 아직 쓰는 서비스가 있으면 담당자에게 직접 알린다.
+
 상품 데이터를 고친 뒤 아래를 실행하면 다음 예약 시각에 새로 발행한다. 철회한 것과 똑같은 내용은 다시 발행하지 않는다.
 
 ```sql
