@@ -25,6 +25,7 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 @RequiredArgsConstructor
 public class WishService {
+    private final RecommendationQueue recommendations;
     private final OnboardingService transactions;
     private final OnboardingRepository users;
     private final HomeRepository home;
@@ -98,6 +99,7 @@ public class WishService {
             contributions.wishes(user,c.key(),u.epoch());
             wishes.journal(u,c);
             activity.refresh(user);
+            recommendations.changed(user);
         }
         body.put("authorityRevision",Long.toString(u.revision()+(changed ? 1 : 0)));
         body.put("wishCount",wishes.count(user));

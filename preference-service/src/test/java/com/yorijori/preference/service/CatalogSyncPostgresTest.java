@@ -7,6 +7,7 @@ import com.yorijori.common.response.ApiResponse;
 import com.yorijori.preference.client.CatalogReader;
 import com.yorijori.preference.client.CatalogSnapshotApi;
 import com.yorijori.preference.dto.HomeCommand;
+import com.yorijori.preference.dto.SwipeCommand;
 import com.yorijori.preference.repository.CatalogReplicaRepository;
 import com.yorijori.preference.repository.HomeRepository;
 import com.yorijori.preference.repository.SwipeRepository;
@@ -121,6 +122,116 @@ class CatalogSyncPostgresTest {
             }
             return ApiResponse.ok(response);
         });
+    }
+
+    private void sixProducts() throws Exception {
+        var items = new ArrayList<ObjectNode>();
+        var copies = json.createObjectNode().put("hasNext",false);
+        var rows = copies.putArray("items");
+        for (int i=1;i<=6;i++) {
+            String id = Integer.toString(i);
+            items.add(item.deepCopy().put("productId",id).put("subcategoryId","sub"+id));
+            rows.add(copy.deepCopy().put("productId",id));
+        }
+        hash=CatalogVerifier.sha256(new org.erdtman.jcs.JsonCanonicalizer(json.writeValueAsString(items)).getEncodedUTF8());
+        first.putNull("nextCursor").set("items",json.valueToTree(items));
+        ((ObjectNode)first.get("manifest")).put("manifestHash",hash).put("itemCount",6);
+        when(api.copies("test-only",Map.of("size","500"))).thenReturn(ApiResponse.ok(copies));
+        when(api.snapshot("test-only",Map.of("knownVersion","rec-a","knownManifestHash",hash)))
+                .thenReturn(ApiResponse.ok(json.createObjectNode().put("status","UNCHANGED")
+                        .put("catalogVersion","rec-a").put("manifestHash",hash)));
+        sync.refresh();
+        assertThat(index.current().personal()).hasSize(6);
+    }
+
+    @Test
+    void delayedPersonalPageCannotOverwriteNewerPublication() throws Exception {
+        sixProducts();
+        String user = unlockedUser();
+        var opened = homeService.command(user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                null,null,null,null,"PERSONAL",null,"CARD",null,null,null,null));
+        String session = opened.get("sessionId").asString();
+        String generation = opened.get("scopeGeneration").asString();
+        var request = new HomeCommand.Cards(session,generation,opened.get("nextCursor").asString(),2);
+        var entered = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var once = new java.util.concurrent.atomic.AtomicBoolean();
+        duringDisplay = () -> {
+            if (once.compareAndSet(false,true)) {
+                entered.countDown();
+                try { assertThat(resume.await(10,TimeUnit.SECONDS)).isTrue(); }
+                catch (InterruptedException e) { throw new AssertionError(e); }
+            }
+        };
+        var old = CompletableFuture.supplyAsync(() -> homeService.cards(user,request));
+        try {
+            assertThat(entered.await(10,TimeUnit.SECONDS)).isTrue();
+            db.update("UPDATE preference.user_preference SET authority_revision=authority_revision+1 WHERE user_id=?",user);
+            home.invalidateTail(user);
+            homeService.refresh(user);
+        } finally {
+            resume.countDown();
+        }
+        var page = old.get(10,TimeUnit.SECONDS);
+        assertThat(page.at("/cards/0/productId").asString()).isEqualTo("3");
+        assertThat(page.at("/cards/1/requestedSlotType").asString()).isEqualTo("EXPLORE");
+        assertThat(page.get("authorityRevision").asString()).isEqualTo("2");
+        var recovered = homeService.cards(user,new HomeCommand.Cards(session,generation,null,null));
+        assertThat(recovered.at("/cards/0")).isEqualTo(opened.at("/cards/0"));
+        assertThat(recovered.at("/cards/1")).isEqualTo(opened.at("/cards/1"));
+        assertThat(recovered.path("cards").size()).isEqualTo(6);
+        assertThat(home.seen(user,0,session)).isEmpty();
+        assertThat(db.queryForObject("SELECT count(*) FROM preference.recommendation_snapshot WHERE session_id=?",
+                Integer.class,session)).isEqualTo(2);
+    }
+
+    @Test
+    void confirmedSwipePublishesAfterCommitAndPreservesTwoProtectedTokens() throws Exception {
+        sixProducts();
+        String user=unlockedUser();
+        var opened = homeService.command(user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                null,null,null,null,"PERSONAL",null,"CARD",null,null,null,null));
+        String session=opened.get("sessionId").asString();
+        String generation=opened.get("scopeGeneration").asString();
+        String epoch=opened.get("epoch").asString();
+        var page=homeService.cards(user,new HomeCommand.Cards(session,generation,opened.get("nextCursor").asString(),2));
+        for (int i=0;i<2;i++) {
+            var card=opened.get("cards").get(i);
+            String token=card.get("cardToken").asString();
+            homeService.command(user,"IMPRESSION",new HomeCommand.Impression(UUID.randomUUID().toString(),
+                    session,generation,epoch,token,"2026-12-28T01:00:00Z"));
+            swipe.execute(user,SwipeCommand.Operation.SWIPE,new SwipeCommand(UUID.randomUUID().toString(),
+                    session,generation,epoch,Integer.toString(i+1),token,card.get("productId").asString(),
+                    SwipeCommand.Direction.RIGHT,SwipeCommand.SlotType.PERSONAL,null,null,null,null));
+        }
+        org.awaitility.Awaitility.await().atMost(10,TimeUnit.SECONDS).until(() ->
+                db.queryForObject("SELECT count(*) FROM preference.recommendation_snapshot WHERE session_id=? AND authority_revision=3",
+                        Integer.class,session)==1);
+        var after=homeService.cards(user,new HomeCommand.Cards(session,generation,null,null));
+        assertThat(after.at("/cards/0")).isEqualTo(page.at("/cards/0"));
+        assertThat(after.at("/cards/1")).isEqualTo(page.at("/cards/1"));
+        assertThat(after.get("cards").size()).isEqualTo(4);
+        assertThat(home.seen(user,0,session)).hasSize(2);
+    }
+
+    @Test
+    void returningFromListContinuesAfterAnchorWithoutWrapping() throws Exception {
+        sixProducts();
+        String user=unlockedUser();
+        var list=homeService.command(user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                null,null,null,null,"POPULAR",null,"LIST",null,null,null,null));
+        String session=list.get("sessionId").asString();
+        String generation=list.get("scopeGeneration").asString();
+        var returned=homeService.command(user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                session,generation,list.get("epoch").asString(),list.get("authorityRevision").asString(),
+                "POPULAR",null,"CARD","3",list.get("snapshotVersion").asString(),null,null));
+        assertThat(returned.at("/cards/0/productId").asString()).isEqualTo("3");
+        var page=homeService.cards(user,new HomeCommand.Cards(session,generation,returned.get("nextCursor").asString(),10));
+        assertThat(page.path("cards").size()).isEqualTo(2);
+        assertThat(page.at("/cards/0/productId").asString()).isEqualTo("5");
+        assertThat(page.at("/cards/1/productId").asString()).isEqualTo("6");
+        var end=homeService.cards(user,new HomeCommand.Cards(session,generation,page.get("nextCursor").asString(),10));
+        assertThat(end.get("exhausted").asBoolean()).isTrue();
     }
 
     private void mappedRelease() throws Exception {

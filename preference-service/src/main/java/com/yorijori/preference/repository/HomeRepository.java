@@ -100,6 +100,26 @@ public class HomeRepository {
         }
     }
 
+    public void updateSnapshot(Session s, long version) {
+        db.update("UPDATE preference.swipe_session SET snapshot_revision=?,navigation_state=?::jsonb WHERE session_id=?",
+                version,s.nav().toString(),s.id());
+    }
+
+    public void cancelReady(String session) {
+        db.update("""
+                UPDATE preference.swipe_slot SET slot_state='CANCELLED'
+                WHERE session_id=? AND slot_state='READY' AND exposed_at IS NULL
+                """,session);
+    }
+
+    public void invalidateTail(String user) {
+        db.update("""
+                UPDATE preference.swipe_session
+                SET navigation_state=navigation_state || '{"refreshTail": true}'::jsonb
+                WHERE user_id=? AND status='ACTIVE' AND navigation_state IS NOT NULL
+                """,user);
+    }
+
     public void navigate(String session, ObjectNode nav) {
         db.update("UPDATE preference.swipe_session SET navigation_state=?::jsonb WHERE session_id=?",
                 nav.toString(),session);
@@ -167,8 +187,9 @@ public class HomeRepository {
     public void assign(String session, int no, String product, String snapshot, ObjectNode ctx) {
         db.update("""
                 INSERT INTO preference.swipe_slot(session_id,slot_no,product_id,snapshot_id,slot_state,delivery_context)
-                VALUES (?,?,?,?,'FROZEN',?::jsonb)
-                """,session,no,product,snapshot,ctx.toString());
+                VALUES (?,?,?,?,?,?::jsonb)
+                """,session,no,product,snapshot,"MUTABLE".equals(ctx.path("frozenRole").asString()) ? "READY" : "FROZEN",
+                ctx.toString());
     }
 
     public void finish(Session s, String command, boolean confirmed) {

@@ -28,11 +28,13 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 @RequiredArgsConstructor
 public class HomeService {
+    private final RecommendationQueue recommendations;
     private final OnboardingService transactions;
     private final OnboardingRepository users;
     private final HomeRepository home;
     private final SwipeRepository swipes;
     private final HomeNavigation navigation;
+    private final HomeCards cards;
     private final Optional<HomeCartCounts> cart;
     private final JsonMapper json;
 
@@ -86,6 +88,40 @@ public class HomeService {
         return result;
     }
 
+    void refresh(String user) {
+        var plan = locked(user,u -> cards.read(u,null,true).plan());
+        if (plan == null) return;
+        var batch = navigation.fetch(plan.query());
+        locked(user,u -> {
+            cards.publish(u,null,plan,batch);
+            return null;
+        });
+    }
+
+    public JsonNode cards(String user, Cards query) {
+        query.validate();
+        var page = locked(user,u -> cards.read(u,query,false));
+        if (page.plan()!=null) {
+            try {
+                var batch = navigation.fetch(page.plan().query());
+                return locked(user,u -> {
+                    cards.publish(u,query,page.plan(),batch);
+                    return response(cards.read(u,query,false));
+                });
+            } catch (BusinessException e) {
+                if (e.getErrorCode()!=CARDS_NOT_READY && e.getErrorCode()!=STALE_REVISION) throw e;
+                // 표시 지연이나 다른 발행과 경합하면 현재 유효한 카드만 다시 읽는다.
+                return locked(user,u -> response(cards.read(u,query,false)));
+            }
+        }
+        return response(page);
+    }
+
+    private JsonNode response(HomeCards.Page page) {
+        if (page.response()==null) throw new BusinessException(CARDS_NOT_READY);
+        return page.response();
+    }
+
     public JsonNode products(String user, Products query) {
         var request = locked(user, u -> navigation.productsQuery(u,query));
         var batch = navigation.fetch(request);
@@ -124,6 +160,7 @@ public class HomeService {
                 Session s = navigation.switchScope(u,scope,plan,expected,batch);
                 body = navigation.response(u,s,claim(s));
                 home.navigate(s.id(),s.nav());
+                if (s.nav().path("refreshTail").asBoolean(false)) recommendations.request(user);
             } else if (c instanceof Impression display) {
                 navigation.impress(u,display);
             } else if (c instanceof Guide guide) {
