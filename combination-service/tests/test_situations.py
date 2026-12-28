@@ -487,6 +487,38 @@ def test_a_named_dish_needs_the_food_of_its_own_name():
     assert set(cards(None, dishes=["계란말이"], kitchen=menu)) == {"김치계란말이"}
 
 
+@pytest.mark.parametrize("text", [
+    "어른 두 명과 아이 다섯 살 한 명이 먹을 저녁", "어른 두 명과 다섯 살 아이 한 명", "성인 2명, 7세 아이 1명",
+])
+def test_an_age_is_not_a_number_of_people(text):
+    merged = merge_conditions(text, extract_rules(text, TODAY), '{"headcount": 3}', today=TODAY)
+    assert merged.headcount == 3
+
+
+def test_living_alone_is_no_age():
+    assert extract_rules("혼자 살고 2만원 정도", TODAY).headcount == 1
+    assert extract_rules("첫 자취야. 혼자 살아", TODAY).headcount == 1
+
+
+@pytest.mark.parametrize(("text", "count", "excludes", "allergens"), [
+    ("네 명 중 한 명 비건, 한 명 새우 알레르기", 4, [], ["새우"]),
+    ("네 명인데 비건 한 명", 4, [], []),
+    ("넷 중 하나는 비건", 4, [], []),
+    ("네 명 중 두 명 채식", 4, [], []),
+    ("비건 네 명이 먹을 저녁", 4, ["비건"], []),
+    ("세 명 모두 비건", 3, ["비건"], []),
+    ("네 명인데 아이 한 명은 채소를 안 먹어", 4, [], []),
+    ("네 명인데 다섯 살 아이가 채소를 안 먹어", 4, [], []),
+    ("네 명이고 채소를 안 먹는 아이 한 명이 있어", 4, [], []),
+])
+def test_some_guests_diets_and_everyones_allergies(text, count, excludes, allergens):
+    rules = extract_rules(text, TODAY)
+    assert (rules.headcount, rules.excludes, rules.allergens) == (count, excludes, allergens)
+    said = [word for word in ("비건", "채식", "채소") if word in text]
+    merged = merge_conditions(text, rules, json.dumps({"headcount": count, "excludes": said}), today=TODAY)
+    assert (merged.headcount, merged.excludes, merged.allergens) == (count, excludes, allergens)
+
+
 @pytest.mark.parametrize(("text", "count"), [
     ("아이 여섯에 어른 둘이야", 8),
     ("어른 여섯에 아기 하나야", 7),

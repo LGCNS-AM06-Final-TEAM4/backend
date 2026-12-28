@@ -175,10 +175,23 @@ DIETS = {
 # "여섯 명인데 한 명은 비건이야": one guest's way of eating does not change everyone's menu.
 ALL_OF_THEM = r"(?!\s*(?:모두|다|전부|전원)\s)"  # "세 명이 모두 비건이야" is about everyone.
 ONE_OF_THEM = re.compile(rf"{COUNT.pattern}(?:은|이|만|도)\s+{ALL_OF_THEM}(?:(?!{COUNT_UNIT})[^.!?,]){{0,8}}?(?:비건|채식|vegan)", re.IGNORECASE)
+# "네 명 중 한 명 비건" and "네 명인데 비건 한 명" are about one guest when more people are counted.
+SOMEONE = rf"(?:{COUNT.pattern}|(하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열)(?![가-힣]*째))"
+SOME_DIET = re.compile(
+    rf"{SOMEONE}(?:은|는|이|만|도)?\s*(?:비건|채식|vegan)|(?:비건|채식|vegan)(?:이|은|인)?\s*{SOMEONE}", re.IGNORECASE
+)
+# "아이 다섯 살 한 명": the age counts nobody. "혼자 살고" is no age.
+AGE = re.compile(
+    rf"(?<![가-힣])(?:만\s*)?(?:(?:\d+|{'|'.join(sorted(COUNTS.keys() - {'혼자'}, key=len, reverse=True))})\s*살(?!코|림)|\d+\s*세(?!\s*(?:명|분|식구|사람|트)))"
+    r"(?:짜리|배기|인데|이고|인|된)?"
+)
 # "애가 채소를 안 먹어" is picky eating, which is not a request to leave vegetables out.
+CHILD = r"(?:애|아이|아기|아들|딸|조카)(?:들)?"
+PICKY_FOOD = r"(?:채소|야채|과일|나물|반찬|밥)"
 PICKY = re.compile(
-    r"(?<![가-힣])(?:우리\s*)?(?:애|아이|아기|아들|딸|조카)(?:들)?(?:이|가|은|는)?\s*"
-    r"(채소|야채|과일|나물|반찬|밥)(?:를|을|은|는|도)?\s*(?:잘\s*)?(?:안\s*먹|먹지\s*않|싫어)[가-힣]*"
+    rf"(?<![가-힣])(?:우리\s*)?{CHILD}\s*{SOMEONE}?(?:이|가|은|는|만|도)?\s*"
+    rf"{PICKY_FOOD}(?:를|을|은|는|도)?\s*(?:잘\s*)?(?:안\s*먹|먹지\s*않|싫어)[가-힣]*"
+    rf"|{PICKY_FOOD}(?:를|을|은|는|도)?\s*(?:잘\s*)?(?:안\s*먹는|먹지\s*않는|싫어하는)\s*(?:우리\s*)?{CHILD}(?![가-힣]*\s*(?:말고|빼))(?:\s*{SOMEONE})?"
 )
 # "빼지 말고" keeps the food, and "빼빼로" is a snack. "3일 동안 먹을" is a length of time, "우동안 먹어" is not.
 EXCLUSION = r"(?:빼(?!지|빼로|로)|제외(?!하지)|(?:못|(?<!(?<!우)동)안)\s*(?:먹|드시|드셔|드신|드세)|먹지\s*않)"
@@ -369,6 +382,11 @@ PART = re.compile(
     rf"(?:{ALLERGY}|비건|채식|못\s*먹|안\s*먹)",
     re.IGNORECASE,
 )
+# "네 명 중 한 명 비건, 한 명 새우 알레르기": four in all.
+OUT_OF = re.compile(
+    rf"{SOMEONE}\s*중[^.!?]{{0,20}}?(?:{ALLERGY}|비건|채식|못\s*먹|안\s*먹)", re.IGNORECASE
+)
+SOMEONE_ELSE = re.compile(SOMEONE)
 # "선생님 세 분께 드릴 선물". "10분" and "부모님 두 분" are not everyone.
 GIFT = re.compile(
     rf"({'|'.join(sorted(COUNTS, key=len, reverse=True))})\s*분\s*(?:께|한테|에게)"
@@ -408,6 +426,18 @@ def count_value(token):
     return COUNTS[token] if token in COUNTS else BARE_COUNTS.get(token) or int(token)
 
 
+def without_some_diets(text):
+    """The text without the diet of only some guests, which does not change everyone's menu."""
+    text = ONE_OF_THEM.sub(" ", text)
+
+    def left(match):
+        some = count_value(next(filter(None, match.groups())))
+        others = SOMEONE_ELSE.findall(text[:match.start()] + " " + text[match.end():])
+        return " " if any(count_value(token or bare) > some for token, bare in others) else match[0]
+
+    return SOME_DIET.sub(left, text)
+
+
 def headcount_with_speaker(text):
     """(is the speaker counted next to a number, everyone or None when others are not counted)."""
     if together := WITH_ME.search(text):
@@ -429,7 +459,7 @@ EITHER_COUNT = re.compile(rf"{COUNT.pattern}(?:이?나|에서|\s*(?:또는|혹�
 
 
 def everyone_said(text):
-    return [count_value(token) for token in COUNT.findall(PART.sub(" ", text))]
+    return [count_value(token) for token in COUNT.findall(PART.sub(" ", without_some_diets(PICKY.sub(" ", text))))]
 
 
 def headcount_of_couples(text):
@@ -457,6 +487,7 @@ def both_of_us(text):
 
 
 def extract_headcount(text):
+    text = AGE.sub(" ", text)
     if RANGE.search(text):
         return None
     if total := re.search(rf"(?:총|전체|모두)\s*{COUNT.pattern}", text):
@@ -464,6 +495,8 @@ def extract_headcount(text):
     counted, everyone = headcount_with_speaker(text)
     if counted:
         return everyone
+    if whole := OUT_OF.search(text):
+        return count_value(whole[1] or whole[2])
     groups = {label: count_value(token or bare) for label, token, bare in GROUP_COUNT.findall(text)}
     if len(groups) > 1 and sum(label in ADULTS for label in groups) == 1:
         return sum(groups.values())
@@ -506,7 +539,7 @@ def extract_rules(text, today):
     # "고기 빼고, 새우 빼줘" is two requests, not a list that starts with "빼고".
     text = re.sub(r"(빼고|제외하고|말고|않고|못\s*먹고|안\s*먹고)\s*[,/]", r"\1.", text)
     c.allergens, _ = allergy_mentions(text)
-    text = PICKY.sub(" ", text)
+    text = PICKY.sub(" ", AGE.sub(" ", text))
     text = re.sub(
         rf"(?:이|가)\s*들어간\s*(?:건|것은|음식은|거는|거|것)?\s*(?={EXCLUSION})", " ", text
     )
@@ -527,7 +560,7 @@ def extract_rules(text, today):
             if word not in NON_TERMS and not word.endswith(("니까", "거라", "라서", "동안"))
         )
     )
-    diets = [word for word, pattern in DIETS.items() if pattern.search(ONE_OF_THEM.sub(" ", text))]
+    diets = [word for word, pattern in DIETS.items() if pattern.search(without_some_diets(text))]
     if diets:
         c.excludes = list(dict.fromkeys(c.excludes + diets))
     if len(c.excludes) > 40 or len(c.allergens) > 40:
@@ -684,8 +717,9 @@ def merge_conditions(text, rules, content, *, today=None):
         x for x in parsed.dishes if x in rules.dishes or names_a_dish(x) and not is_only_owned(x, text)
     ]
     # The rules decide these two: one guest's diet, and a child who is picky.
-    ours = {match[1] for match in PICKY.finditer(text)}
-    if ONE_OF_THEM.search(text):
+    ageless = AGE.sub(" ", text)
+    ours = {food for match in PICKY.finditer(ageless) for food in re.findall(PICKY_FOOD, match[0])}
+    if without_some_diets(ageless) != ageless:
         ours |= {"비건", "채식"}
     parsed.excludes = [x for x in parsed.excludes if x not in ours or x in rules.excludes]
     # A model can echo a denied item or an unsplit list. Keep explicit positives.
@@ -711,7 +745,7 @@ def merge_conditions(text, rules, content, *, today=None):
     if rules.headcount is None and UNCOUNTED.search(text) and not SAID_NUMBER.search(text):
         parsed.headcount = None
     # "우리 부부랑 부모님이랑 친구 네 명": four is only a part of them.
-    if rules.headcount is None and headcount_of_couples(text) == (True, None):
+    if rules.headcount is None and headcount_of_couples(ageless) == (True, None):
         parsed.headcount = None
     parsed.situation = choose_situation(text, parsed.situation)
     for key in rules.model_fields_set - {"situation"}:
