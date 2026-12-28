@@ -122,8 +122,8 @@ class UserControllerTest extends TestJwtProperties {
     }
 
     @Test
-    void myCurrentNicknameIsAvailable() throws Exception {
-        expectAvailability(check(saveMe(), "내닉네임"), "내닉네임", true, null);
+    void myCurrentNicknameIsDuplicated() throws Exception {
+        expectAvailability(check(saveMe(), "내닉네임"), "내닉네임", false, "DUPLICATED");
     }
 
     @Test
@@ -142,7 +142,7 @@ class UserControllerTest extends TestJwtProperties {
         save("요리왕", null, UserStatus.ACTIVE);
 
         expectAvailability(check(me, nfd("새이름")), "새이름", true, null);
-        expectAvailability(check(me, nfd("내닉네임")), "내닉네임", true, null);
+        expectAvailability(check(me, nfd("내닉네임")), "내닉네임", false, "DUPLICATED");
         expectAvailability(check(me, nfd("요리왕")), "요리왕", false, "DUPLICATED");
     }
 

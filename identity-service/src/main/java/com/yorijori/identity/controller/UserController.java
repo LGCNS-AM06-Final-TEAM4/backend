@@ -43,7 +43,7 @@ public class UserController {
 
     @Operation(summary = "API-ID-005 닉네임 사용 가능 여부 확인",
             description = "닉네임의 형식(한글·영문·숫자 2~10자)과 중복을 확인합니다. 형식 오류와 중복도 200으로 응답하고 "
-                    + "reason으로 구분합니다. 지금 쓰는 내 닉네임은 사용 가능으로 응답합니다. "
+                    + "reason으로 구분합니다. 지금 쓰는 내 닉네임도 중복으로 응답하므로, 닉네임을 바꾸지 않았으면 호출하지 않습니다. "
                     + "닉네임을 예약하지는 않으므로 저장할 때 다시 검사합니다.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "확인 완료")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "VALIDATION_ERROR (nickname 누락)",

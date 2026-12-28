@@ -44,18 +44,18 @@ public class UserProfileService {
                 .orElseThrow(UserProfileService::unauthorized);
     }
 
-    /** 탈퇴한 회원의 닉네임도 중복으로 봅니다. 지금 쓰는 내 닉네임은 사용할 수 있다고 응답합니다. */
+    /** 지금 쓰는 내 닉네임과 탈퇴한 회원의 닉네임도 중복으로 봅니다. */
     @Transactional(readOnly = true)
     public NicknameAvailabilityResponse checkNickname(String userId, String input) {
         // 자모가 풀린 한글(NFD)이 와도 저장된 닉네임과 같은 형태(NFC)로 비교합니다.
         String nickname = Normalizer.normalize(input, Normalizer.Form.NFC);
-        UserAccount me = users.findById(userId)
-                .filter(user -> user.getStatus() == UserStatus.ACTIVE)
-                .orElseThrow(UserProfileService::unauthorized);
+        if (!users.existsByUserIdAndStatus(userId, UserStatus.ACTIVE)) {
+            throw unauthorized();
+        }
         if (!NICKNAME_FORMAT.matcher(nickname).matches()) {
             return NicknameAvailabilityResponse.unavailable(nickname, Reason.INVALID_FORMAT);
         }
-        if (!nickname.equals(me.getNickname()) && users.existsByNickname(nickname)) {
+        if (users.existsByNickname(nickname)) {
             return NicknameAvailabilityResponse.unavailable(nickname, Reason.DUPLICATED);
         }
         return NicknameAvailabilityResponse.available(nickname);
