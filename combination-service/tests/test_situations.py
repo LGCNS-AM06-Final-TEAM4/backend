@@ -649,3 +649,44 @@ def test_a_day_for_sweets_never_offers_a_meal():
 def test_leaving_an_ingredient_out_keeps_the_dish():
     rules = extract_rules("치즈 안 들어간 피자", TODAY)
     assert (rules.excludes, rules.dishes) == (["치즈"], ["피자"])
+
+
+@pytest.mark.parametrize(("text", "answer", "excludes", "dishes"), [
+    ("초밥 해 먹을래. 간장이랑 와사비는 있어.", {"excludes": ["간장", "와사비"], "dishes": ["초밥"]}, [], ["초밥"]),
+    ("떡국 끓일래. 사골 육수랑 김은 집에 있어.", {"excludes": ["사골 육수", "김"], "dishes": ["떡국"]}, [], ["떡국"]),
+    ("맥주는 냉장고에 있으니까 저녁만", {"excludes": ["맥주"]}, [], []),
+    ("냉장고에 계란이랑 두부가 남았는데 뭐 해 먹지", {"dishes": ["계란", "두부"]}, [], []),
+    ("미역국은 꼭 있어야 해", {"dishes": ["미역국"]}, [], ["미역국"]),
+    ("연어는 못 먹는 친구가 있어", {"excludes": ["연어"]}, ["연어"], []),
+    ("된장은 있어. 두부는 빼줘", {"excludes": ["된장", "두부"]}, ["두부"], []),
+    ("불도 못 써", {"excludes": ["불"]}, [], []),
+    ("추석에 명절 음식 조금", {"dishes": ["명절 음식"]}, [], []),
+    ("담백한 한식으로 저녁", {"dishes": ["담백한 한식", "저녁 메뉴"]}, [], []),
+    ("전복 요리 해줘", {"dishes": ["전복 요리"]}, [], ["전복 요리"]),
+    ("전복은 꼭 넣고 싶어", {"excludes": ["전복"]}, [], []),
+    ("땅콩 알레르기가 있어", {"excludes": ["땅콩"]}, [], []),
+    ("버터랑 파스타 면은 있어", {"dishes": ["파스타"]}, [], []),
+    ("바로 먹을 수 있는 걸로", {"dishes": ["바로 먹을 수 있는 음식", "집들이"]}, [], []),
+    ("친구 케이크를 만들 거야. 설탕은 집에 있고", {"dishes": ["케이크"], "excludes": ["설탕"]}, [], ["케이크"]),
+    ("보드게임 하면서 먹을 거", {"dishes": ["보드게임", "브라이덜 샤워", "글램핑"]}, [], []),
+    ("속이 쓰려", {"dishes": ["자극 없는 음식", "간단하게 먹을 음식", "한식 상", "따뜻한 먹을 거"]}, [], []),
+    ("맛있는 거", {"dishes": ["국물 요리", "호박 디저트", "전 요리", "냉이된장국", "마라샹궈", "붕어빵", "해장국"]}, [],
+     ["국물 요리", "호박 디저트", "전 요리", "냉이된장국", "마라샹궈", "붕어빵", "해장국"]),
+    ("캠핑 가서 먹을래", {"dishes": ["캠핑 바베큐", "김장 수육", "크리스마스 홈파티", "브라이덜 샤워", "생신상"]}, [], ["캠핑 바베큐", "김장 수육"]),
+    ("기름진 건 좀 그래", {"excludes": ["기름진 거"]}, ["기름진 음식"], []),
+    ("도시락으로 김밥", {"dishes": ["도시락", "김밥"]}, [], ["김밥"]),
+])
+def test_model_answer_keeps_only_unwanted_foods_and_real_dishes(text, answer, excludes, dishes):
+    merged = merge_conditions(text, extract_rules(text, TODAY), json.dumps(answer), today=TODAY)
+    assert (merged.excludes, merged.dishes) == (excludes, dishes)
+
+
+@pytest.mark.parametrize(("text", "guess", "count"), [
+    ("부모님 모시고 집들이", 4, None),
+    ("아이랑 쿠키 만들래", 2, None),
+    ("추석에 부모님이랑 오빠네 부부가 와", 5, None),
+    ("부모님이랑 셋이 저녁", 3, 3),
+])
+def test_model_does_not_guess_how_many_people(text, guess, count):
+    answer = json.dumps({"headcount": guess})
+    assert merge_conditions(text, extract_rules(text, TODAY), answer, today=TODAY).headcount == count

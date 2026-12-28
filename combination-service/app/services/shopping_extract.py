@@ -11,6 +11,7 @@ from openai import APITimeoutError, AsyncOpenAI
 from app.schemas.shopping import Budget, Conditions
 from app.services.allergens import GROUP_TERM_TO_CODES, name_allergen_codes
 from app.services.situations import (
+    DISH_ENDING,
     DISH_KINDS,
     SITUATION_LABELS,
     SITUATIONS,
@@ -398,6 +399,7 @@ UNCOUNTED = re.compile(
     r"(?<![가-힣])애(?:들|가|랑|도)|아들|딸|조카|동료|가족|식구|손님|친척|사람|"
     r"장모|장인어른|처제|처남|처형|시누이|시동생|도련님|아주버님|아가씨|형님|이모|고모|삼촌|할머니|할아버지|룸메이트|이웃|쌍(?![가-힣])"
 )
+SAID_NUMBER = re.compile(rf"{COUNT.pattern}|하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|혼자|\d+\s*(?:명|인|분|식구)")
 GUESTS = re.compile(r"집들이|파티|모임|초대|부르|불러|부를")
 APART = re.compile(r"헤어|이별|싸우|싸웠|통화")
 
@@ -543,7 +545,7 @@ def extract_rules(text, today):
         remaining = re.sub(rf"(?<![가-힣]){re.escape(word)}{AFTER_FOOD}", " ", remaining)
     dishes = []
     for food in FOODS:
-        if food in remaining and food not in c.excludes + c.allergens:
+        if food in remaining and food not in c.excludes + c.allergens and not is_owned(food, text):
             dishes.append(instead.get(food, food))
             remaining = remaining.replace(food, "")
     if dishes:
@@ -569,6 +571,60 @@ def model_resolves_choice(key, parsed, text, today):
                 parsed.date = None
             return True
     return False
+
+
+# "집에 있어", "챙겨 갈게", "냉장고에 남았는데". "꼭 있어야 해" asks for the food instead.
+OWNED = (
+    r"(?:있(?:어(?!야|도)|고|으니|음|습니다|거든|지(?!\s*않)|는데|네|다)|챙겨|챙길|가져\s*[가갈간]|들고\s*[가갈간]|"
+    r"남(?:았|아\s*있|은\s*게)|사\s*(?:뒀|놨|놓았|두었)|(?:따|캐)\s*(?:왔|온))"
+)
+# Between the food and "있어": someone with an allergy, or another clause.
+NOT_OWNED = re.compile(
+    rf"{ALLERGY}|{EXCLUSION}|(?<![가-힣])(?:사람|친구|손님|애|아이|분|동생|동료)(?:들)?(?:이|가|은|는|도)?(?![가-힣])|[가-힣]고\s"
+)
+# Kinds of food and moments to eat. No recipe is called that, so as a dish it would leave no card.
+KIND_OF_FOOD = re.compile(
+    r"음식|요리|식사|메뉴|먹거리|먹을\s*(?:거|것|거리)|한\s*(?:상|끼)|상차림|간식|안주|도시락|브런치|야식|다과|디저트|"
+    r"거|것|상|밥|축구|야구|농구|샤워|아침|점심|저녁|한식|양식|중식|일식|분식|해장|비상\s*식량|보급식|반찬|밑반찬|메인|집밥|보양식|밀프렙|식단|핑거\s*푸드"
+)
+# "국물 요리" and "호박 디저트" say what the dish is made of, though no allergen or dish has that name.
+MADE_FROM = frozenset({"국물", "채소", "야채", "과일", "버섯", "호박", "단호박", "감자", "고구마", "전"})
+KITCHEN = re.compile(r"불|오븐|전자레인지|에어프라이어|버너|설거지")
+
+
+def is_owned(word, text):
+    """Whether the user has this food at home, so it is neither unwanted nor asked for."""
+    name = r"\s*".join(map(re.escape, re.sub(r"\s", "", word)))
+    return any(
+        not NOT_OWNED.search(match[1])
+        for match in re.finditer(rf"(?<![가-힣]){name}(?=((?:이랑|랑|하고|와|과|은|는|이|가|도|을|를)?(?:[\s,][^.!?]{{0,20}}?)?)\s*{OWNED})", text)
+    )
+
+
+def is_wanted(word, text):
+    """"전복은 꼭 넣고 싶어" asks for the food."""
+    return bool(re.search(
+        rf"{re.escape(word)}(?:은|는|을|를|이|가|도)?\s*(?:(?:꼭|반드시|많이)\s*)?(?:넣(?:고|어|을|자|되)|있어야|들어가야|들어갔으면)", text
+    ))
+
+
+def names_a_dish(word):
+    """"명절 음식", "가벼운 간식" and "보드게임" are no dishes, "전복 요리" is one."""
+    *before, last = word.split() or [""]
+    if KIND_OF_FOOD.fullmatch(word):
+        return False
+    if KIND_OF_FOOD.fullmatch(last):
+        return any(
+            is_food(part) or part in MADE_FROM for part in before
+            if not KIND_OF_FOOD.fullmatch(part) and not part.endswith("하게")  # "간단하게" has no 게
+        )
+    if is_food(word) or DISH_ENDING.search(word):
+        return True
+    if not (occasion := find_situation(word)):
+        return True
+    # "캠핑 바베큐" is a dish with the occasion before it.
+    dish = re.sub(occasion.pattern, "", word).strip()
+    return dish not in ("", word) and not KIND_OF_FOOD.fullmatch(dish) and not find_situation(dish)
 
 
 def merge_conditions(text, rules, content, *, today=None):
@@ -604,6 +660,18 @@ def merge_conditions(text, rules, content, *, today=None):
             for x in parsed.excludes
         )
     )
+    # "매운 거" is stored like "매운 음식".
+    parsed.excludes = list(dict.fromkeys(re.sub(r"\s(?:거|것|건)$", " 음식", x) for x in parsed.excludes))
+    parsed.excludes = [
+        x for x in parsed.excludes
+        if x in rules.excludes or not (
+            is_owned(x, text) or is_wanted(x, text) or KITCHEN.fullmatch(x)
+            or x in rules.allergens  # an allergy already keeps it out
+        )
+    ]
+    parsed.dishes = [
+        x for x in parsed.dishes if x in rules.dishes or names_a_dish(x) and not is_owned(x, text)
+    ]
     # The rules decide these two: one guest's diet, and a child who is picky.
     ours = {match[1] for match in PICKY.finditer(text)}
     if ONE_OF_THEM.search(text):
@@ -627,6 +695,9 @@ def merge_conditions(text, rules, content, *, today=None):
         # "남자 2명, 여자 3명" adds up. "2명 또는 3명" does not.
         and (EITHER_COUNT.search(text) or parsed.headcount != sum(everyone_said(text)))
     ):
+        parsed.headcount = None
+    # "부모님 모시고": nobody said how many, so the user is asked.
+    if rules.headcount is None and UNCOUNTED.search(text) and not SAID_NUMBER.search(text):
         parsed.headcount = None
     # "우리 부부랑 부모님이랑 친구 네 명": four is only a part of them.
     if rules.headcount is None and headcount_of_couples(text) == (True, None):
@@ -686,6 +757,10 @@ async def extract(text, settings, metrics=None):
                         "김밥 말고 참치김밥처럼 원하는 요리 이름에 들어 있는 말은 넣지 않는다. "
                         "비건, 채식, 글루텐 프리는 풀어 쓰지 말고 그 말 그대로 excludes에 넣는다. "
                         "여러 명 중 일부만 비건이나 채식이면 excludes에 넣지 않는다. "
+                        "집에 있거나 챙겨 간다고 한 재료는 excludes와 dishes에 넣지 않는다. "
+                        "먹거나 만들고 싶다고 한 요리는 김치찌개, 케이크, 쿠키, 고기구이처럼 이름을 dishes에 넣는다. "
+                        "한식, 간식, 도시락, 명절 음식 같은 음식 종류나 상황은 dishes에 넣지 않는다. "
+                        "부모님이나 아이가 몇 명인지 말하지 않으면 headcount를 추측하지 않고 생략한다. "
                         "아이가 채소를 안 먹는다는 편식 이야기는 excludes에 넣지 않는다. "
                         "아이와 아기, 선물을 받는 사람도 인원에 넣는다. 2박 3일 같은 기간은 인원이 아니다. "
                         f"situation은 뜻이 맞으면 다음 중 하나로 쓴다: {SITUATION_LABELS}. "
