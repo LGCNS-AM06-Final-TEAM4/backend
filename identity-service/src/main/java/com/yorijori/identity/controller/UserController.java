@@ -4,20 +4,29 @@ import com.yorijori.common.response.ApiResponse;
 import com.yorijori.identity.config.ApiPaths;
 import com.yorijori.identity.dto.MyProfileResponse;
 import com.yorijori.identity.dto.NicknameAvailabilityResponse;
+import com.yorijori.identity.dto.ProfileUpdateRequest;
+import com.yorijori.identity.dto.ProfileUpdateResponse;
+import com.yorijori.identity.service.ProfileUpdateService;
 import com.yorijori.identity.service.UserProfileService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.io.IOException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
-@Tag(name = "회원", description = "API-ID-004~005 · 내 프로필 조회, 닉네임 확인")
+@Tag(name = "회원", description = "API-ID-004~006 · 내 프로필 조회·수정, 닉네임 확인")
 @RestController
 @RequestMapping(ApiPaths.USERS)
 @RequiredArgsConstructor
@@ -26,6 +35,7 @@ public class UserController {
     private static final String UNAUTHORIZED_DESC = "UNAUTHORIZED (로그인하지 않았거나 탈퇴한 사용자)";
 
     private final UserProfileService userProfileService;
+    private final ProfileUpdateService profileUpdateService;
 
     @Operation(summary = "API-ID-004 내 프로필 조회",
             description = "로그인한 사용자의 닉네임, 프로필 사진, 소셜 로그인 제공자를 조회합니다. "
@@ -57,5 +67,38 @@ public class UserController {
             @Parameter(hidden = true) @AuthenticationPrincipal String userId,
             @Parameter(description = "확인할 닉네임", example = "요리왕") @RequestParam String nickname) {
         return ApiResponse.ok(userProfileService.checkNickname(userId, nickname));
+    }
+
+    @Operation(summary = "API-ID-006 내 프로필 수정",
+            description = "닉네임과 프로필 사진 중 바꿀 항목만 보냅니다. 보내지 않은 항목은 그대로 둡니다. "
+                    + "지금 쓰는 닉네임을 그대로 보내면 바꾸지 않은 것으로 봅니다.")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "수정 성공")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "INVALID_NICKNAME_FORMAT (닉네임 형식 오류) / "
+            + "IMAGE_TYPE_NOT_ALLOWED (PNG·JPG·JPEG가 아님) / NO_CHANGES (바뀐 항목 없음) / VALIDATION_ERROR (요청 형식 오류)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = UNAUTHORIZED_DESC,
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "NICKNAME_DUPLICATED (이미 쓰고 있는 닉네임)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "413", description = "IMAGE_TOO_LARGE (사진이 5MB를 넘음)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "415", description = "UNSUPPORTED_MEDIA_TYPE (multipart/form-data가 아님)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "500", description = "INTERNAL_ERROR (예상하지 못한 서버 오류)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "SERVICE_UNAVAILABLE (사진을 저장하지 못함)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @PatchMapping(value = "/me", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<ProfileUpdateResponse> updateMyProfile(
+            @Parameter(hidden = true) @AuthenticationPrincipal String userId,
+            @ModelAttribute ProfileUpdateRequest request) throws IOException {
+        MultipartFile file = request.profileImage();
+        byte[] image = isSelected(file) ? file.getBytes() : null;
+        return ApiResponse.ok(profileUpdateService.update(userId, request.nickname(), image));
+    }
+
+    // 파일을 고르지 않은 폼은 이름 없는 빈 파일을 보냅니다.
+    private static boolean isSelected(MultipartFile file) {
+        return file != null && !(file.isEmpty() && !StringUtils.hasText(file.getOriginalFilename()));
     }
 }
