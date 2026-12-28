@@ -101,7 +101,7 @@ variable "data_stage_enabled" {
     켠 뒤에 false로 되돌리면 RDS · Valkey가 삭제 대상이 되니 되돌리지 않는다.
   EOT
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "db_instance_class" {
@@ -186,7 +186,7 @@ variable "run_stage_enabled" {
     켠 뒤에 false로 되돌리면 ③단계 리소스가 모두 삭제 대상이 되니 되돌리지 않는다.
   EOT
   type        = bool
-  default     = false
+  default     = true
 
   validation {
     condition     = !var.run_stage_enabled || var.data_stage_enabled
