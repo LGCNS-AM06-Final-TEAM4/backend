@@ -4,6 +4,7 @@ Recipe generation and item editing share these rules, so both judge a condition 
 """
 
 import re
+import unicodedata
 from functools import lru_cache
 
 # Aligns with preference-service OnboardingCatalog.java (ADR-0001-2026-12-18-FINAL)
@@ -257,9 +258,12 @@ LETTER_AFTER = (
 )
 SCALLIONS = ("대파", "쪽파", "실파")
 
-# One name can sell several foods: "비건면 + 새우소스 세트". Only the food next to a promise has it.
-FOOD_BREAK = re.compile(r"[+&/,·]|(?:와|과|랑|및)\s")
-BUNDLE = re.compile(r"세트|묶음|모음|패키지|구성")
+# One name can sell several foods: "비건면 + 새우소스". Only the food next to a promise has it.
+FOOD_BREAK = re.compile(r"[+&/,·・、|]|(?:와|과|랑|및)\s")
+# Several foods, often without a border: "비건면 새우소스 1+1 세트", "비건면 (새우소스 동봉)". The name
+# does not say which of them a promise is about, so it counts for none.
+BUNDLE = re.compile(r"세트|묶음|모음|패키지|구성|동봉|증정|(?<!배송비)(?<!배송비 )포함")
+NOT_VEGAN = re.compile(r"[논넌]비건|비건(?:이)?아[님닌니]")
 
 
 def compact(text):
@@ -267,18 +271,19 @@ def compact(text):
     return "".join(text.split()).replace("치맛살", "치마살")
 
 
+def _promised(part) -> frozenset[str]:
+    """Allergens one part of a name promises to leave out."""
+    text = NOT_VEGAN.sub("", compact(part))
+    return frozenset().union(*(codes for label, codes in FREE_FROM.items() if label in text))
+
+
 def _promises(text) -> list[tuple[str, frozenset[str]]]:
     """[(part of a name, allergens that part promises to leave out)]"""
-    labels = {label for label in FREE_FROM if label in compact(text).replace("논비건", "")}
-    if not labels:
+    if BUNDLE.search(text) or not any(label in compact(text) for label in FREE_FROM):
         return [(text, frozenset())]
-    parts = [part for part in FOOD_BREAK.split(text) if part.strip()]
-    if BUNDLE.search(text) and len(parts) == 1:
-        return [(text, frozenset())]  # It does not say which of its foods the promise is about.
-    return [
-        (part, frozenset().union(*(FREE_FROM[label] for label in labels if label in compact(part))))
-        for part in parts
-    ]
+    # NFKC turns the wide "＋" and "＆" into the usual ones.
+    parts = FOOD_BREAK.split(unicodedata.normalize("NFKC", text))
+    return [(part, _promised(part)) for part in parts if part.strip()]
 
 
 @lru_cache(maxsize=1_000)
