@@ -233,15 +233,28 @@ class GenerationData:
         ]
 
     def _for_dish(self, dish, recipes, turn):
-        for matches in (
-            [r for r in recipes if compact(r.name).endswith(dish)],
-            [r for r in recipes if dish in compact(r.name)],
-        ):
+        named = [r for r in recipes if dish in compact(r.name)]
+        ending = [r for r in named if compact(r.name).endswith(dish)]
+        # "짜장면" means the plain one, and one without noodles only when nothing else is left.
+        complete = [[r for r in matches if self._complete(dish, r)] for matches in (ending, named)]
+        for matches in (*complete, ending, named):
             if matches:
-                return self._turn(self._ranked(matches), turn)
+                plain_first = sorted(self._ranked(matches), key=lambda r: compact(r.name) != dish)
+                return self._turn(plain_first, turn)
         return None
 
     def _for_situation(self, situation, recipes, turn):
+        """The dishes of one card, or None. A card has one dish unless the situation asks for more.
+
+        Then there are only as many different cards as full sets of dishes.
+        """
+        known, rows = find_situation(situation), self._distinct(self._situation_recipes(situation, recipes))
+        size = known.dishes_per_card if known else 1
+        count = min(len(rows) // size, len(TYPES))
+        return rows[turn % count :: count][:size] if count else None
+
+    def _situation_recipes(self, situation, recipes):
+        """Recipes that fit the situation, best first."""
         known = find_situation(situation)
         # A cake is never suggested on its own (autoPick), but a birthday asks for one.
         options = [
@@ -251,7 +264,7 @@ class GenerationData:
         # One dish per entry first, then the next best of the same entries.
         chosen = [row for place in zip_longest(*options) for row in place if row is not None]
         if known and known.baking:  # A meal is no answer to "I want to bake".
-            return self._turn(chosen, turn) if chosen else None
+            return chosen
         automatic = [
             recipe for recipe in recipes
             if recipe.autoPick and self._made_of(compact(recipe.name), recipe)
@@ -262,21 +275,31 @@ class GenerationData:
             if title and title in compact(row.title) for key in row.recipeIds
         }
         chosen += self._ranked(recipe for recipe in automatic if recipe.recipeId in pool)
-        chosen += self._ranked(automatic)
-        return self._turn(chosen, turn) if chosen else None
+        return chosen + self._ranked(automatic)
 
     def _for_menu(self, word, recipes):
         """Recipes for a dish of the situation: the plain one, then the ones fit to be suggested."""
         found = [
             recipe for recipe in self._ranked(recipes)
-            if compact(recipe.name).endswith(word) and self._made_of(word, recipe)
+            if compact(recipe.name).endswith(word) and self._complete(word, recipe)
         ]
         return sorted(found, key=lambda r: (compact(r.name) != word, not r.autoPick))
 
+    def _complete(self, dish, recipe):
+        """Has the food of the dish asked for and of its own name: 참치계란말이 needs 참치 too."""
+        return self._made_of(dish, recipe) and self._made_of(compact(recipe.name), recipe)
+
     @staticmethod
     def _made_of(dish, recipe):
-        """False when the source left out the food that makes the dish, like the pasta of a 파스타."""
-        needed = [re.compile(food) for name, food in MADE_OF.items() if dish.endswith(name)]
+        """False when the source left out the food that makes the dish, like the pasta of a 파스타.
+
+        A dish is named by the end of its name (치킨무 is no 치킨), a food like 참치 anywhere in it.
+        """
+        needed = [
+            re.compile(food) for name, food in MADE_OF.items()
+            if dish.endswith(name) and not (name == "수육" and dish.endswith("탕수육"))
+            or name == food and name in dish
+        ]
         return all(any(food.search(compact(line.name)) for line in recipe.lines) for food in needed)
 
     @staticmethod
@@ -286,12 +309,16 @@ class GenerationData:
         )
 
     @staticmethod
-    def _turn(ranked, turn):
-        """The four cards of a request get different recipes when there are enough of them."""
+    def _distinct(ranked):
         distinct = {}
         for recipe in ranked:
             distinct.setdefault(compact(recipe.name), recipe)
-        return list(distinct.values())[turn % min(len(distinct), len(TYPES))]
+        return list(distinct.values())
+
+    def _turn(self, ranked, turn):
+        """The four cards of a request get different recipes when there are enough of them."""
+        rows = self._distinct(ranked)
+        return rows[turn % min(len(rows), len(TYPES))]
 
     def _selected(self, card_type, conditions, mode):
         """The recipes behind one card and the conditions used, or None."""
@@ -320,11 +347,12 @@ class GenerationData:
             if None in selected and known and known.baking:
                 # Bake the requested dishes that are possible. Only when none is (no vegan cake
                 # exists), offer another one. The card title names the dish.
-                selected = [recipe for recipe in selected if recipe] or [
-                    self._for_situation(conditions["situation"], recipes, turn)
-                ]
+                selected = (
+                    [recipe for recipe in selected if recipe]
+                    or self._for_situation(conditions["situation"], recipes, turn) or [None]
+                )
         else:
-            selected = [self._for_situation(conditions["situation"], recipes, turn)]
+            selected = self._for_situation(conditions["situation"], recipes, turn) or [None]
         # Never silently drop or replace a dish the user asked for.
         if any(recipe is None for recipe in selected):
             return None
