@@ -216,6 +216,35 @@ class RecommendationSnapshotPostgresTest {
     }
 
     @Test
+    void revokedKnownReleaseIsDistinguishedFromNoRelease() throws Exception {
+        String hash = "0".repeat(64);
+        error(call("knownVersion", "rec-unknown", "knownManifestHash", hash), 503, "SNAPSHOT_NOT_READY");
+
+        JsonNode first = publish();
+        String old = first.get("catalogVersion").asString();
+        jdbc.execute("UPDATE catalog.product SET price_krw=9000 WHERE product_id='2'");
+        JsonNode second = publish();
+        String[] known = {"knownVersion", second.get("catalogVersion").asString(),
+                "knownManifestHash", second.at("/manifest/manifestHash").asString()};
+        jdbc.update("UPDATE catalog.catalog_release SET status='REVOKED' WHERE catalog_version=?", known[1]);
+        error(call(known), 409, "SNAPSHOT_REVOKED");
+        // 철회되지 않은 이전 판, 모르는 버전, 적재 배치 기록은 철회로 알리지 않는다.
+        jdbc.execute("UPDATE catalog.catalog_release SET status='REVOKED' WHERE catalog_version='batch-1'");
+        for (String version : List.of(old, "rec-unknown", "batch-1", "rec-\0")) {
+            error(call("knownVersion", version, "knownManifestHash", hash), 503, "SNAPSHOT_NOT_READY");
+        }
+
+        // 발행을 다시 시작하려고 현재 판을 비운 동안에도 철회로 알리고, 새 판이 나오면 바로 새 판을 준다.
+        jdbc.execute("DELETE FROM catalog.recommendation_publication");
+        error(call(known), 409, "SNAPSHOT_REVOKED");
+        jdbc.execute("UPDATE catalog.product SET price_krw=8000 WHERE product_id='2'");
+        publisher.publish();
+        JsonNode replaced = data(known);
+        assertThat(replaced.get("status").asString()).isEqualTo("AVAILABLE");
+        assertThat(replaced.get("catalogVersion").asString()).isNotIn(old, known[1]);
+    }
+
+    @Test
     void cursorExpiresAndReleaseIsDeletedAfterItsRetention() throws Exception {
         publisher.publish();
         JsonNode page = data("size", "1");
