@@ -1,9 +1,11 @@
 """Allergy wording from the user's sentence to the recipes and products it rules out."""
 
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
+from app.services.combination_calculator import avoid_exclusions
 from app.services.edit_catalog import Candidate, normalize_allergy_codes
 from app.services.generation_data import GenerationData, Source
 from app.services.shopping_extract import extract_rules, merge_conditions
@@ -87,7 +89,8 @@ def test_product_that_names_a_fish_is_not_bought_for_another_ingredient():
     data["products"]["0000502"]["name"] = "시험 멸치 간장"
     built = build(data=data, dishes=["파프리카파스타"], allergens=["생선"])
     # The worker checks these words again on the names Catalog returns.
-    assert {"생선", "멸치", "연어"} <= set(built["avoid"]["terms"])
+    assert built["avoid"]["terms"] == ["생선"]
+    assert "OTHER_FISH" in built["avoid"]["nameCodes"]
     assert {"FISH", "MACKEREL"} <= set(built["avoid"]["allergenCodes"])
     supplier = GenerationData(Source.model_validate(data))
     assert "0000502" in supplier._blocked(set(), {"생선"})[1]
@@ -99,7 +102,77 @@ def test_gluten_free_products_are_kept():
     data["recipes"] = [recipe("R-ONION", "양파구이", line(1, "양파", "ONION"))]
     data["situations"] = []
     assert picked(data=data, dishes=["양파구이"], excludes=["글루텐"]) == "R-ONION"
-    assert build(data=data, dishes=["양파구이"], excludes=["글루텐"])["avoid"]["terms"] == []
+    avoid = build(data=data, dishes=["양파구이"], excludes=["글루텐"])["avoid"]
+    assert (avoid["terms"], avoid["nameCodes"]) == ([], ["BARLEY", "WHEAT"])
+
+
+# The ingredient's own name says nothing about what is in the product.
+@pytest.mark.parametrize(("product", "conditions", "sold"), [
+    ("새우소스", {"allergens": ["갑각류"]}, False),
+    ("새우소스", {"allergens": ["새우"]}, False),
+    ("새우소스", {"allergens": ["게"]}, True),  # shrimp is not crab
+    ("랍스터 소스", {"allergens": ["갑각류"]}, False),
+    ("바지락 소스", {"allergens": ["조개류"]}, False),
+    ("호두 소스", {"allergens": ["견과류"]}, False),
+    ("치즈 소스", {"allergens": ["유제품"]}, False),
+    ("새우소스", {"excludes": ["해산물"]}, False),
+    ("낙지 소스", {"excludes": ["생선"]}, False),
+    ("베이컨 소스", {"excludes": ["고기"]}, False),
+    ("새우소스", {"allergens": ["견과류"]}, True),
+    ("파스타소스", {"allergens": ["밀"]}, True),  # goes with pasta
+    ("비건 치즈소스", {"allergens": ["우유"]}, True),
+    ("비건 치즈소스", {"allergens": ["치즈"]}, False),  # the user's own word always counts
+    ("비건 새우소스", {"excludes": ["비건"]}, True),
+    ("비건 치즈소스", {"excludes": ["치즈"]}, False),
+    ("글루텐프리 어묵소스", {"allergens": ["생선"]}, False),  # it promises no wheat, not no fish
+    ("글루텐프리 간장소스", {"allergens": ["대두"]}, False),
+    ("글루텐프리 간장소스", {"allergens": ["밀"]}, True),
+    ("비건 케이크소스", {"allergens": ["밀"]}, False),
+])
+def test_product_name_is_searched_for_every_food_of_a_group(product, conditions, sold):
+    data = pantry(("소스", [], product))
+    assert data["products"]["P1"]["allergenCodes"] == []
+    assert left(data, **conditions) == ({"소스"} if sold else set())
+    # The worker judges the name Catalog returns in the same way.
+    said, codes = GenerationData._in_names(
+        *(set(conditions.get(key, ())) for key in ("excludes", "allergens"))
+    )
+    request = SimpleNamespace(
+        avoid_allergen_codes=frozenset(), avoid_terms=said, avoid_name_codes=codes
+    )
+    assert (avoid_exclusions(SimpleNamespace(name=product), request) == []) == sold
+    warned = warnings(
+        product, allergies=conditions.get("allergens", ()), exclusions=conditions.get("excludes", ())
+    )
+    assert (warned == []) == sold
+
+
+def test_names_that_only_sound_like_an_allergen_are_kept():
+    data = pantry(
+        ("김", [], "구운 곱창김"), ("건새우", [], "국산 보리새우"), ("주키니", [], "돼지호박"),
+        ("홍두깨살", [], "한우 홍두깨"),
+    )
+    assert left(data, excludes=["고기"]) == {"김", "건새우", "주키니", "홍두깨살"}
+    assert left(data, allergens=["참깨"]) >= {"김", "건새우", "주키니"}
+    assert "건새우" in left(data, excludes=["글루텐"])
+
+
+def test_vegan_dish_is_judged_by_its_ingredients_not_by_the_word_cake():
+    def cakes(*foods):
+        data = pantry(*((food, [], f"시험 {food}") for food in foods))
+        lines = [line(n, food, f"P{n}") for n, food in enumerate(foods, 1)]
+        data["recipes"] = [recipe("R-CAKE", "비건 초코케이크", *lines)]
+        return data
+
+    plain = cakes("현미가루", "두유")
+    for conditions in ({"excludes": ["비건"]}, {"allergens": ["계란"]}, {"allergens": ["우유"]}):
+        assert left(plain, **conditions) == {"R-CAKE"}
+        # "비건" in the name does not cover an ingredient that says otherwise.
+        assert left(cakes("현미가루", "달걀", "버터"), **conditions) == set()
+    # It promises nothing about wheat, and other cakes are still taken to have egg and milk.
+    assert left(plain, allergens=["밀"]) == set()
+    plain["recipes"][0]["name"] = "초코케이크"
+    assert left(plain, excludes=["비건"]) == left(plain, allergens=["계란"]) == set()
 
 
 def warnings(name, ingredient=None, allergies=(), exclusions=()):

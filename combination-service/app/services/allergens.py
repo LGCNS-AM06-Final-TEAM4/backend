@@ -3,6 +3,8 @@
 Recipe generation and item editing share these rules, so both judge a condition the same way.
 """
 
+from functools import lru_cache
+
 # Aligns with preference-service OnboardingCatalog.java (ADR-0001-2026-12-18-FINAL)
 # plus common Korean synonyms extracted by shopping_extract.py.
 # 들깨 is intentionally not mapped to SESAME (kept as direct text matching only).
@@ -227,6 +229,17 @@ NAME_ALLERGENS = {
 }
 # "돼지호박" is a zucchini and "치맛살" is beef.
 NOT_ALLERGENS = ("호박", "치맛살")
+# What a name promises to leave out: a "비건 케이크" has no egg or milk, unlike other cakes. The
+# ingredients are still judged by their own names.
+FREE_FROM = {
+    "비건": frozenset(with_allergen_groups(set(GROUP_TERM_TO_CODES["비건"]))),
+    "글루텐프리": frozenset(GROUP_TERM_TO_CODES["글루텐"]),
+}
+# In a product name these mean something else: "곱창김" is seaweed, "보리새우" a shrimp and
+# "파스타소스" goes with pasta. One-letter words are left out as well ("홍두깨", "행복한콩").
+UNCLEAR_IN_PRODUCT_NAMES = frozenset(
+    {"곱창", "대구", "돼지", "맛살", "보리", "스파게티", "조기", "파스타"}
+)
 
 
 def compact(text):
@@ -244,22 +257,49 @@ def term_in(term, names):
 
 
 def name_allergen_codes(names) -> set[str]:
-    """Allergens an ingredient has going by its names. No code does not mean it is safe."""
+    """Allergens an ingredient or dish has going by its names. No code does not mean it is safe."""
+    return set().union(*(_codes_in_name(compact(name)) for name in names))
+
+
+@lru_cache(maxsize=10_000)  # Words from users come here too, so it has a limit.
+def _codes_in_name(name) -> frozenset[str]:
+    if name.endswith(NOT_ALLERGENS):
+        return frozenset()
+    promised = frozenset().union(*(codes for label, codes in FREE_FROM.items() if label in name))
     # Perilla ("들깨") is not sesame, as in ALLERGEN_TERM_TO_CODES.
-    names = {
-        name.replace("들깨", "") for name in map(compact, names) if not name.endswith(NOT_ALLERGENS)
-    }
-    codes = {
-        code for code, words in NAME_ALLERGENS.items()
-        if any(word in name for word in words for name in names)
-    }
+    name = name.replace("들깨", "")
+    codes = {code for code, words in NAME_ALLERGENS.items() if any(word in name for word in words)}
     for term, values in ALLERGEN_TERM_TO_CODES.items():
-        if not term.isascii() and term_in(term, names):
+        if not term.isascii() and term_in(term, {name}):
             codes.update(values)
-    return codes
+    return frozenset(codes - promised)
 
 
-def product_name_terms(terms, codes) -> set[str]:
-    """Words that rule a product out when its name has them."""
-    words = {compact(term) for term in terms} - DIET_WORDS
-    return words.union(FISH_WORDS) if "OTHER_FISH" in codes else words
+def _product_words() -> dict[str, set[str]]:
+    """{allergen: words for it that are safe to look for in a product name}"""
+    words = {code: set(names) for code, names in NAME_ALLERGENS.items()}
+    for term, codes in ALLERGEN_TERM_TO_CODES.items():
+        for code in codes:
+            words.setdefault(code, set()).add(term)
+    return {
+        code: {word for word in found if len(word) > 1 and not word.isascii()}
+        - UNCLEAR_IN_PRODUCT_NAMES
+        for code, found in words.items()
+    }
+
+
+PRODUCT_WORDS = _product_words()
+
+
+def in_product_name(name, terms, codes) -> bool:
+    """Whether a product name has a word the user said or names a food with one of the codes.
+
+    Few products carry a label, so a group also looks for its members: "갑각류" finds "새우소스".
+    A promise covers its own allergens only: "글루텐프리 어묵" is still fish. The user's own words
+    always count, so "치즈" also rules out "비건 치즈".
+    """
+    name = compact(name)
+    promised = frozenset().union(*(free for label, free in FREE_FROM.items() if label in name))
+    return any(term in name for term in terms) or any(
+        word in name for code in codes if code not in promised for word in PRODUCT_WORDS.get(code, ())
+    )

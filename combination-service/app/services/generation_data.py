@@ -22,9 +22,9 @@ from app.services.allergens import (
     NAME_ONLY_EXCLUSIONS,
     compact,
     exclusion_codes,
+    in_product_name,
     name_allergen_codes,
     normalize_allergy_codes,
-    product_name_terms,
     term_in,
 )
 from app.services.card_jobs import TYPES
@@ -176,11 +176,11 @@ class GenerationData:
         terms, allergy_codes = excludes | allergens, normalize_allergy_codes(allergens)
         excluded = exclusion_codes(excludes)
         codes = allergy_codes | excluded - NAME_ONLY_EXCLUSIONS
-        words = self._product_words(excludes, allergens)
+        said, name_codes = self._in_names(excludes, allergens)
         rejected = {
             key for key, product in self.source.products.items()
             if allergy_codes & set(product.allergenCodes)
-            or any(word in compact(product.name) for word in words)
+            or in_product_name(product.name, said, name_codes)
         } if terms else set()
         return {
             semantic_id for semantic_id, row in self.source.ingredients.items()
@@ -191,9 +191,10 @@ class GenerationData:
         }, rejected
 
     @staticmethod
-    def _product_words(excludes, allergens):
-        codes = normalize_allergy_codes(allergens) | exclusion_codes(excludes)
-        return {word for word in product_name_terms(excludes | allergens, codes) if len(word) > 1}
+    def _in_names(excludes, allergens):
+        """What to look for in product names: the user's words and the codes they stand for."""
+        said = {term for term in (excludes | allergens) - DIET_WORDS if len(term) > 1}
+        return said, normalize_allergy_codes(allergens) | exclusion_codes(excludes)
 
     def _dishes_out(self, excludes):
         """Excluded words that name a dish. "불고기 말고" must not rule out beef cut for 불고기."""
@@ -320,6 +321,7 @@ class GenerationData:
         if found is None:
             return None
         selected, excludes, allergens = found
+        said, name_codes = self._in_names(excludes, allergens)
         servings = math.lcm(*(recipe.baseServings for recipe in selected))
         ingredients, linked = [], defaultdict(list)
         for recipe in selected:
@@ -356,7 +358,8 @@ class GenerationData:
             "quantityPolicy": self.policy,
             "avoid": {
                 "allergenCodes": sorted(normalize_allergy_codes(allergens)),
-                "terms": sorted(self._product_words(excludes, allergens)),
+                "terms": sorted(said),
+                "nameCodes": sorted(name_codes),
             },
         }
 

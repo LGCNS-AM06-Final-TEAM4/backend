@@ -10,11 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.models.combination import CombinationGenerationCommand
 from app.models.shopping import Shopping
 from app.services.allergens import (
+    DIET_WORDS,
     compact,
     exclusion_codes,
+    in_product_name,
     name_allergen_codes,
     normalize_allergy_codes,
-    product_name_terms,
 )
 from app.services.combination_editor import CombinationError, owned_combination_snapshot
 
@@ -131,8 +132,8 @@ class Candidate(BaseModel):
 
     @staticmethod
     def _named(terms, codes, names):
-        words = product_name_terms(terms, codes)
-        return any(word in compact(name) for word in words if word for name in names)
+        said = {compact(term) for term in terms} - DIET_WORDS - {""}
+        return any(in_product_name(name, said, codes) for name in names)
 
     def display(self, safety):
         review = self.review(safety)
