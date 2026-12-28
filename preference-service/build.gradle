@@ -1,4 +1,5 @@
 dependencies {
+    implementation 'io.github.erdtman:java-json-canonicalization:1.1'
     implementation project(':common')
 
     implementation libs.spring.boot.starter.webmvc

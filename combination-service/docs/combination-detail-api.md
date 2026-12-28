@@ -57,10 +57,12 @@ Content-Type: application/json
 ```
 
 위 예시는 data 중 주요 필드만 발췌했다. 전체 필드는 OpenAPI의 `DetailEnvelope`와
-기존 `CombinationDetail`을 따른다. `saved`는 상세 조회 시 Order ORD-I05 상태를 우선 조회하고,
-Order가 `404 MY_COMBINATION_NOT_FOUND`를 반환하면 `false`로 표시하며, 일시적 장애 시에만
-조합 로컬 `context.saved`로 폴백한다. 조합 편집·생성으로 확정된 구성은 EVT-005(`action=DRAFT`)를,
-CMB-018 저장 요청은 EVT-005(`action=SAVE`)를 outbox에 기록한다.
+기존 `CombinationDetail`을 따른다. `saved`는 상세 조회 시 Order ORD-I05 상태(`saved`,
+`status`, `savedStateAt`)와 로컬 마지막 저장 요청 시각(`combination_detail.last_save_occurred_at`)을
+비교해 판정한다. 저장 요청 후 반영 대기 구간(`ORDER_SAVE_PENDING_SECONDS`, 기본 30초) 내의
+미반영 지연은 `true`로 보정하고, 실제 삭제 확정 또는 대기 시간 초과 시에는 Order 응답을 우선하며,
+일시적 장애 시에만 조합 로컬 `context.saved`로 폴백한다. 조합 편집·생성으로 확정된 구성은
+EVT-005(`action=DRAFT`)를, CMB-018 저장 요청은 EVT-005(`action=SAVE`)를 outbox에 기록한다.
 
 ## 조합 저장 API (CMB-018)
 
@@ -73,7 +75,7 @@ CMB-018 저장 요청은 EVT-005(`action=SAVE`)를 outbox에 기록한다.
 | 성공 응답 | `200` `{"success": true, "data": {"combinationId", "saved", "version", "eventId"}, "error": null}` |
 | 멱등성 | 동일 `(owner, Idempotency-Key)` + 동일 `(combinationId, version, saved)` 재요청은 기존 `200` 응답(동일 `eventId`) 재반환 |
 | 저장 전용 정책 | 최초 요청에서 `saved=false`는 `400 VALIDATION_ERROR`(명령·outbox 미기록). 이미 `saved=true`로 처리된 키를 `saved=false`·다른 `If-Match`·다른 `combinationId`로 재사용하면 `422 COMMAND_PAYLOAD_MISMATCH` |
-| 트랜잭션 | `combination_detail.context.saved=true`, `combination_save_command` 기록, `outbox_event` EVT-005(`action="SAVE"`, `CombinationSaveRequested`) 추가를 단일 DB 트랜잭션으로 커밋 |
+| 트랜잭션 | `combination_detail.context.saved=true`, `combination_detail.last_save_occurred_at` 갱신(UTC 초 단위 현재 시각; 최대 5초 이내 소폭 시계 역행 시 이전 저장 시각 유지로 단조 보정, 5초 초과 미래값은 재사용 차단), `combination_save_command` 기록, `outbox_event` EVT-005(`action="SAVE"`, 동일 `occurredAt`) 추가를 단일 `FOR UPDATE` DB 트랜잭션으로 커밋 |
 | 오류 코드 | `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 COMBINATION_NOT_FOUND`, `409 VERSION_CONFLICT`, `422 COMMAND_PAYLOAD_MISMATCH`, `428 PRECONDITION_REQUIRED` |
 
 ```http
@@ -261,7 +263,8 @@ store_completed_combination(db, owner, calculation, context, current_products)
 `migrations/004_combination_detail.sql`,
 `migrations/005_combination_generation_command.sql`,
 `migrations/006_combination_outbox.sql`,
-`migrations/009_combination_save_command.sql`을 적용한다.
+`migrations/009_combination_save_command.sql`,
+`migrations/010_combination_last_save_occurred_at.sql`을 적용한다.
 Python 서비스는 기동 시 마이그레이션을 자동 실행하지 않는다.
 `apply.psql`은 테이블 존재 여부를 확인해 shopping과 조합 상세 SQL을 각각 필요한 경우에만 실행한다.
 파일 번호만으로 전체 SQL을 매 기동마다 재실행하는 미사용 헬퍼는 제거했다.
@@ -278,31 +281,42 @@ Order의 Cloud Map 등록도 필요하다. 실제 반영은 인프라 담당자�
 이뤄진다. 키 값을 환경변수 평문이나 코드에 넣지 않는다.
 
 CMB-011 상세 조회의 `order_saved_status()`는 Order 내부 API `ORD-I05`
-(`GET /internal/v1/users/{owner}/my-combinations/by-combination/{combinationId}`)로 저장 여부를
-확인하며 다음 규칙을 따른다.
+(`GET /internal/v1/users/{owner}/my-combinations/by-combination/{combinationId}`) 응답
+(`saved`, `status: "DRAFT" | "SAVED" | "DELETED"`, `savedStateAt`)과
+`combination_detail.last_save_occurred_at`(공개 `CombinationDetail` 응답에는 미노출)을 비교해
+저장 여부를 판정한다.
 
-- `200` 정상 응답(`data.saved`가 boolean): Order가 반환한 `saved` 값을 그대로 사용한다.
-- `404` + `error.code == "MY_COMBINATION_NOT_FOUND"`: 재시도 없이 즉시 `saved: false`를 반환한다.
-  나만의 조합에서 삭제된 조합이 로컬 `context.saved=true`로 남아 있어도 상세 조회에서
-  `saved: false`로 정확히 반영된다.
-- 타임아웃(`httpx.TimeoutException`), `5xx` 응답(1회 재시도 후 실패), 네트워크 오류,
-  비정상 응답, 그 외 `4xx`(예: `404 ENDPOINT_NOT_FOUND`) 등 일시적·비계약 장애:
+- **저장 시각 단조 보정 상한**: `CMB-018` 저장 시 서버 간 최대 5초 이내(`MAX_SAVE_CLOCK_SKEW_SECONDS=5`) 소폭 시계 역행이 발생하면 이전 `last_save_occurred_at`을 유지해 Order가 재저장 이벤트를 과거로 무시하지 않도록 보호하며, 5초를 초과하는 비정상 미래값은 재사용하지 않고 현재 UTC 시각(`now_sec`)으로 기록한다.
+- **반영 대기 구간 (`is_pending`)**: `last_save_occurred_at`이 존재하고 `ORDER_SAVE_PENDING_SECONDS`(기본 `30`, `>= 0`)가 `0`보다 크며, **Order 응답을 수신해 판정하는 시점의 `now_utc`** 기준으로 `0 <= now_utc - last_save_occurred_at <= ORDER_SAVE_PENDING_SECONDS`인 경우에만 비동기 반영 대기 구간으로 인정한다. (미래 시각에 의한 음수 경과는 차단하며, `ORDER_SAVE_PENDING_SECONDS=0`이면 지연 유예를 즉시 비활성화한다.)
+- **`200` + `data.saved == true`**: Order 저장 확정으로 즉시 `saved: true`를 반환한다.
+- **`200` + `data.saved == false`**:
+  - `savedStateAt` 키가 응답에 없는 경우(구버전 Order 응답): 롤링 배포 안전 방어로 즉시 `saved: false`를 반환한다.
+  - `savedStateAt == null`(`DRAFT`, 저장 여부 변경 이력 없음): `is_pending`이면 `saved: true`, 제한 시간 초과이거나 `last_save_occurred_at`이 없으면 `saved: false`를 반환한다.
+  - `savedStateAt`이 유효한 ISO-8601 타임스탬프인 경우(`status="DELETED"` 등, 타임존 오프셋 포함 UTC 변환):
+    - `is_pending`이고 `last_save_occurred_at > savedStateAt`(엄격 부등호 `>`)이면 삭제 이후 재저장 미반영 지연 구간으로 `saved: true`를 반환한다.
+    - `last_save_occurred_at <= savedStateAt`(동일 초 포함 실제 삭제 확정)이거나 대기 시간 초과·`last_save_occurred_at` 부재 시 즉시 `saved: false`를 반환한다.
+  - `savedStateAt`이 문자열/`null`이 아니거나 ISO-8601 파싱 불가(타임존 누락·UTC 변환 `OverflowError` 포함)인 경우: 경고 로그를 남기고 로컬 `context.saved`로 폴백한다.
+- **`404` + `error.code == "MY_COMBINATION_NOT_FOUND"`** (재시도 없음):
+  - PR #292 이후 삭제된 조합은 `200 status="DELETED"`를 반환하므로, `is_pending` 구간 내 `404`는 DRAFT/SAVE 미도착 지연 구간으로 보아 `saved: true`를 반환한다.
+  - 대기 시간 초과이거나 `last_save_occurred_at`이 없는 경우(미저장 조합, V5 이전 삭제 조합, 발행 지연/유실 만료)는 `saved: false`를 반환해 무기한 저장 상태 오표시를 차단한다.
+- **기타 `4xx`(`404 ENDPOINT_NOT_FOUND` 등) / `5xx`·타임아웃(1회 재시도 후) / 네트워크·JSON 오류**:
   로컬 `context.saved`로 폴백한다.
 
-### 알려진 한계 및 주문팀 계약 합의 후속 이슈
+### 롤링 배포 호환성, 배포 순서, 운영 한계 및 주문팀 잔여 협의 사항
 
-- ORD-I05의 현재 응답은 `saved`와 `version`만 제공하며, 반영 완료된 저장 이벤트 식별자(`eventId`)나
-  단조 증가 요청 순번을 포함하지 않는다.
-- 따라서 **CMB-018 저장 직후 Order가 EVT-005(`SAVE`)를 비동기 소비하기 전의 짧은 반영 지연 구간**에는
-  ORD-I05가 `404 MY_COMBINATION_NOT_FOUND`를 반환해 상세 조회에 일시적으로 `saved: false`가 노출될 수 있다.
-  소비 완료 이후 재조회부터는 `saved: true`로 수렴한다.
-- 이 비동기 반영 지연 구간의 정합성 해소는 주문팀과의 ORD-I05 응답 계약 합의(예: 마지막 반영 `eventId` 또는
-  단조 증가 저장 순번 노출)를 전제로 하는 **후속 이슈 대상**이다.
-  - 조합 측에 마지막 저장 요청의 `eventId` 또는 단조 증가 순번을 기록한다.
-  - Order가 반영한 동일 식별자를 ORD-I05로 확인할 수 있도록 양쪽 계약을 합의한다.
-  - 마지막 요청이 미반영이면 로컬 상태를 유지하고, 반영 확인 후(또는 삭제 이후) Order 상태를 사용한다.
-  - 저장 직후 조회, 소비 지연·중복·재시도, 삭제 후 `404 MY_COMBINATION_NOT_FOUND`, 장애 폴백 시나리오를
-    양쪽 통합 테스트로 검증한다.
+- **저장 위치 및 롤링 배포 호환성**: `DetailContext`는 `extra="forbid"` 엄격 검증을 사용하므로 `row.context` JSON에 새 키를 추가하지 않고 `combination.combination_detail.last_save_occurred_at TIMESTAMPTZ NULL` 별도 컬럼(`migrations/010_combination_last_save_occurred_at.sql`)에 저장한다. 구버전 리더는 ORM에 선언된 컬럼만 `SELECT`하고 `row.context`에 미정의 키가 없으므로 롤링 배포 중에도 안전하며, `save_edit`(`PATCH` 및 `CMB-014/016/017`)가 `row.context`를 갱신할 때도 별도 DB 컬럼이 자동으로 보존된다.
+- **배포 순서 (필수)**:
+  1. `order-service` **전 인스턴스**에 PR #292 + Flyway `V5__saved_combination_saved_state_at.sql` 선배포 완료 (`ORD-I05`의 `200 status="DELETED"` 및 `savedStateAt` 제공 확보)
+  2. `combination-service` 마이그레이션 `migrations/010_combination_last_save_occurred_at.sql` 선적용 필수
+  3. `#258` `combination-service` 배포
+- **운영·배포 한계**:
+  1. **Order 일시 장애 폴백**: Order `5xx`·타임아웃(1회 재시도 후) 등 일시 장애 시에는 `ORDER_SAVE_PENDING_SECONDS` 만료 여부와 무관하게 기존 로컬 `context.saved` 폴백을 유지한다.
+  2. **구버전 Order 혼재 시 404 오인 가능성**: 구버전 Order는 삭제 조합에도 `404 MY_COMBINATION_NOT_FOUND`를 반환하므로, Order 전 인스턴스 선배포 전에 `combination-service`를 배포하면 삭제 직후 `ORDER_SAVE_PENDING_SECONDS` 구간 동안 미반영으로 오인(`saved: true`)될 수 있다. 따라서 **Order 전 인스턴스(PR #292 + V5) 선배포 완료 후 `combination-service` 배포가 필수**다.
+  3. **DB 마이그레이션 선적용 필수**: `migrations/010_combination_last_save_occurred_at.sql`이 적용되지 않은 상태에서 신버전 `combination-service`를 기동하면 `last_save_occurred_at` 컬럼 조회/갱신이 실패하므로 반드시 배포 전 선적용해야 한다.
+  4. **롤링 배포 중 구버전 writer 한계**: 롤링 배포 과도기에 구버전 `combination-service` 인스턴스가 처리한 `CMB-018` 저장은 `last_save_occurred_at`을 기록하지 않아(`NULL`) 해당 저장 건에 한해 반영 지연 유예(`is_pending`)가 적용되지 않는다.
+- **주문 서비스 측 별도 협의 잔여 사항**:
+  - **동일 1초(`==`) 경계 정책 차이**: 초 단위 타임스탬프에서 삭제와 재저장이 같은 초에 발생한 경우, **조합 상세 조회(`order_saved_status`)는 `last_save_occurred_at <= savedStateAt`이면 `False`(삭제 우선)**로 판정하는 반면, **주문 서비스(`CombinationSavedHandler`)는 미처리된 동일 초 `SAVE`를 `!at.isBefore(lastState)` 조건으로 수용**한다. 따라서 반영 지연 구간에는 일시적으로 `False`가 노출되다가 주문 서비스 소비 완료(`200 saved: true`) 후 `True`로 수렴할 수 있으며, 양측 동일 초 정책 통일 또는 서브초 정밀도가 필요한 경우 주문팀과 별도 협의한다.
+  - **`MyCombinationService` 삭제 재시도 가드**: 주문 서비스의 삭제(`ORD-021`/`ORD-024`) 처리 시 동시 EVT-005 재시도·중복 소비 경합에 대한 추가 가드 정책은 주문 도메인 범위에서 별도 협의·보완한다.
 
 ## 검증
 

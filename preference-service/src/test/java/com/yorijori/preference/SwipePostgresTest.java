@@ -58,6 +58,7 @@ class SwipePostgresTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
     @Autowired SwipeRepository repository;
+    @Autowired com.yorijori.preference.service.ActivityService activity;
     @Autowired JsonMapper json;
     private final String user = UUID.randomUUID().toString();
     private static final String SWIPE = "/swipes";
@@ -91,7 +92,8 @@ class SwipePostgresTest {
                     INSERT INTO preference.product_snapshot(product_id,name,catalog_version,source_revision,price_krw,source_payload)
                     VALUES (?,'food','v1',1,1200,?::jsonb)
                     """, product, """
-                    {"recommendationV2":{"productId":"%s","recommendable":true,"saleStatus":"ON_SALE",
+                    {"recommendationV2":{"catalogVersion":"v1","productVersion":"1","ingredientInfoStatus":"COMPLETE",
+                    "productId":"%s","recommendable":true,"saleStatus":"ON_SALE",
                     "safetyInfoStatus":"COMPLETE","safetyMetadataVersion":"v1","allergenIds":[],"ingredientIds":["egg"]}}
                     """.formatted(product));
             db.update("""
@@ -153,6 +155,10 @@ class SwipePostgresTest {
                         .put("commandId",UUID.randomUUID().toString()).put("expectedEpoch","0").toString()))
                 .andExpect(status().isOk());
         assertThat(send(SWIPE,first,409).path("code").asString()).isEqualTo("STALE_EPOCH");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> activity.rebuild(user,0))
+                .isInstanceOf(IllegalStateException.class);
+        activity.rebuild(user,1);
+        assertThat(scalar("SELECT count(*) FROM preference.general_activity_day WHERE user_id=?")).isEqualTo("0");
         for (String table : List.of("user_constraint","swipe_action","swipe_session","product_day_contribution",
                 "recommendation_snapshot","preference_change_journal")) {
             assertThat(scalar("SELECT count(*) FROM preference." + table + " WHERE user_id=?")).isEqualTo("0");
@@ -427,7 +433,8 @@ class SwipePostgresTest {
             case "disabled" -> db.update("UPDATE preference.product_snapshot SET recommendable=false WHERE product_id=?", product);
             case "version" -> db.update("""
                     UPDATE preference.product_snapshot SET catalog_version='v2',price_krw=9000,
-                           source_payload=jsonb_set(source_payload,'{recommendationV2,ingredientIds}','["milk"]')
+                           source_payload=jsonb_set(jsonb_set(source_payload,'{recommendationV2,catalogVersion}','"v2"'),
+                                                   '{recommendationV2,ingredientIds}','["milk"]')
                      WHERE product_id=?
                     """, product);
             default -> throw new IllegalArgumentException(change);
@@ -579,6 +586,55 @@ class SwipePostgresTest {
     }
 
     @Test
+    void cardCursorDoesNotMoveCurrentAndOnlyProvenEmptyBatchExhausts() throws Exception {
+        supply(7,card(1),card(2));
+        var opened = home(SCOPE,fresh().put("mode","POPULAR"),200);
+        String path = "/cards?sessionId="+opened.get("sessionId").asString()
+                +"&scopeGeneration="+opened.get("scopeGeneration").asString();
+        var first = home(path+"&size=1",null,200);
+        assertThat(first.at("/cards/0")).isEqualTo(opened.at("/cards/0"));
+        var next = home(path+"&cursor="+first.get("nextCursor").asString(),null,200);
+        assertThat(next.at("/cards/0")).isEqualTo(opened.at("/cards/1"));
+        String after = path+"&cursor="+next.get("nextCursor").asString();
+        when(supply.load(any())).thenReturn(Optional.empty());
+        home(after,null,503);
+        assertThat(home(path,null,200).get("cards")).isEqualTo(opened.get("cards"));
+        supply(7,card(3));
+        var page = home(after,null,200);
+        assertThat(page.at("/cards/0/productId").asString()).isEqualTo(user+"3");
+        assertThat(home(after,null,200)).isEqualTo(page);
+        assertThat(home(path,null,200).at("/cards/0")).isEqualTo(opened.at("/cards/0"));
+        supply(7);
+        var end = home(path+"&cursor="+page.get("nextCursor").asString(),null,200);
+        assertThat(end.path("exhausted").asBoolean()).isTrue();
+        assertThat(end.get("cards").size()).isZero();
+        assertThat(home(path,null,200).path("exhausted").asBoolean()).isFalse();
+        home(path+"&cursor=unknown",null,409);
+        home(path+"&size=0",null,400);
+        home(path+"&size=2&size=3",null,400);
+        home(path+"&other=1",null,400);
+        home("/cards?sessionId=wrong&scopeGeneration=0",null,409);
+    }
+
+    @Test
+    void stagedRecoveryHidesExcludedSourceAndLinksOnlySafeReplacement() throws Exception {
+        send(SWIPE,command(0,1).put("direction","RIGHT"),200);
+        expose(2);
+        db.update("UPDATE preference.swipe_slot SET slot_state='INVALIDATED' WHERE session_id=? AND slot_no=3",user);
+        var staged = send(FEEDBACK,command(1,2).put("reason","CANNOT_EAT"),202);
+        String path = "/cards?sessionId="+user+"&scopeGeneration=0";
+        var waiting = home(path,null,200);
+        assertThat(waiting.at("/stagedSafety/safetyActionId")).isEqualTo(staged.get("safetyActionId"));
+        assertThat(waiting.path("cards").size()).isZero();
+        assertThat(waiting.path("authorityRevision").asString()).isEqualTo("2");
+        assertThat(waiting.path("pendingActionId").isString()).isTrue();
+        supply(9,card(3));
+        assertThat(home(path,null,200).path("cards").size()).isZero();
+        send(ADVANCE,command(2,0).put("safetyActionId",staged.get("safetyActionId").asString()),200);
+        assertThat(home(path,null,200).at("/cards/0/productId").asString()).isEqualTo(user+"3");
+    }
+
+    @Test
     void homeSupplyFailureAndLockedModeDoNotReplaceSession() throws Exception {
         var create = fresh().put("mode","POPULAR");
         assertThat(home(SCOPE,create,503).path("code").asString()).isEqualTo("CARDS_NOT_READY");
@@ -621,6 +677,22 @@ class SwipePostgresTest {
         supply(1,card(3));
         var changed = home(SCOPE,change,200);
         assertThat(changed.path("confirmedActionId")).isEqualTo(pending);
+        assertThat(scalar("""
+                SELECT payload->>'confirmedActionId' FROM preference.preference_change_journal
+                WHERE user_id=? AND change_ord=4
+                """)).isEqualTo(pending.asString());
+        String bucket = scalar("SELECT bucket_payload FROM preference.general_activity_day WHERE user_id=?");
+        assertThat(json.readTree(bucket).path("likeCount").asString()).isEqualTo("1");
+        // 영수증과 집계 사본도 사라진 구형 SCOPE를 확정 원본에서 복구한다.
+        db.update("DELETE FROM preference.preference_checkpoint WHERE user_id=?",user);
+        db.update("DELETE FROM preference.general_activity_day WHERE user_id=?",user);
+        db.update("DELETE FROM preference.command_receipt WHERE user_id=?",user);
+        db.update("""
+                UPDATE preference.preference_change_journal SET payload=payload-'confirmedActionId'
+                WHERE user_id=? AND change_type='SCOPE'
+                """,user);
+        activity.rebuild(user,0);
+        assertThat(scalar("SELECT bucket_payload FROM preference.general_activity_day WHERE user_id=?")).isEqualTo(bucket);
         assertThat(changed.at("/unlock/unlockedNow").asBoolean()).isTrue();
         assertThat(home("/unlock-status",null,200).path("likeCount").asInt()).isEqualTo(10);
         assertThat(scalar("SELECT count(*) FROM preference.user_guide_history WHERE user_id=?")).isEqualTo("3");

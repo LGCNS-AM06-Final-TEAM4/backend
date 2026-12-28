@@ -47,6 +47,8 @@ public class CombinationSavedHandler {
      * ④ 저장 여부: version과 관계없이 반영한다 (명세 "SAVE·UNSAVE의 저장 여부는 반영").
      *    편집(DRAFT)이 저장(SAVE)보다 늦게 와도 저장이 빠지지 않는다.
      *    SAVE → 저장, UNSAVE → 삭제(임시 저장으로 돌리지 않음), DRAFT → 그대로
+     *    단 저장 여부를 마지막으로 반영한 시각(saved_state_at)보다 오래된 SAVE·UNSAVE는 무시한다 (#258, occurredAt 기준).
+     *    ORD-021·024의 삭제·저장도 이 시각을 남겨, 삭제 뒤 늦게 온 예전 SAVE가 조합을 되살리지 않는다
      *    같은 상황의 다른 조합은 건드리지 않는다 (12/24 팀 결정 C안). 같은 조합은 combinationId로 한 행만 둔다
      * ⑤ 임시 저장 개수 제한은 없다 (팀 결정, 명세 EVT-005의 5개 문장은 combination 담당이 고칠 예정).
      *    7일 지난 것은 1시간마다 removeExpiredDrafts가 삭제 상태로 바꾼다 (행은 지우지 않음, 팀 명세 ORD-023)
@@ -88,6 +90,9 @@ public class CombinationSavedHandler {
             saved.insertFromEvent(id, e.userId(), e.combinationId(), e.situationKey(), e.title(), e.mode(),
                     e.servings(), e.imageUrl(), e.version(), save, startedAt);
             insertItems(id, e.items());
+            if (save) {
+                saved.recordSavedState(List.of(id), stateTime(e));
+            }
             what = "새로 만듦 " + id;
         } else {
             id = found.get().savedCombinationId();
@@ -103,20 +108,35 @@ public class CombinationSavedHandler {
             } else {
                 what = "구성 그대로 " + id;
             }
-            // TODO(EVT-005 순서 기준, combination 담당과 합의 후): 늦게 온 예전 SAVE가 그 뒤의 삭제를 되돌린다.
-            //  마지막으로 반영한 저장 여부의 occurredAt을 남기고 그보다 오래된 SAVE·UNSAVE는 무시해야 한다.
-            //  ORD-021·024로 바꿀 때도 같은 값을 갱신해야 한다. 명세에 순서 기준이 없어 다음 PR에서 다룬다.
-            if (save) {
+            // 저장 여부의 순서는 version이 아니라 occurredAt으로 본다 (#258). version은 구성이 바뀔 때만 오르고,
+            // 삭제(ORD-021·024)는 order에서 일어나 version과 관계가 없다.
+            // 마지막으로 저장 여부를 반영한 시각보다 오래된 SAVE·UNSAVE는 무시한다: 늦게 온 예전 SAVE가 삭제를 되돌리지 않게.
+            // 같은 시각이면 반영한다. DRAFT는 저장 여부를 바꾸지 않으니 보지 않는다.
+            boolean changesSaved = save || e.action().equals("UNSAVE");
+            OffsetDateTime at = stateTime(e);
+            Optional<OffsetDateTime> lastState = changesSaved ? saved.savedStateAt(id) : Optional.empty();
+            if (changesSaved && lastState.isPresent() && at.isBefore(lastState.get())) {
+                what += ", 저장 여부는 " + Times.iso(lastState.get()) + "보다 오래된 " + e.action() + " → 무시";
+            } else if (save) {
                 saved.setSaved(List.of(id), true); // 구버전이어도 저장 여부는 반영
+                saved.recordSavedState(List.of(id), at);
                 what += ", 저장";
             } else if (e.action().equals("UNSAVE")) {
                 // 임시 저장으로 돌리지 않고 삭제 (김민서 C-01·M-04 문서 12/24판: S-08에는 저장 해제가 없고
                 // 저장이 풀리는 경우는 삭제뿐). 보내지 않기로 했지만 오면 ORD-021 saved=false와 같게 처리한다
                 saved.markDeleted(List.of(id));
+                saved.recordSavedState(List.of(id), at);
                 what += ", 삭제";
             }
         }
         return what;
+    }
+
+    /** 저장 여부를 바꾼 시각 = 이벤트의 occurredAt. 지금보다 미래면(시계 차이) 지금으로 줄여 뒤의 삭제를 막지 않게 한다. */
+    private static OffsetDateTime stateTime(CombinationSavedEvent e) {
+        OffsetDateTime now = Times.now();
+        OffsetDateTime occurred = e.occurredTime();
+        return occurred.isAfter(now) ? now : occurred;
     }
 
     private void insertItems(String id, List<CombinationSavedEvent.Item> items) {

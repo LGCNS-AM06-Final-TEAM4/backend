@@ -9,132 +9,17 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.models.combination import CombinationGenerationCommand
 from app.models.shopping import Shopping
+from app.services.allergens import (
+    DIET_WORDS,
+    compact,
+    exclusion_codes,
+    in_product_name,
+    normalize_allergy_codes,
+    product_has,
+)
 from app.services.combination_editor import CombinationError, owned_combination_snapshot
 
 MAX_SEARCH_PAGES = 200
-
-# Aligns with preference-service OnboardingCatalog.java (ADR-0001-2026-12-18-FINAL)
-# plus common Korean synonyms extracted by shopping_extract.py.
-# 들깨 is intentionally not mapped to SESAME (kept as direct text matching only).
-ALLERGEN_TERM_TO_CODES: dict[str, tuple[str, ...]] = {
-    "달걀": ("EGG",),
-    "계란": ("EGG",),
-    "난류": ("EGG",),
-    "알류": ("EGG",),
-    "우유": ("MILK",),
-    "유제품": ("MILK",),
-    "치즈": ("MILK",),
-    "버터": ("MILK",),
-    "밀": ("WHEAT",),
-    "밀가루": ("WHEAT",),
-    "소맥": ("WHEAT",),
-    "메밀": ("BUCKWHEAT",),
-    "대두": ("SOY", "SOYBEAN"),
-    "콩": ("SOY", "SOYBEAN"),
-    "두부": ("SOY", "SOYBEAN"),
-    "두유": ("SOY", "SOYBEAN"),
-    "땅콩": ("PEANUT",),
-    "호두": ("WALNUT",),
-    "잣": ("PINE_NUT",),
-    "새우": ("SHRIMP",),
-    "게": ("CRAB",),
-    "갑각류": ("SHRIMP", "CRAB"),
-    "고등어": ("MACKEREL",),
-    "복숭아": ("PEACH",),
-    "토마토": ("TOMATO",),
-    "참깨": ("SESAME",),
-    "아몬드": ("ALMOND",),
-    "캐슈너트": ("CASHEW",),
-    "캐슈넛": ("CASHEW",),
-    "견과류": ("NUTS", "PEANUT", "WALNUT", "PINE_NUT", "ALMOND", "CASHEW"),
-    "닭고기": ("CHICKEN",),
-    "닭": ("CHICKEN",),
-    "돼지고기": ("PORK",),
-    "돼지": ("PORK",),
-    "쇠고기": ("BEEF",),
-    "소고기": ("BEEF",),
-    "오징어": ("SQUID",),
-    "조개류전체": ("SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"),
-    "조개류": ("SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"),
-    "조개": ("SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"),
-    "패류": ("SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"),
-    "굴": ("SHELLFISH", "OYSTER"),
-    "전복": ("SHELLFISH", "ABALONE"),
-    "홍합": ("SHELLFISH", "MUSSEL"),
-    "아황산류": ("SULFITE",),
-    "아황산": ("SULFITE",),
-    "아황산염": ("SULFITE",),
-    "egg": ("EGG",),
-    "eggs": ("EGG",),
-    "milk": ("MILK",),
-    "wheat": ("WHEAT",),
-    "buckwheat": ("BUCKWHEAT",),
-    "soy": ("SOY", "SOYBEAN"),
-    "soybean": ("SOY", "SOYBEAN"),
-    "peanut": ("PEANUT",),
-    "peanuts": ("PEANUT",),
-    "walnut": ("WALNUT",),
-    "pine_nut": ("PINE_NUT",),
-    "pinenut": ("PINE_NUT",),
-    "shrimp": ("SHRIMP",),
-    "crab": ("CRAB",),
-    "mackerel": ("MACKEREL",),
-    "peach": ("PEACH",),
-    "tomato": ("TOMATO",),
-    "sesame": ("SESAME",),
-    "almond": ("ALMOND",),
-    "cashew": ("CASHEW",),
-    "chicken": ("CHICKEN",),
-    "pork": ("PORK",),
-    "beef": ("BEEF",),
-    "squid": ("SQUID",),
-    "shellfish": ("SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"),
-    "oyster": ("SHELLFISH", "OYSTER"),
-    "abalone": ("SHELLFISH", "ABALONE"),
-    "mussel": ("SHELLFISH", "MUSSEL"),
-    "sulfite": ("SULFITE",),
-    "sulfites": ("SULFITE",),
-}
-
-
-# Catalog may label a product with only the group ("CRUSTACEAN") or only a member ("SHRIMP").
-ALLERGEN_GROUPS: dict[str, frozenset[str]] = {
-    "CRUSTACEAN": frozenset({"SHRIMP", "CRAB"}),
-    "MOLLUSC": frozenset({"SQUID", "SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"}),
-    "FISH": frozenset({"MACKEREL"}),
-    "NUTS": frozenset(
-        {"ALMOND", "WALNUT", "CASHEW", "PISTACHIO", "HAZELNUT", "MACADAMIA", "PINE_NUT"}
-    ),
-    "MILK": frozenset({
-        "GOAT_MILK", "GOAT_MILK_POWDER", "SHEEP_MILK", "SKIM_MILK_POWDER", "RAW_MILK_UNSPECIFIED",
-    }),
-    "SOY": frozenset({"SOY_MILK"}),
-}
-
-
-def with_allergen_groups(codes: set[str]) -> set[str]:
-    """A group adds its members and a member adds its group, but never the other members."""
-    return codes.union(
-        *(members for group, members in ALLERGEN_GROUPS.items() if group in codes),
-        {group for group, members in ALLERGEN_GROUPS.items() if members & codes},
-    )
-
-
-def normalize_allergy_codes(terms) -> set[str]:
-    codes: set[str] = set()
-    for raw in terms:
-        if not isinstance(raw, str):
-            continue
-        cleaned = raw.strip()
-        if not cleaned:
-            continue
-        compact = "".join(cleaned.split()).casefold()
-        mapped = ALLERGEN_TERM_TO_CODES.get(compact)
-        if mapped:
-            codes.update(mapped)
-        elif cleaned.isascii():
-            codes.add(cleaned.upper())
-    return with_allergen_groups(codes)
 
 
 def stored_category_id(row, product_id: str) -> str | None:
@@ -213,9 +98,9 @@ class Candidate(BaseModel):
 
     def review(self, safety):
         allergies, exclusions = safety
-        allergy_codes = normalize_allergy_codes(allergies)
-        names = [self.name, self.semanticId or ""]
-        names += [i.get("name") or "" for i in self.ingredients]
+        allergy_codes, exclude_codes = normalize_allergy_codes(allergies), exclusion_codes(exclusions)
+        # Fresh food carries no allergen label, but its linked ingredient says what it is.
+        linked = [i.get("name") or "" for i in self.ingredients]
         codes = {
             a["allergenCode"].strip().upper()
             for a in self.allergens
@@ -224,9 +109,9 @@ class Candidate(BaseModel):
             and a.get("relationType") in (None, "CONTAINS", "MAY_CONTAIN")
         }
         warnings = []
-        if codes & allergy_codes or any(x in name for x in allergies if x for name in names):
+        if codes & allergy_codes or self._named(allergies, allergy_codes, linked, codes):
             warnings.append("ALLERGY")
-        if any(x in name for x in exclusions if x for name in names):
+        if self._named(exclusions, exclude_codes, linked, codes):
             warnings.append("CANNOT_EAT")
         return {
             "productId": self.productId,
@@ -241,6 +126,12 @@ class Candidate(BaseModel):
             "saleStatus": self.saleStatus,
             "categoryId": self.categoryId,
         }
+
+    def _named(self, terms, codes, linked, labels):
+        said = {compact(term) for term in terms} - DIET_WORDS - {""}
+        return product_has(self.name, linked, said, codes, labels) or in_product_name(
+            self.semanticId or "", said, codes
+        )
 
     def display(self, safety):
         review = self.review(safety)

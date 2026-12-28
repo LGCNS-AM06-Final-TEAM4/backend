@@ -23,6 +23,7 @@ from app.services.combination_detail import DetailAssemblyError
 from app.services.combination_editor import CombinationError
 from app.services.event_publisher import publish_combination_outbox
 from app.services.event_runtime import EventRuntime
+from app.services.generation_sources import recipe_inputs
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
 
@@ -63,7 +64,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = app_settings
     app.state.combination_settings = app_settings
-    app.state.shopping_jobs = EventRuntime()
+    app.state.shopping_jobs = EventRuntime(lambda: recipe_inputs(app_settings or get_settings()))
 
     @app.exception_handler(CombinationError)
     async def combination_error(_: Request, exc: CombinationError):

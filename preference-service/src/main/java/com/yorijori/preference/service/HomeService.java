@@ -28,11 +28,13 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 @RequiredArgsConstructor
 public class HomeService {
+    private final RecommendationQueue recommendations;
     private final OnboardingService transactions;
     private final OnboardingRepository users;
     private final HomeRepository home;
     private final SwipeRepository swipes;
     private final HomeNavigation navigation;
+    private final HomeCards cards;
     private final Optional<HomeCartCounts> cart;
     private final JsonMapper json;
 
@@ -68,8 +70,8 @@ public class HomeService {
         var start = today.atStartOfDay(zone).toInstant();
         var result = locked(user, u -> {
             var session = swipes.active(user).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
-            if (!"PERSONAL".equals(session.mode()) || !session.nav().path("exhausted").asBoolean(false)
-                    || !home.validExhaustion(session,u.constraints()) || home.hasStaged(u)) throw new BusinessException(CARDS_NOT_READY);
+            if (!"PERSONAL".equals(session.mode()) || home.hasStaged(u)
+                    || !cards.finished(session,u.constraints())) throw new BusinessException(CARDS_NOT_READY);
             return json.createObjectNode().put("date",today.toString())
                     .put("viewedCount",home.viewed(u,start,today.plusDays(1).atStartOfDay(zone).toInstant()))
                     .putNull("cartAddedCount").putNull("currentCartCount");
@@ -86,12 +88,59 @@ public class HomeService {
         return result;
     }
 
-    public JsonNode products(String user, Products query) {
-        return locked(user, u -> navigation.products(u,query));
+    void refresh(String user) {
+        var plan = locked(user,u -> cards.read(u,null,true).plan());
+        if (plan == null) return;
+        var batch = navigation.fetch(plan.query());
+        locked(user,u -> {
+            cards.publish(u,null,plan,batch);
+            return null;
+        });
     }
+
+    public JsonNode cards(String user, Cards query) {
+        query.validate();
+        var page = locked(user,u -> cards.read(u,query,false));
+        if (page.plan()!=null) {
+            try {
+                var batch = navigation.fetch(page.plan().query());
+                return locked(user,u -> {
+                    cards.publish(u,query,page.plan(),batch);
+                    return response(cards.read(u,query,false));
+                });
+            } catch (BusinessException e) {
+                if (e.getErrorCode()!=CARDS_NOT_READY && e.getErrorCode()!=STALE_REVISION) throw e;
+                // 표시 지연이나 다른 발행과 경합하면 현재 유효한 카드만 다시 읽는다.
+                return locked(user,u -> response(cards.read(u,query,false)));
+            }
+        }
+        return response(page);
+    }
+
+    private JsonNode response(HomeCards.Page page) {
+        if (page.response()==null) throw new BusinessException(CARDS_NOT_READY);
+        return page.response();
+    }
+
+    public JsonNode products(String user, Products query) {
+        var request = locked(user, u -> navigation.productsQuery(u,query));
+        var batch = navigation.fetch(request);
+        return locked(user, u -> navigation.products(u,query,request,batch));
+    }
+
+    private record Step(HomeSupply.Query request, JsonNode response) {}
 
     public JsonNode command(String user, String op, HomeCommand c) {
         String hash = OnboardingService.requestHash(List.of("HOME",op,c));
+        var first = commandStep(user,op,c,hash,null,null);
+        if (first.request()==null) return first.response();
+        // Release both advisory locks before I06. Reclaim and check the receipt again on return.
+        var batch = navigation.fetch(first.request());
+        return commandStep(user,op,c,hash,first.request(),batch).response();
+    }
+
+    private Step commandStep(String user, String op, HomeCommand c, String hash,
+                             HomeSupply.Query expected, HomeSupply.Batch batch) {
         return transactions.write(() -> {
             if (!swipes.claim(user,c.commandId())) throw new BusinessException(CommonErrorCode.COMMAND_IN_PROGRESS);
             users.lockUser(user);
@@ -102,20 +151,23 @@ public class HomeService {
                 var saved = receipt.get();
                 if (saved.epoch() != u.epoch()) throw new BusinessException(STALE_EPOCH);
                 if (!hash.equals(saved.hash())) throw new BusinessException(CommonErrorCode.COMMAND_PAYLOAD_MISMATCH);
-                return saved.response().body();
+                return new Step(null,saved.response().body());
             }
             JsonNode body = json.nullNode();
             if (c instanceof Scope scope) {
-                Session s = navigation.switchScope(u,scope);
+                var plan = navigation.plan(u,scope,expected==null ? UUID.randomUUID().toString() : expected.session());
+                if (expected==null && plan.query()!=null) return new Step(plan.query(),null);
+                Session s = navigation.switchScope(u,scope,plan,expected,batch);
                 body = navigation.response(u,s,claim(s));
                 home.navigate(s.id(),s.nav());
+                if (s.nav().path("refreshTail").asBoolean(false)) recommendations.request(user);
             } else if (c instanceof Impression display) {
                 navigation.impress(u,display);
             } else if (c instanceof Guide guide) {
                 record(u,op,guide);
             } else throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
             home.receipt(u,c.commandId(),hash,op,body);
-            return body;
+            return new Step(null,body);
         });
     }
 

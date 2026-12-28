@@ -2,9 +2,15 @@ package com.yorijori.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.yorijori.common.security.TestJwtProperties;
+import com.yorijori.identity.client.GoogleOAuthClient;
+import com.yorijori.identity.client.OAuthUserInfo;
+import com.yorijori.identity.client.OnboardingStatusClient;
 import com.yorijori.identity.domain.AuthSession;
 import com.yorijori.identity.domain.OAuthProvider;
 import com.yorijori.identity.domain.SocialAccount;
@@ -37,8 +43,10 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -62,6 +70,10 @@ class IdentityPostgresTest extends TestJwtProperties {
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
             .withUrlParam("currentSchema", "identity");
 
+    @MockitoBean
+    private GoogleOAuthClient google;
+    @MockitoBean
+    private OnboardingStatusClient onboardingStatusClient;
     @Autowired
     private Flyway flyway;
     @Autowired
@@ -82,6 +94,7 @@ class IdentityPostgresTest extends TestJwtProperties {
         sessions.deleteAll();
         socialAccounts.deleteAll();
         users.deleteAll();
+        given(google.provider()).willReturn(OAuthProvider.GOOGLE);
     }
 
     @Test
@@ -91,7 +104,7 @@ class IdentityPostgresTest extends TestJwtProperties {
                 .filter(Objects::nonNull)
                 .map(Object::toString)
                 .toList();
-        assertThat(versions).containsExactly("1", "2", "3");
+        assertThat(versions).containsExactly("1", "2", "3", "4");
     }
 
     @Test
@@ -120,6 +133,30 @@ class IdentityPostgresTest extends TestJwtProperties {
                 .message().doesNotContain(hash);
 
         assertThat(output.getAll()).contains("duplicate key value").doesNotContain(subject, hash);
+    }
+
+    @Test
+    void concurrentFirstLoginsCreateOneUser() throws Exception {
+        int threads = 4;
+        CyclicBarrier barrier = new CyclicBarrier(threads);
+        given(google.fetchUser(anyString(), any())).willAnswer(invocation -> {
+            barrier.await();
+            return new OAuthUserInfo(OAuthProvider.GOOGLE, "sub-1", "홍길동");
+        });
+        Callable<Integer> task = () -> mockMvc.perform(post("/api/v1/auth/oauth/GOOGLE/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"authorizationCode\":\"code\",\"redirectUri\":\"http://localhost:5173/cb\"}"))
+                .andReturn().getResponse().getStatus();
+        var executor = Executors.newFixedThreadPool(threads);
+        try {
+            for (var future : executor.invokeAll(IntStream.range(0, threads).mapToObj(i -> task).toList())) {
+                assertThat(future.get()).isEqualTo(200);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        assertThat(users.count()).isEqualTo(1);
+        assertThat(sessions.count()).isEqualTo(threads);
     }
 
     @Test

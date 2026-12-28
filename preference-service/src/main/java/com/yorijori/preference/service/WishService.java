@@ -25,12 +25,14 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 @RequiredArgsConstructor
 public class WishService {
+    private final RecommendationQueue recommendations;
     private final OnboardingService transactions;
     private final OnboardingRepository users;
     private final HomeRepository home;
     private final SwipeRepository commands;
     private final WishRepository wishes;
     private final ContributionRepository contributions;
+    private final ActivityService activity;
     private final WishProducts products;
     private final JsonMapper json;
 
@@ -96,6 +98,8 @@ public class WishService {
         if (changed) {
             contributions.wishes(user,c.key(),u.epoch());
             wishes.journal(u,c);
+            activity.refresh(user);
+            recommendations.changed(user,false);
         }
         body.put("authorityRevision",Long.toString(u.revision()+(changed ? 1 : 0)));
         body.put("wishCount",wishes.count(user));
