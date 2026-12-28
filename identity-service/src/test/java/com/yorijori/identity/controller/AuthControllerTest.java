@@ -315,6 +315,63 @@ class AuthControllerTest extends TestJwtProperties {
     }
 
     @Test
+    void logoutRevokesSessionAndExpiresCookie() throws Exception {
+        String token = loginAndGetRefreshToken();
+
+        expectLoggedOut(logout(token));
+
+        assertThat(sessions.findAll()).singleElement()
+                .satisfies(s -> assertThat(s.getRevokedAt()).isCloseTo(Instant.now(), within(1, ChronoUnit.MINUTES)));
+        expectInvalidRefreshToken(refresh(token));
+    }
+
+    @Test
+    void logoutKeepsOtherSessionsOfSameUser() throws Exception {
+        String otherDevice = loginAndGetRefreshToken();
+        String thisDevice = loginAndGetRefreshToken();
+
+        expectLoggedOut(logout(thisDevice));
+
+        expectInvalidRefreshToken(refresh(thisDevice));
+        refresh(otherDevice).andExpect(status().isOk());
+    }
+
+    @Test
+    void logoutSucceedsWithoutUsableRefreshToken() throws Exception {
+        expectLoggedOut(mockMvc.perform(post("/api/v1/auth/logout").header("X-User-Id", "user-1")));
+        expectLoggedOut(logout(""));
+        expectLoggedOut(logout("forged-token"));
+
+        String token = loginAndGetRefreshToken();
+        updateOnlySession("expiresAt", Instant.now().minusSeconds(1));
+        expectLoggedOut(logout(token));
+    }
+
+    @Test
+    void repeatedLogoutKeepsFirstRevokedTime() throws Exception {
+        String token = loginAndGetRefreshToken();
+        Instant revokedAt = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.MILLIS);
+        updateOnlySession("revokedAt", revokedAt);
+
+        expectLoggedOut(logout(token));
+
+        assertThat(sessions.findAll()).singleElement()
+                .satisfies(s -> assertThat(s.getRevokedAt()).isEqualTo(revokedAt));
+    }
+
+    @Test
+    void logoutNeedsLogin() throws Exception {
+        String token = loginAndGetRefreshToken();
+
+        mockMvc.perform(post("/api/v1/auth/logout").cookie(new Cookie("refresh_token", token)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+
+        refresh(token).andExpect(status().isOk());
+    }
+
+    @Test
     void errorsFollowSpec() throws Exception {
         login("NAVER", BODY).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
@@ -393,6 +450,20 @@ class AuthControllerTest extends TestJwtProperties {
 
     private ResultActions refresh(String refreshToken) throws Exception {
         return mockMvc.perform(post("/api/v1/auth/token/refresh").cookie(new Cookie("refresh_token", refreshToken)));
+    }
+
+    private ResultActions logout(String refreshToken) throws Exception {
+        return mockMvc.perform(post("/api/v1/auth/logout").header("X-User-Id", "user-1")
+                .cookie(new Cookie("refresh_token", refreshToken)));
+    }
+
+    private void expectLoggedOut(ResultActions result) throws Exception {
+        MockHttpServletResponse response = result.andExpect(status().isOk())
+                .andExpect(content().json("{\"success\":true,\"data\":null,\"error\":null}", JsonCompareMode.STRICT))
+                .andReturn().getResponse();
+        // 이름과 경로가 로그인 때와 같아야 브라우저가 쿠키를 지운다
+        assertThat(response.getHeader(HttpHeaders.SET_COOKIE)).startsWith("refresh_token=;")
+                .contains("HttpOnly", "Secure", "SameSite=Strict", "Path=/api/v1/auth", "Max-Age=0");
     }
 
     private void expectInvalidRefreshToken(ResultActions result) throws Exception {

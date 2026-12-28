@@ -79,6 +79,15 @@ public class AuthService {
         return new TokenRefreshResult(response, newRefreshToken);
     }
 
+    /** 토큰이 없거나 이미 끊긴 세션이어도 로그아웃된 상태이므로 성공으로 봅니다. */
+    public void logout(String refreshToken) {
+        if (refreshToken == null) {
+            return;
+        }
+        transactionTemplate.executeWithoutResult(status ->
+                authSessionRepository.revokeIfActive(tokenProvider.hash(refreshToken), Instant.now()));
+    }
+
     private String rotateSession(String oldHash, String newHash) {
         Instant now = Instant.now();
         if (authSessionRepository.revokeIfActive(oldHash, now) == 0) {

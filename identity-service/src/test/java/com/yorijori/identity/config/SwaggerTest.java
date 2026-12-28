@@ -19,6 +19,7 @@ class SwaggerTest extends TestJwtProperties {
 
     private static final String LOGIN = "$.paths['/api/v1/auth/oauth/{provider}/login'].post";
     private static final String REFRESH = "$.paths['/api/v1/auth/token/refresh'].post";
+    private static final String LOGOUT = "$.paths['/api/v1/auth/logout'].post";
     private static final String USER_BATCH = "$.paths['/internal/v1/users/batch'].post";
 
     @Nested
@@ -62,6 +63,18 @@ class SwaggerTest extends TestJwtProperties {
                     .andExpect(jsonPath(REFRESH + ".responses['401'].description",
                             containsString("INVALID_REFRESH_TOKEN")))
                     .andExpect(jsonPath(REFRESH + ".responses['500'].description", containsString("INTERNAL_ERROR")));
+        }
+
+        @Test
+        void documentsLogout() throws Exception {
+            mockMvc.perform(get("/v3/api-docs"))
+                    .andExpect(jsonPath(LOGOUT + ".summary").value("API-ID-003 로그아웃"))
+                    .andExpect(jsonPath(LOGOUT + ".security[0]", hasKey("refreshToken")))
+                    // 쿠키는 브라우저가 보내므로 문서에 입력 칸을 만들지 않는다
+                    .andExpect(jsonPath(LOGOUT + ".parameters").doesNotExist())
+                    .andExpect(jsonPath(LOGOUT + ".responses['200'].headers", hasKey("Set-Cookie")))
+                    .andExpect(jsonPath(LOGOUT + ".responses['401'].description", containsString("UNAUTHORIZED")))
+                    .andExpect(jsonPath(LOGOUT + ".responses['500'].description", containsString("INTERNAL_ERROR")));
         }
 
         @Test
