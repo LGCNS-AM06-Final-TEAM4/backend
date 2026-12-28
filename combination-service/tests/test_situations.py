@@ -545,6 +545,66 @@ def test_foods_left_out_of_the_pot(text, excludes):
     assert extract_rules(text, TODAY).excludes == excludes
 
 
+@pytest.mark.parametrize(("text", "excludes"), [
+    ("치즈가 안 들어간 피자", ["치즈"]),
+    ("참치가 안 들어간 샌드위치", ["참치"]),
+    ("고기 안 들어가는 김밥", ["고기"]),
+    ("고기 안 넣는 비빔밥", ["고기"]),
+    ("고기 안 들어가는지 알려 줘", []),
+    ("손이 안 들어가는 요리", []),
+    ("시간 안 들어가는 요리", []),
+    ("냉이 안 넣은 된장국", ["냉이"]),
+    ("새우도 빼줘", ["새우"]),
+    ("새우가 싫어", ["새우"]),
+    ("땅콩이 들어가면 안 돼", ["땅콩"]),
+    ("닭고기만 빼줘", ["닭고기"]),
+    ("새우나 게 빼줘", ["게", "새우"]),
+    ("오이나 게 빼줘", ["게", "오이"]),
+    ("수박이나 게 빼줘", ["게", "수박"]),
+    ("혹시나 게 빼줘", ["게"]),
+    ("맵거나 게 빼줘", ["게"]),
+    ("특히나 게 빼줘", ["게"]),
+    ("게가 싫어", ["게"]),
+    ("내가 싫어", []),
+    ("친구가 싫어", []),
+    ("포도도 빼줘", ["포도"]),
+    ("아보카도 싫어", ["아보카도"]),
+    ("아보카도 빼줘", ["아보카도"]),
+    ("바나나 빼줘", ["바나나"]),
+    ("바나나 우유 빼줘", ["우유"]),
+    ("오이 빼줘", ["오이"]),
+    ("떡볶이 말고", ["떡볶이"]),
+    ("새송이 빼줘", ["새송이"]),
+    ("골뱅이 빼줘", ["골뱅이"]),
+    ("차돌박이 싫어", ["차돌박이"]),
+    ("수박이 싫어", ["수박"]),
+    ("계란말이 빼줘", ["계란말이"]),
+])
+def test_a_particle_is_not_part_of_the_food(text, excludes):
+    assert extract_rules(text, TODAY).excludes == excludes
+
+
+def test_a_diet_of_everyone_counts_for_everyone():
+    for text in ("세 명이 모두 비건이야", "세 명이  모두 비건이야"):
+        rules = extract_rules(text, TODAY)
+        assert (rules.headcount, rules.excludes) == (3, ["비건"])
+    assert extract_rules("여섯 명인데 한 명은 비건이야", TODAY).excludes == []
+
+
+@pytest.mark.parametrize(("said", "count"), [(5, 5), (4, None)])
+def test_a_model_may_add_up_the_groups(said, count):
+    text = "남자 2명, 여자 3명이 피자 또는 치킨 먹을 저녁"
+    assert merge_conditions(
+        text, extract_rules(text, TODAY), json.dumps({"headcount": said}), today=TODAY
+    ).headcount == count
+
+
+@pytest.mark.parametrize("text", ["2명 또는 3명이 먹을 저녁", "2명이나 3명이 먹을 저녁"])
+def test_alternatives_do_not_add_up(text):
+    merged = merge_conditions(text, extract_rules(text, TODAY), '{"headcount": 5}', today=TODAY)
+    assert merged.headcount is None
+
+
 def test_leaving_an_ingredient_out_keeps_the_dish():
     rules = extract_rules("치즈 안 들어간 피자", TODAY)
     assert (rules.excludes, rules.dishes) == (["치즈"], ["피자"])

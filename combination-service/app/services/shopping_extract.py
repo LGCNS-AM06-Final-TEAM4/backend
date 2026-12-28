@@ -172,7 +172,8 @@ DIETS = {
     "채식": re.compile(rf"(?>채식(?:주의자?)?){NOT_DIET}"),
 }
 # "여섯 명인데 한 명은 비건이야": one guest's way of eating does not change everyone's menu.
-ONE_OF_THEM = re.compile(rf"{COUNT.pattern}(?:은|이|만|도)\s+(?:(?!{COUNT_UNIT})[^.!?,]){{0,8}}?(?:비건|채식|vegan)", re.IGNORECASE)
+ALL_OF_THEM = r"(?!\s*(?:모두|다|전부|전원)\s)"  # "세 명이 모두 비건이야" is about everyone.
+ONE_OF_THEM = re.compile(rf"{COUNT.pattern}(?:은|이|만|도)\s+{ALL_OF_THEM}(?:(?!{COUNT_UNIT})[^.!?,]){{0,8}}?(?:비건|채식|vegan)", re.IGNORECASE)
 # "애가 채소를 안 먹어" is picky eating, which is not a request to leave vegetables out.
 PICKY = re.compile(
     r"(?<![가-힣])(?:우리\s*)?(?:애|아이|아기|아들|딸|조카)(?:들)?(?:이|가|은|는)?\s*"
@@ -187,11 +188,14 @@ REJECTION = re.compile(GROUP + r"\s*(말고|싫|안\s*(?:돼|되|됩)|(?:먹으�
 # "설탕은 안 넣을래", "소금 안 들어간 식단". "안 넣어도 돼" leaves it open.
 NOT_PUT_IN = re.compile(
     GROUP + r"\s*(?:(?:절대|전혀|아예|되도록|가능하면|웬만하면)\s*)?"
-    r"(?:안\s*(?:넣을|넣고|넣은|넣어\s*(?:줘|주)|들어간|들어\s*있는|들어가는\s*(?:거|걸|게|건|음식|요리|메뉴))"
+    r"(?:안\s*(?:넣을|넣고|넣은|넣는|넣어\s*(?:줘|주|서(?!도))|들어간|들어\s*있는|들어가는(?!지)|들어가게)"
     r"|넣지\s*(?:마|말|않(?!아도)))"
 )
 # Said before those verbs without naming a food: "냉장고에 안 들어간", "많이 안 넣을래".
-NOT_AN_INGREDIENT = re.compile(r".*에(?:는|도)?|다|더|잘|많이|너무|아직|굳이|같이|따로|일부러|아무것도|돈|신경")
+NOT_AN_INGREDIENT = re.compile(r".*에(?:는|도)?|다|더|잘|많이|너무|아직|굳이|같이|따로|일부러|아무것도|돈|신경|손|시간|품|힘|공")
+# "새우나 게 빼줘" turns both down. "혹시나 게 빼줘" and "바나나 우유 빼줘" do not.
+NOT_EITHER = re.compile(r"혹시|역시|특히|너무|언제|누구|어디|얼마|잠시|아무|무엇|뭐|또|하|바나|.*거")
+EITHER = re.compile(rf"({TERM})나\s+{TERM}\s*(?:{EXCLUSION}|말고|싫|안\s*(?:돼|되|됩))")
 # "전은 사서 할 거라 빼고": a reason stands between the food and the verb.
 REASONED = re.compile(
     rf"({TERM})(?:은|는)\s+[^.,!?#]{{1,15}}?(?:거라서?|라서|니까|어서|아서|해서|테니)\s*{EXCLUSION}"
@@ -209,8 +213,14 @@ NOT_FOOD = re.compile(
 FOOD_ENDINGS = (
     "버거", "꽃게", "대게", "홍게", "참게", "멍게", "성게", "고기", "딸기", "깍두기", "시래기", "시레기", "줄기", "조기",
     "과메기", "번데기", "묵은지", "단무지", "짠지", "오이지", "섞박지", "석박지", "소시지", "돼지", "오렌지",
-    "낙지", "도라지", "누룽지", "우거지", "비지", "양지",
+    "낙지", "도라지", "누룽지", "우거지", "비지", "양지", "냉이",
 )
+# Foods whose last letter only looks like a particle, and foods of one letter that can take one.
+PARTICLE_LIKE = (
+    "포도", "아보카도", "냉이", "송이", "팽이", "능이", "목이", "볶이", "말이", "갱이", "렁이",
+    "뱅이", "댕이", "랭이", "매생이", "절이", "옹심이", "짜글이", "소박이", "차돌박이", "얼갈이",
+)
+ONE_LETTER = frozenset("김무파콩굴배귤감잣팥밀게회전국탕찜떡빵밥면죽햄잼쌀닭꿀깨")
 # "가지" is also "여러 가지" and "밖에 가지 말고". It is the eggplant when a list or a sentence starts there.
 NOT_EGGPLANT = re.compile(r"(?:(?:^|\s)(?:여러|몇|한|두|세|네|다섯|이런|그런|\d+|어디|멀리|밖|안|못)|에|로|러)\s*$")
 SENTENCE_START = re.compile(r"(?:^|[,.!?#]|[요야줘다까래]\s)\s*$")
@@ -219,8 +229,8 @@ STAY = re.compile(r"\s*(?:그냥\s*)?(?:집|여기|밖)")
 
 # What can follow a food that is turned down, so that "김치" does not match in "김치찌개".
 AFTER_FOOD = (
-    r"(?=(?:이랑|랑|이나|나|와|과|도|은|는|이|가|을|를)?(?:말고|빼|제외|대신|아니라|없이|싫|안|못|먹지|먹으면|들어가면|넣으면)|"
-    r"(?:이랑|랑|이나|나|와|과|도|은|는|이|가|을|를)?(?![가-힣]))"
+    r"(?=(?:이랑|랑|이나|나|와|과|도|만|은|는|이|가|을|를)?(?:말고|빼|제외|대신|아니라|없이|싫|안|못|먹지|먹으면|들어가면|넣으면)|"
+    r"(?:이랑|랑|이나|나|와|과|도|만|은|는|이|가|을|를)?(?![가-힣]))"
 )
 
 
@@ -233,6 +243,19 @@ def split_terms(chunk):
     )
     for word in re.split(r"\s*[,/]\s*|(?:와|과|랑)\s+", chunk):
         yield re.sub(r"(?:은|는|을|를|예요|입니다)$", "", word)
+
+
+def without_particle(word):
+    """"치즈가", "새우도" and "설탕이" name 치즈, 새우 and 설탕. With the particle no product would match."""
+    match = re.fullmatch(r"(.+)([이가도만])", word)
+    if not match or word.endswith(PARTICLE_LIKE):
+        return word
+    stem, particle = match.groups()
+    if "가" <= stem[-1] <= "힣":
+        closed = (ord(stem[-1]) - ord("가")) % 28 > 0
+        if particle == "이" and not closed or particle == "가" and closed:  # "오이", "구이"
+            return word
+    return word if len(stem) == 1 and stem not in ONE_LETTER else stem
 
 
 def is_food(word):
@@ -261,21 +284,20 @@ def rejected_foods(text):
     found = [match[1] for match in REASONED.finditer(text)]
     for match in NOT_PUT_IN.finditer(text):
         for word in split_terms(match[1]):
-            if NOT_AN_INGREDIENT.fullmatch(word):
-                continue
-            if not is_food(word) and not word.endswith(("냉이", "송이", "팽이")):
-                word = re.sub(r"가$", "", word)
-                if word.endswith("이") and len(word) > 1 and (ord(word[-2]) - ord("가")) % 28:
-                    word = word[:-1]  # "설탕이", but not "오이"
-            found.append(word)
+            if not any(NOT_AN_INGREDIENT.fullmatch(said) for said in (word, re.sub(r"[이도]$", "", word))):
+                found.append(without_particle(word))
+    found += [
+        food for match in EITHER.finditer(text)
+        if not NOT_EITHER.fullmatch(match[1]) and turned_down(food := without_particle(match[1]))
+    ]
     for match in REJECTION.finditer(text):
         cue, words = match[2], list(split_terms(match[1]))
         # "안 돼" alone also ends "시간 안 돼". A food has a particle there or is a known one.
         marked = match[1].endswith(("도", "은", "는")) or "면" in cue
         for word in words:
-            word = re.sub(r"(?<!포)도$", "", word) if "안" in cue or cue == "싫" else word
-            if cue == "아니라" and not is_food(word):
-                word = re.sub(r"[이가]$", "", word)
+            if ("안" in cue or cue == "싫") and not word.endswith(PARTICLE_LIKE):
+                word = re.sub(r"도$", "", word)  # "저도 안 돼" is no food either
+            word = without_particle(word)
             instead = cue in ("대신", "아니라", "없이")
             strict = instead or cue.startswith("안") and not marked
             # "전 대신" is a dish, but "전 안 돼요" can be a short "저는".
@@ -342,7 +364,7 @@ GROUP_COUNT = re.compile(
 )
 # One guest among the others: "한 명은 견과류 알레르기야".
 PART = re.compile(
-    rf"{COUNT.pattern}(?:은|이|만)\s+(?:(?!{COUNT_UNIT})[^.!?,]){{0,20}}?"
+    rf"{COUNT.pattern}(?:은|이|만)\s+{ALL_OF_THEM}(?:(?!{COUNT_UNIT})[^.!?,]){{0,20}}?"
     rf"(?:{ALLERGY}|비건|채식|못\s*먹|안\s*먹)",
     re.IGNORECASE,
 )
@@ -398,7 +420,14 @@ def headcount_with_speaker(text):
 
 def everyone_counts(text):
     """Numbers of people said about the whole group, not about one guest of it."""
-    return {count_value(token) for token in COUNT.findall(PART.sub(" ", text))}
+    return set(everyone_said(text))
+
+
+EITHER_COUNT = re.compile(rf"{COUNT.pattern}(?:이?나|에서|\s*(?:또는|혹은|아니면|[~∼-]))", re.IGNORECASE)
+
+
+def everyone_said(text):
+    return [count_value(token) for token in COUNT.findall(PART.sub(" ", text))]
 
 
 def headcount_of_couples(text):
@@ -489,7 +518,7 @@ def extract_rules(text, today):
                 *(
                     word
                     for chunk in re.findall(GROUP + rf"\s*{EXCLUSION}", text)
-                    for word in split_terms(chunk)
+                    for word in map(without_particle, split_terms(chunk))
                 ),
                 *rejected_foods(text),
             ]
@@ -595,6 +624,8 @@ def merge_conditions(text, rules, content, *, today=None):
     if (
         rules.headcount is None and parsed.headcount is not None
         and COUNT.search(text) and parsed.headcount not in everyone_counts(text)
+        # "남자 2명, 여자 3명" adds up. "2명 또는 3명" does not.
+        and (EITHER_COUNT.search(text) or parsed.headcount != sum(everyone_said(text)))
     ):
         parsed.headcount = None
     # "우리 부부랑 부모님이랑 친구 네 명": four is only a part of them.
