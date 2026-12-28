@@ -11,14 +11,12 @@ import com.yorijori.identity.dto.UserBatchResponse;
 import com.yorijori.identity.exception.UserErrorCode;
 import com.yorijori.identity.repository.SocialAccountRepository;
 import com.yorijori.identity.repository.UserAccountRepository;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -29,9 +27,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserProfileService {
 
     private static final int MAX_BATCH_SIZE = 100;
-
-    // 자음·모음만 쓴 글자(ㅋㅋ)는 허용하지 않습니다. 기본 닉네임을 만드는 NicknameGenerator와 같은 기준입니다.
-    private static final Pattern NICKNAME_FORMAT = Pattern.compile("[가-힣a-zA-Z0-9]{2,10}");
 
     private final UserAccountRepository users;
     private final SocialAccountRepository socialAccounts;
@@ -47,12 +42,11 @@ public class UserProfileService {
     /** 지금 쓰는 내 닉네임과 탈퇴한 회원의 닉네임도 중복으로 봅니다. */
     @Transactional(readOnly = true)
     public NicknameAvailabilityResponse checkNickname(String userId, String input) {
-        // 자모가 풀린 한글(NFD)이 와도 저장된 닉네임과 같은 형태(NFC)로 비교합니다.
-        String nickname = Normalizer.normalize(input, Normalizer.Form.NFC);
+        String nickname = NicknamePolicy.normalize(input);
         if (!users.existsByUserIdAndStatus(userId, UserStatus.ACTIVE)) {
             throw unauthorized();
         }
-        if (!NICKNAME_FORMAT.matcher(nickname).matches()) {
+        if (!NicknamePolicy.isValid(nickname)) {
             return NicknameAvailabilityResponse.unavailable(nickname, Reason.INVALID_FORMAT);
         }
         if (users.existsByNickname(nickname)) {
