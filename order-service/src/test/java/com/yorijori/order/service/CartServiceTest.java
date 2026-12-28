@@ -95,6 +95,7 @@ class CartServiceTest {
         AddCartItemResponse res = service.addItem(USER, new AddCartItemRequest("p1", "sku-B", 1));
 
         verify(repository).insertItem(anyString(), anyString(), eq("p1"), eq("sku-B"), eq(1), any(), any());
+        verify(outbox).cartItemsAdded(eq(CART), anyLong(), eq(USER), anyString(), eq("PRODUCT"), eq(1));
         verify(repository, never()).updateQuantity(anyString(), anyInt());
         assertThat(res.skuId()).isEqualTo("sku-B");
         assertThat(res.cartCount()).isEqualTo(2);
@@ -109,6 +110,7 @@ class CartServiceTest {
         AddCartItemResponse res = service.addItem(USER, new AddCartItemRequest("p1", "sku-A", 1));
 
         verify(repository).updateQuantity("ci1", 3);
+        verify(outbox).cartItemsAdded(eq(CART), anyLong(), eq(USER), eq("e1"), eq("PRODUCT"), eq(1));
         verify(repository, never()).insertItem(anyString(), anyString(), anyString(), anyString(), anyInt(), any(), any());
         assertThat(res.quantity()).isEqualTo(3);
         assertThat(res.skuId()).isEqualTo("sku-A");
@@ -266,6 +268,7 @@ class CartServiceTest {
         AddCartItemResponse res = service.addItem(USER, new AddCartItemRequest("p1", null, 1));
 
         verify(repository).updateQuantity("ci1", 99);
+        verify(outbox).cartItemsAdded(eq(CART), anyLong(), eq(USER), eq("e1"), eq("PRODUCT"), eq(1));
         assertThat(res.quantity()).isEqualTo(99);
     }
 
