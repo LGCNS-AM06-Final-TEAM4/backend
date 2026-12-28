@@ -10,11 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.models.combination import CombinationGenerationCommand
 from app.models.shopping import Shopping
 from app.services.allergens import (
+    DIET_WORDS,
     compact,
     exclusion_codes,
-    name_allergen_codes,
+    in_product_name,
     normalize_allergy_codes,
-    product_name_terms,
+    product_has,
 )
 from app.services.combination_editor import CombinationError, owned_combination_snapshot
 
@@ -98,11 +99,8 @@ class Candidate(BaseModel):
     def review(self, safety):
         allergies, exclusions = safety
         allergy_codes, exclude_codes = normalize_allergy_codes(allergies), exclusion_codes(exclusions)
-        names = [self.name, self.semanticId or ""]
-        linked = [i.get("name") or "" for i in self.ingredients]
-        names += linked
         # Fresh food carries no allergen label, but its linked ingredient says what it is.
-        named_codes = name_allergen_codes(linked)
+        linked = [i.get("name") or "" for i in self.ingredients]
         codes = {
             a["allergenCode"].strip().upper()
             for a in self.allergens
@@ -111,9 +109,9 @@ class Candidate(BaseModel):
             and a.get("relationType") in (None, "CONTAINS", "MAY_CONTAIN")
         }
         warnings = []
-        if (codes | named_codes) & allergy_codes or self._named(allergies, allergy_codes, names):
+        if codes & allergy_codes or self._named(allergies, allergy_codes, linked, codes):
             warnings.append("ALLERGY")
-        if named_codes & exclude_codes or self._named(exclusions, exclude_codes, names):
+        if self._named(exclusions, exclude_codes, linked, codes):
             warnings.append("CANNOT_EAT")
         return {
             "productId": self.productId,
@@ -129,10 +127,11 @@ class Candidate(BaseModel):
             "categoryId": self.categoryId,
         }
 
-    @staticmethod
-    def _named(terms, codes, names):
-        words = product_name_terms(terms, codes)
-        return any(word in compact(name) for word in words if word for name in names)
+    def _named(self, terms, codes, linked, labels):
+        said = {compact(term) for term in terms} - DIET_WORDS - {""}
+        return product_has(self.name, linked, said, codes, labels) or in_product_name(
+            self.semanticId or "", said, codes
+        )
 
     def display(self, safety):
         review = self.review(safety)

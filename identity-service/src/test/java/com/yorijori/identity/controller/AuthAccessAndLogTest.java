@@ -154,12 +154,15 @@ class AuthAccessAndLogTest extends TestJwtProperties {
     void credentialsAreNotLogged(CapturedOutput output) throws Exception {
         List<String> secrets = new ArrayList<>(List.of(TEST_JWT_SECRET, GOOGLE_CLIENT_SECRET, INTERNAL_KEY));
 
-        // 성공: 로그인, 재발급, 이미 쓴 토큰으로 재발급
+        // 성공: 로그인, 재발급, 이미 쓴 토큰으로 재발급, 로그아웃
         String code = "code-" + UUID.randomUUID();
         LoginResult login = login(code, null);
         MockHttpServletResponse refreshed = mockMvc.perform(refreshRequest(login.refreshToken()))
                 .andExpect(status().isOk()).andReturn().getResponse();
         mockMvc.perform(refreshRequest(login.refreshToken())).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/auth/logout").header("X-User-Id", login.userId())
+                        .cookie(new Cookie("refresh_token", refreshed.getCookie("refresh_token").getValue())))
+                .andExpect(status().isOk());
         secrets.addAll(List.of(code, GOOGLE_TOKEN_PREFIX + code, login.accessToken(), login.refreshToken(),
                 JsonPath.read(refreshed.getContentAsString(), "$.data.accessToken"),
                 refreshed.getCookie("refresh_token").getValue()));

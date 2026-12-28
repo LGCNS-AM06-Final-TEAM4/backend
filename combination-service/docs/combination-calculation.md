@@ -37,7 +37,9 @@ worker가 별도로 공급하는 검증된 메타데이터다. 상품 ID별 sema
 선택 입력:
 
 - `quantityPolicy`: 수량을 계산할 수 없을 때의 정책. 없으면 `ONE_SALES_UNIT`이다.
-- `avoid`: 고르지 않을 상품의 알레르기 코드(`allergenCodes`)와 상품명에 들어가면 안 되는 말(`terms`).
+- `avoid`: 고르지 않을 상품의 알레르기 코드(`allergenCodes`), 상품명에 들어가면 안 되는 사용자의 말(`terms`),
+  상품명과 연결된 재료 이름에서 찾을 알레르기 코드(`nameCodes`, 선택). `갑각류`면 `새우소스`도 찾는다. `비건`, `글루텐프리` 표시는 `nameCodes`에만
+  적용하고 `terms`에는 적용하지 않는다. 이름으로 어떤 고기인지 알 수 없는 상품(`등심`, `소시지`)은 고기 표시도 `nameCodes`와 비교한다.
 - 재료 줄의 `tags`: 정책이 쓰는 분류(`CONTAINER`, `SUPPORT`, `CORE`)와 어림한 무게 표시(`ESTIMATED`).
 - 포장 메타데이터의 `otherSemanticIds`: 같은 상품이 다른 재료에도 연결될 때의 나머지 재료 ID.
 이 샘플의 catalogResponses는 계산기가 소비하는 CAT-I01/I02 필드 발췌이며 전체 API 스키마의 대체물이 아니다.

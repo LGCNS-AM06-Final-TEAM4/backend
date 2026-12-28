@@ -10,7 +10,13 @@ from openai import APITimeoutError, AsyncOpenAI
 
 from app.schemas.shopping import Budget, Conditions
 from app.services.allergens import GROUP_TERM_TO_CODES, name_allergen_codes
-from app.services.situations import SITUATION_LABELS, SITUATIONS, choose_situation, find_situation
+from app.services.situations import (
+    DISH_KINDS,
+    SITUATION_LABELS,
+    SITUATIONS,
+    choose_situation,
+    find_situation,
+)
 
 PLACES = {
     "집에서": "HOME",
@@ -189,7 +195,24 @@ NOT_FOOD = re.compile(
     r"요리|조리|요리모드|조리모드|밀키트|간편식|완제품|음식|메뉴|재료|한식|양식|중식|일식|분식|비건|채식|채식주의자|"
     r"아침|점심|저녁|밤|오늘|내일|모레|주말|평일|지금|나중|그냥|별로|"
     # "이렇게 말고", "비싼거 말고", "나가기 싫어", "맵지 말고"
-    r".+(?:요일|에서|으로|(?<!버)거|것|(?<!꽃)(?<!대)게|(?<!고)기|(?<!묵은)(?<!단무)(?<!소시)(?<!돼)(?<!오렌)지)"
+    r".+(?:요일|에서|으로|거|것|게|기|지)"
+)
+# Foods that end like those words.
+FOOD_ENDINGS = (
+    "버거", "꽃게", "대게", "홍게", "참게", "멍게", "성게", "고기", "딸기", "깍두기", "시래기", "시레기", "줄기", "조기",
+    "과메기", "번데기", "묵은지", "단무지", "짠지", "오이지", "섞박지", "석박지", "소시지", "돼지", "오렌지",
+    "낙지", "도라지", "누룽지", "우거지", "비지", "양지",
+)
+# "가지" is also "여러 가지" and "밖에 가지 말고". It is the eggplant when a list or a sentence starts there.
+NOT_EGGPLANT = re.compile(r"(?:(?:^|\s)(?:여러|몇|한|두|세|네|다섯|이런|그런|\d+|어디|멀리|밖|안|못)|에|로|러)\s*$")
+SENTENCE_START = re.compile(r"(?:^|[,.!?#]|[요야줘다까래]\s)\s*$")
+STAY = re.compile(r"\s*(?:그냥\s*)?(?:집|여기|밖)")
+
+
+# What can follow a food that is turned down, so that "김치" does not match in "김치찌개".
+AFTER_FOOD = (
+    r"(?=(?:이랑|랑|이나|나|와|과|도|은|는|이|가|을|를)?(?:말고|빼|제외|대신|아니라|없이|싫|안|못|먹지|먹으면|들어가면|넣으면)|"
+    r"(?:이랑|랑|이나|나|와|과|도|은|는|이|가|을|를)?(?![가-힣]))"
 )
 
 
@@ -207,9 +230,22 @@ def split_terms(chunk):
 def is_food(word):
     return bool(
         word in GROUP_TERM_TO_CODES
+        or word == "가지"  # is_eggplant() has the last word
+        or word.endswith(FOOD_ENDINGS)
         or word.endswith(tuple(x for x in MENU_WORDS if len(x) > 1))
         or name_allergen_codes([word])
     )
+
+
+def is_eggplant(before, cue, after):
+    if cue == "말고":
+        return bool(SENTENCE_START.search(before)) and not STAY.match(after)
+    return not NOT_EGGPLANT.search(before)
+
+
+def turned_down(word):
+    """Whether a word before "말고" or "싫어" can be a food at all."""
+    return word == "가지" or word.endswith(FOOD_ENDINGS) or not NOT_FOOD.fullmatch(word)
 
 
 def rejected_foods(text):
@@ -223,16 +259,29 @@ def rejected_foods(text):
             word = re.sub(r"(?<!포)도$", "", word) if "안" in cue or cue == "싫" else word
             if cue == "아니라" and not is_food(word):
                 word = re.sub(r"[이가]$", "", word)
-            strict = cue in ("대신", "아니라", "없이") or cue.startswith("안") and not marked
-            if strict and not is_food(word):
+            instead = cue in ("대신", "아니라", "없이")
+            strict = instead or cue.startswith("안") and not marked
+            # "전 대신" is a dish, but "전 안 돼요" can be a short "저는".
+            if strict and not (is_food(word) or instead and word in DISH_KINDS):
                 continue
             # "김밥 말고 참치김밥" still asks for 김밥.
             if cue in ("말고", "대신", "아니라") and word in text[match.end():]:
                 continue
+            if word == "가지":
+                # "고기랑 가지 말고" is a list of foods, "친구랑 가지 말고" is not.
+                others = [other for other in words if other != word]
+                if others:
+                    eggplant = any(
+                        turned_down(other) and not re.fullmatch(PERSON, other) for other in others
+                    )
+                else:
+                    eggplant = is_eggplant(text[:match.start(1)], cue, text[match.end():])
+                if not eggplant:
+                    continue
             found.append(word)
     return [
         word for word in found
-        if word and word not in NON_TERMS and word not in PLACES and not NOT_FOOD.fullmatch(word)
+        if word and word not in NON_TERMS and word not in PLACES and turned_down(word)
         and (is_food(word) or not find_situation(word))
     ]
 
@@ -435,11 +484,21 @@ def extract_rules(text, today):
         c.excludes = list(dict.fromkeys(c.excludes + diets))
     if len(c.excludes) > 40 or len(c.allergens) > 40:
         raise TooManyTerms
+    # "참치김밥 말고 샌드위치" does not ask for 김밥. "김치 빼고 김치찌개" still asks for the stew.
     remaining = text
+    # "김밥 말고 참치김밥" asks for that 김밥, not for any.
+    instead = {
+        food: match[1] for food in FOODS
+        if (match := re.search(
+            rf"(?<![가-힣]){food}(?:이|가)?\s*(?:말고|대신|아니라).*?([가-힣]+{food})(?=으로|로|이|을|를|\W|$)", text
+        ))
+    }
+    for word in sorted(c.excludes, key=len, reverse=True):
+        remaining = re.sub(rf"(?<![가-힣]){re.escape(word)}{AFTER_FOOD}", " ", remaining)
     dishes = []
     for food in FOODS:
         if food in remaining and food not in c.excludes + c.allergens:
-            dishes.append(food)
+            dishes.append(instead.get(food, food))
             remaining = remaining.replace(food, "")
     if dishes:
         c.dishes = dishes

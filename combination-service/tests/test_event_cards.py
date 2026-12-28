@@ -85,10 +85,21 @@ def test_selection(cards_api):
     assert c.get(path).status_code == 404
     # Conditions can leave fewer than four dishes.
     store.rows[jid] = replace(job, status="SUCCEEDED", cards=cards[1::-1])
-    assert c.get(path).json()["data"]["cards"] == [x.model_dump(mode="json") for x in cards[:2]]
+    data = c.get(path).json()["data"]
+    assert data["cards"] == [x.model_dump(mode="json") for x in cards[:2]]
+    assert data["totalCount"] == 2
+    # None fits: finished with nothing to choose, which is not the same as "not ready".
+    store.rows[jid] = replace(job, status="SUCCEEDED", cards=())
+    data = c.get(path).json()["data"]
+    assert (data["totalCount"], data["cards"]) == (0, [])
+    with sessions() as db, pytest.raises(Problem, match="EVENT_CARD_NOT_FOUND"):
+        selected_card(db, store, "user-a", rid, cards[0].eventCardId)
+    store.rows[jid] = replace(job, status="FAILED", cards=())
+    assert c.get(path).status_code == 404
     store.rows[jid] = replace(job, status="SUCCEEDED", cards=cards[::-1])
     data = c.get(path).json()["data"]
     assert data["utterance"] == "집들이 4명"
+    assert data["totalCount"] == 4
     assert data["conditionChips"] == [{"field": "headcount", "label": "4인분"}]
     assert data["cards"] == [card.model_dump(mode="json") for card in cards]
     assert chips({"date": "2026-12-05", "headcount": 4})[0]["label"] == "12/5 토"

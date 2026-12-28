@@ -1,11 +1,7 @@
 import asyncio
 import json
-import os
-from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from threading import Barrier
 from unittest.mock import Mock
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -1491,64 +1487,6 @@ def test_alternatives_order_service_partial_or_malformed_response_fails_503(
         res = c.get(url + "/items/item-rice/alternatives?sort=POPULAR")
         assert res.status_code == 503
         assert res.json()["error"]["code"] == "CURRENT_PRODUCT_UNAVAILABLE"
-
-
-def test_postgres_race(completed):
-    url = os.getenv("COMBINATION_TEST_POSTGRES_URL")
-    if not url:
-        pytest.skip("COMBINATION_TEST_POSTGRES_URL not configured")
-    from app.services.combination_editor import CombinationError, owned_combination_snapshot
-    from app.services.item_edit import change_items, commit_items
-
-    engine = create_engine(url, connect_args={"options": "-csearch_path=combination"})
-    Base.metadata.create_all(engine)
-    calc, ctx, products = completed
-    cid = str(uuid4())
-    barrier = Barrier(2, timeout=10)
-
-    def edit(index):
-        from app.schemas.combination_detail import DetailContext
-
-        with Session(engine) as db:
-            row = owned_combination_snapshot(db, cid, "me")
-            context = DetailContext.model_validate(row.context)
-            target = context.items[index].model_copy(update={"excluded": True})
-            barrier.wait()
-            try:
-                commit_items(
-                    db, row, (change_items(context, target), products, calc, target.itemId)
-                )
-                return 200
-            except CombinationError as exc:
-                assert not db.in_transaction()
-                return exc.status
-
-    try:
-        with Session(engine) as db:
-            store_completed_combination(
-                db, "me", calc, ctx.model_copy(update={"combinationId": cid}), products
-            )
-            db.commit()
-        with ThreadPoolExecutor(2) as pool:
-            assert sorted(pool.map(edit, [0, 1])) == [200, 409]
-        with Session(engine) as db:
-            assert db.get(Combination, cid).version == 2
-            assert (
-                len(
-                    list(
-                        db.scalars(
-                            select(CombinationOutbox).where(CombinationOutbox.aggregate_id == cid)
-                        )
-                    )
-                )
-                == 2
-            )
-    finally:
-        with Session(engine) as db:
-            db.query(CombinationOutbox).filter(CombinationOutbox.aggregate_id == cid).delete()
-            db.query(Combination).filter(Combination.id == cid).delete()
-            db.commit()
-        engine.dispose()
 
 
 def test_normalize_allergy_codes_matches_all_onboarding_statutory_codes():

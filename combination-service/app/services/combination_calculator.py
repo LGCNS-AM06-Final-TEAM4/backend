@@ -2,6 +2,7 @@
 from collections import defaultdict
 from fractions import Fraction
 
+from app.services.allergens import compact, product_has
 from app.services.combination_catalog import CandidateProvider, CatalogError
 from app.services.combination_models import CalculationInput
 from app.services.quantity_policy import CONTAINER, ESTIMATED, one_unit_allowed
@@ -13,10 +14,6 @@ UNITS = {'g': ('g', 1), 'kg': ('g', 1000), 'ml': ('ml', 1), 'mL': ('ml', 1),
 
 def exact_amount(value):
     return str(value.numerator) if value.denominator == 1 else f'{value.numerator}/{value.denominator}'
-
-
-def _compact(text):
-    return ''.join(text.split())
 
 
 def candidate_exclusions(candidate, semantic_id):
@@ -38,15 +35,18 @@ def candidate_exclusions(candidate, semantic_id):
 
 
 def avoid_exclusions(candidate, request):
-    """Confirmed allergies and exclusions. Only declared labels and the product name are checked."""
+    """Confirmed allergies and exclusions. Labels, the product name and linked ingredients are checked."""
     reasons = []
     if request.avoid_allergen_codes:
         if candidate.allergen_codes is None:
             reasons.append('ALLERGEN_DATA_MISSING')
         elif candidate.allergen_codes & request.avoid_allergen_codes:
             reasons.append('ALLERGEN_CONFLICT')
-    name = _compact(candidate.name)
-    if any(_compact(term) in name for term in request.avoid_terms):
+    terms = {compact(term) for term in request.avoid_terms}
+    if product_has(
+        candidate.name, candidate.ingredient_names, terms, request.avoid_name_codes,
+        getattr(candidate, 'allergen_codes', None),
+    ):
         reasons.append('EXCLUDED_TERM')
     return reasons
 

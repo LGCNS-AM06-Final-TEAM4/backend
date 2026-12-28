@@ -110,7 +110,8 @@ def test_baking_is_never_answered_with_a_meal():
 
 def test_other_situations_are_filled_up_to_four_different_dishes():
     assert cards("데이트", excludes=["크림"]) == ["녹차샐러드", "김치찌개", "두부조림", "소고기미역국"]
-    assert cards("처음 듣는 상황") == ["김치찌개", "두부조림", "소고기미역국", "토마토파스타"]
+    # 토마토파스타 without pasta does not come back as a spare either.
+    assert cards("처음 듣는 상황") == ["김치찌개", "두부조림", "소고기미역국", "녹차샐러드"]
 
 
 def test_repeated_name_does_not_move_a_popular_dish_back():
@@ -182,16 +183,29 @@ def test_cards_name_the_dish_they_lead_to():
     for card in named:
         built = KITCHEN.build(card, snap.conditions, "COOK")
         assert card.title.endswith(built["recipe"]["recipeId"])
-    ready = snapshot("PREPARED")
-    assert with_menus(plain, lambda kind: KITCHEN.menu(kind, ready.conditions, "PREPARED")) == plain
+    assert with_menus(plain, lambda kind: None) == ()
     assert EventRuntime().recipes() is None
 
 
 @pytest.mark.parametrize(("text", "excludes", "dishes"), [
     ("도시락 싸 줘. 김밥 말고 샌드위치로", ["김밥"], ["샌드위치"]),
     ("김밥말고 샌드위치", ["김밥"], ["샌드위치"]),
+    ("참치김밥 말고 샌드위치", ["참치김밥"], ["샌드위치"]),
+    ("참치김밥말고 샌드위치", ["참치김밥"], ["샌드위치"]),
+    ("참치김밥이랑 치즈떡볶이 말고 샌드위치", ["참치김밥", "치즈떡볶이"], ["샌드위치"]),
+    ("참치김밥 빼고 김밥", ["참치김밥"], ["김밥"]),
+    ("김밥 말고 참치김밥", [], ["참치김밥"]),
+    ("김밥 대신 참치김밥으로 해줘", [], ["참치김밥"]),
+    ("참치김밥먹지않고 샌드위치", ["참치김밥"], ["샌드위치"]),
+    ("참치김밥 먹으면 안 돼 샌드위치", ["참치김밥"], ["샌드위치"]),
+    ("김치 빼고 김치찌개", ["김치"], ["김치찌개"]),
+    ("해물파스타는 싫어 크림파스타 해줘", ["해물파스타"], ["크림파스타"]),
     ("김밥이 아니라 샌드위치야", ["김밥"], ["샌드위치"]),
     ("김밥 대신 샌드위치", ["김밥"], ["샌드위치"]),
+    ("전 대신 잡채", ["전"], []),
+    ("밥 대신 샐러드", ["밥"], ["샐러드"]),
+    ("국 없이 차려 줘", ["국"], []),
+    ("회가 아니라 스테이크", ["회"], ["스테이크"]),
     ("크림파스타 말고 토마토파스타", ["크림파스타"], ["파스타"]),
     ("고기 빼고, 멸치육수도 안 돼", ["고기", "멸치육수"], []),
     ("돼지고기 빼고, 새우 빼줘", ["돼지고기", "새우"], []),
@@ -203,6 +217,18 @@ def test_cards_name_the_dish_they_lead_to():
     ("매운 거 말고", ["매운 음식"], []),
     ("묵은지 말고", ["묵은지"], []),
     ("햄버거 말고", ["햄버거"], []),
+    ("딸기 말고", ["딸기"], []),
+    ("딸기랑 깍두기 말고", ["딸기", "깍두기"], []),
+    ("깍두기는 싫어", ["깍두기"], []),
+    ("낙지 말고, 시래기도 안 돼", ["낙지", "시래기"], []),
+    ("가지 말고 호박 넣어 줘", ["가지"], []),
+    ("2명 저녁 차려줘 가지 말고", ["가지"], []),
+    ("고기랑 가지 말고", ["고기", "가지"], []),
+    ("호박이랑 가지 말고", ["호박", "가지"], []),
+    ("가지는 싫어", ["가지"], []),
+    ("만두 가지 대신", ["가지"], []),
+    ("딸기 대신 바나나", ["딸기"], []),
+    ("딸기 없이", ["딸기"], []),
     ("고기는 좋은데 새우 빼줘", ["새우"], []),
 ])
 def test_foods_and_dishes_turned_down(text, excludes, dishes):
@@ -215,7 +241,9 @@ def test_foods_and_dishes_turned_down(text, excludes, dishes):
     "3만원 말고 5만원", "집에서 말고 공원에서", "캠핑 말고 집들이", "이렇게 말고", "맵지 말고 순하게",
     "비싼거 말고 싼거", "시간은 안 돼", "불도 안 되는 곳이야", "조리 안 해도 되는 걸로", "속이 안 좋아",
     "나가기 싫어", "5만원 넘으면 안 돼", "양식 말고 한식", "부담 없이", "엄마 대신 내가 차려",
-    "저는 바쁘니까 빼주세요", "친구랑 빼빼로 만들 거야",
+    "밖에 가지 말고 집에서", "캠핑 가지 말고 집에서 먹자", "가지 말고 집에서 먹자", "여러 가지 말고 하나만",
+    "장 보러 가지 말고", "친구랑 가지 말고 집에서 먹자", "친구랑 가지 말고 혼자 먹자", "튀기지 말고 구워 줘", "만들기 싫어", "맛있게 말고", "여러 가지 대신 하나만",
+    "저는 바쁘니까 빼주세요", "친구랑 빼빼로 만들 거야", "그 시간은 전 안 돼요",
 ])
 def test_other_refusals_are_not_foods(text):
     assert extract_rules(text, TODAY).excludes == []
@@ -254,6 +282,18 @@ def test_fewer_dishes_mean_fewer_cards(dishes):
     assert [card.title.split(" · ")[-1] for card in named] == ["공갈빵", "복숭아화채"]
     for card in named:
         assert card.title.endswith(menu.build(card, conditions, "COOK")["recipe"]["recipeId"])
+
+
+def test_requested_bakes_that_are_possible_are_kept():
+    menu = kitchen(
+        ("현미쿠키", ["현미가루"], {"auto": False}), ("케이크", ["박력분", "달걀"], {"auto": False}),
+        ("공갈빵", ["현미가루"], {"auto": False}), ("복숭아화채", ["복숭아"], {"auto": False}),
+    )
+    assert cards("홈베이킹", dishes=["쿠키", "케이크"], kitchen=menu)[0] is not None
+    # Only the cake is impossible, so the cookies stay and nothing else takes their place.
+    assert set(cards("홈베이킹", ["비건"], dishes=["쿠키", "케이크"], kitchen=menu)) == {"현미쿠키"}
+    # A meal is still never offered in part.
+    assert cards("생일", dishes=["불고기", "없는요리"]) == [None] * 4
 
 
 @pytest.mark.parametrize(("text", "count"), [

@@ -19,12 +19,16 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.services.allergens import (
     BROAD_WORDS,
     DIET_WORDS,
+    MEAT,
     NAME_ONLY_EXCLUSIONS,
     compact,
+    dish_allergen_codes,
     exclusion_codes,
+    is_unnamed_cut,
     name_allergen_codes,
+    names_animal,
     normalize_allergy_codes,
-    product_name_terms,
+    product_has,
     term_in,
 )
 from app.services.card_jobs import TYPES
@@ -125,8 +129,8 @@ class GenerationData:
         self.by_id = {recipe.recipeId: recipe for recipe in self.recipes}
         # Some sources leave out an ingredient that the dish name gives away ("꼬막무침").
         self.recipe_codes = {
-            recipe.recipeId: name_allergen_codes(
-                [recipe.name, *recipe.notPurchased, *(line.name for line in recipe.lines)]
+            recipe.recipeId: dish_allergen_codes(recipe.name) | name_allergen_codes(
+                [*recipe.notPurchased, *(line.name for line in recipe.lines)]
             )
             for recipe in self.recipes
         }
@@ -134,15 +138,22 @@ class GenerationData:
         self.names, self.named, self.codes = {}, {}, {}
         for semantic_id, row in source.ingredients.items():
             self.names[semantic_id] = {compact(word) for word in (row.name, *row.words)}
-            self.named[semantic_id] = name_allergen_codes(self.names[semantic_id] - BROAD_WORDS)
-            self.codes[semantic_id] = self.named[semantic_id] | self.labeled(semantic_id)
+            # As written: the spaces show where one food ends ("비건면과 새우소스").
+            words = [word for word in (row.name, *row.words) if compact(word) not in BROAD_WORDS]
+            self.named[semantic_id] = name_allergen_codes(words)
+            if is_unnamed_cut(words):  # "등심": only its products tell which meat it is.
+                unnamed = [key for key in row.productIds if not names_animal(source.products[key].name)]
+                self.named[semantic_id] |= self.labeled(unnamed) & set(MEAT)
+            self.codes[semantic_id] = self.named[semantic_id] | self.labeled(row.productIds)
 
-    def labeled(self, semantic_id):
-        """Allergens on at least half of the ingredient's product labels."""
-        products = [
-            set(self.source.products[key].allergenCodes)
-            for key in self.source.ingredients[semantic_id].productIds
-        ]
+        self.linked = {key: [] for key in source.products}
+        for row in source.ingredients.values():
+            for key in row.productIds:
+                self.linked[key].append(row.name)
+
+    def labeled(self, product_ids):
+        """Allergens on at least half of the product labels."""
+        products = [set(self.source.products[key].allergenCodes) for key in product_ids]
         return {
             code for code in set().union(*products)
             if 2 * sum(code in labels for labels in products) >= len(products)
@@ -176,11 +187,13 @@ class GenerationData:
         terms, allergy_codes = excludes | allergens, normalize_allergy_codes(allergens)
         excluded = exclusion_codes(excludes)
         codes = allergy_codes | excluded - NAME_ONLY_EXCLUSIONS
-        words = self._product_words(excludes, allergens)
+        said, name_codes = self._in_names(excludes, allergens)
         rejected = {
             key for key, product in self.source.products.items()
             if allergy_codes & set(product.allergenCodes)
-            or any(word in compact(product.name) for word in words)
+            or product_has(
+                product.name, self.linked[key], said, name_codes, product.allergenCodes
+            )
         } if terms else set()
         return {
             semantic_id for semantic_id, row in self.source.ingredients.items()
@@ -191,9 +204,10 @@ class GenerationData:
         }, rejected
 
     @staticmethod
-    def _product_words(excludes, allergens):
-        codes = normalize_allergy_codes(allergens) | exclusion_codes(excludes)
-        return {word for word in product_name_terms(excludes | allergens, codes) if len(word) > 1}
+    def _in_names(excludes, allergens):
+        """What to look for in product names: the user's words and the codes they stand for."""
+        said = (excludes | allergens) - DIET_WORDS
+        return said, normalize_allergy_codes(allergens) | exclusion_codes(excludes)
 
     def _dishes_out(self, excludes):
         """Excluded words that name a dish. "불고기 말고" must not rule out beef cut for 불고기."""
@@ -230,12 +244,6 @@ class GenerationData:
                 return self._turn(plain_first, turn)
         return None
 
-    @staticmethod
-    def _made_of(word, recipe):
-        """False when the source left out the food that makes the dish, like noodles in 짜장면."""
-        needed = [re.compile(food) for dish, food in MADE_OF.items() if dish in word]
-        return all(any(food.search(compact(line.name)) for line in recipe.lines) for food in needed)
-
     def _for_situation(self, situation, recipes, turn):
         """The dishes of one card, or None. A card has one dish unless the situation asks for more."""
         known, rows = find_situation(situation), self._distinct(self._situation_recipes(situation, recipes))
@@ -256,7 +264,10 @@ class GenerationData:
         chosen = [row for place in zip_longest(*options) for row in place if row is not None]
         if known and known.baking:  # A meal is no answer to "I want to bake".
             return chosen
-        automatic = [recipe for recipe in recipes if recipe.autoPick]
+        automatic = [
+            recipe for recipe in recipes
+            if recipe.autoPick and self._made_of(compact(recipe.name), recipe)
+        ]
         title = compact(situation)
         pool = {
             key for row in self.source.situations
@@ -272,6 +283,18 @@ class GenerationData:
             if compact(recipe.name).endswith(word) and self._made_of(word, recipe)
         ]
         return sorted(found, key=lambda r: (compact(r.name) != word, not r.autoPick))
+
+    @staticmethod
+    def _made_of(dish, recipe):
+        """False when the source left out the food that makes the dish, like the pasta of a 파스타.
+
+        A dish is named by the end of its name (치킨무 is no 치킨), a food like 참치 anywhere in it.
+        """
+        needed = [
+            re.compile(food) for name, food in MADE_OF.items()
+            if dish.endswith(name) or name == food and name in dish
+        ]
+        return all(any(food.search(compact(line.name)) for line in recipe.lines) for food in needed)
 
     @staticmethod
     def _ranked(recipes):
@@ -316,8 +339,12 @@ class GenerationData:
             selected = [self._for_dish(dish, recipes, turn) for dish in dishes]
             known = find_situation(conditions["situation"])
             if None in selected and known and known.baking:
-                # No vegan cake exists: offer what can be baked. The card title names the dish.
-                selected = self._for_situation(conditions["situation"], recipes, turn) or [None]
+                # Bake the requested dishes that are possible. Only when none is (no vegan cake
+                # exists), offer another one. The card title names the dish.
+                selected = (
+                    [recipe for recipe in selected if recipe]
+                    or self._for_situation(conditions["situation"], recipes, turn) or [None]
+                )
         else:
             selected = self._for_situation(conditions["situation"], recipes, turn) or [None]
         # Never silently drop or replace a dish the user asked for.
@@ -339,6 +366,7 @@ class GenerationData:
         if found is None:
             return None
         selected, excludes, allergens = found
+        said, name_codes = self._in_names(excludes, allergens)
         servings = math.lcm(*(recipe.baseServings for recipe in selected))
         ingredients, linked = [], defaultdict(list)
         for recipe in selected:
@@ -375,7 +403,8 @@ class GenerationData:
             "quantityPolicy": self.policy,
             "avoid": {
                 "allergenCodes": sorted(normalize_allergy_codes(allergens)),
-                "terms": sorted(self._product_words(excludes, allergens)),
+                "terms": sorted(said),
+                "nameCodes": sorted(name_codes),
             },
         }
 

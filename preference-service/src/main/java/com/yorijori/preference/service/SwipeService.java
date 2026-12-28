@@ -32,9 +32,11 @@ public class SwipeService {
     private final OnboardingService transactions;
     private final OnboardingRepository users;
     private final SwipeRepository repository;
+    private final ActivityService activity;
     private final HomeRepository home;
     private final ProfileRepository profiles;
     private final ProfileService profileService;
+    private final CatalogIndex catalogIndex;
     private final JsonMapper json;
 
     @Value("${preference.home.approved-dictionary:}")
@@ -126,6 +128,7 @@ public class SwipeService {
         }
         Result result = new Result(op == FEEDBACK ? 202 : 200, body);
         repository.finish(s, c, op, hash, result, confirmed, exclude, likes, unlocked);
+        if (confirmed) activity.refresh(s.user());
         if (exclude) profiles.publishSafety(s.user(), safety.codes(), safety.ingredients());
         return result;
     }
@@ -226,11 +229,16 @@ public class SwipeService {
     }
 
     boolean safeProduct(String product, String version, JsonNode item, ProfileService.Safety safety) {
+        return catalogIndex.allows(item.path("catalogVersion").asString("")) && eligible(product,version,item,safety);
+    }
+
+    boolean eligible(String product, String version, JsonNode item, ProfileService.Safety safety) {
         return safety.ready() && !dictionary.isBlank() && dictionary.equals(version) && !metadata.isBlank()
                 && metadata.equals(item.path("safetyMetadataVersion").asString(""))
                 && product.equals(item.path("productId").asString(""))
                 && item.path("recommendable").asBoolean(false) && "ON_SALE".equals(item.path("saleStatus").asString(""))
                 && "COMPLETE".equals(item.path("safetyInfoStatus").asString(""))
+                && (safety.ingredients().isEmpty() || "COMPLETE".equals(item.path("ingredientInfoStatus").asString("")))
                 && !safety.products().contains(product) && clear(item.path("ingredientIds"), safety.ingredients())
                 && clear(item.path("allergenIds"), safety.codes());
     }

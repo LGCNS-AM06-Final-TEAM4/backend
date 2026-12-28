@@ -1,6 +1,6 @@
 # WBS 2.3.10 추천용 상품 발행판
 
-공유 [API 명세서](https://docs.google.com/spreadsheets/d/1PzDCuFHrJMQ6IqohCPUP1nCrcR9A770H-FD7hA2IAOo/edit#gid=103)의 API-CAT-I05를 따른다. **`manifest`와 `items`의 필드, 해시 계산 방법, 커서 유지 시간은 preference 담당자 확인 전 초안이라 바뀔 수 있다.** V2 스키마의 `catalog_release`, `catalog_release_item`, `recommendation_publication`을 그대로 쓴다.
+공유 [API 명세서](https://docs.google.com/spreadsheets/d/1PzDCuFHrJMQ6IqohCPUP1nCrcR9A770H-FD7hA2IAOo/edit#gid=103)의 API-CAT-I05를 따른다. V2 스키마의 `catalog_release`, `catalog_release_item`, `recommendation_publication`을 그대로 쓴다.
 
 ## GET /internal/v2/catalog/recommendation-snapshot
 
@@ -12,9 +12,11 @@
 | --- | --- | --- |
 | 400 | VALIDATION_ERROR | 값 형식 오류, `cursor`와 다른 값을 함께 보냄, `knownVersion`과 `knownManifestHash` 중 하나만 보냄 |
 | 401 | UNAUTHORIZED | `X-Internal-Key`가 없거나 틀림 |
-| 409 | SNAPSHOT_REVOKED | 받고 있던 발행판이 철회됨 |
+| 409 | SNAPSHOT_REVOKED | `cursor`로 받고 있던 발행판이 철회됨. 또는 제공할 발행판이 없고 `knownVersion`이 철회된 발행판임 |
 | 409 | SNAPSHOT_CURSOR_EXPIRED | 커서가 만료됐거나 발행판을 지움 |
-| 503 | SNAPSHOT_NOT_READY | 제공할 발행판이 없음 |
+| 503 | SNAPSHOT_NOT_READY | 제공할 발행판이 없고 `knownVersion`이 철회된 발행판도 아님 |
+
+이미 적용한 발행판이 철회됐어도 새 발행판이 있으면 409 대신 새 발행판을 바로 준다. 첫 요청에서 409를 받으면 적용한 데이터를 더 쓰지 않고, 다음부터 `knownVersion` 없이 조회한다. 철회는 받는 쪽이 다음에 조회할 때 알 수 있다.
 
 ## 해시 확인
 
@@ -48,12 +50,25 @@
 - 상품이 있고, 모든 상품의 데이터 버전(`catalog_version`)이 같고, 카테고리가 있다.
 - 상품이 쓰는 속성·재료 사전이 하나뿐이고 `PUBLISHED`다.
 
-잘못 발행했으면 아래처럼 철회한다. 그때부터 503이고 자동 발행도 멈춘다.
+잘못 발행했으면 아래처럼 철회한다. 그때부터 철회한 버전을 `knownVersion`으로 보낸 요청은 409, 나머지 첫 요청은 503이고 자동 발행도 멈춘다.
 
 ```sql
 UPDATE catalog.catalog_release SET status = 'REVOKED'
  WHERE catalog_version = (SELECT catalog_version FROM catalog.recommendation_publication);
 ```
+
+10분마다 발행하므로 같은 오류가 이전 발행판에도 있을 수 있다. 이전 판을 적용한 쪽은 그 판까지 철회해야 409를 받는다. 오류가 있는 상품으로 남아 있는 판을 확인하고, 같은 오류가 있는 버전을 모두 철회한다.
+
+```sql
+SELECT r.catalog_version, r.status, r.published_at, i.payload
+  FROM catalog.catalog_release r JOIN catalog.catalog_release_item i USING (catalog_version)
+ WHERE starts_with(r.catalog_version, 'rec-') AND i.product_id = '상품 ID'
+ ORDER BY r.published_at DESC;
+
+UPDATE catalog.catalog_release SET status = 'REVOKED' WHERE catalog_version IN ('rec-…', 'rec-…');
+```
+
+다음 판이 나온 지 24시간이 지나 지운 판은 철회할 수 없어 503으로 응답한다. 그 판을 아직 쓰는 서비스가 있으면 담당자에게 직접 알린다.
 
 상품 데이터를 고친 뒤 아래를 실행하면 다음 예약 시각에 새로 발행한다. 철회한 것과 똑같은 내용은 다시 발행하지 않는다.
 
