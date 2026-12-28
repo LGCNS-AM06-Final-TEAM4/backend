@@ -4,9 +4,18 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import com.yorijori.common.response.ApiResponse;
+import com.yorijori.common.exception.BusinessException;
+import com.yorijori.preference.exception.SwipeErrorCode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import com.yorijori.preference.client.CatalogReader;
 import com.yorijori.preference.client.CatalogSnapshotApi;
 import com.yorijori.preference.dto.HomeCommand;
+import com.yorijori.preference.dto.SwipeCommand;
+import com.yorijori.preference.dto.WishCommand;
+import com.yorijori.preference.dto.OnboardingRequest;
+import com.yorijori.preference.dto.ProfilePatch;
+import com.yorijori.preference.dto.ResetRequest;
 import com.yorijori.preference.repository.CatalogReplicaRepository;
 import com.yorijori.preference.repository.HomeRepository;
 import com.yorijori.preference.repository.SwipeRepository;
@@ -47,6 +56,10 @@ class CatalogSyncPostgresTest {
     @Autowired SwipeRepository swipes;
     @Autowired HomeService homeService;
     @Autowired SwipeService swipe;
+    @Autowired ResetService resets;
+    @Autowired RecommendationQueue queue;
+    @Autowired WishService wishes;
+    @Autowired ProfileService profiles;
     @MockitoBean CatalogSnapshotApi api;
     @TempDir Path temp;
     private CatalogSync sync;
@@ -59,6 +72,12 @@ class CatalogSyncPostgresTest {
     private ObjectNode item;
     private String hash;
     private Runnable duringDisplay = () -> {};
+
+    @AfterEach
+    void awaitCommittedRefreshes() {
+        // 다음 테스트의 TRUNCATE와 이전 테스트의 커밋 후 조회가 겹치지 않게 한다.
+        org.awaitility.Awaitility.await().atMost(10,TimeUnit.SECONDS).until(queue::idle);
+    }
 
     @BeforeEach
     void prepare() throws Exception {
@@ -121,6 +140,321 @@ class CatalogSyncPostgresTest {
             }
             return ApiResponse.ok(response);
         });
+    }
+
+    private void sixProducts() throws Exception {
+        var items = new ArrayList<ObjectNode>();
+        var copies = json.createObjectNode().put("hasNext",false);
+        var rows = copies.putArray("items");
+        for (int i=1;i<=6;i++) {
+            String id = Integer.toString(i);
+            items.add(item.deepCopy().put("productId",id).put("subcategoryId","sub"+id));
+            var product = items.get(i-1).put("ingredientInfoStatus","COMPLETE");
+            var details = copy.deepCopy().put("productId",id);
+            if (i==1 || i==3 || i==5) {
+                product.putArray("ingredientIds").add("egg");
+                details.putArray("ingredients").addObject().put("semanticId","egg").put("name","달걀");
+            }
+            rows.add(details);
+        }
+        hash=CatalogVerifier.sha256(new org.erdtman.jcs.JsonCanonicalizer(json.writeValueAsString(items)).getEncodedUTF8());
+        first.putNull("nextCursor").set("items",json.valueToTree(items));
+        ((ObjectNode)first.get("manifest")).put("manifestHash",hash).put("itemCount",6);
+        when(api.copies("test-only",Map.of("size","500"))).thenReturn(ApiResponse.ok(copies));
+        when(api.snapshot("test-only",Map.of("knownVersion","rec-a","knownManifestHash",hash)))
+                .thenReturn(ApiResponse.ok(json.createObjectNode().put("status","UNCHANGED")
+                        .put("catalogVersion","rec-a").put("manifestHash",hash)));
+        sync.refresh();
+        assertThat(index.current().personal()).hasSize(6);
+    }
+
+    @Test
+    void delayedPersonalPageCannotOverwriteNewerPublication() throws Exception {
+        sixProducts();
+        String user = unlockedUser();
+        var opened = homeService.command(user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                null,null,null,null,"PERSONAL",null,"CARD",null,null,null,null));
+        String session = opened.get("sessionId").asString();
+        String generation = opened.get("scopeGeneration").asString();
+        var request = new HomeCommand.Cards(session,generation,opened.get("nextCursor").asString(),2);
+        var entered = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var once = new java.util.concurrent.atomic.AtomicBoolean();
+        duringDisplay = () -> {
+            if (once.compareAndSet(false,true)) {
+                entered.countDown();
+                try { assertThat(resume.await(10,TimeUnit.SECONDS)).isTrue(); }
+                catch (InterruptedException e) { throw new AssertionError(e); }
+            }
+        };
+        var old = CompletableFuture.supplyAsync(() -> homeService.cards(user,request));
+        try {
+            assertThat(entered.await(10,TimeUnit.SECONDS)).isTrue();
+            db.update("UPDATE preference.user_preference SET authority_revision=authority_revision+1 WHERE user_id=?",user);
+            home.invalidateTail(user,true);
+            homeService.refresh(user);
+        } finally {
+            resume.countDown();
+        }
+        var page = old.get(10,TimeUnit.SECONDS);
+        assertThat(page.at("/cards/0/productId").asString()).isEqualTo("3");
+        assertThat(page.at("/cards/1/requestedSlotType").asString()).isEqualTo("EXPLORE");
+        assertThat(page.get("authorityRevision").asString()).isEqualTo("2");
+        var recovered = homeService.cards(user,new HomeCommand.Cards(session,generation,null,null));
+        assertThat(recovered.at("/cards/0")).isEqualTo(opened.at("/cards/0"));
+        assertThat(recovered.at("/cards/1")).isEqualTo(opened.at("/cards/1"));
+        assertThat(recovered.path("cards").size()).isEqualTo(6);
+        assertThat(home.seen(user,0,session)).isEmpty();
+        assertThat(db.queryForObject("SELECT count(*) FROM preference.recommendation_snapshot WHERE session_id=?",
+                Integer.class,session)).isEqualTo(2);
+    }
+
+    @Test
+    void confirmedSwipePublishesAfterCommitAndPreservesTwoProtectedTokens() throws Exception {
+        sixProducts();
+        String user=unlockedUser();
+        var opened = homeService.command(user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                null,null,null,null,"PERSONAL",null,"CARD",null,null,null,null));
+        String session=opened.get("sessionId").asString();
+        String generation=opened.get("scopeGeneration").asString();
+        String epoch=opened.get("epoch").asString();
+        var page=homeService.cards(user,new HomeCommand.Cards(session,generation,opened.get("nextCursor").asString(),2));
+        for (int i=0;i<2;i++) {
+            var card=opened.get("cards").get(i);
+            String token=card.get("cardToken").asString();
+            homeService.command(user,"IMPRESSION",new HomeCommand.Impression(UUID.randomUUID().toString(),
+                    session,generation,epoch,token,"2026-12-28T01:00:00Z"));
+            swipe.execute(user,SwipeCommand.Operation.SWIPE,new SwipeCommand(UUID.randomUUID().toString(),
+                    session,generation,epoch,Integer.toString(i+1),token,card.get("productId").asString(),
+                    SwipeCommand.Direction.RIGHT,SwipeCommand.SlotType.PERSONAL,null,null,null,null));
+        }
+        org.awaitility.Awaitility.await().atMost(10,TimeUnit.SECONDS).until(() ->
+                db.queryForObject("SELECT count(*) FROM preference.recommendation_snapshot WHERE session_id=? AND authority_revision=3",
+                        Integer.class,session)==1);
+        var after=homeService.cards(user,new HomeCommand.Cards(session,generation,null,null));
+        assertThat(after.at("/cards/0")).isEqualTo(page.at("/cards/0"));
+        assertThat(after.at("/cards/1")).isEqualTo(page.at("/cards/1"));
+        assertThat(after.get("cards").size()).isEqualTo(4);
+        assertThat(home.seen(user,0,session)).hasSize(2);
+    }
+
+    @Test
+    void returningFromListContinuesAfterAnchorWithoutWrapping() throws Exception {
+        sixProducts();
+        String user=unlockedUser();
+        var list=homeService.command(user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                null,null,null,null,"POPULAR",null,"LIST",null,null,null,null));
+        String session=list.get("sessionId").asString();
+        String generation=list.get("scopeGeneration").asString();
+        var returned=homeService.command(user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                session,generation,list.get("epoch").asString(),list.get("authorityRevision").asString(),
+                "POPULAR",null,"CARD","3",list.get("snapshotVersion").asString(),null,null));
+        assertThat(returned.at("/cards/0/productId").asString()).isEqualTo("3");
+        var page=homeService.cards(user,new HomeCommand.Cards(session,generation,returned.get("nextCursor").asString(),10));
+        assertThat(page.path("cards").size()).isEqualTo(2);
+        assertThat(page.at("/cards/0/productId").asString()).isEqualTo("5");
+        assertThat(page.at("/cards/1/productId").asString()).isEqualTo("6");
+        var end=homeService.cards(user,new HomeCommand.Cards(session,generation,page.get("nextCursor").asString(),10));
+        assertThat(end.get("exhausted").asBoolean()).isTrue();
+    }
+
+    private class Deck {
+        final String user=unlockedUser();
+        final String session, generation, epoch;
+        final List<JsonNode> cards=new ArrayList<>();
+
+        Deck(String mode) {
+            var opened=homeService.command(user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                    null,null,null,null,mode,null,"CARD",null,null,null,null));
+            session=opened.get("sessionId").asString();
+            generation=opened.get("scopeGeneration").asString();
+            epoch=opened.get("epoch").asString();
+            opened.get("cards").forEach(cards::add);
+            read(opened.get("nextCursor").asString()).get("cards").forEach(cards::add);
+            assertThat(cards).hasSize(6);
+        }
+
+        JsonNode read(String cursor) {
+            return homeService.cards(user,new HomeCommand.Cards(session,generation,cursor,null));
+        }
+
+        void show(int i) {
+            homeService.command(user,"IMPRESSION",new HomeCommand.Impression(UUID.randomUUID().toString(),
+                    session,generation,epoch,cards.get(i).get("cardToken").asString(),"2026-12-28T01:00:00Z"));
+        }
+
+        JsonNode move(int i, boolean exclude) {
+            var card=cards.get(i);
+            return swipe.execute(user,exclude ? SwipeCommand.Operation.FEEDBACK : SwipeCommand.Operation.SWIPE,
+                    new SwipeCommand(UUID.randomUUID().toString(),session,generation,epoch,
+                            Long.toString(home.state(user).revision()),card.get("cardToken").asString(),
+                            card.get("productId").asString(),exclude ? null : SwipeCommand.Direction.RIGHT,
+                            exclude ? null : SwipeCommand.SlotType.valueOf(card.get("slotType").asString()),
+                            exclude ? SwipeCommand.Reason.CANNOT_EAT : null,exclude ? List.of("egg") : null,null,null)).body();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"POPULAR","PERSONAL"})
+    void invalidatedMutableDoesNotBlockSafeReplacement(String mode) throws Exception {
+        sixProducts();
+        var deck=new Deck(mode);
+        deck.show(0);
+        deck.move(0,true);
+        assertThat(db.queryForObject("SELECT slot_state FROM preference.swipe_slot WHERE session_id=? AND slot_no=3",
+                String.class,deck.session)).isEqualTo("INVALIDATED");
+        var recovered=deck.read(null);
+        assertThat(recovered.at("/cards/0/cardToken")).isEqualTo(deck.cards.get(1).get("cardToken"));
+        assertThat(recovered.at("/cards/1/productId").asString()).isEqualTo("4");
+        assertThat(recovered.at("/cards/2/productId").asString()).isEqualTo("6");
+        assertThat(recovered.get("cards").size()).isEqualTo(3);
+    }
+
+    @Test
+    void readyCardsSurviveDisplayFailureAndSummaryWaitsForLastExposure() throws Exception {
+        sixProducts();
+        var deck=new Deck("PERSONAL");
+        duringDisplay=() -> { throw new IllegalStateException("I06 offline"); };
+        for (int i=0;i<5;i++) {
+            deck.show(i);
+            deck.move(i,false);
+        }
+        org.awaitility.Awaitility.await().atMost(5,TimeUnit.SECONDS).until(() ->
+                swipes.active(deck.user).orElseThrow().nav().path("tailExhausted").asBoolean(false));
+        assertThatThrownBy(() -> homeService.summary(deck.user)).isInstanceOf(BusinessException.class);
+        deck.show(5);
+        assertThatThrownBy(() -> deck.move(5,false)).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(SwipeErrorCode.NO_NEXT_CARD));
+        assertThat(deck.read(deck.read(null).get("nextCursor").asString()).get("exhausted").asBoolean()).isTrue();
+        assertThat(homeService.summary(deck.user).get("viewedCount").asInt()).isEqualTo(6);
+    }
+
+    @Test
+    void summaryRequiresLastExposureAndSurvivesResume() throws Exception {
+        sixProducts();
+        var deck=new Deck("PERSONAL");
+        for (int i=0;i<5;i++) {
+            deck.show(i);
+            deck.move(i,false);
+            if (i>0) {
+                org.awaitility.Awaitility.await().atMost(5,TimeUnit.SECONDS).until(() ->
+                        !swipes.active(deck.user).orElseThrow().nav().path("refreshTail").asBoolean(false));
+                deck.read(null).get("cards").forEach(card ->
+                        deck.cards.set(Integer.parseInt(card.get("productId").asString())-1,card));
+            }
+        }
+        assertThatThrownBy(() -> homeService.summary(deck.user)).isInstanceOf(BusinessException.class);
+        deck.show(5);
+        assertThat(deck.read(deck.read(null).get("nextCursor").asString()).get("exhausted").asBoolean()).isTrue();
+        assertThat(homeService.summary(deck.user).get("viewedCount").asInt()).isEqualTo(6);
+        homeService.command(deck.user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                deck.session,deck.generation,deck.epoch,"6","PERSONAL",null,"CARD",null,null,null,null));
+        assertThat(homeService.summary(deck.user).get("viewedCount").asInt()).isEqualTo(6);
+    }
+
+    @Test
+    void preparingMutableCannotBeSkippedAndResumesAtSameToken() throws Exception {
+        sixProducts();
+        var deck=new Deck("POPULAR");
+        String update="UPDATE preference.swipe_slot SET slot_state=? WHERE session_id=? AND slot_no=3";
+        db.update(update,"PREPARING",deck.session);
+        deck.show(0);
+        deck.move(0,false);
+        deck.show(1);
+        var waiting=deck.read(null);
+        assertThat(waiting.get("cards").size()).isOne();
+        assertThat(waiting.get("exhausted").asBoolean()).isFalse();
+        assertThatThrownBy(() -> deck.move(1,false)).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(SwipeErrorCode.CARD_NOT_READY));
+        db.update(update,"READY",deck.session);
+        assertThat(deck.read(null).at("/cards/1/cardToken")).isEqualTo(deck.cards.get(2).get("cardToken"));
+        deck.move(1,false);
+    }
+
+    @Test
+    void ordinaryChangesSkipPopularButSafetyChangesIncludeIt() throws Exception {
+        sixProducts();
+        var deck=new Deck("POPULAR");
+        long version=db.queryForObject("SELECT revision FROM preference.onboarding WHERE user_id=?",Long.class,deck.user);
+        wishes.change(deck.user,new WishCommand(UUID.randomUUID().toString(),0,WishCommand.Operation.WISH_ADD,
+                List.of(new WishCommand.Target("1",null,null))));
+        profiles.patch(deck.user,UUID.randomUUID(),version,new ProfilePatch("THREE_FOUR","WEEKLY_3_5",null,null));
+        var session=swipes.active(deck.user).orElseThrow();
+        assertThat(session.nav().path("refreshTail").asBoolean(false)).isFalse();
+        assertThat(deck.read(null).at("/cards/0/wished").asBoolean()).isTrue();
+        assertThat(db.queryForObject("SELECT count(*) FROM preference.recommendation_snapshot WHERE session_id=?",
+                Integer.class,deck.session)).isEqualTo(2);
+        profiles.patch(deck.user,UUID.randomUUID(),version+1,new ProfilePatch(null,null,
+                new OnboardingRequest.Allergy(false,List.of("MILK"),List.of()),null));
+        var safe=deck.read(null);
+        assertThat(safe.get("cards").size()).isZero();
+        assertThat(safe.get("exhausted").asBoolean()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"RESET","SCOPE","UNDO","SWIPE","REVOKE"})
+    void delayedRefreshCannotOverwriteNewState(String change) throws Exception {
+        sixProducts();
+        var deck=new Deck("PERSONAL");
+        deck.show(0);
+        var pending=deck.move(0,false).get("pendingActionId").asString();
+        deck.show(1);
+        home.invalidateTail(deck.user,true);
+        var entered=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        var firstCall=new java.util.concurrent.atomic.AtomicBoolean(true);
+        duringDisplay=() -> {
+            if (!firstCall.getAndSet(false)) {
+                if ("SWIPE".equals(change)) throw new IllegalStateException("I06 offline");
+                return;
+            }
+            entered.countDown();
+            try { assertThat(release.await(15,TimeUnit.SECONDS)).isTrue(); }
+            catch (InterruptedException ex) { throw new AssertionError(ex); }
+        };
+        var late=CompletableFuture.runAsync(() -> homeService.refresh(deck.user));
+        try {
+            assertThat(entered.await(10,TimeUnit.SECONDS)).isTrue();
+            switch (change) {
+                case "RESET" -> resets.reset(deck.user,new ResetRequest(
+                        UUID.randomUUID().toString(),deck.epoch));
+                case "SCOPE" -> homeService.command(deck.user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                        deck.session,deck.generation,deck.epoch,"2","POPULAR","meat_egg","CARD",null,null,null,null));
+                case "UNDO" -> swipe.execute(deck.user,SwipeCommand.Operation.UNDO,new SwipeCommand(
+                        UUID.randomUUID().toString(),deck.session,deck.generation,deck.epoch,"2",
+                        deck.cards.get(1).get("cardToken").asString(),null,null,null,null,null,pending,null));
+                case "SWIPE" -> {
+                    assertThat(deck.read(null).at("/cards/2/cardToken")).isEqualTo(deck.cards.get(3).get("cardToken"));
+                    deck.move(1,false);
+                    deck.show(2);
+                    deck.move(2,false);
+                    deck.show(3);
+                    deck.move(3,false);
+                }
+                case "REVOKE" -> index.publish(null);
+            }
+        } finally {
+            release.countDown();
+        }
+        assertThatThrownBy(() -> late.get(10,TimeUnit.SECONDS)).hasCauseInstanceOf(BusinessException.class);
+        assertThat(db.queryForObject("SELECT count(*) FROM preference.recommendation_snapshot WHERE session_id=? AND authority_revision=2",
+                Integer.class,deck.session)).isZero();
+        switch (change) {
+            case "RESET" -> assertThat(swipes.active(deck.user)).isEmpty();
+            case "SCOPE" -> assertThat(swipes.active(deck.user).orElseThrow().mode()).isEqualTo("POPULAR");
+            case "UNDO" -> {
+                var recovered=deck.read(null);
+                assertThat(recovered.at("/cards/0/productId").asString()).isEqualTo("1");
+                assertThat(recovered.at("/cards/1/productId").asString()).isEqualTo("2");
+                assertThat(home.seen(deck.user,0,deck.session)).hasSize(2);
+            }
+            case "SWIPE" -> {
+                var recovered=deck.read(null);
+                assertThat(recovered.at("/cards/0/productId").asString()).isEqualTo("5");
+                assertThat(recovered.at("/cards/1/productId").asString()).isEqualTo("6");
+            }
+            case "REVOKE" -> assertThatThrownBy(() -> deck.read(null)).isInstanceOf(BusinessException.class);
+        }
     }
 
     private void mappedRelease() throws Exception {

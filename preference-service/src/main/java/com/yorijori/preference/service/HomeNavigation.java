@@ -28,6 +28,7 @@ import tools.jackson.databind.node.ObjectNode;
 @RequiredArgsConstructor
 class HomeNavigation {
     private final HomeRepository home;
+    private final RecommendationQueue recommendations;
     private final ActivityService activity;
     private final SwipeRepository swipes;
     private final SwipeService swipe;
@@ -44,7 +45,7 @@ class HomeNavigation {
                 .orElseThrow(() -> new BusinessException(STALE_SCOPE));
     }
 
-    private ProfileService.Safety safety(State u) {
+    ProfileService.Safety safety(State u) {
         var p = profiles.find(u.user()).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
         var result = profile.safety(p,profiles.constraints(u.user(),u.epoch()));
         if (!result.ready()) throw new BusinessException(CARDS_NOT_READY);
@@ -84,7 +85,7 @@ class HomeNavigation {
                         || !slot.item().path("homeCategoryId").equals(selection.path("homeCategoryId"))
                         || !slot.item().path("subcategoryId").equals(selection.path("subcategoryId")))
                     throw new BusinessException(STALE_EXPOSURE);
-                evidence.put("snapshotVersion",Long.toString(s.snapshot())).set("selection",selection);
+                evidence.put("snapshotVersion",ctx.path("snapshotVersion").asString(Long.toString(s.snapshot()))).set("selection",selection);
             }
             nav.put("personalPosition",position);
             ctx.put("logicalPosition",position);
@@ -93,6 +94,11 @@ class HomeNavigation {
             while (recent.size()>9) recent.remove(0);
         }
         home.expose(s,slot);
+        // 노출로 예약/실제 이력이 바뀌면 진행 중인 계획이 폐기될 수 있다.
+        if (nav.path("refreshTail").asBoolean(false)
+                || (!nav.hasNonNull("nextSlotNo") && !nav.path("tailExhausted").asBoolean(false))) {
+            recommendations.request(s.user());
+        }
     }
 
     Query productsQuery(State u, Products q) {
@@ -124,7 +130,7 @@ class HomeNavigation {
         return supply.flatMap(provider -> provider.load(q)).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
     }
 
-    private Batch validate(State u, Query q, Query expected, Batch b) {
+    Batch validate(State u, Query q, Query expected, Batch b) {
         if (!q.equals(expected)) throw new BusinessException(STALE_REVISION);
         supply.orElseThrow().verifyCurrent(b);
         var safety = safety(u);
@@ -135,7 +141,9 @@ class HomeNavigation {
                 || b.exhausted() && b.nextCursor()!=null) throw new BusinessException(CARDS_NOT_READY);
         var ids = b.cards().stream().map(c -> c.path("productId").asString("")).toList();
         // I06 호출 중 이전 인기순 카드의 최초 표시가 수락되면 개인화 순번은 그대로일 수 있다.
-        if ("PERSONAL".equals(q.mode()) && !ids.isEmpty() && home.seen(q.user(),q.epoch(),q.session())
+        if (ids.stream().distinct().count()!=ids.size() || ids.stream().anyMatch(q.reserved()::contains))
+            throw new BusinessException(CARDS_NOT_READY);
+        if (("PERSONAL".equals(q.mode()) || q.continuation()) && !ids.isEmpty() && home.seen(q.user(),q.epoch(),q.session())
                 .stream().anyMatch(row -> ids.contains(row.product()))) throw new BusinessException(STALE_REVISION);
         if (q.anchor()!=null && (ids.isEmpty() || !q.anchor().equals(ids.get(0))))
             throw new BusinessException(ANCHOR_UNAVAILABLE);
@@ -150,7 +158,7 @@ class HomeNavigation {
         return b;
     }
 
-    private boolean displayReady(JsonNode card, boolean list) {
+    boolean displayReady(JsonNode card, boolean list) {
         boolean image = !card.path("imageUrl").asString("").isBlank()
                 || !card.at("/imageUrls/0").asString("").isBlank() || card.path("noImageApproved").asBoolean(false);
         if (card.path("name").asString("").isBlank() || !card.path("price").isNumber()
@@ -188,7 +196,7 @@ class HomeNavigation {
             nav.path("recentProducts").forEach(item -> recent.add(item.asString()));
             query = new Query(u.user(),id,u.epoch(),generation,u.revision(),u.constraints(),c.mode(),
                     c.categoryId(),c.snapshotVersion()==null ? null : Long.valueOf(c.snapshotVersion()),
-                    c.anchorProductId(),null,20,nav.path("personalPosition").asLong(0),recent,false);
+                    c.anchorProductId(),null,2,nav.path("personalPosition").asLong(0),recent,false);
         }
         return new ScopePlan(old,changed,staged,query);
     }
@@ -233,7 +241,10 @@ class HomeNavigation {
         if (newBatch) assign(u,s,batch);
         else if (takeover) rotate(s);
         home.finish(s,c.commandId(),pending!=null);
-        if (pending != null) activity.refresh(u.user());
+        if (pending != null) {
+            activity.refresh(u.user());
+            if ("PERSONAL".equals(s.mode())) s.nav().put("refreshTail",true);
+        }
         return s;
     }
 
@@ -244,32 +255,39 @@ class HomeNavigation {
 
     private void rotate(Session s) {
         int no = s.nav().path("currentSlotNo").asInt(-1);
-        for (int i=0; i<20 && no>=0; i++) {
+        for (int i=0; i<=HomeCards.WINDOW && no>=0; i++) {
             var slot = swipes.slot(s,no).orElse(null);
             if (slot==null && i>0) break;
             if (slot==null) throw new BusinessException(CARDS_NOT_READY);
-            slot.context().put("writerId",s.nav().path("writerId").asString()).put("cardToken",uuid());
+            slot.context().put("after",uuid()).put("writerId",s.nav().path("writerId").asString()).put("cardToken",uuid());
             swipes.saveSlot(s,slot,slot.state());
             no = i==0 ? s.nav().path("nextSlotNo").asInt(-1) : slot.context().path("nextSlotNo").asInt(-1);
         }
     }
 
-    private void assign(State u, Session s, Batch batch) {
+    void assign(State u, Session s, Batch batch) {
         var nav = s.nav();
-        nav.put("exhausted",batch.exhausted()).put("nextCursor",batch.nextCursor())
+        if (nav.hasNonNull("snapshotId")) home.cancelReady(s.id());
+        nav.remove("refreshTail");
+        nav.put("tailExhausted",false).put("exhausted",batch.exhausted()).putNull("nextCursor")
                 .putNull("currentSlotNo").putNull("nextSlotNo").putNull("resumeSlotNo");
         String snapshot = uuid();
         nav.put("snapshotId",snapshot);
         home.publish(s,u.constraints(),snapshot,batch.catalog(),json.createObjectNode()
-                .put("snapshotVersion",s.snapshot()).put("policyVersion",batch.policy()).put("exhausted",batch.exhausted()));
+                .put("snapshotVersion",batch.version()).put("policyVersion",batch.policy()).put("exhausted",batch.exhausted()));
         if (batch.exhausted()) return;
         int first = home.firstFree(s.id());
         nav.put("currentSlotNo",first);
         if (batch.cards().size()>1) nav.put("nextSlotNo",first+1);
+        append(s,batch,snapshot,first,0);
+    }
+
+    void append(Session s, Batch batch, String snapshot, int first, int protectedCount) {
+        var nav = s.nav();
         for (int i=0; i<batch.cards().size(); i++) {
             var card = batch.cards().get(i);
             var ctx = json.createObjectNode().put("writerId",nav.path("writerId").asString())
-                    .put("assignmentGeneration",s.generation()).put("frozenRole",i==0 ? "CURRENT" : "NEXT")
+                    .put("assignmentGeneration",s.generation())
                     .put("gateEvidence","READY").put("cardToken",uuid()).put("presentationKind","FIRST")
                     .put("actualType",card.path("slotType").asString()).put("policyVersion",batch.policy());
             if (card.has("selection")) {
@@ -279,6 +297,10 @@ class HomeNavigation {
             }
             ctx.set("card",card);
             if (i+1<batch.cards().size()) ctx.put("nextSlotNo",first+i+1);
+            int position = protectedCount + i;
+            ctx.put("frozenRole",position==0 ? "CURRENT" : position==1 ? "NEXT" : "MUTABLE")
+                    .put("after",uuid()).put("snapshotVersion",Long.toString(batch.version()));
+            nav.put("nextCursor",ctx.get("after").asString());
             home.assign(s.id(),first+i,card.path("productId").asString(),snapshot,ctx);
         }
     }
@@ -304,7 +326,7 @@ class HomeNavigation {
         } else if (!out.path("exhausted").asBoolean()) {
             var safety = safety(u);
             int no = nav.path("currentSlotNo").asInt(-1);
-            for (int i=0; i<20 && no>=0; i++) {
+            for (int i=0; i<2 && no>=0; i++) {
                 Slot slot = swipes.slot(s,no).orElse(null);
                 if (slot==null || !swipe.assigned(s,slot,i==0 ? "CURRENT" : "NEXT")
                         || !("FROZEN".equals(slot.state()) || i==0 && "EXPOSED".equals(slot.state()))
@@ -314,19 +336,25 @@ class HomeNavigation {
                     if (i==0) throw new BusinessException(CARDS_NOT_READY);
                     break;
                 }
-                var dto = cards.addObject();
-                for (String field : List.of("name","brand","imageUrls","price","discountPrice","discountRate","rating",
-                        "reviewCount","soldOut","requestedSlotType","relaxationLevel","ingredients","reasonAvailable"))
-                    dto.set(field,card.get(field));
-                dto.put("productId",slot.product()).put("wished",slot.wished())
-                        .put("cardToken",slot.context().path("cardToken").asString())
-                        .put("slotType",slot.context().path("actualType").asString())
-                        .put("presentationKind",slot.exposed() ? "RESUME" : "FIRST");
+                cards.add(cardDto(slot,card));
+                out.put("nextCursor",slot.context().path("after").asString(null));
                 no = i==0 ? nav.path("nextSlotNo").asInt(-1) : slot.context().path("nextSlotNo").asInt(-1);
             }
             if (cards.isEmpty()) throw new BusinessException(CARDS_NOT_READY);
         }
         return out;
+    }
+
+    ObjectNode cardDto(Slot slot, ObjectNode card) {
+        var dto = json.createObjectNode();
+        for (String field : List.of("name","brand","imageUrls","price","discountPrice","discountRate","rating",
+                "reviewCount","soldOut","requestedSlotType","relaxationLevel","ingredients","reasonAvailable"))
+            dto.set(field,card.get(field));
+        dto.put("productId",slot.product()).put("wished",slot.wished())
+                .put("cardToken",slot.context().path("cardToken").asString())
+                .put("slotType",slot.context().path("actualType").asString())
+                .put("presentationKind",slot.exposed() ? "RESUME" : "FIRST");
+        return dto;
     }
 
     private static String uuid() { return UUID.randomUUID().toString(); }

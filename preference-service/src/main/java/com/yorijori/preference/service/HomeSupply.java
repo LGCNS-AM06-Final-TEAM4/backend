@@ -7,7 +7,15 @@ import tools.jackson.databind.node.ObjectNode;
 public interface HomeSupply {
     record Query(String user, String session, long epoch, long generation, long revision, long constraints,
                  String mode, String category, Long version, String anchor, String cursor, int limit,
-                 long personalPosition, List<String> recentProducts, boolean list) {}
+                 long personalPosition, List<String> recentProducts, boolean list, List<String> reserved,
+                 boolean continuation, String afterProduct) {
+        public Query(String user, String session, long epoch, long generation, long revision, long constraints,
+                     String mode, String category, Long version, String anchor, String cursor, int limit,
+                     long personalPosition, List<String> recentProducts, boolean list) {
+            this(user, session, epoch, generation, revision, constraints, mode, category, version, anchor, cursor,
+                    limit, personalPosition, recentProducts, list, List.of(), false, null);
+        }
+    }
     record Batch(long version, String catalog, String policy, List<ObjectNode> cards, String nextCursor,
                  boolean exhausted) {}
     void verifyCurrent(Batch batch);

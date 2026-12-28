@@ -26,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ProfileService {
+    private final RecommendationQueue recommendations;
     private final ProfileRepository profiles;
     private final OnboardingRepository users;
     private final OnboardingService onboarding;
@@ -33,7 +34,8 @@ public class ProfileService {
     private final OnboardingValidator validator;
 
     ProfileService(ProfileRepository profiles, OnboardingRepository users, OnboardingService onboarding,
-                   OnboardingCatalog catalog, OnboardingValidator validator) {
+                   OnboardingCatalog catalog, OnboardingValidator validator, RecommendationQueue recommendations) {
+        this.recommendations = recommendations;
         this.profiles = profiles;
         this.users = users;
         this.onboarding = onboarding;
@@ -80,6 +82,7 @@ public class ProfileService {
             var after = safety(next, current);
             boolean changed = !before.equals(after);
             profiles.save(user, key, hash, next, changed);
+            recommendations.changed(user,changed);
             if (changed) {
                 profiles.invalidate(user, after.ready(), after.codes(), after.ingredients(), after.products());
             }
