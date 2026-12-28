@@ -52,8 +52,8 @@ terraform apply base.tfplan
 
 ### ②단계 켜기
 
-기본값은 ①단계만 만들어요. RDS · Valkey를 켤 때 `variables.tf`의 `data_stage_enabled` 기본값을 `true`로 바꿔 커밋한 뒤 `plan` · `apply` 해요.
-`-var`로만 켜면 다음 사람이 그냥 `apply`할 때 RDS · Valkey가 삭제 대상으로 나와서, 꼭 코드에서 바꿔요.
+12/28에 켰어요. `variables.tf`의 `data_stage_enabled` 기본값이 `true`라서 그대로 `plan` · `apply` 하면 돼요.
+`false`로 되돌리면 RDS · Valkey가 삭제 대상이 되니 바꾸지 않아요. 스위치는 `-var`로 바꾸지 않고 꼭 코드에서 바꿔 커밋해요. `-var`로만 켜면 다음 사람이 그냥 `apply`할 때 삭제 대상으로 나와요.
 
 ### 서비스 내부 주소 (Cloud Map)
 
@@ -78,7 +78,7 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 
 ### ③단계 켜기
 
-`data_stage_enabled`가 이미 `true`인 상태에서 `run_stage_enabled` 기본값을 `true`로 바꿔 커밋한 뒤 `plan` · `apply` 해요 (②단계와 같은 이유로 `-var`로만 켜지 않아요).
+③단계도 12/28에 켰고 `run_stage_enabled` 기본값이 `true`예요. `false`로 되돌리면 ③단계 리소스가 모두 삭제 대상이 되니 바꾸지 않아요. 아래는 처음 켤 때 알아 둘 점이에요.
 ②단계 없이 켜면 `plan`이 바로 멈춰요 (태스크가 RDS · Valkey 주소와 금고 값을 쓰고, NAT 일정이 ②단계 Scheduler 역할을 같이 써서).
 
 - 켜는 순간부터 요금: 비공개 ALB와 NAT 인스턴스(+ 디스크 8GiB · 공인 IPv4). **태스크가 0개여도 나가요.** ALB는 끄는 기능이 없어서 밤 · 주말에도 나가고, NAT는 만들자마자 켜진 채라 다음 평일 18:10까지 나가요. ECS는 태스크를 늘릴 때부터예요.
