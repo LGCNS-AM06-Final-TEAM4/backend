@@ -343,8 +343,8 @@ class AuthControllerTest extends TestJwtProperties {
         mockMvc.perform(get("/api/v1/users/me").header("X-User-Id", " "))
                 .andExpect(status().isUnauthorized());
 
-        // 아직 컨트롤러가 없어 404
-        mockMvc.perform(get("/api/v1/users/me").header("X-User-Id", "user-1"))
+        // 헤더가 있으면 보안 설정을 통과한다. 없는 주소라 404
+        mockMvc.perform(get("/api/v1/users/unknown").header("X-User-Id", "user-1"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error.code").value("ENDPOINT_NOT_FOUND"));
