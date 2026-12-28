@@ -68,6 +68,7 @@ def get_cards(requestId: UUID, request: Request, user: User, db: DB):
         {
             "utterance": row.payload["utterance"],
             "conditionChips": chips(row.payload["conditions"]),
+            "totalCount": len(cards),  # 0 to 4
             "cards": [c.model_dump(mode="json") for c in cards],
         }
     )

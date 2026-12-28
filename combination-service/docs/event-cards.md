@@ -18,6 +18,7 @@ PERSONAL은 명시한 요리·시간·예산 등 요청 조건 기준이며 프�
   반환한다. 카드 작업에는 조합 resultId를 만들지 않는다. 성공 시 카드를 함께 공개한다(0~4장).
 - 카드 조회(CMB-005)는 생성 전·생성 중·실패면 404 EVENT_CARDS_NOT_READY다. 생성은 끝났지만 조건에 맞는 요리가
   없으면 200에 빈 `cards`를 준다. 같은 조건으로 다시 요청해도 결과가 같으므로 조건을 바꾸도록 안내한다.
+- 카드 조회 응답의 `totalCount`는 `cards`에 담긴 카드 수(0~4)다.
 - CMB-010은 접수 트랜잭션에서 selected_card로 소유자·현재 카드 ID·판을 검사하고
   반환한 카드와 조건을 복사해 보관한다. jobId와 eventCardId는 별개다.
 - FE에서 utterance → text, conditionChips[].label → conditions, eventCardId → id로 연결한다.
