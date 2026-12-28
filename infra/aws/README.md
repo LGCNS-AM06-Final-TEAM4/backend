@@ -243,6 +243,19 @@ RDS · NAT는 EventBridge가, ECS 태스크는 GitHub Actions(`morning-up`, `nig
 - **아침 예약이 빠졌을 때**: 태스크가 0개라 화면이 열리지 않아요. `morning-up`을 손으로 돌려요. 17:30부터는 시작되지 않아요. 그 전에 시작했어도 17:50이 지나면 남은 서비스를 켜지 않고 실패로 끝나요. 그때까지 켜진 서비스는 저녁 끄기가 꺼요.
 - **휴일 바꾸기**: `operation_periods`만 고쳐요. `apply`해야 RDS · NAT에, `main`까지 병합돼야 태스크에 반영돼요.
 
+### 보안 헤더
+
+CloudFront가 화면, 이미지, API 응답에 보안 헤더 4개를 붙여요 (`base/cloudfront.tf`). 추가 요금은 없어요. `apply`한 뒤 아래로 확인해요.
+
+```bash
+CF=$(terraform output -raw cloudfront_domain)
+for path in / /images/none.png /api/v1/products; do
+  echo "$path"; curl -s -o /dev/null -D - "https://$CF$path" | grep -iE '^(HTTP|strict-transport|x-content-type|x-frame|referrer-policy)'
+done
+```
+
+세 주소 모두 헤더 4개가 하나씩 나와야 해요. 없는 이미지의 `403`과 로그인하지 않은 API의 `401`은 정상이에요.
+
 ### 보안 서비스 (기본 꺼짐)
 
 사용신청서에 없는 서비스라 **운영자 승인을 받은 뒤에만** 켜요. `base/variables.tf`의 기본값을 바꿔 커밋한 뒤 `plan` · `apply` 해요 (`-var`로만 켜지 않아요).
