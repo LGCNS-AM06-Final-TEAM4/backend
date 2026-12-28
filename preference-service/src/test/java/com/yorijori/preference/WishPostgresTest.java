@@ -73,6 +73,7 @@ class WishPostgresTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
+    @Autowired com.yorijori.preference.service.ActivityService activity;
     @Autowired JsonMapper json;
     final String user = key();
 
@@ -111,6 +112,19 @@ class WishPostgresTest {
     private JsonNode remove(JsonNode row, int code) throws Exception {
         return send(write(delete(API+"/"+row.path("productId").asString()),key())
                 .header("If-Match",row.path("wishTag").asString()),code);
+    }
+
+    @Test
+    void removingLastWishReplaysFromNonEmptyCheckpoint() throws Exception {
+        var row = add("a");
+        assertThat(count("general_activity_day")).isOne();
+        remove(row,200);
+        assertThat(count("general_activity_day")).isZero();
+        activity.rebuild(user,0);
+        assertThat(count("general_activity_day")).isZero();
+        assertThat(db.queryForObject("""
+                SELECT through_change_ord FROM preference.preference_checkpoint WHERE user_id=?
+                """,Long.class,user)).isEqualTo(2L);
     }
 
     private ObjectNode target(JsonNode row) {

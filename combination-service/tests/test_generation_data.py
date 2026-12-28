@@ -19,6 +19,7 @@ from app.services.combination_models import parse_calculation_input
 from app.services.combination_products import CatalogProducts
 from app.services.generation_data import GenerationData, Source, load_generation_data, term_in
 from app.services.job_worker import run_one
+from app.services.quantity_policy import POLICIES
 from tests.generation_data_sample import NAMES, PRODUCTS, catalog_items, line, recipe, source
 from tests.test_generation_input import CARDS, accept, cards_for, flow, snapshot_of  # noqa: F401
 
@@ -135,6 +136,51 @@ def test_product_labeled_only_as_crustacean_blocks_the_recipe(term):
     data["situations"] = []
     assert picked(data=data, dishes=["두부구이"]) == "R-TOFU"
     assert picked(data=data, dishes=["두부구이"], allergens=[term]) is None
+
+
+def mixed_units(piece_product):
+    """One recipe that needs kimchi by weight and by the piece."""
+    data = source()
+    if piece_product:
+        data["ingredients"]["SEM-KIMCHI"]["productIds"].append("0000202")
+        data["products"]["0000202"] = {
+            "name": "시험 알배기 1포기", "quantity": "1", "unit": "ea", "allergenCodes": [],
+        }
+    data["recipes"] = [recipe(
+        "R-MIXED", "김치말이", line(1, "김치", "KIMCHI", "300", "g", "CORE"),
+        line(2, "김치", "KIMCHI", "1", "ea", "CORE"),
+    )]
+    data["situations"] = []
+    return data
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+def test_mixed_units_are_offered_when_every_unit_can_be_bought(policy):
+    assert picked(data=mixed_units(True), dishes=["김치말이"], policy=policy) == "R-MIXED"
+    # Without a product sold by the piece only the default may buy one unit instead.
+    without = picked(data=mixed_units(False), dishes=["김치말이"], policy=policy)
+    assert without == ("R-MIXED" if policy == "ONE_SALES_UNIT" else None)
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+def test_mixed_units_are_checked_again_without_the_excluded_products(policy):
+    left = picked(data=mixed_units(True), dishes=["김치말이"], policy=policy, excludes=["알배기"])
+    assert left == ("R-MIXED" if policy == "ONE_SALES_UNIT" else None)
+
+
+def test_dishes_the_policy_cannot_compute_together_are_refused_before_the_job():
+    data = source()
+    data["recipes"] = [
+        recipe("R-A", "김치찜", line(1, "김치", "KIMCHI", "300", "g", "CORE")),
+        recipe("R-B", "두부구이", line(1, "두부", "TOFU", "300", "g", "CORE"), line(2, "김치", "KIMCHI")),
+    ]
+    data["situations"] = []
+    dishes = ["김치찜", "두부구이"]
+    for dish in dishes:
+        assert picked(data=data, dishes=[dish], policy="CORE_CALCULATED")
+    # The kimchi amount must be known for one dish and is unknown in the other.
+    assert picked(data=data, dishes=dishes, policy="CORE_CALCULATED") is None
+    assert picked(data=data, dishes=dishes) == "R-A+R-B"
 
 
 def test_two_dishes_keep_the_known_amount_of_a_shared_ingredient(flow, data_file, monkeypatch):  # noqa: F811

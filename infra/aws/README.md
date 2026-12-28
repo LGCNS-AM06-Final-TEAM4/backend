@@ -181,6 +181,23 @@ aws logs tail /ecs/yorijori-dev/catalog-load --since 15m --format short
 - 로그는 7일 뒤 지워져요. 대조표와 JSON은 그 전에 따로 저장해요.
 - 데이터가 새 버전으로 바뀌면 새 배치를 S3에 올리고 세 값만 바꿔 실행해요. 그래도 코드를 고쳐야 하는 경우는 `base/catalog_load.tf` 맨 위에 있어요.
 
+### 생성 이미지 저장
+
+combination-service가 만든 이미지를 앱 버킷의 `images/combination/dev/`에 바로 올릴 수 있게 권한과 환경변수를 준비해요. ③단계에서만 생기고 고정 요금은 없어요 (`base/image_upload.tf`). 저장하는 코드는 아직 없어요.
+
+- 권한은 이 경로에 올리기(`s3:PutObject`)뿐이에요. 파일이 있는지는 S3에 묻지 말고 DB에 저장한 key로 확인해요.
+- `images/`는 CloudFront 공개 경로라서 올리는 즉시 주소를 아는 누구나 볼 수 있어요. 주소는 `S3_IMAGE_PUBLIC_BASE_URL` + `/` + key예요.
+- Cloudflare 키 두 개는 아직 연결하지 않았어요. `yorijori/dev/combination-service` 금고에 값을 넣기 **전에** `ecs.tf`의 `secrets`에 연결하면 combination 태스크가 시작하지 못해요.
+- ③단계를 켠 뒤에 이 내용을 `apply`하면 combination 태스크 정의가 새 리비전으로 바뀌어서 plan에 `1 to destroy`가 나와요. 그 하나는 정상이고, 다음 combination 배포 때 반영돼요.
+
+### 프로필 사진 저장
+
+identity-service가 회원 프로필 사진을 앱 버킷의 `images/profile/`에 올리고, 바꾼 뒤에는 예전 사진을 지워요. ③단계에서만 생기고 고정 요금은 없어요 (`base/profile_image.tf`).
+
+- 권한은 이 경로에 올리기(`s3:PutObject`)와 지우기(`s3:DeleteObject`)뿐이에요.
+- `images/`는 CloudFront 공개 경로라서 주소를 아는 누구나 볼 수 있어요. 지운 사진도 CloudFront에 남은 복사본이 하루쯤 보일 수 있어요.
+- ③단계를 켠 뒤에 이 내용을 `apply`하면 identity 태스크 정의가 새 리비전으로 바뀌어서 plan에 `1 to destroy`가 나와요. 그 하나는 정상이고, 다음 identity 배포 때 반영돼요.
+
 ### Eureka에 등록된 주소 확인 (처음 켠 날)
 
 서비스가 Eureka에 VPC 주소(`10.0.x.x`)로 등록됐는지 봐요. Fargate의 내부용 주소(`169.254.x.x`)로 등록되면 gateway가 서비스를 부르지 못해요. 헬스체크는 자기 컨테이너만 봐서 `morning-up`은 그래도 성공으로 끝나요.

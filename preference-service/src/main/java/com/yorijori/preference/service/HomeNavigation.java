@@ -27,6 +27,7 @@ import tools.jackson.databind.node.ObjectNode;
 @RequiredArgsConstructor
 class HomeNavigation {
     private final HomeRepository home;
+    private final ActivityService activity;
     private final SwipeRepository swipes;
     private final SwipeService swipe;
     private final ProfileRepository profiles;
@@ -184,6 +185,7 @@ class HomeNavigation {
         if (newBatch) assign(u,s,batch);
         else if (takeover) rotate(s);
         home.finish(s,c.commandId(),pending!=null);
+        if (pending != null) activity.refresh(u.user());
         return s;
     }
 

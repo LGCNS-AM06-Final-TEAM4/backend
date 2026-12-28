@@ -32,6 +32,7 @@ public class SwipeService {
     private final OnboardingService transactions;
     private final OnboardingRepository users;
     private final SwipeRepository repository;
+    private final ActivityService activity;
     private final HomeRepository home;
     private final ProfileRepository profiles;
     private final ProfileService profileService;
@@ -126,6 +127,7 @@ public class SwipeService {
         }
         Result result = new Result(op == FEEDBACK ? 202 : 200, body);
         repository.finish(s, c, op, hash, result, confirmed, exclude, likes, unlocked);
+        if (confirmed) activity.refresh(s.user());
         if (exclude) profiles.publishSafety(s.user(), safety.codes(), safety.ingredients());
         return result;
     }

@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.networknt.schema.*;
 import com.yorijori.preference.repository.CombinationContextRepository;
 import com.yorijori.preference.service.CombinationContextService;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -62,6 +63,7 @@ class CombinationContextPostgresTest {
     @Autowired JdbcTemplate db;
     @Autowired JsonMapper json;
     @Autowired CombinationContextService service;
+    @Autowired com.yorijori.preference.service.ActivityService activity;
     @MockitoSpyBean CombinationContextRepository repository;
     final String user = UUID.randomUUID().toString();
 
@@ -201,6 +203,123 @@ class CombinationContextPostgresTest {
         failure(request(user),503,"CONTEXT_NOT_READY");
         db.update("UPDATE preference.user_pantry_item SET owned=false WHERE user_id=?",user);
         assertThat(read().at("/pantry/items").size()).isZero();
+    }
+
+    private void journal(String type, int ord, int day) {
+        String id = action(type,ord,day);
+        db.update("""
+                INSERT INTO preference.preference_change_journal
+                  (user_id,preference_epoch,change_ord,authority_revision,change_type,payload)
+                VALUES (?,0,?,?,'SWIPE',jsonb_build_object('confirmedActionId',?::text))
+                """,user,ord,30+ord,id);
+        db.update("""
+                UPDATE preference.user_preference SET next_change_ord=?,authority_revision=? WHERE user_id=?
+                """,ord+1,30+ord,user);
+    }
+
+    private String state() {
+        return db.queryForObject("SELECT state FROM preference.preference_checkpoint WHERE user_id=?",String.class,user);
+    }
+
+    @Test
+    void independentWindowsAndCheckpointTailMatchFullReplay() throws Exception {
+        for (int i=1; i<=8; i++) journal("LIKE",i,i*2);
+        journal("PRICE_DISLIKE",9,0);
+        journal("GENERAL_MODAL",10,1);
+        activity.rebuild(user,0);
+        journal("TASTE_DISLIKE",11,16);
+        journal("SKIP",12,20);
+        for (String channel : List.of("general","price","modal")) {
+            db.update("DELETE FROM preference."+channel+"_activity_day WHERE user_id=?",user);
+        }
+        activity.rebuild(user,0);
+        String recovered = state();
+        var days = json.readTree(recovered);
+        assertThat(days.path("generalDays").size()).isEqualTo(7);
+        assertThat(days.at("/generalDays/0/date").asString()).isEqualTo("2026-12-05");
+        assertThat(days.at("/generalDays/6/bucket/tasteDislikeCount").asString()).isEqualTo("1");
+        assertThat(days.at("/priceDays/0/date").asString()).isEqualTo("2026-12-01");
+        assertThat(days.at("/modalDays/0/date").asString()).isEqualTo("2026-12-02");
+        assertThat(days.at("/generalDays/6/bucket")).isEqualTo(read().at("/generalPreference/dailyBuckets/6"));
+        db.update("DELETE FROM preference.preference_checkpoint WHERE user_id=?",user);
+        activity.rebuild(user,0);
+        assertThat(state()).isEqualTo(recovered);
+        activity.rebuild(user,0);
+        assertThat(state()).isEqualTo(recovered);
+    }
+
+    @Test
+    void removingWishRestoresEighthDayAndRebuildsProductContributions() {
+        for (int i=1; i<=7; i++) journal("LIKE",i,i);
+        db.update("""
+                INSERT INTO preference.wishlist_event(event_id,user_id,command_id,product_id,event_type,preference_epoch,
+                    activity_date,signal,frozen_attribute_ids,dictionary_version,scoring_policy_version)
+                VALUES (?,?,?,'001','ADD',0,'2026-12-09',1.5,'["a","b"]','d1','wishlist-taste-e-w04-v1')
+                """,user,user,user);
+        db.update("INSERT INTO preference.wishlist VALUES ('001',?,?,now(),38)",user,user);
+        db.update("""
+                INSERT INTO preference.preference_change_journal
+                    (user_id,preference_epoch,change_ord,authority_revision,change_type,reference_id,payload)
+                VALUES (?,0,8,38,'WISH_ADD',?,jsonb_build_object('eventIds',jsonb_build_array(?::text)))
+                """,user,user,user);
+        db.update("UPDATE preference.user_preference SET next_change_ord=9,authority_revision=38 WHERE user_id=?",user);
+        activity.rebuild(user,0);
+        assertThat(json.readTree(state()).at("/generalDays/0/date").asString()).isEqualTo("2026-12-03");
+        String remove = UUID.randomUUID().toString();
+        db.update("DELETE FROM preference.wishlist WHERE user_id=?",user);
+        db.update("""
+                INSERT INTO preference.wishlist_event(event_id,user_id,command_id,product_id,event_type,preference_epoch,
+                    related_add_event_id,activity_date,signal,frozen_attribute_ids,dictionary_version,scoring_policy_version)
+                VALUES (?,?,?,'001','REMOVE',0,?,'2026-12-10',-1.5,'["a","b"]','d1','wishlist-taste-e-w04-v1')
+                """,remove,user,remove,user);
+        db.update("""
+                INSERT INTO preference.preference_change_journal
+                    (user_id,preference_epoch,change_ord,authority_revision,change_type,reference_id,payload)
+                VALUES (?,0,9,39,'WISH_REMOVE',?,jsonb_build_object('eventIds',jsonb_build_array(?::text)))
+                """,user,remove,remove);
+        db.update("UPDATE preference.user_preference SET next_change_ord=10,authority_revision=39 WHERE user_id=?",user);
+        db.update("DELETE FROM preference.product_day_contribution WHERE user_id=?",user);
+        activity.rebuild(user,0);
+        assertThat(json.readTree(state()).at("/generalDays/0/date").asString()).isEqualTo("2026-12-02");
+        assertThat(db.queryForObject("""
+                SELECT sum(effective_positive_signal) FROM preference.product_day_contribution WHERE user_id=?
+                """,Integer.class,user)).isEqualTo(7);
+    }
+
+    @Test
+    void corruptCheckpointDoesNotOverwriteDailyData() {
+        journal("LIKE",1,1);
+        activity.rebuild(user,0);
+        db.update("""
+                UPDATE preference.preference_checkpoint SET state=jsonb_set(state,'{generalDays}','[]')
+                WHERE user_id=?
+                """,user);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> activity.rebuild(user,0))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(db.queryForObject("SELECT count(*) FROM preference.general_activity_day WHERE user_id=?",
+                Integer.class,user)).isOne();
+    }
+
+    @Test
+    void brokenTailNeverReplacesLastGoodState() {
+        journal("LIKE",1,1);
+        activity.rebuild(user,0);
+        String saved = state();
+        journal("LIKE",2,2);
+        for (String column : List.of("next_event_ord","next_change_ord")) {
+            db.update("UPDATE preference.user_preference SET "+column+"=4 WHERE user_id=?",user);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> activity.rebuild(user,0))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(state()).isEqualTo(saved);
+            db.update("UPDATE preference.user_preference SET "+column+"=3 WHERE user_id=?",user);
+        }
+        db.update("""
+                UPDATE preference.preference_change_journal SET payload='{"confirmedActionId":"wrong"}'
+                WHERE user_id=? AND change_ord=2
+                """,user);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> activity.rebuild(user,0))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(state()).isEqualTo(saved);
     }
 
     private String action(String type, Integer ord, int day) {
