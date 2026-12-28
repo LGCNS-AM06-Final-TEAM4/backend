@@ -31,6 +31,19 @@ public class ContributionRepository {
                 """ + REBUILD, user,command,epoch);
     }
 
+    public void rebuild(String user, long epoch) {
+        db.update("DELETE FROM preference.product_day_contribution WHERE user_id=? AND preference_epoch=?",user,epoch);
+        db.update("""
+                WITH affected AS (
+                    SELECT user_id,preference_epoch,activity_date,product_id FROM preference.swipe_action
+                    WHERE user_id=? AND preference_epoch=? AND status='CONFIRMED' AND action_type='LIKE'
+                    UNION
+                    SELECT user_id,preference_epoch,activity_date,product_id FROM preference.wishlist_event
+                    WHERE user_id=? AND preference_epoch=? AND event_type='ADD'
+                )
+                """ + REBUILD, user,epoch,user,epoch);
+    }
+
     private static final String REBUILD = """
             , likes AS (
                 SELECT user_id,preference_epoch,activity_date,product_id,sum(applied_weight) AS weight,
