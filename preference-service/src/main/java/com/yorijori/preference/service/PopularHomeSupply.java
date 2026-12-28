@@ -25,6 +25,7 @@ class PopularHomeSupply implements HomeSupply {
     private final SwipeService swipe;
     private final CatalogReader catalog;
     private final JsonMapper json;
+    private final PersonalPlanner planner;
 
     @Override
     public void verifyCurrent(Batch batch) {
@@ -36,7 +37,7 @@ class PopularHomeSupply implements HomeSupply {
     @Override
     public Optional<Batch> load(Query q) {
         var view=index.current();
-        if (!"POPULAR".equals(q.mode()) || view==null || replicas.current().filter(view.state()::equals).isEmpty()) {
+        if (view==null || replicas.current().filter(view.state()::equals).isEmpty()) {
             return Optional.empty();
         }
         var user=profiles.find(q.user()).orElse(null);
@@ -48,6 +49,14 @@ class PopularHomeSupply implements HomeSupply {
         if (q.version()!=null && version!=q.version()) {
             throw new BusinessException(q.cursor()!=null ? CURSOR_INVALID : ANCHOR_UNAVAILABLE);
         }
+        if ("PERSONAL".equals(q.mode())) {
+            return planner.plan(q,view,safety,user.foods()).flatMap(plan -> {
+                Map<String,JsonNode> items = new LinkedHashMap<>();
+                plan.keySet().forEach(id -> items.put(id,view.personal().get(id)));
+                return display(view,version,items,null,plan);
+            });
+        }
+        if (!"POPULAR".equals(q.mode())) return Optional.empty();
         var candidates=view.candidates(q.category());
         int start=offset(q,version,candidates.size());
         boolean anchored=q.anchor()==null;
@@ -73,6 +82,11 @@ class PopularHomeSupply implements HomeSupply {
         }
         if (!anchored) throw new BusinessException(ANCHOR_UNAVAILABLE);
         if (selected.isEmpty() && incomplete) return Optional.empty();
+        return display(view,version,selected,next,Map.of());
+    }
+
+    private Optional<Batch> display(CatalogIndex.View view, long version, Map<String,JsonNode> selected,
+                                    String next, Map<String,ObjectNode> plan) {
         List<ObjectNode> cards=new ArrayList<>();
         if (!selected.isEmpty()) {
             try {
@@ -80,6 +94,14 @@ class PopularHomeSupply implements HomeSupply {
                 for (String id:selected.keySet()) {
                     var card=card(selected.get(id),view.copies().get(id),display.get(id));
                     if (card==null) return Optional.empty();
+                    var evidence = plan.get(id);
+                    if (evidence!=null) {
+                        card.put("requestedSlotType",evidence.get("requestedType").asString())
+                                .put("slotType",evidence.get("actualType").asString())
+                                .put("relaxationLevel",evidence.get("relaxationLevel").asInt())
+                                .put("reasonAvailable",evidence.hasNonNull("message"));
+                        card.set("selection",evidence);
+                    }
                     cards.add(card);
                 }
             } catch (RuntimeException unavailable) {
@@ -126,8 +148,10 @@ class PopularHomeSupply implements HomeSupply {
     }
 
     private long version(CatalogIndex.View view,Query q) {
-        String fingerprint=json.writeValueAsString(List.of(view.state().version(),view.state().hash(),
+        List<Object> fields = new ArrayList<>(List.of(view.state().version(),view.state().hash(),
                 q.user(),q.session(),q.epoch(),q.generation(),q.constraints(),Objects.toString(q.category(),"ALL")));
+        if ("PERSONAL".equals(q.mode())) fields.addAll(List.of(q.mode(),q.revision(),q.personalPosition()));
+        String fingerprint=json.writeValueAsString(fields);
         return Long.parseLong(CatalogVerifier.sha256(fingerprint.getBytes(StandardCharsets.UTF_8)).substring(0,13),16);
     }
 

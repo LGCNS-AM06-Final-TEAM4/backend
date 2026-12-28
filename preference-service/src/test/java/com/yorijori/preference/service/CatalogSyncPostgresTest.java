@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import com.yorijori.common.response.ApiResponse;
 import com.yorijori.preference.client.CatalogReader;
 import com.yorijori.preference.client.CatalogSnapshotApi;
+import com.yorijori.preference.dto.HomeCommand;
 import com.yorijori.preference.repository.CatalogReplicaRepository;
 import com.yorijori.preference.repository.HomeRepository;
 import com.yorijori.preference.repository.SwipeRepository;
@@ -29,6 +30,8 @@ import tools.jackson.databind.node.ObjectNode;
 @SpringBootTest(properties={"spring.cloud.config.enabled=false","eureka.client.enabled=false",
         "spring.data.redis.password=test-only","management.health.redis.enabled=false","INTERNAL_API_KEY=test-only",
         "preference.snapshot.enabled=true","preference.snapshot.initial-delay-ms=3600000",
+        "preference.ranking.dictionary-version=d1","preference.ranking.template-version=t1",
+        "preference.ranking.messages[11]=달콤한 맛을 좋아하셔서 추천해요.",
         "preference.home.approved-dictionary=d1","preference.home.approved-safety-metadata=v1"})
 @Testcontainers(disabledWithoutDocker=true)
 @Tag("postgres")
@@ -118,6 +121,134 @@ class CatalogSyncPostgresTest {
             }
             return ApiResponse.ok(response);
         });
+    }
+
+    private void mappedRelease() throws Exception {
+        item.put("subcategoryId","a").putArray("attributeIds");
+        var other = (ObjectNode) second.at("/items/0");
+        other.put("subcategoryId","b").putNull("popularityScore");
+        hash=CatalogVerifier.sha256(new org.erdtman.jcs.JsonCanonicalizer(
+                json.writeValueAsString(List.of(item,other))).getEncodedUTF8());
+        ((ObjectNode)first.get("manifest")).put("manifestHash",hash);
+        ((ObjectNode)second.get("manifest")).put("manifestHash",hash);
+        when(api.snapshot("test-only",Map.of("knownVersion","rec-a","knownManifestHash",hash)))
+                .thenReturn(ApiResponse.ok(json.createObjectNode().put("status","UNCHANGED")
+                        .put("catalogVersion","rec-a").put("manifestHash",hash)));
+        sync.refresh();
+        assertThat(index.current().personal()).hasSize(2);
+        assertThat(index.current().popular()).hasSize(1);
+    }
+
+    private String unlockedUser() {
+        String user=UUID.randomUUID().toString();
+        db.update("INSERT INTO preference.user_preference(user_id,confirmed_like_count,personalization_unlocked) VALUES (?,10,true)",user);
+        db.update("""
+                INSERT INTO preference.onboarding(user_id,questionnaire_version,usage_contexts,favorite_food_ids,
+                    allergy_selection_status,completed_at) VALUES (?,'v1','[]','[]','NONE',now())
+                """,user);
+        return user;
+    }
+
+    private HomeSupply.Query personal(String user,long position) {
+        var state=home.state(user);
+        return new HomeSupply.Query(user,"s",state.epoch(),0,state.revision(),state.constraints(),
+                "PERSONAL",null,null,null,null,2,position,List.of(),false);
+    }
+
+    @Test
+    void personalExposureFreezesPositiveContributionAndResumesWithUnseenProduct() throws Exception {
+        mappedRelease();
+        var user=unlockedUser();
+        db.update("""
+                INSERT INTO preference.wishlist_event(event_id,user_id,command_id,product_id,event_type,preference_epoch,
+                    activity_date,signal,frozen_attribute_ids,dictionary_version,scoring_policy_version)
+                VALUES (?,?,?,'2','ADD',0,'2026-12-09',1.5,'["11"]','d1','wishlist-taste-e-w04-v1')
+                """,user,user,user);
+        db.update("INSERT INTO preference.wishlist VALUES ('2',?,?,now(),1)",user,user);
+        var scope=new HomeCommand.Scope(UUID.randomUUID().toString(),null,null,null,null,
+                "PERSONAL",null,"CARD",null,null,null,null);
+        var response=homeService.command(user,"SCOPE",scope);
+        var card=response.at("/cards/0");
+        assertThat(card.path("productId").asString()).isEqualTo("2");
+        assertThat(card.path("reasonAvailable").asBoolean()).isTrue();
+        assertThat(card.has("selection")).isFalse();
+        assertThat(response.at("/cards/1/reasonAvailable").asBoolean()).isFalse();
+        String session=response.get("sessionId").asString();
+        String epoch=response.get("epoch").asString();
+        String generation=response.get("scopeGeneration").asString();
+        assertThat(home.seen(user,0,session)).isEmpty();
+        for (int i=0;i<2;i++) {
+            homeService.command(user,"IMPRESSION",new HomeCommand.Impression(UUID.randomUUID().toString(),
+                    session,generation,epoch,card.get("cardToken").asString(),"2026-12-28T01:00:00Z"));
+        }
+        assertThat(home.seen(user,0,session)).containsExactly(new HomeRepository.Seen("2","meat_egg","b"));
+        var evidence=json.readTree(db.queryForObject("""
+                SELECT delivery_context #>> '{firstExposure,selection}' FROM preference.swipe_slot
+                 WHERE session_id=? AND exposed_at IS NOT NULL
+                """,String.class,session));
+        assertThat(evidence.get("attributeId").asString()).isEqualTo("11");
+        assertThat(evidence.get("contribution").asDouble()).isEqualTo(0.3);
+        assertThat(evidence.get("templateVersion").asString()).isEqualTo("t1");
+        assertThat(evidence.get("message").asString()).isEqualTo("달콤한 맛을 좋아하셔서 추천해요.");
+        var restart=new HomeCommand.Scope(UUID.randomUUID().toString(),session,generation,epoch,
+                response.get("authorityRevision").asString(),"PERSONAL",null,"CARD",null,null,true,null);
+        var remaining=homeService.command(user,"SCOPE",restart);
+        assertThat(remaining.get("cards").size()).isOne();
+        assertThat(remaining.at("/cards/0/productId").asString()).isEqualTo("001");
+    }
+
+    @Test
+    void missingSubcategoriesDoNotExhaustPersonalOrBlockPopular() {
+        sync.refresh();
+        assertThat(supply.load(personal(unlockedUser(),0))).isEmpty();
+        assertThat(supply.load(query(null,null))).isPresent();
+    }
+
+    @Test
+    void exploreUsesPopularityAndFallsBackOnlyAfterSafetyFiltering() throws Exception {
+        mappedRelease();
+        var user=unlockedUser();
+        var explore=supply.load(personal(user,3)).orElseThrow().cards().get(0);
+        assertThat(explore.get("slotType").asString()).isEqualTo("EXPLORE");
+        assertThat(explore.get("reasonAvailable").asBoolean()).isFalse();
+        for (String id:List.of("001","2")) {
+            db.update("""
+                    INSERT INTO preference.user_constraint(constraint_id,user_id,source_type,target_type,target_id,display_name,status)
+                    VALUES(?,?,'DIRECT','PRODUCT',?,'excluded','ACTIVE')
+                    """,UUID.randomUUID().toString(),user,id);
+            var batch=supply.load(personal(user,3)).orElseThrow();
+            if (id.equals("2")) {
+                assertThat(batch.exhausted()).isTrue();
+                assertThat(batch.cards()).isEmpty();
+            } else {
+                var fallback=batch.cards().get(0);
+                assertThat(fallback.get("requestedSlotType").asString()).isEqualTo("EXPLORE");
+                assertThat(fallback.get("slotType").asString()).isEqualTo("PERSONAL");
+                assertThat(fallback.at("/selection/selectionReason").asString()).isEqualTo("PERSONALIZED_FALLBACK");
+                assertThat(fallback.get("reasonAvailable").asBoolean()).isFalse();
+            }
+        }
+    }
+
+    @Test
+    void rejectsInconsistentSelectionBeforeCountingExposure() throws Exception {
+        mappedRelease();
+        var user=unlockedUser();
+        var response=homeService.command(user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                null,null,null,null,"PERSONAL",null,"CARD",null,null,null,null));
+        var session=response.get("sessionId").asString();
+        db.update("""
+                UPDATE preference.swipe_slot SET delivery_context =
+                    jsonb_set(delivery_context,'{selection,selectionReason}','"POPULAR_RANK"')
+                WHERE session_id=?
+                """,session);
+        var impression=new HomeCommand.Impression(UUID.randomUUID().toString(),session,
+                response.get("scopeGeneration").asString(),response.get("epoch").asString(),
+                response.at("/cards/0/cardToken").asString(),"2026-12-28T01:00:00Z");
+        assertThatThrownBy(() -> homeService.command(user,"IMPRESSION",impression))
+                .isInstanceOf(com.yorijori.common.exception.BusinessException.class);
+        assertThat(home.seen(user,0,session)).isEmpty();
+        assertThat(swipes.receipt(user,impression.commandId())).isEmpty();
     }
 
     private HomeSupply.Query query(Long version,String cursor) {

@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -34,6 +35,8 @@ class HomeNavigation {
     private final ProfileService profile;
     private final Optional<HomeSupply> supply;
     private final JsonMapper json;
+    @Value("${preference.snapshot.enabled:false}")
+    private boolean snapshotEnabled;
 
     private Session current(State u, String id, String epoch, String generation) {
         if (Long.parseLong(epoch) != u.epoch()) throw new BusinessException(STALE_EPOCH);
@@ -60,11 +63,29 @@ class HomeNavigation {
         if (slot.exposed() && "EXPOSED".equals(slot.state()) && ctx.hasNonNull("countedExposureId")) return;
         if (slot.exposed() || !"FROZEN".equals(slot.state()) || !"READY".equals(ctx.path("gateEvidence").asString(""))
                 || !swipe.safe(slot,safety(u))) throw new BusinessException(STALE_EXPOSURE);
-        ctx.set("firstExposure",swipes.exposureEvidence(slot.product(),slot.catalog())
-                .orElseThrow(() -> new BusinessException(STALE_EXPOSURE)));
+        var evidence = (ObjectNode) swipes.exposureEvidence(slot.product(),slot.catalog())
+                .orElseThrow(() -> new BusinessException(STALE_EXPOSURE));
+        ctx.set("firstExposure", evidence);
         ctx.put("countedExposureId",uuid()).put("clientVisibleAt",c.clientVisibleAt());
         if ("PERSONAL".equals(s.mode()) && "ALL".equals(s.scope())) {
             long position = nav.path("personalPosition").asLong(0)+1;
+            var selection = ctx.path("selection");
+            if (snapshotEnabled || !selection.isMissingNode()) {
+                if (position != selection.path("ordinal").asLong(-1)
+                        || !slot.product().equals(selection.path("productId").asString(""))
+                        || !slot.catalog().equals(selection.path("catalogVersion").asString(""))
+                        || !evidence.path("dictionaryVersion").equals(selection.path("dictionaryVersion"))
+                        || !ctx.path("actualType").equals(selection.path("actualType"))
+                        || !ctx.at("/card/requestedSlotType").equals(selection.path("requestedType"))
+                        || ctx.at("/card/relaxationLevel").asInt(-1) != selection.path("relaxationLevel").asInt(-2)
+                        || ctx.at("/card/reasonAvailable").asBoolean(false) != selection.hasNonNull("message")
+                        || !PersonalPlanner.validReason(selection, evidence)
+                        || !ctx.path("policyVersion").equals(selection.path("policyVersion"))
+                        || !slot.item().path("homeCategoryId").equals(selection.path("homeCategoryId"))
+                        || !slot.item().path("subcategoryId").equals(selection.path("subcategoryId")))
+                    throw new BusinessException(STALE_EXPOSURE);
+                evidence.put("snapshotVersion",Long.toString(s.snapshot())).set("selection",selection);
+            }
             nav.put("personalPosition",position);
             ctx.put("logicalPosition",position);
             var recent = nav.withArray("recentProducts");
@@ -113,6 +134,9 @@ class HomeNavigation {
                 || b.cards().size()>q.limit() || b.cards().isEmpty()!=b.exhausted()
                 || b.exhausted() && b.nextCursor()!=null) throw new BusinessException(CARDS_NOT_READY);
         var ids = b.cards().stream().map(c -> c.path("productId").asString("")).toList();
+        // I06 호출 중 이전 인기순 카드의 최초 표시가 수락되면 개인화 순번은 그대로일 수 있다.
+        if ("PERSONAL".equals(q.mode()) && !ids.isEmpty() && home.seen(q.user(),q.epoch(),q.session())
+                .stream().anyMatch(row -> ids.contains(row.product()))) throw new BusinessException(STALE_REVISION);
         if (q.anchor()!=null && (ids.isEmpty() || !q.anchor().equals(ids.get(0))))
             throw new BusinessException(ANCHOR_UNAVAILABLE);
         if (!ids.isEmpty()) {
@@ -248,6 +272,11 @@ class HomeNavigation {
                     .put("assignmentGeneration",s.generation()).put("frozenRole",i==0 ? "CURRENT" : "NEXT")
                     .put("gateEvidence","READY").put("cardToken",uuid()).put("presentationKind","FIRST")
                     .put("actualType",card.path("slotType").asString()).put("policyVersion",batch.policy());
+            if (card.has("selection")) {
+                ctx.set("selection",card.get("selection"));
+                card = card.deepCopy();
+                card.remove("selection");
+            }
             ctx.set("card",card);
             if (i+1<batch.cards().size()) ctx.put("nextSlotNo",first+i+1);
             home.assign(s.id(),first+i,card.path("productId").asString(),snapshot,ctx);

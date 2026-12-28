@@ -105,6 +105,21 @@ public class HomeRepository {
                 nav.toString(),session);
     }
 
+    public record Seen(String product, String home, String subcategory) {}
+
+    // 모드를 전환해도 같은 세션의 실제 노출과 당시 분류를 유지한다.
+    public List<Seen> seen(String user, long epoch, String session) {
+        return db.query("""
+                SELECT l.product_id,
+                       l.delivery_context #>> '{firstExposure,selection,homeCategoryId}',
+                       l.delivery_context #>> '{firstExposure,selection,subcategoryId}'
+                  FROM preference.swipe_slot l
+                  JOIN preference.recommendation_snapshot n USING(snapshot_id,session_id)
+                 WHERE n.user_id=? AND n.preference_epoch=? AND l.session_id=? AND l.exposed_at IS NOT NULL
+                 ORDER BY l.slot_no
+                """, (rs,i) -> new Seen(rs.getString(1), rs.getString(2), rs.getString(3)), user,epoch,session);
+    }
+
     public void expose(Session s, Slot slot) {
         db.update("""
                 UPDATE preference.swipe_slot SET exposed_at=now(),slot_state='EXPOSED',delivery_context=?::jsonb
