@@ -90,6 +90,16 @@ class ProfileImageCleanerTest {
         }
     }
 
+    @Test
+    void imageWithoutPictureDataIsRejected() {
+        byte[] png = TestImages.png();
+        byte[] signatureAndEnd = ByteBuffer.allocate(20).put(png, 0, 8).put(png, png.length - 12, 12).array();
+        byte[] startAndEnd = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xD9};
+
+        assertThat(ProfileImageCleaner.clean(signatureAndEnd, ProfileImageType.PNG)).isEmpty();
+        assertThat(ProfileImageCleaner.clean(startAndEnd, ProfileImageType.JPEG)).isEmpty();
+    }
+
     private static byte[] clean(ProfileImageType type, byte[] content) {
         return ProfileImageCleaner.clean(content, type).orElseThrow();
     }

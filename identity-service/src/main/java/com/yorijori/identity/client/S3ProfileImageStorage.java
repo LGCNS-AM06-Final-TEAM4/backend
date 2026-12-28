@@ -4,14 +4,20 @@ import com.yorijori.common.exception.BusinessException;
 import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.identity.config.ProfileImageProperties;
 import com.yorijori.identity.domain.ProfileImageType;
+import java.time.Duration;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 
+@Slf4j
 @RequiredArgsConstructor
 public class S3ProfileImageStorage implements ProfileImageStorage {
+
+    /** 응답이 삭제를 기다리므로 짧게 둡니다. */
+    private static final Duration DELETE_TIMEOUT = Duration.ofSeconds(3);
 
     private final S3Client s3;
     private final ProfileImageProperties properties;
@@ -27,5 +33,20 @@ public class S3ProfileImageStorage implements ProfileImageStorage {
             throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "사진을 저장하지 못했어요. 잠시 후 다시 시도해 주세요", e);
         }
         return properties.publicBaseUrl() + "/" + key;
+    }
+
+    @Override
+    public void delete(String imageUrl) {
+        String folderUrl = properties.publicBaseUrl() + "/" + properties.prefix() + "/";
+        if (!imageUrl.startsWith(folderUrl) || imageUrl.length() == folderUrl.length()) {
+            return;
+        }
+        String key = imageUrl.substring(properties.publicBaseUrl().length() + 1);
+        try {
+            s3.deleteObject(request -> request.bucket(properties.bucket()).key(key)
+                    .overrideConfiguration(o -> o.apiCallTimeout(DELETE_TIMEOUT)));
+        } catch (SdkException e) {
+            log.warn("예전 프로필 사진을 지우지 못했습니다. key={}", key, e);
+        }
     }
 }

@@ -46,6 +46,7 @@ final class ProfileImageCleaner {
 
     private static boolean cleanPng(ByteBuffer in, ByteArrayOutputStream out) {
         out.writeBytes(read(in, PNG_SIGNATURE_LENGTH));
+        boolean hasPicture = false;
         while (true) {
             int length = in.getInt();
             byte[] name = read(in, 4);
@@ -60,14 +61,16 @@ final class ProfileImageCleaner {
                 out.writeBytes(name);
                 out.writeBytes(dataAndCrc);
             }
+            hasPicture |= chunk.equals("IDAT");
             if (chunk.equals("IEND")) {
-                return true;
+                return hasPicture;
             }
         }
     }
 
     private static boolean cleanJpeg(ByteBuffer in, ByteArrayOutputStream out) {
         out.writeBytes(read(in, 2));
+        boolean hasPicture = false;
         while (true) {
             if (unsigned(in.get()) != 0xFF) {
                 return false;
@@ -78,7 +81,7 @@ final class ProfileImageCleaner {
             }
             if (marker == JPEG_END) {
                 writeMarker(out, marker);
-                return true;
+                return hasPicture;
             }
             int length = Short.toUnsignedInt(in.getShort());
             if (length < 2) {
@@ -93,6 +96,7 @@ final class ProfileImageCleaner {
             }
             if (marker == JPEG_SCAN) {
                 copyScan(in, out);
+                hasPicture = true;
             }
         }
     }

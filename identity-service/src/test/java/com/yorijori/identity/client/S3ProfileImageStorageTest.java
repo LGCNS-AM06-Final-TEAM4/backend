@@ -1,6 +1,7 @@
 package com.yorijori.identity.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sun.net.httpserver.HttpServer;
@@ -15,6 +16,8 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
@@ -74,6 +77,35 @@ class S3ProfileImageStorageTest {
         assertThatThrownBy(() -> storage().upload(new byte[] {1}, ProfileImageType.PNG))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.SERVICE_UNAVAILABLE));
+    }
+
+    @Test
+    void deletesImageUploadedHere() {
+        String url = storage().upload(new byte[] {1}, ProfileImageType.PNG);
+        requests.clear();
+
+        storage().delete(url);
+
+        assertThat(requests).hasSize(1).first().asString().startsWith("DELETE /bucket" + URI.create(url).getPath());
+    }
+
+    /** 소셜 로그인으로 받은 사진이나 다른 폴더의 파일은 우리가 올린 프로필 사진이 아니다. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "https://lh3.googleusercontent.com/images/profile/a.png",
+            "https://cdn.example/images/products/a.png",
+            "https://cdn.example.evil/images/profile/a.png",
+            "https://cdn.example/images/profile/"})
+    void otherImagesAreNotDeleted(String url) {
+        storage().delete(url);
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void deleteFailureIsIgnored() {
+        status = 403;
+        assertThatCode(() -> storage().delete("https://cdn.example/images/profile/a.png")).doesNotThrowAnyException();
+        assertThat(requests).isNotEmpty();
     }
 
     private S3ProfileImageStorage storage() {

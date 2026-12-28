@@ -4,6 +4,7 @@ import com.yorijori.common.exception.BusinessException;
 import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.identity.client.ProfileImageStorage;
 import com.yorijori.identity.client.S3ProfileImageStorage;
+import com.yorijori.identity.domain.ProfileImageType;
 import java.time.Duration;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -23,9 +24,7 @@ public class ProfileImageConfig {
     ProfileImageStorage profileImageStorage(ProfileImageProperties properties) {
         if (!StringUtils.hasText(properties.bucket())) {
             log.warn("PROFILE_IMAGE_BUCKET이 없어 프로필 사진 변경은 503으로 응답합니다");
-            return (content, type) -> {
-                throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "지금은 사진을 바꿀 수 없어요");
-            };
+            return new UnavailableStorage();
         }
         if (!StringUtils.hasText(properties.publicBaseUrl())) {
             throw new IllegalStateException("PROFILE_IMAGE_BUCKET을 쓰려면 PROFILE_IMAGE_PUBLIC_BASE_URL도 필요합니다");
@@ -36,5 +35,18 @@ public class ProfileImageConfig {
                         .apiCallTimeout(Duration.ofSeconds(10)))
                 .build();
         return new S3ProfileImageStorage(s3, properties);
+    }
+
+    private static final class UnavailableStorage implements ProfileImageStorage {
+
+        @Override
+        public String upload(byte[] content, ProfileImageType type) {
+            throw new BusinessException(CommonErrorCode.SERVICE_UNAVAILABLE, "지금은 사진을 바꿀 수 없어요");
+        }
+
+        @Override
+        public void delete(String imageUrl) {
+            // 올린 사진이 없어 지울 것도 없습니다.
+        }
     }
 }

@@ -108,6 +108,8 @@ class ProfileUpdateTest extends TestJwtProperties {
         jdbc.execute("TRUNCATE outbox_event");
         redis.delete(STREAM);
         storage.uploads.clear();
+        storage.deletes.clear();
+        storage.duringUpload = () -> { };
         storage.failing = false;
         me = save("내닉네임", "https://img/old.png", UserStatus.ACTIVE);
     }
@@ -122,6 +124,7 @@ class ProfileUpdateTest extends TestJwtProperties {
                 "{\"userId\":\"%s\",\"nickname\":\"새이름\",\"profileImageUrl\":\"https://img/old.png\"}".formatted(me));
         expectSaved("새이름", "https://img/old.png");
         assertThat(storage.uploads).isEmpty();
+        assertThat(storage.deletes).isEmpty();
     }
 
     @Test
@@ -133,6 +136,24 @@ class ProfileUpdateTest extends TestJwtProperties {
         assertThat(response.body().at("/data/profileImageUrl").asString()).isEqualTo("https://img/new.png");
         expectSaved("내닉네임", "https://img/new.png");
         assertThat(storage.uploads).containsExactly(ProfileImageType.PNG);
+        assertThat(storage.deletes).containsExactly("https://img/old.png");
+    }
+
+    @Test
+    void firstImageHasNothingToDelete() {
+        String noImage = save("사진없음", null, UserStatus.ACTIVE);
+
+        assertThat(patch(noImage, form(null, png(100))).status()).isEqualTo(200);
+        assertThat(storage.deletes).isEmpty();
+    }
+
+    @Test
+    void onlyNewImageIsDeletedWhenSaveFailsAfterUpload() {
+        storage.duringUpload = () -> save("새이름", null, UserStatus.ACTIVE);
+
+        assertThat(patch(me, form("새이름", png(100))).status()).isEqualTo(409);
+        expectSaved("내닉네임", "https://img/old.png");
+        assertThat(storage.deletes).containsExactly("https://img/new.png");
     }
 
     @Test
@@ -311,6 +332,7 @@ class ProfileUpdateTest extends TestJwtProperties {
         assertThat(response.body().at("/error/code").asString()).isEqualTo(code);
         expectSaved("내닉네임", "https://img/old.png");
         assertThat(storage.uploads).isEmpty();
+        assertThat(storage.deletes).isEmpty();
         assertThat(outboxCount()).isZero();
     }
 
@@ -383,6 +405,8 @@ class ProfileUpdateTest extends TestJwtProperties {
     static class FakeStorage implements ProfileImageStorage {
 
         final List<ProfileImageType> uploads = new ArrayList<>();
+        final List<String> deletes = new ArrayList<>();
+        volatile Runnable duringUpload = () -> { };
         volatile boolean failing;
         volatile byte[] lastContent;
 
@@ -393,7 +417,13 @@ class ProfileUpdateTest extends TestJwtProperties {
             }
             uploads.add(type);
             lastContent = content;
+            duringUpload.run();
             return "https://img/new." + type.extension();
+        }
+
+        @Override
+        public synchronized void delete(String imageUrl) {
+            deletes.add(imageUrl);
         }
     }
 
