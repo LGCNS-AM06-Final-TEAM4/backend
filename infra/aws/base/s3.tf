@@ -2,7 +2,8 @@
 #
 # 밖에서 직접 열 수 없는 비공개 버킷이다. ③단계에서 CloudFront(OAC)가 앱 화면 · 공개 이미지 경로만 읽게 한다.
 # 적재 CSV도 같은 버킷에 있어서, CloudFront에 버킷 전체가 아니라 경로를 골라 열어 준다 (var.cdn_*_prefix*).
-# 사진 업로드는 presigned URL로 결정 (2026-12-22). CORS · 권한은 photo_upload.tf
+# 게시 사진은 presigned URL로 브라우저가 바로 올린다 (photo_upload.tf).
+# 프로필 사진은 identity-service가 받아서 올린다 (profile_image.tf).
 
 resource "aws_s3_bucket" "app" {
   # 버킷 이름은 전 세계에서 유일해야 해서 계정 ID를 붙인다
