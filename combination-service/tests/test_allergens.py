@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.services.allergens import compact, name_allergen_codes
 from app.services.combination_calculator import avoid_exclusions
 from app.services.edit_catalog import Candidate, normalize_allergy_codes
 from app.services.generation_data import GenerationData, Source
@@ -128,6 +129,26 @@ def test_gluten_free_products_are_kept():
     ("글루텐프리 간장소스", {"allergens": ["대두"]}, False),
     ("글루텐프리 간장소스", {"allergens": ["밀"]}, True),
     ("비건 케이크소스", {"allergens": ["밀"]}, False),
+    # A promise is about the food next to it, not everything sold together.
+    ("비건면 + 새우소스 세트", {"allergens": ["갑각류"]}, False),
+    ("새우소스 & 비건면", {"allergens": ["갑각류"]}, False),
+    ("비건면과 새우소스", {"allergens": ["갑각류"]}, False),
+    ("비건면 새우소스 세트", {"allergens": ["갑각류"]}, False),
+    ("비건 치즈소스 + 비건 버터", {"allergens": ["우유"]}, True),
+    ("비건 치즈소스 1+1", {"allergens": ["우유"]}, True),
+    ("논비건 치즈소스", {"allergens": ["우유"]}, False),
+    # One-letter foods, which generation once let through and editing warned about.
+    ("게 소스", {"allergens": ["게"]}, False),
+    ("게소스 200g", {"allergens": ["게"]}, False),
+    ("게 소스", {"allergens": ["갑각류"]}, False),
+    ("닭 소스", {"excludes": ["고기"]}, False),
+    ("[시험] 통밀 소스", {"allergens": ["밀"]}, False),
+    ("대파 소스", {"excludes": ["파"]}, False),
+    ("맛있게 매운 소스", {"allergens": ["게"]}, True),
+    ("멍게 소스", {"allergens": ["게"]}, True),
+    ("굴비 소스", {"allergens": ["굴"]}, True),
+    ("메밀 소스", {"allergens": ["밀"]}, True),
+    ("양파 소스", {"excludes": ["파"]}, True),
 ])
 def test_product_name_is_searched_for_every_food_of_a_group(product, conditions, sold):
     data = pantry(("소스", [], product))
@@ -152,9 +173,40 @@ def test_names_that_only_sound_like_an_allergen_are_kept():
         ("김", [], "구운 곱창김"), ("건새우", [], "국산 보리새우"), ("주키니", [], "돼지호박"),
         ("홍두깨살", [], "한우 홍두깨"),
     )
-    assert left(data, excludes=["고기"]) == {"김", "건새우", "주키니", "홍두깨살"}
-    assert left(data, allergens=["참깨"]) >= {"김", "건새우", "주키니"}
+    assert left(data, excludes=["고기"]) == {"김", "건새우", "주키니"}  # 홍두깨 is beef
+    assert left(data, allergens=["참깨"]) == {"김", "건새우", "주키니", "홍두깨살"}
     assert "건새우" in left(data, excludes=["글루텐"])
+
+
+@pytest.mark.parametrize("food", ["치맛살", "치마살", "소고기치맛살", "한우 치맛살", "치맛살구이"])
+def test_skirt_steak_is_beef_and_not_crab_stick(food):
+    data = pantry((food, [], food), ("맛살", [], "시험 맛살"))
+    for word in ("고기", "채식", "비건", "소고기"):
+        assert food not in left(data, excludes=[word])
+        assert warnings(food, food, exclusions=[word]) == ["CANNOT_EAT"]
+    assert food not in left(data, allergens=["소고기"])
+    for allergen in ("생선", "게", "갑각류"):
+        assert left(data, allergens=[allergen]) == {food}
+        assert warnings(food, food, allergies=[allergen]) == []
+    assert left(data, excludes=["맛살"]) == {food}
+    assert left(data, excludes=[compact("치맛살")]) == {"맛살"}
+
+
+@pytest.mark.parametrize(("food", "code"), [
+    ("소등심", "BEEF"), ("우목심", "BEEF"), ("돈등심", "PORK"), ("한돈사태", "PORK"), ("등갈비", "PORK"),
+    ("삼계탕육수", "CHICKEN"), ("조갯살", "SHELLFISH"),
+])
+def test_cuts_and_other_spellings_are_known(food, code):
+    assert code in name_allergen_codes([food])
+
+
+def test_names_that_end_like_a_one_letter_allergen():
+    for food in ("메밀", "오트밀", "비건 메밀과 쌀 샐러드"):
+        assert "WHEAT" not in name_allergen_codes([food])
+    for food in ("밀", "통밀", "비건 통밀과 쌀 샐러드", "메밀국수"):
+        assert "WHEAT" in name_allergen_codes([food])
+    assert "CRAB" not in name_allergen_codes(["멍게", "성게"])
+    assert "CRAB" in name_allergen_codes(["꽃게"])
 
 
 def test_vegan_dish_is_judged_by_its_ingredients_not_by_the_word_cake():

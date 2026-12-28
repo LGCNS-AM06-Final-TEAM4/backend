@@ -3,6 +3,7 @@
 Recipe generation and item editing share these rules, so both judge a condition the same way.
 """
 
+import re
 from functools import lru_cache
 
 # Aligns with preference-service OnboardingCatalog.java (ADR-0001-2026-12-18-FINAL)
@@ -172,7 +173,9 @@ def exclusion_codes(terms) -> set[str]:
 # Shared by unrelated foods ("생크림" and "아이스크림"): only an exact match excludes them.
 GENERIC_WORDS = frozenset({"고기", "크림", "가루", "소스"})
 # "파" means scallion, never onion. Other one-letter names match the end of a name ("무", "김").
-ONE_LETTER_EXCEPTIONS = {"파": ("양파",), "배": ("담배",)}
+ONE_LETTER_EXCEPTIONS = {
+    "파": ("양파",), "배": ("담배",), "밀": ("메밀", "오트밀"), "게": ("멍게", "성게"),
+}
 # Search words attached to unrelated ingredients, e.g. "해물" to shrimp, salmon and seaweed. They
 # exclude a food the user named but prove no allergen.
 BROAD_WORDS = frozenset({"고기", "육류", "수산물", "해물", "해산물"})
@@ -202,9 +205,14 @@ NAME_ALLERGENS = {
     "BARLEY": ("보리", "호밀", "맥아", "엿기름", "식혜", "미숫가루"),
     "EGG": ("마요네즈", "메추리알", "카스텔라", "머랭", "케이크"),
     "MILK": ("요거트", "요구르트", "크림", "카스텔라", "초콜릿", "케이크", "페스토", "식빵", "연유"),
-    "PORK": ("베이컨", "소시지", "햄", "살라미", "프로슈토", "삼겹", "족발", "순대", "스팸", "젤라틴"),
-    "BEEF": ("사골", "차돌", "양지", "우둔", "우삼겹", "육포", "A갈비", "찜갈비", "부챗"),
-    "CHICKEN": ("치킨", "닭"),
+    "PORK": ("베이컨", "소시지", "햄", "살라미", "프로슈토", "삼겹", "족발", "순대", "스팸", "젤라틴", "한돈",
+             "돈육", "돈등심", "돈안심", "돈민찌", "등갈비"),
+    "BEEF": ("사골", "차돌", "양지", "우둔", "우삼겹", "육포", "A갈비", "찜갈비", "부챗", "한우", "치마살",
+             "홍두깨", "소등심", "소안심", "우목심"),
+    "CHICKEN": (
+        "치킨", "닭", "삼계탕", "통닭", "토종닭", "닭가슴", "닭다리", "닭안심", "닭날개", "닭봉", "닭발", "닭볶음", "닭갈비",
+        "닭강정",
+    ),
     # Only the words "고기", "채식" and "비건" ask for it. Instant noodles come with a meat broth powder.
     "OTHER_MEAT": (
         "오리고기", "훈제오리", "오리훈제", "오리불고기", "양고기", "양갈비", "칠면조", "곱창", "막창", "대창", "선지",
@@ -212,23 +220,22 @@ NAME_ALLERGENS = {
     ),
     "SQUID": ("한치", "꼴뚜기", "진미채", "해물"),
     "SHRIMP": ("대하", "젓갈", "김치", "해물", "다시팩"),
-    "CRAB": ("꽃게", "대게", "게살", "맛살", "크래미", "해물"),
+    "CRAB": ("꽃게", "대게", "홍게", "참게", "킹크랩", "게장", "게살", "맛살", "크래미", "해물"),
     "CRUSTACEAN": ("랍스터", "로브스터", "가재"),
     "SHELLFISH": (
         "바지락", "홍합", "꼬막", "가리비", "관자", "모시조개", "소라", "골뱅이", "재첩", "우렁", "굴소스", "해물",
-        "다시팩",
+        "다시팩", "조갯살",
     ),
     "OYSTER": ("굴소스",),
     "MUSSEL": ("홍합",),
     "NUTS": ("피칸", "브라질너트"),
     "PEACH": ("황도", "백도"),
     "TOMATO": ("케첩",),
-    # Not in FISH_WORDS: product names also use them for a city, "early" and a beef cut ("치맛살").
+    # Not in FISH_WORDS: product names also use them for a city, "early" and other foods.
     "OTHER_FISH": (*FISH_WORDS, "대구", "조기", "맛살"),
     "OTHER_SEAFOOD": ("문어", "낙지", "주꾸미", "쭈꾸미", "멍게", "미더덕", "해삼", "성게", "해물"),
 }
-# "돼지호박" is a zucchini and "치맛살" is beef.
-NOT_ALLERGENS = ("호박", "치맛살")
+NOT_ALLERGENS = ("호박",)  # "돼지호박" is a zucchini.
 # What a name promises to leave out: a "비건 케이크" has no egg or milk, unlike other cakes. The
 # ingredients are still judged by their own names.
 FREE_FROM = {
@@ -236,14 +243,58 @@ FREE_FROM = {
     "글루텐프리": frozenset(GROUP_TERM_TO_CODES["글루텐"]),
 }
 # In a product name these mean something else: "곱창김" is seaweed, "보리새우" a shrimp and
-# "파스타소스" goes with pasta. One-letter words are left out as well ("홍두깨", "행복한콩").
+# "파스타소스" goes with pasta.
 UNCLEAR_IN_PRODUCT_NAMES = frozenset(
     {"곱창", "대구", "돼지", "맛살", "보리", "스파게티", "조기", "파스타"}
 )
 
 
+# "게 소스" and "게소스" are crab, but "맛있게", "멍게", "굴비" and "메밀" only share a letter with it.
+LETTER_BEFORE = r"(?:생|통|햇|참|국산|국내산|냉동|냉장|자숙|손질|볶은|볶음|우리)*"
+LETTER_AFTER = (
+    r"(?:소스|가루|분말|기름|오일|죽|살|고기|육수|찜|탕|튀김|구이|볶음|무침|조림|전|칩|스낵|즙|잼|페이스트|떡|면|빵|"
+    r"크림|버터|드레싱|쿠키|맛|향)*"
+)
+SCALLIONS = ("대파", "쪽파", "실파")
+
+# One name can sell several foods: "비건면 + 새우소스 세트". Only the food next to a promise has it.
+FOOD_BREAK = re.compile(r"[+&/,·]|(?:와|과|랑|및)\s")
+BUNDLE = re.compile(r"세트|묶음|모음|패키지|구성")
+
+
 def compact(text):
-    return "".join(text.split())
+    # The beef cut is written both ways, and "치맛살" would look like "맛살" (crab stick).
+    return "".join(text.split()).replace("치맛살", "치마살")
+
+
+def _promises(text) -> list[tuple[str, frozenset[str]]]:
+    """[(part of a name, allergens that part promises to leave out)]"""
+    labels = {label for label in FREE_FROM if label in compact(text).replace("논비건", "")}
+    if not labels:
+        return [(text, frozenset())]
+    parts = [part for part in FOOD_BREAK.split(text) if part.strip()]
+    if BUNDLE.search(text) and len(parts) == 1:
+        return [(text, frozenset())]  # It does not say which of its foods the promise is about.
+    return [
+        (part, frozenset().union(*(FREE_FROM[label] for label in labels if label in compact(part))))
+        for part in parts
+    ]
+
+
+@lru_cache(maxsize=1_000)
+def _letter_pattern(letter):
+    return re.compile(LETTER_BEFORE + re.escape(letter) + LETTER_AFTER)
+
+
+def _letter_in(letter, name) -> bool:
+    """Whether a one-letter food stands on its own in a product name."""
+    if letter == "파" and any(word in name for word in SCALLIONS):
+        return True
+    return any(_letter_pattern(letter).fullmatch(word) for word in re.findall("[가-힣]+", name))
+
+
+def _word_in(word, name, joined) -> bool:
+    return _letter_in(word, name) if len(word) == 1 else word in joined
 
 
 def term_in(term, names):
@@ -258,21 +309,25 @@ def term_in(term, names):
 
 def name_allergen_codes(names) -> set[str]:
     """Allergens an ingredient or dish has going by its names. No code does not mean it is safe."""
-    return set().union(*(_codes_in_name(compact(name)) for name in names))
+    return set().union(*(
+        _codes_in_name(compact(part)) - promised for name in names for part, promised in _promises(name)
+    ))
 
 
 @lru_cache(maxsize=10_000)  # Words from users come here too, so it has a limit.
 def _codes_in_name(name) -> frozenset[str]:
     if name.endswith(NOT_ALLERGENS):
         return frozenset()
-    promised = frozenset().union(*(codes for label, codes in FREE_FROM.items() if label in name))
-    # Perilla ("들깨") is not sesame, as in ALLERGEN_TERM_TO_CODES.
-    name = name.replace("들깨", "")
     codes = {code for code, words in NAME_ALLERGENS.items() if any(word in name for word in words)}
+    # Perilla ("들깨") is not sesame, as in ALLERGEN_TERM_TO_CODES. "홍두깨" is beef.
+    plain = name.replace("들깨", "").replace("홍두깨", "")
+    if not any(word in plain for word in NAME_ALLERGENS["SESAME"]):
+        codes.discard("SESAME")
+    name = plain
     for term, values in ALLERGEN_TERM_TO_CODES.items():
         if not term.isascii() and term_in(term, {name}):
             codes.update(values)
-    return frozenset(codes - promised)
+    return frozenset(codes)
 
 
 def _product_words() -> dict[str, set[str]]:
@@ -282,13 +337,22 @@ def _product_words() -> dict[str, set[str]]:
         for code in codes:
             words.setdefault(code, set()).add(term)
     return {
-        code: {word for word in found if len(word) > 1 and not word.isascii()}
+        code: {word for word in found if not word.isascii()}
         - UNCLEAR_IN_PRODUCT_NAMES
         for code, found in words.items()
     }
 
 
 PRODUCT_WORDS = _product_words()
+
+
+@lru_cache(maxsize=10_000)
+def _product_codes(name) -> frozenset[str]:
+    """Allergens a product name gives away, without what it promises to leave out."""
+    return frozenset(
+        code for part, promised in _promises(name) for code, words in PRODUCT_WORDS.items()
+        if code not in promised and any(_word_in(word, part, compact(part)) for word in words)
+    )
 
 
 def in_product_name(name, terms, codes) -> bool:
@@ -298,8 +362,7 @@ def in_product_name(name, terms, codes) -> bool:
     A promise covers its own allergens only: "글루텐프리 어묵" is still fish. The user's own words
     always count, so "치즈" also rules out "비건 치즈".
     """
-    name = compact(name)
-    promised = frozenset().union(*(free for label, free in FREE_FROM.items() if label in name))
-    return any(term in name for term in terms) or any(
-        word in name for code in codes if code not in promised for word in PRODUCT_WORDS.get(code, ())
+    joined = compact(name)
+    return any(_word_in(compact(term), name, joined) for term in terms) or not (
+        _product_codes(name).isdisjoint(codes)
     )

@@ -126,8 +126,7 @@ def test_exclusions_and_allergens_never_drop_an_ingredient(conditions, expected)
 
 def test_conditions_for_product_selection_are_frozen():
     avoid = build(dishes=["연어구이"], allergens=["우유"], excludes=["오이", "게"])["avoid"]
-    # A single letter such as "게" would hit unrelated names, so only its code goes along.
-    assert avoid["terms"] == ["오이", "우유"]
+    assert avoid["terms"] == ["게", "오이", "우유"]
     assert {"MILK", "CRAB"} <= set(avoid["nameCodes"]) and "CRAB" not in avoid["allergenCodes"]
     assert {"MILK", "GOAT_MILK"} <= set(avoid["allergenCodes"])
 

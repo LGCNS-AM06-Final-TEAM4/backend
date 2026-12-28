@@ -193,7 +193,7 @@ class GenerationData:
     @staticmethod
     def _in_names(excludes, allergens):
         """What to look for in product names: the user's words and the codes they stand for."""
-        said = {term for term in (excludes | allergens) - DIET_WORDS if len(term) > 1}
+        said = (excludes | allergens) - DIET_WORDS
         return said, normalize_allergy_codes(allergens) | exclusion_codes(excludes)
 
     def _dishes_out(self, excludes):
