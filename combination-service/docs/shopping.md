@@ -2,7 +2,9 @@
 
 Gateway가 외부 X-User-Id를 제거하고 인증된 ID를 넣는 환경에서만 TRUST_GATEWAY=true를 설정한다. 서비스 포트는 Gateway 이외의 외부 접근을 차단한다. 기본값은 false이며 보호 경로는 401을 반환한다.
 
-기존 로컬 구성은 COMBINATION_SERVICE_URI와 환경 변수로 서비스 주소 및 설정을 전달한다. Eureka 등록이나 Config Server 호출은 하지 않는다. /health는 프로세스를, /actuator/health/readiness는 PostgreSQL SELECT 1 및 Valkey PING을 확인한다. readiness 경로는 내부에서만 사용한다.
+Compose와 AWS ECS에서는 기동할 때 Config Server의 `combination-service` 설정을 읽는다. 원격에서 읽는 키는 `OPENAI_MODEL`, `OPENAI_TIMEOUT_SECONDS`, `OPENAI_MAX_OUTPUT_TOKENS`다. 같은 키가 환경변수나 `.env`에 있으면 해당 값을 사용한다. DB, Valkey, 인증, 내부 주소, 자격 증명은 기존 환경 설정을 사용한다.
+
+Gateway는 Eureka의 `lb://combination-service`로 찾는다. `COMBINATION_SERVICE_URI`를 지정하면 고정 주소로 연결할 수 있다. Eureka에 등록하는 헬스 URL은 `/actuator/health/readiness`이며 PostgreSQL의 `SELECT 1`과 Valkey의 `PING`을 확인한다. 이 URL은 내부 점검용이다. 프로세스 상태는 `/health`에서 확인한다.
 
 ## 배포 전 DB 준비
 

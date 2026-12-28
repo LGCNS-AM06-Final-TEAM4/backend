@@ -80,7 +80,7 @@ locals {
         env = merge(local.java_platform_env, {
           # 도메인이 없어 CloudFront 기본 주소를 그대로 쓴다. TODO(team): 도메인을 정하면 바꾼다
           CORS_ALLOWED_ORIGINS    = local.run ? "https://${aws_cloudfront_distribution.main[0].domain_name}" : ""
-          COMBINATION_SERVICE_URI = local.combination_uri
+          COMBINATION_SERVICE_URI = "lb://combination-service"
           }, local.metrics_env,
           # 8080의 /actuator는 막혀 있어 지표만 따로 여는 포트. infra/monitoring/prometheus.yml과 같은 값
           var.monitoring_enabled ? { GATEWAY_METRICS_PORT = "8089" } : {},
@@ -108,7 +108,12 @@ locals {
       }
       "combination-service" = {
         env = merge(local.data_env, {
-          REDIS_SSL = "true" # Python 쪽 이름 (Java는 REDIS_SSL_ENABLED)
+          REDIS_SSL               = "true" # Python 쪽 이름 (Java는 REDIS_SSL_ENABLED)
+          SPRING_PROFILES_ACTIVE  = "prod"
+          CONFIG_SERVER_URI       = "http://${local.platform_host}:${var.services["config-server"]}"
+          CONFIG_SERVER_FAIL_FAST = "true"
+          EUREKA_CLIENT_ENABLED   = "true"
+          EUREKA_URI              = "http://${local.platform_host}:${var.services["eureka-server"]}/eureka/"
           # gateway가 넣은 X-User-Id를 믿는다. 이 포트는 gateway · order만 부를 수 있다 (security_groups.tf).
           TRUST_GATEWAY       = "true"
           CATALOG_SERVICE_URL = local.catalog_uri
