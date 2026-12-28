@@ -70,7 +70,7 @@ identity:
     prefix: ${PROFILE_IMAGE_PREFIX:images/profile}
     public-base-url: ${PROFILE_IMAGE_PUBLIC_BASE_URL:}
   withdrawal:
-    # [제안값] 명세에 횟수와 간격이 없어 임시로 정했습니다. 간격의 개수가 재시도 횟수입니다(5번)
+    # 간격의 개수가 재시도 횟수입니다(5번)
     retry-delays: 1m, 5m, 30m, 2h, 12h
     check-delay: 1m
   auth:
