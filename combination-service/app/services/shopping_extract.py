@@ -168,8 +168,18 @@ NOT_FOOD = re.compile(
     r"요리|조리|요리모드|조리모드|밀키트|간편식|완제품|음식|메뉴|재료|한식|양식|중식|일식|분식|비건|채식|채식주의자|"
     r"아침|점심|저녁|밤|오늘|내일|모레|주말|평일|지금|나중|그냥|별로|"
     # "이렇게 말고", "비싼거 말고", "나가기 싫어", "맵지 말고"
-    r".+(?:요일|에서|으로|(?<!버)거|것|(?<!꽃)(?<!대)게|(?<!고)기|(?<!묵은)(?<!단무)(?<!소시)(?<!돼)(?<!오렌)지)"
+    r".+(?:요일|에서|으로|거|것|게|기|지)"
 )
+# Foods that end like those words.
+FOOD_ENDINGS = (
+    "버거", "꽃게", "대게", "홍게", "참게", "멍게", "성게", "고기", "딸기", "깍두기", "시래기", "시레기", "줄기", "조기",
+    "과메기", "번데기", "묵은지", "단무지", "짠지", "오이지", "섞박지", "석박지", "소시지", "돼지", "오렌지",
+    "낙지", "도라지", "누룽지", "우거지", "비지", "양지",
+)
+# "가지" is also "여러 가지" and "밖에 가지 말고". It is the eggplant when a list or a sentence starts there.
+NOT_EGGPLANT = re.compile(r"(?:(?:^|\s)(?:여러|몇|한|두|세|네|다섯|이런|그런|\d+|어디|멀리|밖|안|못)|에|로|러)\s*$")
+SENTENCE_START = re.compile(r"(?:^|[,.!?#]|[요야줘다까래]\s)\s*$")
+STAY = re.compile(r"\s*(?:그냥\s*)?(?:집|여기|밖)")
 
 
 def split_terms(chunk):
@@ -186,9 +196,22 @@ def split_terms(chunk):
 def is_food(word):
     return bool(
         word in GROUP_TERM_TO_CODES
+        or word == "가지"  # is_eggplant() has the last word
+        or word.endswith(FOOD_ENDINGS)
         or word.endswith(tuple(x for x in MENU_WORDS if len(x) > 1))
         or name_allergen_codes([word])
     )
+
+
+def is_eggplant(before, cue, after):
+    if cue == "말고":
+        return bool(SENTENCE_START.search(before)) and not STAY.match(after)
+    return not NOT_EGGPLANT.search(before)
+
+
+def turned_down(word):
+    """Whether a word before "말고" or "싫어" can be a food at all."""
+    return word == "가지" or word.endswith(FOOD_ENDINGS) or not NOT_FOOD.fullmatch(word)
 
 
 def rejected_foods(text):
@@ -210,10 +233,21 @@ def rejected_foods(text):
             # "김밥 말고 참치김밥" still asks for 김밥.
             if cue in ("말고", "대신", "아니라") and word in text[match.end():]:
                 continue
+            if word == "가지":
+                # "고기랑 가지 말고" is a list of foods, "친구랑 가지 말고" is not.
+                others = [other for other in words if other != word]
+                if others:
+                    eggplant = any(
+                        turned_down(other) and not re.fullmatch(PERSON, other) for other in others
+                    )
+                else:
+                    eggplant = is_eggplant(text[:match.start(1)], cue, text[match.end():])
+                if not eggplant:
+                    continue
             found.append(word)
     return [
         word for word in found
-        if word and word not in NON_TERMS and word not in PLACES and not NOT_FOOD.fullmatch(word)
+        if word and word not in NON_TERMS and word not in PLACES and turned_down(word)
         and (is_food(word) or not find_situation(word))
     ]
 
