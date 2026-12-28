@@ -1,0 +1,4 @@
+openai:
+  model: gpt-5.4-mini
+  timeout-seconds: 60
+  max-output-tokens: 4000

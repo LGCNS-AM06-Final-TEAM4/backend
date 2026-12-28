@@ -70,6 +70,11 @@ output "cloudfront_distribution_id" {
   value       = one(aws_cloudfront_distribution.main[*].id)
 }
 
+output "github_frontend_deploy_role_arn" {
+  description = "frontend 레포 시크릿 AWS_DEPLOY_ROLE_ARN에 넣는 값. backend용(github_deploy_role_arn)과 다르다"
+  value       = one(aws_iam_role.github_frontend_deploy[*].arn)
+}
+
 output "ecs_cluster_name" {
   description = "deploy.yml · 켜고 끄기 워크플로의 ECS_CLUSTER 값"
   value       = one(aws_ecs_cluster.main[*].name)

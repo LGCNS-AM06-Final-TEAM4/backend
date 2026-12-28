@@ -32,7 +32,7 @@ locals {
 
   # 컨테이너 공통값 (업무 Java 서비스 · gateway가 Config Server · Eureka를 쓴다)
   java_platform_env = {
-    SPRING_PROFILES_ACTIVE        = "prod" # CLAUDE.md 5절: AWS = prod. TODO(team): config 레포에 application-prod.yml 없음
+    SPRING_PROFILES_ACTIVE        = "prod" # 로컬은 dev, AWS는 prod 프로필을 쓴다. TODO(team): config 레포에 application-prod.yml 없음
     CONFIG_SERVER_URI             = "http://${local.platform_host}:${var.services["config-server"]}"
     SPRING_CLOUD_CONFIG_FAIL_FAST = "true"
     EUREKA_URI                    = "http://${local.platform_host}:${var.services["eureka-server"]}/eureka/"
@@ -73,7 +73,7 @@ locals {
         env = merge(local.java_platform_env, {
           # 도메인이 없어 CloudFront 기본 주소를 그대로 쓴다. TODO(team): 도메인을 정하면 바꾼다
           CORS_ALLOWED_ORIGINS    = local.run ? "https://${aws_cloudfront_distribution.main[0].domain_name}" : ""
-          COMBINATION_SERVICE_URI = local.combination_uri
+          COMBINATION_SERVICE_URI = "lb://combination-service"
         })
         secrets = [local.secret_ref.jwt] # 없으면 기동 실패. INTERNAL_API_KEY는 넘기지 않는다 (밖의 요청을 받는 곳이라)
         health  = "curl -fsS http://localhost:${var.services["gateway"]}/actuator/health || exit 1"
@@ -98,7 +98,12 @@ locals {
       }
       "combination-service" = {
         env = merge(local.data_env, {
-          REDIS_SSL = "true" # Python 쪽 이름 (Java는 REDIS_SSL_ENABLED)
+          REDIS_SSL               = "true" # Python 쪽 이름 (Java는 REDIS_SSL_ENABLED)
+          SPRING_PROFILES_ACTIVE  = "prod"
+          CONFIG_SERVER_URI       = "http://${local.platform_host}:${var.services["config-server"]}"
+          CONFIG_SERVER_FAIL_FAST = "true"
+          EUREKA_CLIENT_ENABLED   = "true"
+          EUREKA_URI              = "http://${local.platform_host}:${var.services["eureka-server"]}/eureka/"
           # gateway가 넣은 X-User-Id를 믿는다. 이 포트는 gateway · order만 부를 수 있다 (security_groups.tf).
           TRUST_GATEWAY       = "true"
           CATALOG_SERVICE_URL = local.catalog_uri

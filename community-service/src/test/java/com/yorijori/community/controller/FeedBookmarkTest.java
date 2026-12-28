@@ -199,6 +199,7 @@ class FeedBookmarkTest {
     @Test
     void apiDocsShowCommunityApis() throws Exception {
         mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/v1/feeds'].get.summary").value("API-COM-001 피드 목록 조회"))
                 .andExpect(jsonPath("$.paths['/api/v1/feeds/{feedId}'].get.summary").value("API-COM-002 피드 상세 조회"))
                 .andExpect(jsonPath("$.paths['/api/v1/feeds/{feedId}/bookmark'].put.summary").value("API-COM-005 피드 저장"))
                 .andExpect(jsonPath("$.paths['/api/v1/feeds/{feedId}/bookmark'].delete.summary")

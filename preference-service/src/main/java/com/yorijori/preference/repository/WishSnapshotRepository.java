@@ -27,7 +27,9 @@ public class WishSnapshotRepository {
                           FROM preference.product_attribute_snapshot a WHERE a.product_id=p.product_id
                            AND a.dictionary_version=r.dictionary_version)
                 FROM preference.product_snapshot p
-                LEFT JOIN preference.catalog_replica_state r USING(catalog_version)
+                LEFT JOIN preference.catalog_replica_state r ON r.catalog_version=CASE
+                    WHEN p.source_payload->'recommendationV2' IS NULL THEN p.catalog_version
+                    ELSE p.source_payload->'recommendationV2'->>'catalogVersion' END
                 WHERE p.product_id IN (:ids)
                 """, Map.of("ids",batch), rs -> {
             String id = rs.getString(1);

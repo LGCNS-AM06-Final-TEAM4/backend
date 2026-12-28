@@ -38,10 +38,10 @@ public class HomeRepository {
     public List<Category> categories() {
         return db.query("""
                 WITH categories AS (
-                    SELECT coalesce(p.source_payload->'recommendationV2'->>'categoryId',
-                                    p.source_payload->>'categoryId') AS id,
-                           coalesce(p.source_payload->'categoryPath'->>0,p.category_leaf) AS name
-                      FROM preference.product_snapshot p JOIN preference.catalog_replica_state r USING(catalog_version)
+                    SELECT p.source_payload->'recommendationV2'->>'categoryId' AS id,
+                           p.source_payload->'recommendationV2'->>'categoryName' AS name
+                      FROM preference.product_snapshot p JOIN preference.catalog_replica_state r
+                        ON r.catalog_version=p.source_payload->'recommendationV2'->>'catalogVersion'
                      WHERE p.deleted_at IS NULL
                 )
                 SELECT id,min(name) FROM categories
@@ -100,9 +100,45 @@ public class HomeRepository {
         }
     }
 
+    public void updateSnapshot(Session s, long version) {
+        db.update("UPDATE preference.swipe_session SET snapshot_revision=?,navigation_state=?::jsonb WHERE session_id=?",
+                version,s.nav().toString(),s.id());
+    }
+
+    public void cancelReady(String session) {
+        db.update("""
+                UPDATE preference.swipe_slot SET slot_state='CANCELLED'
+                WHERE session_id=? AND slot_state='READY' AND exposed_at IS NULL
+                """,session);
+    }
+
+    public boolean invalidateTail(String user, boolean personalOnly) {
+        return db.update("""
+                UPDATE preference.swipe_session
+                SET navigation_state=navigation_state || '{"refreshTail": true}'::jsonb
+                WHERE user_id=? AND status='ACTIVE' AND navigation_state IS NOT NULL
+                  AND (NOT ? OR mode='PERSONAL')
+                """,user,personalOnly)>0;
+    }
+
     public void navigate(String session, ObjectNode nav) {
         db.update("UPDATE preference.swipe_session SET navigation_state=?::jsonb WHERE session_id=?",
                 nav.toString(),session);
+    }
+
+    public record Seen(String product, String home, String subcategory) {}
+
+    // 모드를 전환해도 같은 세션의 실제 노출과 당시 분류를 유지한다.
+    public List<Seen> seen(String user, long epoch, String session) {
+        return db.query("""
+                SELECT l.product_id,
+                       l.delivery_context #>> '{firstExposure,selection,homeCategoryId}',
+                       l.delivery_context #>> '{firstExposure,selection,subcategoryId}'
+                  FROM preference.swipe_slot l
+                  JOIN preference.recommendation_snapshot n USING(snapshot_id,session_id)
+                 WHERE n.user_id=? AND n.preference_epoch=? AND l.session_id=? AND l.exposed_at IS NOT NULL
+                 ORDER BY l.slot_no
+                """, (rs,i) -> new Seen(rs.getString(1), rs.getString(2), rs.getString(3)), user,epoch,session);
     }
 
     public void expose(Session s, Slot slot) {
@@ -152,8 +188,9 @@ public class HomeRepository {
     public void assign(String session, int no, String product, String snapshot, ObjectNode ctx) {
         db.update("""
                 INSERT INTO preference.swipe_slot(session_id,slot_no,product_id,snapshot_id,slot_state,delivery_context)
-                VALUES (?,?,?,?,'FROZEN',?::jsonb)
-                """,session,no,product,snapshot,ctx.toString());
+                VALUES (?,?,?,?,?,?::jsonb)
+                """,session,no,product,snapshot,"MUTABLE".equals(ctx.path("frozenRole").asString()) ? "READY" : "FROZEN",
+                ctx.toString());
     }
 
     public void finish(Session s, String command, boolean confirmed) {
@@ -179,8 +216,10 @@ public class HomeRepository {
     public List<Product> products(List<String> ids, String catalog) {
         return db.query("""
                 SELECT p.product_id,r.dictionary_version,p.source_payload->'recommendationV2'
-                FROM preference.product_snapshot p JOIN preference.catalog_replica_state r USING(catalog_version)
-                WHERE p.catalog_version=? AND p.product_id IN (SELECT jsonb_array_elements_text(?::jsonb))
+                FROM preference.product_snapshot p JOIN preference.catalog_replica_state r
+                  ON r.catalog_version=p.source_payload->'recommendationV2'->>'catalogVersion'
+                WHERE r.catalog_version=? AND p.product_id IN (SELECT jsonb_array_elements_text(?::jsonb))
+                  AND p.source_revision::text=p.source_payload->'recommendationV2'->>'productVersion'
                   AND p.deleted_at IS NULL AND p.is_sold_out IS NOT TRUE AND p.recommendable IS NOT FALSE
                   AND p.source_payload->'recommendationV2' IS NOT NULL
                 """,(r,i) -> new Product(r.getString(1),r.getString(2),json.readTree(r.getString(3))),

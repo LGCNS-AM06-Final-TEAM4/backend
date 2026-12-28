@@ -29,6 +29,7 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 @RequiredArgsConstructor
 public class SwipeService {
+    private final RecommendationQueue recommendations;
     private final OnboardingService transactions;
     private final OnboardingRepository users;
     private final SwipeRepository repository;
@@ -36,6 +37,7 @@ public class SwipeService {
     private final HomeRepository home;
     private final ProfileRepository profiles;
     private final ProfileService profileService;
+    private final CatalogIndex catalogIndex;
     private final JsonMapper json;
 
     @Value("${preference.home.approved-dictionary:}")
@@ -92,7 +94,12 @@ public class SwipeService {
             }
             Slot next = next(s, current, safety);
             if (next == null && !exclude) {
-                if (s.nav().path("exhausted").asBoolean(false)) throw new BusinessException(NO_NEXT_CARD);
+                if (!s.nav().path("refreshTail").asBoolean(false)
+                        && (s.nav().path("exhausted").asBoolean(false)
+                        || !s.nav().hasNonNull("nextSlotNo") && s.nav().path("tailExhausted").asBoolean(false)
+                        && home.validExhaustion(s,profile.constraintVersion()))) {
+                    throw new BusinessException(NO_NEXT_CARD);
+                }
                 throw new BusinessException(op == ADVANCE ? CARDS_NOT_READY : CARD_NOT_READY);
             }
             body.putNull("confirmedActionId");
@@ -107,9 +114,12 @@ public class SwipeService {
                 if (exclude || op == ADVANCE) repository.promote(id, next.no());
                 else repository.insert(s, current, c, id, "PENDING", payload(s, current, c, next));
                 repository.move(s, current, next, false);
+                promoteNext(s,next,safety);
                 body.put("pendingActionId", id);
             }
-            body.put("refetchRequired", exclude || op == ADVANCE || next.exposed());
+            body.put("refetchRequired", exclude || op == ADVANCE || next.exposed()
+                    || !s.nav().hasNonNull("nextSlotNo") || s.nav().path("refreshTail").asBoolean(false)
+                    || confirmed && "PERSONAL".equals(s.mode()));
             if (op == ADVANCE) body.put("scopeGeneration", c.scopeGeneration());
             else {
                 body.put("exhausted", false).set("invalidatedProductIds", json.valueToTree(invalidated));
@@ -128,6 +138,15 @@ public class SwipeService {
         Result result = new Result(op == FEEDBACK ? 202 : 200, body);
         repository.finish(s, c, op, hash, result, confirmed, exclude, likes, unlocked);
         if (confirmed) activity.refresh(s.user());
+        if (op == ADVANCE) {
+            s.nav().remove("safetyActionId");
+            home.navigate(s.id(),s.nav());
+        }
+        if (exclude || ((confirmed || op == UNDO) && "PERSONAL".equals(s.mode()))) {
+            recommendations.changed(s.user(),exclude);
+        } else if (!s.nav().hasNonNull("nextSlotNo") || s.nav().path("refreshTail").asBoolean(false)) {
+            recommendations.request(s.user());
+        }
         if (exclude) profiles.publishSafety(s.user(), safety.codes(), safety.ingredients());
         return result;
     }
@@ -212,6 +231,29 @@ public class SwipeService {
                 && Set.of("PERSONAL", "EXPLORE", "POPULAR").contains(ctx.path("actualType").asString(""));
     }
 
+    // 현재 카드가 이동한 뒤 바로 뒤의 한 장만 보호한다. 공백을 건너뛰지 않는다.
+    private void promoteNext(Session s, Slot current, ProfileService.Safety safety) {
+        int no = s.nav().path("nextSlotNo").asInt(-1);
+        if (no < 0) return;
+        var candidate = repository.slot(s,no).orElse(null);
+        // 갱신 요청은 기존 판의 철회가 아니다. 같은 순서의 안전한 예약은 계속 승격한다.
+        if (candidate != null && "PREPARING".equals(candidate.state())) return;
+        if (candidate != null && "FROZEN".equals(candidate.state()) && assigned(s,candidate,"NEXT")
+                && safe(candidate,safety)) return;
+        if (candidate == null || !"READY".equals(candidate.state()) || !assigned(s,candidate,"MUTABLE")
+                || !"READY".equals(candidate.context().path("gateEvidence").asString(""))
+                || !safe(candidate,safety)) {
+            // Undo 후 다시 이 카드로 복귀할 때도 차단된 연결을 복원하지 않는다.
+            current.context().remove("nextSlotNo");
+            repository.saveSlot(s,current,current.exposed() ? "EXPOSED" : "FROZEN");
+            s.nav().putNull("nextSlotNo").put("tailExhausted",false);
+            home.navigate(s.id(),s.nav());
+            return;
+        }
+        candidate.context().put("frozenRole","NEXT");
+        repository.saveSlot(s,candidate,"FROZEN");
+    }
+
     private Slot next(Session s, Slot current, ProfileService.Safety safety) {
         int no = s.nav().path("nextSlotNo").asInt(-1);
         if (no < 0 || no == current.no()) return null;
@@ -228,11 +270,16 @@ public class SwipeService {
     }
 
     boolean safeProduct(String product, String version, JsonNode item, ProfileService.Safety safety) {
+        return catalogIndex.allows(item.path("catalogVersion").asString("")) && eligible(product,version,item,safety);
+    }
+
+    boolean eligible(String product, String version, JsonNode item, ProfileService.Safety safety) {
         return safety.ready() && !dictionary.isBlank() && dictionary.equals(version) && !metadata.isBlank()
                 && metadata.equals(item.path("safetyMetadataVersion").asString(""))
                 && product.equals(item.path("productId").asString(""))
                 && item.path("recommendable").asBoolean(false) && "ON_SALE".equals(item.path("saleStatus").asString(""))
                 && "COMPLETE".equals(item.path("safetyInfoStatus").asString(""))
+                && (safety.ingredients().isEmpty() || "COMPLETE".equals(item.path("ingredientInfoStatus").asString("")))
                 && !safety.products().contains(product) && clear(item.path("ingredientIds"), safety.ingredients())
                 && clear(item.path("allergenIds"), safety.codes());
     }

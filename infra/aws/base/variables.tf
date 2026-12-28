@@ -1,7 +1,7 @@
-# 비밀값은 변수로 받지 않는다. 비밀값은 Secrets Manager에만 둔다 (CLAUDE.md 6절).
+# 비밀값은 변수로 받지 않는다. 비밀값은 Secrets Manager에만 둔다. 코드와 tfstate에 값이 남지 않게 하려는 것이다.
 
 variable "region" {
-  description = "AWS 리전. 서울만 쓴다 (CLAUDE.md 7절)"
+  description = "AWS 리전. 서울(ap-northeast-2)만 쓴다"
   type        = string
   default     = "ap-northeast-2"
 
@@ -51,7 +51,7 @@ variable "data_subnet_cidrs" {
 }
 
 variable "services" {
-  description = "ECS에 올릴 서비스 = ECR 저장소. 포트는 CLAUDE.md 4절 표"
+  description = "ECS에 올릴 서비스 = ECR 저장소. 값은 컨테이너 포트이고, 각 서비스 설정의 server.port 기본값과 같아야 한다"
   type        = map(number)
   default = {
     "config-server"       = 8888
@@ -88,6 +88,18 @@ variable "github_repo_id" {
   default     = "1456606004"
 }
 
+variable "github_frontend_repo" {
+  description = "앱 화면을 배포하는 레포 (github_oidc_frontend.tf)"
+  type        = string
+  default     = "frontend"
+}
+
+variable "github_frontend_repo_id" {
+  description = "frontend 레포 ID (OIDC 토큰의 sub에 들어감. 공개된 값)"
+  type        = string
+  default     = "1456720367"
+}
+
 variable "deploy_branches" {
   description = "GitHub Actions가 AWS 역할을 받을 수 있는 브랜치 (협업규칙: main = 배포 기준)"
   type        = list(string)
@@ -101,7 +113,7 @@ variable "data_stage_enabled" {
     켠 뒤에 false로 되돌리면 RDS · Valkey가 삭제 대상이 되니 되돌리지 않는다.
   EOT
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "db_instance_class" {
@@ -186,7 +198,7 @@ variable "run_stage_enabled" {
     켠 뒤에 false로 되돌리면 ③단계 리소스가 모두 삭제 대상이 되니 되돌리지 않는다.
   EOT
   type        = bool
-  default     = false
+  default     = true
 
   validation {
     condition     = !var.run_stage_enabled || var.data_stage_enabled
@@ -271,7 +283,7 @@ variable "service_extra_env" {
 # 앱 S3 버킷 안의 경로. CloudFront로 공개하는 경로만 적는다 (적재 CSV 경로는 공개하지 않는다)
 # TODO(team): 프론트 빌드를 올릴 경로와 공개 이미지 경로 이름은 FE · BE와 확인 전 임시값
 variable "cdn_web_prefix" {
-  description = "앱 화면(프론트 빌드)을 올리는 경로. CloudFront 기본 동작이 이 경로를 사이트 맨 위로 보여 준다"
+  description = "앱 화면(프론트 빌드)을 올리는 경로. CloudFront 기본 동작이 이 경로를 사이트 맨 위로 보여 준다. frontend 레포 deploy.yml의 경로와 같아야 한다"
   type        = string
   default     = "web"
 }
@@ -286,4 +298,45 @@ variable "cdn_blocked_prefixes" {
   description = "공개 경로 안이지만 열지 않는 경로 (presigned 업로드 임시 폴더)"
   type        = list(string)
   default     = ["community/tmp"]
+}
+
+# ---------- 보안 서비스 (사용신청서 v2.11에 없음. 운영자 승인을 받은 뒤에만 켠다) ----------
+variable "waf_enabled" {
+  description = "ALB 앞에 WAF를 둘지 여부 (waf.tf). 켜면 요금이 시작된다. false로 되돌리면 삭제되고 요금이 멈춘다"
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.waf_enabled || var.run_stage_enabled
+    error_message = "waf_enabled는 run_stage_enabled = true일 때만 켤 수 있어요. WAF를 붙일 ALB가 ③단계에 있어요."
+  }
+}
+
+variable "waf_block_enabled" {
+  description = "false = 기록만(Count), true = 차단. 기록을 보고 정상 요청이 걸리지 않는지 확인한 뒤에 켠다"
+  type        = bool
+  default     = false
+}
+
+variable "waf_rate_limit" {
+  description = "사용자 IP 하나가 5분 동안 보낼 수 있는 API 요청 수. 같은 와이파이를 쓰는 사람은 IP 하나로 합쳐 센다"
+  type        = number
+  default     = 10000
+
+  validation {
+    condition     = var.waf_rate_limit >= 10
+    error_message = "waf_rate_limit는 10 이상이어야 해요 (AWS 최솟값)."
+  }
+}
+
+variable "guardduty_enabled" {
+  description = "GuardDuty 기본 탐지를 켤지 여부 (threat_detection.tf). 처음 30일은 무료. false로 되돌리면 탐지 기록도 지워진다"
+  type        = bool
+  default     = false
+}
+
+variable "access_analyzer_enabled" {
+  description = "IAM Access Analyzer 외부 접근 분석기(무료)를 만들지 여부 (threat_detection.tf)"
+  type        = bool
+  default     = false
 }

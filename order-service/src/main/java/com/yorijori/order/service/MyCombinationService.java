@@ -248,6 +248,7 @@ public class MyCombinationService {
                 throw new BusinessException(OrderErrorCode.FORBIDDEN);
             }
             int changed = saved.markDeleted(ids);
+            saved.recordSavedState(ids, Times.now()); // 삭제 뒤 늦게 온 EVT-005 SAVE가 되살리지 않게 (#258)
             int remaining = saved.countTab(userId, true, Times.now());
             return new MyCombinationDto.BatchUnsaveResponse(changed, remaining);
         });
@@ -284,6 +285,7 @@ public class MyCombinationService {
                 } else {
                     saved.markDeleted(List.of(myCombinationId));
                 }
+                saved.recordSavedState(List.of(myCombinationId), Times.now()); // EVT-005 순서 기준 (#258)
                 return new MyCombinationDto.SavedResponse(myCombinationId, SAVED, myCombinationId, save,
                         save ? "SAVED" : "DELETED");
             }
@@ -303,6 +305,11 @@ public class MyCombinationService {
                 savedId = createFromPurchase(userId, p);
             } else {
                 savedId = null;
+            }
+            // 저장 여부를 실제로 정한 경우만 시각을 남긴다 (EVT-005 순서 기준, #258).
+            // 이어진 것이 임시 저장인데 삭제를 누른 경우는 아무것도 안 바뀌었으니 남기지 않는다
+            if (savedId != null && (save || linked.get().saved())) {
+                saved.recordSavedState(List.of(savedId), Times.now());
             }
             return new MyCombinationDto.SavedResponse(myCombinationId, PURCHASED, savedId, save, PURCHASED);
         });

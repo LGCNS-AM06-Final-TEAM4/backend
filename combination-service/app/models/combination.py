@@ -17,6 +17,9 @@ class Combination(Base):
     calculation: Mapped[dict] = mapped_column(JSON, nullable=False)
     context: Mapped[dict] = mapped_column(JSON, nullable=False)
     product_reviews: Mapped[list] = mapped_column(JSON, nullable=False)
+    last_save_occurred_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
 
 
 class CombinationGenerationCommand(Base):

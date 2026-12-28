@@ -31,6 +31,7 @@ from app.services.card_jobs import Snapshot
 from app.services.combination_editor import (
     CombinationError,
     edit_combination,
+    format_utc_seconds,
     owned_combination_snapshot,
     save_combination,
     save_edit,
@@ -73,6 +74,7 @@ def pg_repo():
         "007_event_cards.sql",
         "008_generation_jobs.sql",
         "009_combination_save_command.sql",
+        "010_combination_last_save_occurred_at.sql",
     ]
     migration_dir = Path(__file__).parents[1] / "migrations"
     try:
@@ -127,11 +129,15 @@ def test_postgres_save_receipt_and_save_outbox(pg_repo, completed):
 
     assert len({response["eventId"] for response in responses}) == 1
     with pg_repo.sessions() as db:
+        row = db.get(Combination, completed[1].combinationId)
         save_rows = db.query(CombinationOutbox).filter(
             CombinationOutbox.payload["action"].as_string() == "SAVE"
         ).all()
         assert len(save_rows) == 1
         assert save_rows[0].event_id == responses[0]["eventId"]
+        assert "lastSaveOccurredAt" not in row.context
+        assert format_utc_seconds(row.last_save_occurred_at) == save_rows[0].payload["occurredAt"]
+        assert row.last_save_occurred_at == save_rows[0].occurred_at
 
 
 def test_postgres_save_outbox_insert_failure_rolls_back_all(pg_repo, completed):
@@ -166,6 +172,7 @@ def test_postgres_save_outbox_insert_failure_rolls_back_all(pg_repo, completed):
         row = db.get(Combination, cid)
         assert row.version == 1
         assert row.context["saved"] is False
+        assert row.last_save_occurred_at is None
         assert db.query(CombinationSaveCommand).count() == 0
         outbox = db.query(CombinationOutbox).all()
         assert len(outbox) == 1
@@ -243,8 +250,14 @@ def test_postgres_concurrent_edit_after_save_preserves_saved(pg_repo, completed,
 
     with pg_repo.sessions() as db:
         row = db.get(Combination, cid)
+        save_outbox = next(
+            r for r in db.query(CombinationOutbox).all() if r.payload["action"] == "SAVE"
+        )
         assert row.version == 2
         assert row.context["saved"] is True
+        assert "lastSaveOccurredAt" not in row.context
+        assert row.last_save_occurred_at == save_outbox.occurred_at
+        assert format_utc_seconds(row.last_save_occurred_at) == save_outbox.payload["occurredAt"]
         if edit_kind == "patch":
             assert row.context["title"] == "동시 PATCH"
         else:
