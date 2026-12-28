@@ -175,7 +175,7 @@ DIETS = {
 # "여섯 명인데 한 명은 비건이야": one guest's way of eating does not change everyone's menu.
 ALL_OF_THEM = r"(?!\s*(?:모두|다|전부|전원)\s)"  # "세 명이 모두 비건이야" is about everyone.
 ONE_OF_THEM = re.compile(rf"{COUNT.pattern}(?:은|이|만|도)\s+{ALL_OF_THEM}(?:(?!{COUNT_UNIT})[^.!?,]){{0,8}}?(?:비건|채식|vegan)", re.IGNORECASE)
-# "네 명 중 한 명 비건" and "네 명인데 비건 한 명" are about one guest when more people are counted.
+# "우리 중 한 명 비건" and "네 명인데 비건 한 명" describe only some guests.
 SOMEONE = rf"(?:{COUNT.pattern}|(하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열)(?![가-힣]*째))"
 SOME_DIET = re.compile(
     rf"{SOMEONE}(?:은|는|이|만|도)?\s*(?:비건|채식|vegan)|(?:비건|채식|vegan)(?:이|은|인)?\s*{SOMEONE}", re.IGNORECASE
@@ -431,8 +431,11 @@ def without_some_diets(text):
     text = ONE_OF_THEM.sub(" ", text)
 
     def left(match):
+        before = text[:match.start()]
+        if before.rstrip().endswith("중"):
+            return " "
         some = count_value(next(filter(None, match.groups())))
-        others = SOMEONE_ELSE.findall(text[:match.start()] + " " + text[match.end():])
+        others = SOMEONE_ELSE.findall(before + " " + text[match.end():])
         return " " if any(count_value(token or bare) > some for token, bare in others) else match[0]
 
     return SOME_DIET.sub(left, text)
