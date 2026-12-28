@@ -306,6 +306,33 @@ public class SavedCombinationRepository {
                 .param("userId", userId).query((rs, i) -> 1).single();
     }
 
+    /**
+     * 저장 여부(저장·삭제)를 마지막으로 반영한 시각 (#258 EVT-005 순서 기준). 저장 여부를 바꾼 적 없으면 비어 있다.
+     * 이보다 오래된 EVT-005 SAVE·UNSAVE는 저장 여부를 바꾸지 않는다.
+     */
+    public Optional<OffsetDateTime> savedStateAt(String savedCombinationId) {
+        return jdbc.sql("SELECT saved_state_at FROM saved_combination WHERE saved_combination_id = :id")
+                .param("id", savedCombinationId)
+                .query((rs, i) -> Optional.ofNullable(rs.getObject("saved_state_at", OffsetDateTime.class)))
+                .optional().flatMap(o -> o);
+    }
+
+    /**
+     * 저장 여부를 바꾼 시각을 남긴다. 이미 더 늦은 시각이 있으면 그대로 둔다 (값이 뒤로 가지 않음).
+     * EVT-005는 이벤트의 occurredAt, ORD-021·024는 처리한 시각을 넣는다.
+     */
+    public void recordSavedState(Collection<String> ids, OffsetDateTime at) {
+        if (ids.isEmpty()) {
+            return;
+        }
+        jdbc.sql("""
+                        UPDATE saved_combination
+                           SET saved_state_at = GREATEST(COALESCE(saved_state_at, :at), :at)
+                         WHERE saved_combination_id IN (:ids)
+                        """)
+                .param("ids", ids).param("at", at).update();
+    }
+
     public long sourceVersion(String savedCombinationId) {
         return jdbc.sql("SELECT source_version FROM saved_combination WHERE saved_combination_id = :id")
                 .param("id", savedCombinationId).query(Long.class).single();
