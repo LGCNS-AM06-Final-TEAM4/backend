@@ -10,7 +10,13 @@ from openai import APITimeoutError, AsyncOpenAI
 
 from app.schemas.shopping import Budget, Conditions
 from app.services.allergens import GROUP_TERM_TO_CODES, name_allergen_codes
-from app.services.situations import SITUATION_LABELS, SITUATIONS, choose_situation, find_situation
+from app.services.situations import (
+    DISH_KINDS,
+    SITUATION_LABELS,
+    SITUATIONS,
+    choose_situation,
+    find_situation,
+)
 
 PLACES = {
     "집에서": "HOME",
@@ -196,8 +202,10 @@ def rejected_foods(text):
             word = re.sub(r"(?<!포)도$", "", word) if "안" in cue or cue == "싫" else word
             if cue == "아니라" and not is_food(word):
                 word = re.sub(r"[이가]$", "", word)
-            strict = cue in ("대신", "아니라", "없이") or cue.startswith("안") and not marked
-            if strict and not is_food(word):
+            instead = cue in ("대신", "아니라", "없이")
+            strict = instead or cue.startswith("안") and not marked
+            # "전 대신" is a dish, but "전 안 돼요" can be a short "저는".
+            if strict and not (is_food(word) or instead and word in DISH_KINDS):
                 continue
             # "김밥 말고 참치김밥" still asks for 김밥.
             if cue in ("말고", "대신", "아니라") and word in text[match.end():]:
