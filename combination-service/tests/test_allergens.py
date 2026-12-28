@@ -356,6 +356,15 @@ def warnings(name, ingredient=None, allergies=(), exclusions=()):
     return candidate.review((set(allergies), set(exclusions)))["warnings"]
 
 
+def test_item_editing_reads_the_wheat_label_for_gluten_free_only():
+    pepper = Candidate(
+        productId="1", name="시험 후추", saleStatus="ON_SALE", soldOut=False,
+        ingredients=[{"name": "후추"}], allergens=[{"allergenCode": "WHEAT", "relationType": "MAY_CONTAIN"}],
+    )
+    assert pepper.review((set(), {"글루텐"}))["warnings"] == ["CANNOT_EAT"]
+    assert pepper.review((set(), {"밀가루"}))["warnings"] == []
+
+
 def test_item_editing_warns_about_the_same_foods():
     # Neither product has a label or the user's word in its name.
     assert warnings("노르웨이 연어 200g", allergies=["생선"]) == ["ALLERGY"]

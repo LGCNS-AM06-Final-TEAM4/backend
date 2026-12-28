@@ -109,8 +109,8 @@ GROUP_TERM_TO_CODES: dict[str, tuple[str, ...]] = {
     "글루텐": ("WHEAT", "BARLEY"),
     "고기": MEAT,
     "육류": MEAT,
-    # Product decision (goldenset S061): vegans may have honey but no anchovy stock or fish sauce.
-    "비건": (*MEAT, *SEAFOOD, "EGG", "MILK"),
+    # Product decision (goldenset S061): no honey, anchovy stock or fish sauce for vegans.
+    "비건": (*MEAT, *SEAFOOD, "EGG", "MILK", "HONEY"),
     "채식": (*MEAT, *SEAFOOD),
 }
 # Ways of eating, not foods. Names that have these words ("비건 빵") are the ones to keep.
@@ -164,6 +164,12 @@ def normalize_allergy_codes(terms) -> set[str]:
     return with_allergen_groups(codes)
 
 
+def label_codes(excludes, allergens) -> set[str]:
+    """Codes that rule out a product by its label alone: every allergy, and gluten for "글루텐 프리"."""
+    gluten = {"글루텐"} & {compact(term) for term in excludes if isinstance(term, str)}
+    return normalize_allergy_codes([*allergens, *gluten])
+
+
 def exclusion_codes(terms) -> set[str]:
     """Codes for foods the user does not eat, which can be wider than the same word as an allergy."""
     return normalize_allergy_codes(
@@ -198,6 +204,8 @@ NAME_ALLERGENS = {
     "SESAME": ("참기름", "깨", "흑임자"),
     # Shops sell 냉면 noodles made of wheat, most with buckwheat too.
     "BUCKWHEAT": ("냉면",),
+    # Only the word "비건" asks for it. "꿀고구마" and "꿀밤" are sweet, not made with honey.
+    "HONEY": ("꿀", "벌꿀", "아카시아꿀", "야생화꿀", "마누카꿀", "허니"),
     "WHEAT": (
         "냉면", "간장", "고추장", "쌈장", "춘장", "쯔유", "파스타", "스파게티", "국수", "소면", "중면",
         "우동", "라면", "만두", "수제비", "빵", "바게트", "또띠아", "부침가루", "튀김가루", "어묵",
@@ -251,6 +259,7 @@ NAME_ALLERGENS = {
 # Other foods in which a word above turns up. Names are searched without spaces, so "베이비 프로틴" has
 # "비프" in it. "돈까스소스" is a sauce for pork, but "돈까스 소스포함" is pork sold with a sauce.
 LOOKALIKES = {
+    "HONEY": re.compile("꿀밤?고구마|꿀밤|꿀맛|허니팟|허니블루베리|허니버터"),
     "EGG": re.compile("에그레히오|에그플랜트|(?:품절|가격|구매|주문)대란"),
     "MILK": re.compile("성분유"),
     "BEEF": re.compile("베이비프|돼지갈비탕"),

@@ -124,16 +124,17 @@ def test_repeated_name_does_not_move_a_popular_dish_back():
 MEATS = {"베이컨", "소시지", "사골육수", "닭육수", "부챗살", "훈제오리", "라면", "젤라틴"}
 SEA = {"새우", "멸치육수", "액젓", "어묵"}
 DAIRY_EGG = {"달걀", "우유", "치즈", "버터", "마요네즈"}
-PLANTS = {"두부", "미역", "꿀", "현미", "아몬드", "돼지호박"}
-DIET = pantry(*((food, [], f"시험 {food}") for food in (*MEATS, *SEA, *DAIRY_EGG, *PLANTS)))
+PLANTS = {"두부", "미역", "꿀고구마", "현미", "아몬드", "돼지호박"}
+HONEY = {"꿀", "아카시아꿀"}
+DIET = pantry(*((food, [], f"시험 {food}") for food in (*MEATS, *SEA, *DAIRY_EGG, *PLANTS, *HONEY)))
 
 
 @pytest.mark.parametrize(("term", "blocked"), [
     ("고기", MEATS), ("육류", MEATS),
-    ("채식", MEATS | SEA), ("비건", MEATS | SEA | DAIRY_EGG),
+    ("채식", MEATS | SEA), ("비건", MEATS | SEA | DAIRY_EGG | HONEY),
 ])
 def test_way_of_eating_excludes_every_food_it_covers(term, blocked):
-    everything = MEATS | SEA | DAIRY_EGG | PLANTS
+    everything = MEATS | SEA | DAIRY_EGG | PLANTS | HONEY
     assert everything - left(DIET, excludes=[term]) == blocked
 
 
@@ -145,6 +146,12 @@ def test_factory_label_makes_nothing_meat_but_still_counts_for_an_allergy():
     assert left(data, allergens=["돼지고기"]) == {"모닝빵"}
     # Milk in bread shows only on the label, so a vegan needs it.
     assert left(data, excludes=["비건"]) == {"현미가루"}
+
+
+def test_gluten_free_reads_the_wheat_label():
+    data = pantry(("후추", [], "시험 후추"), ("소금", [], "시험 소금"))
+    next(iter(data["products"].values()))["allergenCodes"] = ["WHEAT"]
+    assert left(data, excludes=["글루텐"]) == {"소금"}
 
 
 def test_vegan_product_is_not_excluded_by_its_own_name():

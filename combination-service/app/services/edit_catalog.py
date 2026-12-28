@@ -14,6 +14,7 @@ from app.services.allergens import (
     compact,
     exclusion_codes,
     in_product_name,
+    label_codes,
     normalize_allergy_codes,
     product_has,
 )
@@ -111,7 +112,7 @@ class Candidate(BaseModel):
         warnings = []
         if codes & allergy_codes or self._named(allergies, allergy_codes, linked, codes):
             warnings.append("ALLERGY")
-        if self._named(exclusions, exclude_codes, linked, codes):
+        if codes & label_codes(exclusions, ()) or self._named(exclusions, exclude_codes, linked, codes):
             warnings.append("CANNOT_EAT")
         return {
             "productId": self.productId,

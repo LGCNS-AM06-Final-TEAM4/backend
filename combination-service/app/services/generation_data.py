@@ -25,6 +25,7 @@ from app.services.allergens import (
     dish_allergen_codes,
     exclusion_codes,
     is_unnamed_cut,
+    label_codes,
     name_allergen_codes,
     names_animal,
     normalize_allergy_codes,
@@ -184,7 +185,7 @@ class GenerationData:
 
     def _blocked(self, excludes, allergens):
         """Ingredients that cannot be used under the conditions, and the products ruled out."""
-        terms, allergy_codes = excludes | allergens, normalize_allergy_codes(allergens)
+        terms, allergy_codes = excludes | allergens, label_codes(excludes, allergens)
         excluded = exclusion_codes(excludes)
         codes = allergy_codes | excluded - NAME_ONLY_EXCLUSIONS
         said, name_codes = self._in_names(excludes, allergens)
@@ -408,7 +409,7 @@ class GenerationData:
             "lineRoles": {row["lineId"]: "MAIN" for row in ingredients},
             "quantityPolicy": self.policy,
             "avoid": {
-                "allergenCodes": sorted(normalize_allergy_codes(allergens)),
+                "allergenCodes": sorted(label_codes(excludes, allergens)),
                 "terms": sorted(said),
                 "nameCodes": sorted(name_codes),
             },
