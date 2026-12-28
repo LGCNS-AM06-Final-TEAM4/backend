@@ -96,7 +96,7 @@ data "aws_iam_policy_document" "github_ecs_deploy" {
   statement {
     sid       = "PassEcsRoles"
     actions   = ["iam:PassRole"]
-    resources = concat([for r in aws_iam_role.ecs_execution : r.arn], aws_iam_role.combination_task[*].arn)
+    resources = concat([for r in aws_iam_role.ecs_execution : r.arn], aws_iam_role.combination_task[*].arn, aws_iam_role.identity_task[*].arn)
 
     condition {
       test     = "StringEquals"
