@@ -520,3 +520,31 @@ def test_one_guests_diet_and_picky_eating_are_not_exclusions(text, excludes):
 ])
 def test_money_said_in_words(text, won):
     assert extract_rules(text, TODAY).budget.amountKrw == won
+
+
+@pytest.mark.parametrize(("text", "excludes"), [
+    ("3일 동안 먹을 밑반찬", []),
+    ("일주일 동안 못 먹었어", []),
+    ("한동안 못 먹었어", []),
+    ("우동 안 먹어", ["우동"]),
+    ("우동안 먹어", ["우동"]),
+    ("설탕은 안 넣을래", ["설탕"]),
+    ("설탕이 안 들어간 간식", ["설탕"]),
+    ("소금 안 들어간 닭가슴살 식단", ["소금"]),
+    ("소금이랑 설탕 안 넣은 걸로", ["소금", "설탕"]),
+    ("오이 안 들어가는 걸로", ["오이"]),
+    ("고수는 절대 넣지 마", ["고수"]),
+    ("새우 넣지 말고 해줘", ["새우"]),
+    ("양파는 안 넣어도 돼", []),
+    ("양파 넣지 않아도 돼", []),
+    ("냉장고에 안 들어가", []),
+    ("냉장고에 안 들어간 고기", []),
+    ("많이 안 넣을래", []),
+])
+def test_foods_left_out_of_the_pot(text, excludes):
+    assert extract_rules(text, TODAY).excludes == excludes
+
+
+def test_leaving_an_ingredient_out_keeps_the_dish():
+    rules = extract_rules("치즈 안 들어간 피자", TODAY)
+    assert (rules.excludes, rules.dishes) == (["치즈"], ["피자"])

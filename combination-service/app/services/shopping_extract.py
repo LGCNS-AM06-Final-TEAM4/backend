@@ -178,12 +178,20 @@ PICKY = re.compile(
     r"(?<![가-힣])(?:우리\s*)?(?:애|아이|아기|아들|딸|조카)(?:들)?(?:이|가|은|는)?\s*"
     r"(채소|야채|과일|나물|반찬|밥)(?:를|을|은|는|도)?\s*(?:잘\s*)?(?:안\s*먹|먹지\s*않|싫어)[가-힣]*"
 )
-# "빼지 말고" keeps the food, and "빼빼로" is a snack.
-EXCLUSION = r"(?:빼(?!지|빼로|로)|제외(?!하지)|(?:못|안)\s*(?:먹|드시|드셔|드신|드세)|먹지\s*않)"
+# "빼지 말고" keeps the food, and "빼빼로" is a snack. "3일 동안 먹을" is a length of time, "우동안 먹어" is not.
+EXCLUSION = r"(?:빼(?!지|빼로|로)|제외(?!하지)|(?:못|(?<!(?<!우)동)안)\s*(?:먹|드시|드셔|드신|드세)|먹지\s*않)"
 NON_TERMS = {"원", "만원", "천원", "건", "거", "거라", "것", "것은", "거는"}
 # Looser ways to turn a food down. They are also said about people, places and times, so
 # is_food() or NOT_FOOD decides what the word before them is.
 REJECTION = re.compile(GROUP + r"\s*(말고|싫|안\s*(?:돼|되|됩)|(?:먹으면|들어가면|넣으면)\s*안|대신|아니라|없이)")
+# "설탕은 안 넣을래", "소금 안 들어간 식단". "안 넣어도 돼" leaves it open.
+NOT_PUT_IN = re.compile(
+    GROUP + r"\s*(?:(?:절대|전혀|아예|되도록|가능하면|웬만하면)\s*)?"
+    r"(?:안\s*(?:넣을|넣고|넣은|넣어\s*(?:줘|주)|들어간|들어\s*있는|들어가는\s*(?:거|걸|게|건|음식|요리|메뉴))"
+    r"|넣지\s*(?:마|말|않(?!아도)))"
+)
+# Said before those verbs without naming a food: "냉장고에 안 들어간", "많이 안 넣을래".
+NOT_AN_INGREDIENT = re.compile(r".*에(?:는|도)?|다|더|잘|많이|너무|아직|굳이|같이|따로|일부러|아무것도|돈|신경")
 # "전은 사서 할 거라 빼고": a reason stands between the food and the verb.
 REASONED = re.compile(
     rf"({TERM})(?:은|는)\s+[^.,!?#]{{1,15}}?(?:거라서?|라서|니까|어서|아서|해서|테니)\s*{EXCLUSION}"
@@ -251,6 +259,15 @@ def turned_down(word):
 def rejected_foods(text):
     """Foods and dishes turned down without "빼" or "제외": "김밥 말고 샌드위치", "멸치육수도 안 돼"."""
     found = [match[1] for match in REASONED.finditer(text)]
+    for match in NOT_PUT_IN.finditer(text):
+        for word in split_terms(match[1]):
+            if NOT_AN_INGREDIENT.fullmatch(word):
+                continue
+            if not is_food(word) and not word.endswith(("냉이", "송이", "팽이")):
+                word = re.sub(r"가$", "", word)
+                if word.endswith("이") and len(word) > 1 and (ord(word[-2]) - ord("가")) % 28:
+                    word = word[:-1]  # "설탕이", but not "오이"
+            found.append(word)
     for match in REJECTION.finditer(text):
         cue, words = match[2], list(split_terms(match[1]))
         # "안 돼" alone also ends "시간 안 돼". A food has a particle there or is a known one.
@@ -476,7 +493,7 @@ def extract_rules(text, today):
                 ),
                 *rejected_foods(text),
             ]
-            if word not in NON_TERMS and not word.endswith(("니까", "거라", "라서"))
+            if word not in NON_TERMS and not word.endswith(("니까", "거라", "라서", "동안"))
         )
     )
     diets = [word for word, pattern in DIETS.items() if pattern.search(ONE_OF_THEM.sub(" ", text))]
