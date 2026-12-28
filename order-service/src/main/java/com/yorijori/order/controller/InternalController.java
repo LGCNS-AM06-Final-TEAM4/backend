@@ -102,7 +102,11 @@ public class InternalController {
             description = "combination-service가 AI 조합 상세(S-08, API-CMB-011)를 열 때 그 조합의 내 조합 상태를 받는다. "
                     + "C-01·나만의 조합 편집(ORD-021·024)에서 해제한 것도 '내 조합에 저장' / '저장됨' 버튼에 맞게 보여 주기 위해서다. "
                     + "saved_combination.source_combination_id = combinationId인 행. 여러 개면 가장 최근 수정한 것 [가정, DB-30 유일 제약 없음]. "
-                    + "7일 지난 임시 저장은 없는 것으로 본다(ORD-023과 같은 기준). version = source_version(EVT-005 구독 후 실제 값).")
+                    + "7일 지난 임시 저장은 없는 것으로 본다(ORD-023과 같은 기준). version = source_version(EVT-005 구독 후 실제 값). "
+                    + "나만의 조합에서 지운 조합은 404가 아니라 saved=false, status=DELETED로 준다. "
+                    + "savedStateAt = 저장 여부를 마지막으로 반영한 시각(EVT-005 SAVE의 occurredAt 또는 ORD-021·024 처리 시각). "
+                    + "이보다 오래된 EVT-005 SAVE·UNSAVE는 반영하지 않는다(#258). combination은 자기 저장 요청 시각이 "
+                    + "savedStateAt보다 나중이거나 savedStateAt이 null이면 아직 반영 전으로 본다.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "조회 성공")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "MY_COMBINATION_NOT_FOUND (아직 내 조합이 없음)",
             content = @Content(schema = @Schema(implementation = ApiResponse.class)))
