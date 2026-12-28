@@ -3,8 +3,8 @@
 #   CloudFront VPC Origin ─▶ ALB ─(8080)▶ gateway ─▶ 서비스들 ─▶ RDS(5432) · ElastiCache(6379)
 #                                                      └──────▶ NAT 인스턴스 ─▶ OpenAI 등 외부
 #
-# 태스크마다 그룹이 두 개 붙는다: 공용(ecs) + 자기 그룹(gateway, identity-service …). combination은 자기 그룹만 쓴다.
-#   공용 그룹: 밖으로 나가기, RDS · ElastiCache · platform(eureka · config)에 들어가기
+# 모든 서비스에 자기 그룹(gateway, identity-service …)이 있고, combination을 뺀 태스크에는 공용 그룹(ecs)도 붙는다.
+#   공용 그룹: 밖으로 나가기, RDS · ElastiCache(Valkey) · platform(eureka · config)에 들어가기
 #   자기 그룹: 아래 service_callers에 적힌 서비스가 자기 포트로만 들어온다
 
 locals {
@@ -166,7 +166,8 @@ resource "aws_vpc_security_group_ingress_rule" "platform_from_ecs" {
 }
 
 # ---------- combination (③단계) ----------
-# Eureka · Config를 쓰지 않아 공용 그룹을 붙이지 않는다. RDS · ElastiCache · 밖으로 가는 길은 아래에서 따로 연다.
+# 공용 그룹을 붙이지 않는다. 공용 그룹끼리 모두 허용하는 규칙(넓은 규칙 2/5)이 남아 있어서, 붙이면 다른 서비스도 combination을 부를 수 있다.
+# RDS · ElastiCache · 밖으로 가는 길은 아래에서 따로 연다.
 # 넓은 규칙 3/5 · 4/5: "부르는 쪽" 그룹과 그 규칙. service_call이 대신한다
 resource "aws_security_group" "combination_client" {
   count = var.run_stage_enabled && var.wide_service_rules_enabled ? 1 : 0

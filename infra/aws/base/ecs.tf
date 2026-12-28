@@ -166,7 +166,8 @@ locals {
     memory_gb  = (sum([for s in local.ecs_services : s.memory]) + sum([for r in local.ecs_reserved : r.memory])) / 1024
   }
 
-  # 공용 그룹 + 자기 그룹. combination만 자기 그룹 하나를 쓴다. 누가 누구를 부르는지는 security_groups.tf의 service_callers
+  # 모든 서비스에 자기 그룹이 있다. 공용 그룹은 combination에만 붙이지 않는다 (이유는 security_groups.tf의 combination 절).
+  # 누가 누구를 부르는지는 security_groups.tf의 service_callers
   ecs_security_groups = {
     for svc in keys(local.ecs_services) : svc => concat(
       svc == "combination-service" ? [] : [aws_security_group.ecs.id],
