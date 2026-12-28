@@ -399,6 +399,25 @@ def test_headcount_includes_the_speaker(text, count):
     ("새벽에 출출해", "야식"),
     ("새벽배송으로 받을 저녁", "일상 식사"),
     ("날씨가 덥네", "무더위"),
+    ("어버이날 쿠키 구워서 드릴래", "홈베이킹"),
+    ("동생 합격 선물로 케이크 만들래", "홈베이킹"),
+    ("티타임에 먹을 쿠키 구울래", "홈베이킹"),
+    ("어버이날 쿠키는 안 만들고 저녁 준비할래", "어버이날"),
+    ("어버이날 케이크 만들지 말고 저녁", "어버이날"),
+    ("시험 합격 기원 간식", None),
+    ("수능 끝나고 친구들이랑 파티", "홈파티"),
+    ("새벽에 출근하면서 먹을 아침", "일상 식사"),
+    ("임신해서 입맛이 없어 저녁 추천", "일상 식사"),
+    ("더워서 입맛이 없는데 날이 너무 더워", "무더위"),
+    ("화이트데이에 줄 초콜릿", "화이트데이"),
+    ("화이트데이에 둘이 저녁", "데이트"),
+    ("화이트데이 저녁에 줄 쿠키", "화이트데이"),
+    ("3월 14일에 둘이 저녁", "데이트"),
+    ("2월 14일에 줄 초콜릿", "발렌타인데이"),
+    ("밸런타인데이 저녁 코스", "데이트"),
+    ("오늘 이사 왔어", "이사"),
+    ("이사 온 날 짜장면", "이사"),
+    ("이사님 오셔서 저녁", "일상 식사"),
 ])
 def test_dates_pets_and_more_situations(text, label):
     found = find_situation(text)
@@ -603,6 +622,28 @@ def test_a_model_may_add_up_the_groups(said, count):
 def test_alternatives_do_not_add_up(text):
     merged = merge_conditions(text, extract_rules(text, TODAY), '{"headcount": 5}', today=TODAY)
     assert merged.headcount is None
+
+
+@pytest.mark.parametrize(("dish", "foods", "made"), [
+    ("소고기탕수육", ["소고기"], True), ("수육", ["소고기"], False),
+    ("토마토스파게티", ["토마토"], False), ("토마토스파게티", ["스파게티면"], True),
+])
+def test_what_a_dish_is_made_of(dish, foods, made):
+    recipe = kitchen((dish, foods, {})).recipes[0]
+    assert GenerationData._made_of(dish, recipe) is made
+
+
+def test_a_complete_recipe_goes_before_one_without_noodles():
+    menu = kitchen(("짜장면", ["양파"], {}), ("짜장면(2인분)", ["중화면", "양파"], {}))
+    assert set(cards(None, dishes=["짜장면"], kitchen=menu)) == {"짜장면(2인분)"}
+
+
+def test_a_day_for_sweets_never_offers_a_meal():
+    menu = kitchen(
+        ("쿠키", ["박력분"], {"auto": False}), ("복숭아화채", ["복숭아"], {"auto": False}),
+        ("오이무침", ["오이"], {"popularity": 9.0}), ("피자빵", ["치즈"], {"popularity": 9.0}),
+    )
+    assert set(cards("화이트데이", ["글루텐"], kitchen=menu)) == {"복숭아화채"}
 
 
 def test_leaving_an_ingredient_out_keeps_the_dish():

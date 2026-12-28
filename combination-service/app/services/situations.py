@@ -7,7 +7,9 @@ import re
 from typing import NamedTuple
 
 BAKING = (
-    r"베이킹|(?:케이크|케익)로|(?:케이크|케익|쿠키|빵|머핀|타르트|스콘|마들렌)[^.!?]{0,15}?(?:만들|만드|굽|구울|구워|구우)"
+    r"베이킹|(?:케이크|케익)로|(?:케이크|케익|쿠키|빵|머핀|타르트|스콘|마들렌)"
+    r"(?:(?!(?<![가-힣])(?:안|못)\s*(?:만|굽|구))[^.!?]){0,15}?"  # "쿠키는 안 만들고" is no baking.
+    r"(?:만들|만드|굽|구울|구워|구우)(?!지\s*(?:말|마|않|못))"
 )
 PARENTS = r"부모님|어머님|아버님|장모|장인|시댁|친정|한식"
 
@@ -19,14 +21,29 @@ class Situation(NamedTuple):
     # spares for conditions that rule an earlier one out. Empty: any popular dish.
     menus: tuple[tuple[str, ...], ...] = ()
     dishes_per_card: int = 1
+    # A day for sweets: a meal is no answer to it, as for the baking rows.
+    sweets: bool = False
 
     @property
     def baking(self) -> bool:
-        return "베이킹" in self.label
+        return self.sweets or "베이킹" in self.label
 
 
 def both(first, second):
     return rf"(?s)(?=.*(?:{first}))(?=.*(?:{second}))"
+
+
+def not_baking(pattern):
+    """The occasion, unless the user wants to bake for it: "어버이날 쿠키 구워 드릴래"."""
+    return rf"(?s)^(?!.*(?:{BAKING})).*(?:{pattern})"
+
+
+def sweet_day(day):
+    """The day of a sweet gift. "화이트데이에 둘이 저녁" is a date instead."""
+    return (
+        rf"(?s)^(?=.*(?:{day}))(?:(?=.*(?:{BAKING}|초콜[릿렛]|초코|사탕|쿠키|디저트|간식|선물))"
+        r"|(?!.*(?:저녁|점심|식사|디너|코스|와인|스테이크|파스타)))"
+    )
 
 
 CAKE = ("케이크", "케익")
@@ -37,10 +54,12 @@ PASTA = ("토마토스파게티", "파스타")
 NO_OVEN = (("빵",), ("화채",), ("양갱", "젤리"))
 # Some sources forget the food a dish is made of ("토마토파스타" without pasta). The cart would miss it
 # too, so such a recipe is not offered for a situation.
+PASTA_NOODLES = r"파스타|스파게티|푸실리|펜네|마카로니|링귀네|페투치네"
 MADE_OF = {
     "미역국": "미역",
     "잡채": "당면",
-    "파스타": r"파스타|스파게티|푸실리|펜네|마카로니|링귀네|페투치네",
+    "파스타": PASTA_NOODLES,
+    "스파게티": PASTA_NOODLES,
     "김밥": r"김$",
     "샌드위치": r"빵$|바게트|치아바타|베이글",
     "토스트": r"빵$|바게트",
@@ -89,6 +108,9 @@ BIRTHDAY = "생일|생신"
 CHRISTMAS = "크리스마스|성탄"
 HALLOWEEN = "할로윈|핼러윈|핼로윈|할러윈"
 TEACHERS_DAY = r"스승의\s*날"
+VALENTINE = "[발밸][렌런]타인"
+WHITE_DAY = r"화이트\s*데이"
+SWEET_GIFT = (("쿠키",), CAKE, ("타르트",), ("스콘", "머핀"), *(menu for menu in NO_OVEN if "빵" not in menu))
 
 # The first match wins. "생일" comes before "홈파티", and a drink "at a birthday yesterday" is a hangover.
 SITUATIONS = (
@@ -149,24 +171,22 @@ SITUATIONS = (
         (("미역국",), ("잡채",), ("불고기",), PANCAKE, ("갈비찜",)),
     ),
     Situation(
-        "어버이날", r"어버이\s*날",
+        "어버이날", not_baking(r"어버이\s*날"),
         (("갈비찜",), ("잡채",), ("전복죽", "삼계탕"), ("불고기",)),
     ),
     Situation(
-        "가정의 달", r"가정의\s*달",
+        "가정의 달", not_baking(r"가정의\s*달"),
         (("갈비찜",), ("불고기",), ("잡채",), ("장어구이", "전복구이")),
     ),
-    Situation(
-        "화이트데이", r"화이트\s*데이",
-        (("쿠키",), CAKE, ("타르트",), ("스콘", "머핀"), *NO_OVEN),
-    ),
+    Situation("발렌타인데이", sweet_day(VALENTINE), SWEET_GIFT, sweets=True),
+    Situation("화이트데이", sweet_day(WHITE_DAY), SWEET_GIFT, sweets=True),
     # Exam food comes before "도시락" and "합격", which are said of the same day.
     Situation(
-        "수능", r"수능|수험생",
+        "수능", not_baking(r"수능(?![^.!?]{0,6}?(?:끝|마치|마친|봤))|수험생"),
         (("소고기죽",), ("계란말이", "달걀말이"), ("볶음밥",), ("된장국",)),
     ),
     Situation(
-        "신학기", r"신학기|새\s*학기|개학",
+        "신학기", not_baking(r"신학기|새\s*학기|개학"),
         (("주먹밥",), ("샌드위치",), ("떡갈비",), ("볶음밥",)),
     ),
     Situation(
@@ -352,7 +372,7 @@ SITUATIONS = (
     ),
     # "100일" is an anniversary, "100일 동안" is not.
     Situation(
-        "데이트", r"(?<!업)데이트|기념일|프로포즈|프러포즈|(?<!\d)[1-9]00일(?!\s*(?:동안|치|간|된|분))",
+        "데이트", rf"(?<!업)데이트|{VALENTINE}|{WHITE_DAY}|기념일|프로포즈|프러포즈|(?<!\d)[1-9]00일(?!\s*(?:동안|치|간|된|분))",
         (("스테이크",), PASTA, ("리조또",), ("샐러드",)),
     ),
     Situation(
@@ -367,31 +387,31 @@ SITUATIONS = (
         (("치킨",), ("떡볶이",), ("피자",), ("감자튀김",)),
     ),
     Situation(
-        "독서모임", r"독서\s*(?:모임|토론|클럽)|북\s*클럽|책\s*(?:읽는\s*)?모임",
+        "독서모임", not_baking(r"독서\s*(?:모임|토론|클럽)|북\s*클럽|책\s*(?:읽는\s*)?모임"),
         (("쿠키",), ("스콘",), ("샌드위치",), ("카나페",)),
     ),
     Situation(
-        "애프터눈 티", r"애프터눈|(?<![가-힣])티\s*(?:타임|파티|세트)|다과",
+        "애프터눈 티", not_baking(r"애프터눈|(?<![가-힣])티\s*(?:타임|파티|세트)|다과"),
         (("스콘",), ("샌드위치",), ("쿠키",), ("타르트",)),
     ),
     Situation(
-        "브라이덜 샤워", r"브라이덜",
+        "브라이덜 샤워", not_baking("브라이덜"),
         (("카나페",), ("샌드위치",), ("샐러드",), ("꼬치",)),
     ),
     Situation(
-        "베이비 샤워", r"베이비\s*샤워",
+        "베이비 샤워", not_baking(r"베이비\s*샤워"),
         (("샌드위치",), ("닭가슴살샐러드",), ("단호박스프", "단호박죽"), PASTA),
     ),
     Situation(
-        "합격 축하", r"(?<!불)합격|승진|취업\s*(?:축하|했|성공|턱)",
+        "합격 축하", not_baking(r"(?<!불)합격(?!\s*(?:기원|하길|하게|하라))|승진|취업\s*(?:축하|했|성공|턱)"),
         (("스테이크",), ("갈비찜",), PASTA, ("샐러드",)),
     ),
     Situation(
-        "퇴사 기념", r"퇴사|퇴직",
+        "퇴사 기념", not_baking("퇴사|퇴직"),
         (("마라샹궈",), ("스테이크",), ("치킨",), ("떡볶이",)),
     ),
     Situation(
-        "이사", r"(?<![가-힣])이사(?:한|하|했|온|왔|갔|를|날|\s*(?:후|끝|첫|가[는서면]|간|짐|기념)|$)",
+        "이사", r"(?<![가-힣])이사(?:한|하|했|온|왔|갔|를|날|\s*(?:후|끝|첫|가[는서면]|간|갔|온|왔|와서|오[는면]|짐|기념)|$)",
         (("김치찌개",), ("짜장면",), ("계란말이", "달걀말이"), ("볶음밥",)),
     ),
     # Nobody bakes 붕어빵 at home without the mould. It belongs to ready meals (WBS 3.4.7).
@@ -405,7 +425,7 @@ SITUATIONS = (
     ),
     # Heat is often said along with a place or a day, which tells more.
     Situation(
-        "무더위", r"더위|폭염|찜통|(?:날씨?[이가]?|너무|벌써)\s*(?:더[워운]|덥)|입맛이?\s*(?:없|떨어|잃)",
+        "무더위", r"더위|폭염|찜통|(?:날씨?[이가]?|너무|벌써)\s*(?:더[워운]|덥)",
         (("냉면",), ("콩국수",), ("비빔국수",), ("오이냉국", "냉국")),
     ),
     # The food only suits these. No product data proves it low in salt or sugar, so nothing claims that.
@@ -417,7 +437,11 @@ SITUATIONS = (
         "저염식", r"저염|고혈압|싱겁게",
         (("두부구이",), ("생선찜",), ("버섯볶음",), ("나물",)),
     ),
-    Situation("야식", r"야식|열대야|한밤중|새벽(?!\s*배송)", (("떡볶이",), ("치킨", "닭강정"), ("김치전", "파전"), ("볶음밥",))),
+    # "새벽에 출근하면서 먹을 아침" is breakfast.
+    Situation(
+        "야식", r"(?s)야식|열대야|한밤중|^(?!.*(?:아침|출근|일찍)).*새벽(?!\s*배송)",
+        (("떡볶이",), ("치킨", "닭강정"), ("김치전", "파전"), ("볶음밥",)),
+    ),
     Situation(
         "가족모임", r"가족\s*모임|환갑|칠순",
         (("불고기",), ("잡채",), ("전골", "갈비찜"), PANCAKE),
@@ -438,7 +462,8 @@ SITUATIONS = (
 GENERIC = frozenset({"일상 식사", "홈파티", "손님맞이", "술안주"})
 # Days said by their date. 추석, 설날 and 복날 move every year, so they need a calendar (WBS 3.9.6).
 DAYS = {
-    (1, 1): "새해", (3, 3): "삼겹살데이", (3, 14): "화이트데이", (4, 14): "블랙데이", (5, 5): "어린이날", (5, 8): "어버이날", (5, 14): "로즈데이",
+    (1, 1): "새해", (2, 14): "발렌타인데이", (3, 3): "삼겹살데이", (3, 14): "화이트데이", (4, 14): "블랙데이",
+    (5, 5): "어린이날", (5, 8): "어버이날", (5, 14): "로즈데이",
     (5, 15): "스승의 날", (10, 31): "할로윈", (11, 11): "빼빼로데이", (12, 22): "동지", (12, 24): "크리스마스",
     (12, 25): "크리스마스", (12, 31): "연말",
 }

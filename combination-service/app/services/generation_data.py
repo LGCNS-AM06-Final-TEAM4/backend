@@ -233,14 +233,13 @@ class GenerationData:
         ]
 
     def _for_dish(self, dish, recipes, turn):
-        for matches in (
-            [r for r in recipes if compact(r.name).endswith(dish)],
-            [r for r in recipes if dish in compact(r.name)],
-        ):
+        named = [r for r in recipes if dish in compact(r.name)]
+        ending = [r for r in named if compact(r.name).endswith(dish)]
+        # "짜장면" means the plain one, and one without noodles only when nothing else is left.
+        complete = [[r for r in matches if self._made_of(dish, r)] for matches in (ending, named)]
+        for matches in (*complete, ending, named):
             if matches:
-                # "짜장면" means the plain one, and one without noodles only when nothing else is left.
-                complete = [r for r in matches if self._made_of(dish, r)] or matches
-                plain_first = sorted(self._ranked(complete), key=lambda r: compact(r.name) != dish)
+                plain_first = sorted(self._ranked(matches), key=lambda r: compact(r.name) != dish)
                 return self._turn(plain_first, turn)
         return None
 
@@ -292,7 +291,8 @@ class GenerationData:
         """
         needed = [
             re.compile(food) for name, food in MADE_OF.items()
-            if dish.endswith(name) or name == food and name in dish
+            if dish.endswith(name) and not (name == "수육" and dish.endswith("탕수육"))
+            or name == food and name in dish
         ]
         return all(any(food.search(compact(line.name)) for line in recipe.lines) for food in needed)
 
