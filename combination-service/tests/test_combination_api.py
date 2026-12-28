@@ -1,6 +1,8 @@
 import asyncio
+import logging
 import re
 from contextvars import ContextVar
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -75,7 +77,10 @@ async def test_external_calls_release_the_only_database_connection(tmp_path, com
                 await asyncio.sleep(0.01)
                 return completed[2]
 
-        async def saved_status(request, owner, combination_id, fallback):
+        async def saved_status(
+            request, owner, combination_id, fallback, last_save_occurred_at=None,
+        ):
+            del last_save_occurred_at
             assert not active_session.get().in_transaction()
             return fallback
 
@@ -436,3 +441,557 @@ async def test_saved_status_404_distinguishes_deleted_from_endpoint_error(
     )
     assert await order_saved_status(request, "user-1", "cmb-1", True) is expected
     assert calls == 1
+
+
+def _order_request(pending_seconds: int = 30) -> SimpleNamespace:
+    settings = Settings(
+        _env_file=None,
+        db_password="test-only",
+        order_service_url="http://order-service:8086",
+        internal_key="test-only",
+        order_save_pending_seconds=pending_seconds,
+    )
+    return SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(combination_settings=settings))
+    )
+
+
+def _mock_order_client(monkeypatch, status_code: int, payload: object, counter: list[int]):
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            counter.append(1)
+            return SimpleNamespace(status_code=status_code, json=lambda: payload)
+
+    monkeypatch.setattr("app.api.combination_details.httpx.AsyncClient", FakeAsyncClient)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status_code, payload, last_save_at, now_offset_sec, pending_seconds, expected",
+    [
+        # 4a. Pending DRAFT (savedStateAt=None) -> True
+        (
+            200,
+            {"success": True, "data": {"saved": False, "status": "DRAFT", "savedStateAt": None}},
+            "2026-12-28T05:00:00Z",
+            10,
+            30,
+            True,
+        ),
+        # 4b. Exact pending_seconds boundary (elapsed == 30s) -> True
+        (
+            200,
+            {"success": True, "data": {"saved": False, "status": "DRAFT", "savedStateAt": None}},
+            "2026-12-28T05:00:00Z",
+            30,
+            30,
+            True,
+        ),
+        # 4c. Exact pending_seconds boundary for 404 (elapsed == 30s) -> True
+        (
+            404,
+            {"success": False, "data": None, "error": {"code": "MY_COMBINATION_NOT_FOUND"}},
+            "2026-12-28T05:00:00Z",
+            30,
+            30,
+            True,
+        ),
+        # 4d. Exact pending_seconds boundary for older DELETED (elapsed == 30s) -> True
+        (
+            200,
+            {
+                "success": True,
+                "data": {
+                    "saved": False,
+                    "status": "DELETED",
+                    "savedStateAt": "2026-12-28T04:59:50Z",
+                },
+            },
+            "2026-12-28T05:00:00Z",
+            30,
+            30,
+            True,
+        ),
+        # 5a. Expired DRAFT -> False
+        (
+            200,
+            {"success": True, "data": {"saved": False, "status": "DRAFT", "savedStateAt": None}},
+            "2026-12-28T05:00:00Z",
+            31,
+            30,
+            False,
+        ),
+        # 5b. Pending disabled (pending_seconds=0) at exact same second -> False
+        (
+            200,
+            {"success": True, "data": {"saved": False, "status": "DRAFT", "savedStateAt": None}},
+            "2026-12-28T05:00:00Z",
+            0,
+            0,
+            False,
+        ),
+        # 5c. Expired 404 MY_COMBINATION_NOT_FOUND -> False
+        (
+            404,
+            {"success": False, "data": None, "error": {"code": "MY_COMBINATION_NOT_FOUND"}},
+            "2026-12-28T05:00:00Z",
+            31,
+            30,
+            False,
+        ),
+        # 5d. Expired DELETED with older savedStateAt -> False (Order wins after window expires)
+        (
+            200,
+            {
+                "success": True,
+                "data": {
+                    "saved": False,
+                    "status": "DELETED",
+                    "savedStateAt": "2026-12-28T04:59:50Z",
+                },
+            },
+            "2026-12-28T05:00:00Z",
+            31,
+            30,
+            False,
+        ),
+        # 6a. Pending 404 MY_COMBINATION_NOT_FOUND with last_save_at -> True
+        (
+            404,
+            {"success": False, "data": None, "error": {"code": "MY_COMBINATION_NOT_FOUND"}},
+            "2026-12-28T05:00:00Z",
+            5,
+            30,
+            True,
+        ),
+        # 6b. 404 MY_COMBINATION_NOT_FOUND without last_save_at (unsaved / pre-V5 delete) -> False
+        (
+            404,
+            {"success": False, "data": None, "error": {"code": "MY_COMBINATION_NOT_FOUND"}},
+            None,
+            0,
+            30,
+            False,
+        ),
+        # 7. Re-save pending after older DELETED (savedStateAt 1s earlier) -> True
+        (
+            200,
+            {
+                "success": True,
+                "data": {
+                    "saved": False,
+                    "status": "DELETED",
+                    "savedStateAt": "2026-12-28T04:59:59Z",
+                },
+            },
+            "2026-12-28T05:00:00Z",
+            5,
+            30,
+            True,
+        ),
+        # 8a. Confirmed DELETED (savedStateAt == last_save_at, strict >) -> False
+        (
+            200,
+            {
+                "success": True,
+                "data": {
+                    "saved": False,
+                    "status": "DELETED",
+                    "savedStateAt": "2026-12-28T05:00:00Z",
+                },
+            },
+            "2026-12-28T05:00:00Z",
+            5,
+            30,
+            False,
+        ),
+        # 8b. Confirmed DELETED (savedStateAt 1s after last_save_at) -> False
+        (
+            200,
+            {
+                "success": True,
+                "data": {
+                    "saved": False,
+                    "status": "DELETED",
+                    "savedStateAt": "2026-12-28T05:00:01Z",
+                },
+            },
+            "2026-12-28T05:00:00Z",
+            5,
+            30,
+            False,
+        ),
+        # 9. Confirmed SAVED -> True (even when last_save_at is expired or None)
+        (
+            200,
+            {
+                "success": True,
+                "data": {
+                    "saved": True,
+                    "status": "SAVED",
+                    "savedStateAt": "2026-12-28T05:00:00Z",
+                },
+            },
+            None,
+            120,
+            30,
+            True,
+        ),
+        # 10. Legacy Order response without savedStateAt key -> False immediately even if pending
+        (
+            200,
+            {"success": True, "data": {"saved": False, "version": 1}},
+            "2026-12-28T05:00:00Z",
+            5,
+            30,
+            False,
+        ),
+        # 11a. Timezone offset (+09:00) 1s before last_save_at (UTC) -> True while pending
+        (
+            200,
+            {
+                "success": True,
+                "data": {
+                    "saved": False,
+                    "status": "DELETED",
+                    "savedStateAt": "2026-12-28T13:59:59+09:00",
+                },
+            },
+            "2026-12-28T05:00:00Z",
+            5,
+            30,
+            True,
+        ),
+        # 11b. Timezone offset (+09:00) equal to last_save_at (UTC) -> False
+        (
+            200,
+            {
+                "success": True,
+                "data": {
+                    "saved": False,
+                    "status": "DELETED",
+                    "savedStateAt": "2026-12-28T14:00:00+09:00",
+                },
+            },
+            "2026-12-28T05:00:00Z",
+            5,
+            30,
+            False,
+        ),
+        # 11c. Timezone offset (+09:00) 1s after last_save_at (UTC) -> False
+        (
+            200,
+            {
+                "success": True,
+                "data": {
+                    "saved": False,
+                    "status": "DELETED",
+                    "savedStateAt": "2026-12-28T14:00:01+09:00",
+                },
+            },
+            "2026-12-28T05:00:00Z",
+            5,
+            30,
+            False,
+        ),
+    ],
+)
+async def test_saved_status_saved_state_at_and_pending_window_matrix(
+    monkeypatch,
+    status_code,
+    payload,
+    last_save_at,
+    now_offset_sec,
+    pending_seconds,
+    expected,
+):
+    base_now = datetime(2026, 12, 28, 5, 0, 0, tzinfo=UTC) + timedelta(seconds=now_offset_sec)
+    monkeypatch.setattr("app.api.combination_details._utc_now", lambda: base_now)
+    calls: list[int] = []
+    _mock_order_client(monkeypatch, status_code, payload, calls)
+
+    result = await order_saved_status(
+        _order_request(pending_seconds=pending_seconds),
+        "user-1",
+        "cmb-1",
+        True,
+        last_save_at,
+    )
+    assert result is expected
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_saved_state_at",
+    [
+        "not-a-timestamp",
+        "2026-12-28T05:00:00",
+        "2026-12-28",
+        "",
+        "   ",
+        12345,
+        True,
+        {},
+        "0001-01-01T00:00:00+01:00",
+        "9999-12-31T23:59:59-01:00",
+    ],
+)
+@pytest.mark.parametrize("fallback", [True, False])
+async def test_saved_status_invalid_saved_state_at_logs_warning_and_uses_fallback(
+    monkeypatch, caplog, bad_saved_state_at, fallback,
+):
+    calls: list[int] = []
+    _mock_order_client(
+        monkeypatch,
+        200,
+        {
+            "success": True,
+            "data": {"saved": False, "status": "DELETED", "savedStateAt": bad_saved_state_at},
+        },
+        calls,
+    )
+    with caplog.at_level(logging.WARNING, logger="app.api.combination_details"):
+        result = await order_saved_status(
+            _order_request(),
+            "user-1",
+            "cmb-1",
+            fallback,
+            "2026-12-28T05:00:00Z",
+        )
+    assert result is fallback
+    assert len(calls) == 1
+    assert "invalid savedStateAt" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode, expected_calls", [
+    ("503", 2),
+    ("timeout", 2),
+    ("endpoint_404", 1),
+])
+@pytest.mark.parametrize("fallback", [True, False])
+async def test_saved_status_transient_or_endpoint_error_preserves_fallback_with_expired_save_at(
+    monkeypatch, mode, expected_calls, fallback,
+):
+    calls = 0
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if mode == "timeout":
+                raise httpx.ReadTimeout("timeout")
+            if mode == "503":
+                return SimpleNamespace(status_code=503, json=dict)
+            return SimpleNamespace(
+                status_code=404,
+                json=lambda: {
+                    "success": False,
+                    "data": None,
+                    "error": {"code": "ENDPOINT_NOT_FOUND", "message": "missing"},
+                },
+            )
+
+    monkeypatch.setattr("app.api.combination_details.httpx.AsyncClient", FakeAsyncClient)
+    expired_now = datetime(2026, 12, 28, 6, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr("app.api.combination_details._utc_now", lambda: expired_now)
+
+    result = await order_saved_status(
+        _order_request(pending_seconds=30),
+        "user-1",
+        "cmb-1",
+        fallback,
+        "2026-12-28T05:00:00Z",
+    )
+    assert result is fallback
+    assert calls == expected_calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("future_offset_sec", [1, 3600])
+@pytest.mark.parametrize(
+    "status_code, payload",
+    [
+        (
+            200,
+            {"success": True, "data": {"saved": False, "status": "DRAFT", "savedStateAt": None}},
+        ),
+        (
+            404,
+            {"success": False, "data": None, "error": {"code": "MY_COMBINATION_NOT_FOUND"}},
+        ),
+        (
+            200,
+            {
+                "success": True,
+                "data": {
+                    "saved": False,
+                    "status": "DELETED",
+                    "savedStateAt": "2026-12-28T04:59:50Z",
+                },
+            },
+        ),
+    ],
+)
+async def test_saved_status_blocks_future_last_save_occurred_at(
+    monkeypatch, future_offset_sec, status_code, payload,
+):
+    now = datetime(2026, 12, 28, 5, 0, 0, tzinfo=UTC)
+    future_save_at = (now + timedelta(seconds=future_offset_sec)).isoformat().replace("+00:00", "Z")
+    monkeypatch.setattr("app.api.combination_details._utc_now", lambda: now)
+    calls: list[int] = []
+    _mock_order_client(monkeypatch, status_code, payload, calls)
+
+    result = await order_saved_status(
+        _order_request(pending_seconds=30),
+        "user-1",
+        "cmb-1",
+        True,
+        future_save_at,
+    )
+    assert result is False
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "second_status, second_payload",
+    [
+        (
+            200,
+            {"success": True, "data": {"saved": False, "status": "DRAFT", "savedStateAt": None}},
+        ),
+        (
+            200,
+            {
+                "success": True,
+                "data": {
+                    "saved": False,
+                    "status": "DELETED",
+                    "savedStateAt": "2026-12-28T04:59:50Z",
+                },
+            },
+        ),
+        (
+            404,
+            {"success": False, "data": None, "error": {"code": "MY_COMBINATION_NOT_FOUND"}},
+        ),
+    ],
+)
+async def test_saved_status_evaluates_pending_expiry_at_response_time_after_retry(
+    monkeypatch, second_status, second_payload,
+):
+    saved_at = datetime(2026, 12, 28, 5, 0, 0, tzinfo=UTC)
+    clock = {"now": saved_at + timedelta(seconds=29)}
+    calls = 0
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return SimpleNamespace(status_code=503, json=dict)
+            # Advance clock past the 30s pending window before returning the retried response.
+            clock["now"] = saved_at + timedelta(seconds=31)
+            return SimpleNamespace(status_code=second_status, json=lambda: second_payload)
+
+    monkeypatch.setattr("app.api.combination_details.httpx.AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr("app.api.combination_details._utc_now", lambda: clock["now"])
+
+    result = await order_saved_status(
+        _order_request(pending_seconds=30),
+        "user-1",
+        "cmb-1",
+        True,
+        "2026-12-28T05:00:00Z",
+    )
+    assert calls == 2
+    assert result is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "extreme_last_save",
+    [
+        "0001-01-01T00:00:00+01:00",
+        "9999-12-31T23:59:59-01:00",
+        datetime(1, 1, 1, 0, 0, 0, tzinfo=timezone(timedelta(hours=1))),
+        datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone(timedelta(hours=-1))),
+    ],
+)
+async def test_saved_status_extreme_last_save_occurred_at_avoids_overflow_error(
+    monkeypatch, caplog, extreme_last_save,
+):
+    calls: list[int] = []
+    _mock_order_client(
+        monkeypatch,
+        200,
+        {"success": True, "data": {"saved": False, "status": "DRAFT", "savedStateAt": None}},
+        calls,
+    )
+    with caplog.at_level(logging.WARNING, logger="app.api.combination_details"):
+        draft_result = await order_saved_status(
+            _order_request(pending_seconds=30),
+            "user-1",
+            "cmb-1",
+            True,
+            extreme_last_save,
+        )
+    assert draft_result is False
+    assert len(calls) == 1
+    assert "Ignoring invalid last_save_occurred_at" in caplog.text
+
+    caplog.clear()
+    calls.clear()
+    _mock_order_client(
+        monkeypatch,
+        200,
+        {
+            "success": True,
+            "data": {
+                "saved": False,
+                "status": "DELETED",
+                "savedStateAt": "0001-01-01T00:00:00+01:00",
+            },
+        },
+        calls,
+    )
+    with caplog.at_level(logging.WARNING, logger="app.api.combination_details"):
+        overflow_result = await order_saved_status(
+            _order_request(pending_seconds=30),
+            "user-1",
+            "cmb-1",
+            True,
+            extreme_last_save,
+        )
+    assert overflow_result is True
+    assert len(calls) == 1
+    assert "invalid savedStateAt" in caplog.text

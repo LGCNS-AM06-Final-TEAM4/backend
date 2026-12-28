@@ -1,6 +1,7 @@
 import logging
 import re
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import httpx
@@ -21,6 +22,7 @@ from app.schemas.combination_detail import (
 from app.services.combination_editor import (
     CombinationError,
     edit_combination,
+    format_utc_seconds,
     owned_combination_snapshot,
     render,
 )
@@ -49,8 +51,56 @@ async def current_products(
         yield SampleProducts(catalog) if settings.generation_sample_data else catalog
 
 
-async def order_saved_status(request: Request, owner: str, combination_id: str,
-                             fallback: bool) -> bool:
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _parse_utc_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text)
+        if parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(UTC)
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _parse_last_save_at(value: datetime | str | None) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        try:
+            return value.astimezone(UTC)
+        except (ValueError, TypeError, OverflowError):
+            return None
+    return _parse_utc_timestamp(value)
+
+
+def _is_save_pending(
+    last_save_at: datetime | None,
+    pending_seconds: int,
+    now_utc: datetime,
+) -> bool:
+    if last_save_at is None or pending_seconds <= 0:
+        return False
+    elapsed = now_utc - last_save_at
+    return timedelta(0) <= elapsed <= timedelta(seconds=pending_seconds)
+
+
+async def order_saved_status(
+    request: Request,
+    owner: str,
+    combination_id: str,
+    fallback: bool,
+    last_save_occurred_at: datetime | str | None = None,
+) -> bool:
     settings = (
         getattr(request.app.state, "settings", None)
         or getattr(request.app.state, "combination_settings", None)
@@ -58,6 +108,14 @@ async def order_saved_status(request: Request, owner: str, combination_id: str,
     )
     if not settings.order_service_url.strip():
         return fallback
+    last_save_at = _parse_last_save_at(last_save_occurred_at)
+    if last_save_occurred_at is not None and last_save_at is None:
+        logging.getLogger(__name__).warning(
+            "Ignoring invalid last_save_occurred_at combination=%s owner=%s",
+            combination_id,
+            owner,
+        )
+    pending_seconds = settings.order_save_pending_seconds
     last_error = None
     async with httpx.AsyncClient(
         base_url=settings.order_service_url, timeout=2.0, trust_env=False,
@@ -75,9 +133,30 @@ async def order_saved_status(request: Request, owner: str, combination_id: str,
                         and body.get("success") is True
                         and isinstance(body.get("data"), dict)
                     ):
-                        value = body["data"].get("saved")
+                        data = body["data"]
+                        value = data.get("saved")
                         if type(value) is bool:
-                            return value
+                            if value is True:
+                                return True
+                            if "savedStateAt" not in data:
+                                return False
+                            raw_state_at = data["savedStateAt"]
+                            if raw_state_at is None:
+                                return _is_save_pending(
+                                    last_save_at, pending_seconds, _utc_now()
+                                )
+                            order_state_at = _parse_utc_timestamp(raw_state_at)
+                            if order_state_at is None:
+                                last_error = "invalid savedStateAt"
+                                break
+                            is_pending = _is_save_pending(
+                                last_save_at, pending_seconds, _utc_now()
+                            )
+                            return bool(
+                                is_pending
+                                and last_save_at is not None
+                                and last_save_at > order_state_at
+                            )
                     last_error = "invalid response"
                     break
                 if response.status_code == 404:
@@ -87,7 +166,9 @@ async def order_saved_status(request: Request, owner: str, combination_id: str,
                         isinstance(error, dict)
                         and error.get("code") == "MY_COMBINATION_NOT_FOUND"
                     ):
-                        return False
+                        return _is_save_pending(
+                            last_save_at, pending_seconds, _utc_now()
+                        )
                     last_error = "HTTP 404"
                     break
                 if response.status_code < 500:
@@ -133,7 +214,11 @@ async def combination_detail(
     products = await catalog.current(context, owner, row.product_reviews)
     detail = render(row.calculation, context, products)
     saved = await order_saved_status(
-        request, owner, combination_id, detail.saved,
+        request,
+        owner,
+        combination_id,
+        detail.saved,
+        format_utc_seconds(row.last_save_occurred_at),
     )
     if saved != detail.saved:
         detail = detail.model_copy(update={"saved": saved})

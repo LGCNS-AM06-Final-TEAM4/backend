@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -25,6 +25,8 @@ from app.schemas.combination_detail import (
     SnapshotItem,
 )
 from app.services.combination_detail import DetailAssemblyError, assemble_combination_detail
+
+MAX_SAVE_CLOCK_SKEW_SECONDS = 5
 
 
 class CombinationError(ValueError):
@@ -220,6 +222,25 @@ def owned_combination_snapshot(db: Session, combination_id: str, owner: str) -> 
     return row
 
 
+def utc_now_seconds() -> datetime:
+    return datetime.now(UTC).replace(microsecond=0)
+
+
+def normalize_utc_seconds(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC, microsecond=0)
+    return value.astimezone(UTC).replace(microsecond=0)
+
+
+def format_utc_seconds(value: datetime | None) -> str | None:
+    normalized = normalize_utc_seconds(value)
+    if normalized is None:
+        return None
+    return normalized.isoformat().replace("+00:00", "Z")
+
+
 def save_request_hash(combination_id: str, version: int, saved: bool) -> str:
     payload = {
         "combinationId": combination_id,
@@ -235,6 +256,7 @@ def append_save_outbox(
     owner: str,
     context: DetailContext,
     calculation: dict,
+    occurred_at: datetime | None = None,
 ) -> CombinationOutbox:
     quantities: dict[str, int] = {}
     if isinstance(calculation.get("items"), list):
@@ -272,7 +294,9 @@ def append_save_outbox(
     ]
     if not items:
         raise CombinationError(400, "VALIDATION_ERROR")
-    occurred_at = datetime.now(UTC).replace(microsecond=0)
+    event_occurred_at = (
+        utc_now_seconds() if occurred_at is None else normalize_utc_seconds(occurred_at)
+    )
     event_id = str(uuid4())
     payload = {
         "eventId": event_id,
@@ -286,7 +310,7 @@ def append_save_outbox(
         "title": context.title,
         "imageUrl": context.imageUrl,
         "items": items,
-        "occurredAt": occurred_at.isoformat().replace("+00:00", "Z"),
+        "occurredAt": event_occurred_at.isoformat().replace("+00:00", "Z"),
     }
     row = CombinationOutbox(
         event_id=event_id,
@@ -296,7 +320,7 @@ def append_save_outbox(
         aggregate_revision=context.version,
         schema_version="1",
         payload=payload,
-        occurred_at=occurred_at,
+        occurred_at=event_occurred_at,
         published_at=None,
         attempt_count=0,
     )
@@ -346,6 +370,15 @@ def save_combination(
     except ValidationError:
         db.rollback()
         raise CombinationError(400, "VALIDATION_ERROR") from None
+    now_sec = utc_now_seconds()
+    previous_save_at = normalize_utc_seconds(row.last_save_occurred_at)
+    if (
+        previous_save_at is not None
+        and now_sec < previous_save_at <= now_sec + timedelta(seconds=MAX_SAVE_CLOCK_SKEW_SECONDS)
+    ):
+        occurred_at = previous_save_at
+    else:
+        occurred_at = now_sec
     context = context.model_copy(update={"saved": True})
     response = {
         "combinationId": combination_id,
@@ -353,7 +386,9 @@ def save_combination(
         "version": row.version,
     }
     try:
-        outbox = append_save_outbox(db, owner, context, row.calculation)
+        outbox = append_save_outbox(
+            db, owner, context, row.calculation, occurred_at=occurred_at
+        )
     except Exception:
         db.rollback()
         raise
@@ -361,6 +396,7 @@ def save_combination(
     response["eventId"] = event_id
 
     row.context = context.model_dump(mode="json")
+    row.last_save_occurred_at = occurred_at
     db.add(CombinationSaveCommand(
         owner=owner,
         key=key,
@@ -501,6 +537,7 @@ def save_edit(db, row, context, products, calculation):
         db.rollback()
         raise
     context = context.model_copy(update={"sliderLevels": response.sliderLevels})
+    # Update only edit columns; last_save_occurred_at lives in its own DB column and is preserved.
     changed = db.execute(
         update(Combination).where(Combination.id == row_id, Combination.owner == row_owner,
                                   Combination.version == expected_version)

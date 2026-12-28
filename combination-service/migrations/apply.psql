@@ -45,4 +45,15 @@ SELECT to_regclass('combination.combination_save_command') IS NULL AS needs_save
 \ir 009_combination_save_command.sql
 \endif
 
+SELECT NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'combination'
+      AND table_name = 'combination_detail'
+      AND column_name = 'last_save_occurred_at'
+) AS needs_last_save_occurred_at \gset
+\if :needs_last_save_occurred_at
+\ir 010_combination_last_save_occurred_at.sql
+\endif
+
 SELECT pg_advisory_unlock(hashtext('combination.migrations'));
