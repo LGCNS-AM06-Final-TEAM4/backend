@@ -121,7 +121,6 @@ public class CombinationContextService {
     private List<Seasoning> seasonings(String user, Set<String> dictionaries) {
         var result = new TreeMap<String, Seasoning>();
         for (var item : repository.owned(user)) {
-            require(item.active(), Failure.PANTRY);
             var matches = pantry.seasonings().stream().filter(m -> item.dictionary().equals(m.dictionaryVersion())
                     && item.id().equals(m.pantryItemId())).toList();
             require(matches.size() == 1, Failure.PANTRY);

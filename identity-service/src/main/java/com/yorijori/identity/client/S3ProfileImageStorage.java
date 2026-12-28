@@ -46,7 +46,7 @@ public class S3ProfileImageStorage implements ProfileImageStorage {
             s3.deleteObject(request -> request.bucket(properties.bucket()).key(key)
                     .overrideConfiguration(o -> o.apiCallTimeout(DELETE_TIMEOUT)));
         } catch (SdkException e) {
-            log.warn("예전 프로필 사진을 지우지 못했습니다. key={}", key, e);
+            log.warn("프로필 사진을 지우지 못했습니다. key={}", key, e);
         }
     }
 }
