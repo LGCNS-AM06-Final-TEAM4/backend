@@ -2,6 +2,7 @@ package com.yorijori.preference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.networknt.schema.*;
@@ -192,17 +193,47 @@ class CombinationContextPostgresTest {
     void pantryRequiresReviewedMapping() throws Exception {
         db.update("""
                 INSERT INTO preference.pantry_item(pantry_item_id,name,category,dictionary_version,active)
-                VALUES ('salt','salt','etc','p1',true),('unknown','unknown','etc','p1',true)
+                VALUES ('salt','salt','BASIC','p1',true),('unknown','unknown','etc','p1',true)
                 """);
-        db.update("INSERT INTO preference.user_pantry_item(user_id,pantry_item_id) VALUES (?,'salt')",user);
-        db.update("UPDATE preference.user_preference SET pantry_revision=2 WHERE user_id=?",user);
+        mvc.perform(pantry(0,"[\"salt\"]","[\"집 소금\"]")).andExpect(status().isOk());
         var body = read();
+        assertThat(body.at("/versions/pantryRevision").asString()).isEqualTo("1");
+        assertThat(body.toString()).doesNotContain("집 소금");
         assertThat(body.at("/pantry/items/0/seasoningId").asString()).isEqualTo("0007");
         assertThat(body.at("/versions/referencedDictionaryVersions").toString()).isEqualTo("[\"d1\",\"p1\"]");
         db.update("INSERT INTO preference.user_pantry_item(user_id,pantry_item_id) VALUES (?,'unknown')",user);
         failure(request(user),503,"CONTEXT_NOT_READY");
-        db.update("UPDATE preference.user_pantry_item SET owned=false WHERE user_id=?",user);
+        mvc.perform(pantry(1,"[]","[\"집 소금\"]")).andExpect(status().isOk());
         assertThat(read().at("/pantry/items").size()).isZero();
+        db.update("""
+                UPDATE preference.pantry_input_entry SET mapping_status='MAPPED',pantry_item_id='salt',
+                       dictionary_version='p1' WHERE user_id=?
+                """,user);
+        assertThat(read().at("/pantry/items").size()).isZero();
+        db.update("""
+                UPDATE preference.pantry_input_entry SET mapping_revision=1,
+                       mapping_evidence='{"method":"CANDIDATE_ONLY","mappingPolicyVersion":"test-v1",
+                                          "evidenceRef":"test-salt","reasonCode":"TEST"}'
+                WHERE user_id=?
+                """,user);
+        assertThat(read().at("/pantry/items").size()).isZero();
+        db.update("""
+                UPDATE preference.pantry_input_entry
+                SET mapping_evidence=mapping_evidence || '{"method":"REVIEWED_MANUAL"}' WHERE user_id=?
+                """,user);
+        assertThat(read().at("/pantry/items/0/seasoningId").asString()).isEqualTo("0007");
+        mvc.perform(pantry(2,"[\"salt\"]","[\"집 소금\"]")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("DUPLICATE_SEASONING"));
+        mvc.perform(pantry(2,"[]","[]")).andExpect(status().isOk());
+        assertThat(read().at("/pantry/items").size()).isZero();
+    }
+
+    private MockHttpServletRequestBuilder pantry(int version, String ids, String names) {
+        return put("/api/v1/preferences/me/seasonings")
+                .header("X-User-Id",user).header("If-Match","\""+version+"\"").header("Idempotency-Key",UUID.randomUUID())
+                .contentType("application/json").content("""
+                        {"pantryItemIds":%s,"customNames":%s}
+                        """.formatted(ids,names));
     }
 
     private void journal(String type, int ord, int day) {

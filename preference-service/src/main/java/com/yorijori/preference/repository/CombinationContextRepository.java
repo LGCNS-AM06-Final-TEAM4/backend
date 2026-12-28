@@ -69,10 +69,12 @@ public class CombinationContextRepository {
                 SELECT p.pantry_item_id,p.dictionary_version,p.active FROM (
                     SELECT pantry_item_id FROM preference.user_pantry_item WHERE user_id=? AND owned
                     UNION
-                    SELECT pantry_item_id FROM preference.pantry_input_entry
-                    WHERE user_id=? AND owned AND mapping_status='MAPPED'
+                    SELECT e.pantry_item_id FROM preference.pantry_input_entry e
+                    JOIN preference.pantry_item p USING(pantry_item_id)
+                    WHERE e.user_id=? AND e.owned AND %s
                 ) h JOIN preference.pantry_item p USING(pantry_item_id) ORDER BY p.pantry_item_id
-                """, (r,n) -> new Owned(r.getString(1),r.getString(2),r.getBoolean(3)),user,user);
+                """.formatted(SeasoningRepository.REVIEWED),
+                (r,n) -> new Owned(r.getString(1),r.getString(2),r.getBoolean(3)),user,user);
     }
 
     public record ActiveWish(String product, long revision, Long epoch) {}
