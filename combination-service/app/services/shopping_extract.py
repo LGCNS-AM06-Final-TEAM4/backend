@@ -545,7 +545,7 @@ def extract_rules(text, today):
         remaining = re.sub(rf"(?<![가-힣]){re.escape(word)}{AFTER_FOOD}", " ", remaining)
     dishes = []
     for food in FOODS:
-        if food in remaining and food not in c.excludes + c.allergens and not is_owned(food, text):
+        if food in remaining and food not in c.excludes + c.allergens and not is_only_owned(food, text):
             dishes.append(instead.get(food, food))
             remaining = remaining.replace(food, "")
     if dishes:
@@ -578,9 +578,10 @@ OWNED = (
     r"(?:있(?:어(?!야|도)|고|으니|음|습니다|거든|지(?!\s*않)|는데|네|다)|챙겨|챙길|가져\s*[가갈간]|들고\s*[가갈간]|"
     r"남(?:았|아\s*있|은\s*게)|사\s*(?:뒀|놨|놓았|두었)|(?:따|캐)\s*(?:왔|온))"
 )
-# Between the food and "있어": someone with an allergy, or another clause.
+# Between the food and "있어": someone with an allergy, another clause, "만들 수 있어" or "맛있어".
 NOT_OWNED = re.compile(
-    rf"{ALLERGY}|{EXCLUSION}|(?<![가-힣])(?:사람|친구|손님|애|아이|분|동생|동료)(?:들)?(?:이|가|은|는|도)?(?![가-힣])|[가-힣]고\s"
+    rf"{ALLERGY}|{EXCLUSION}|(?<![가-힣])(?:사람|친구|손님|애|아이|분|동생|동료)(?:들)?(?:이|가|은|는|도)?(?![가-힣])|[가-힣](?<!냉장)(?<!냉동)(?<!창)(?<!^하)고\s|"
+    r"(?<![가-힣])(?:수|시간|여유)(?:이|가|는|도)?\s*$|(?:맛|멋|재미)$"
 )
 # Kinds of food and moments to eat. No recipe is called that, so as a dish it would leave no card.
 KIND_OF_FOOD = re.compile(
@@ -601,10 +602,20 @@ def is_owned(word, text):
     )
 
 
+def is_only_owned(word, text):
+    """"파스타 면은 있어. 파스타 만들어 줘" has some of it and still asks for the dish."""
+    name = r"\s*".join(map(re.escape, re.sub(r"\s", "", word)))
+    return is_owned(word, text) and not re.search(
+        rf"(?<![가-힣]){name}(?:을|를|이|가|도|으로|로)?\s*(?:(?:좀|꼭|또|한\s*번)\s*)*"
+        r"(?:만들|만드|끓|해\s*(?:줘|주|먹)|할래|할\s*거|먹고\s*싶|먹을래|재료|추천)", text
+    )
+
+
 def is_wanted(word, text):
     """"전복은 꼭 넣고 싶어" asks for the food."""
     return bool(re.search(
-        rf"{re.escape(word)}(?:은|는|을|를|이|가|도)?\s*(?:(?:꼭|반드시|많이)\s*)?(?:넣(?:고|어|을|자|되)|있어야|들어가야|들어갔으면)", text
+        rf"{re.escape(word)}(?:은|는|을|를|이|가|도)?\s*(?:(?:꼭|반드시|많이)\s*)?(?:넣(?:고|어|을|자|되)|있어야|들어가야|들어갔으면)"
+        r"(?!\s*(?:싶지|필요[가-힣]?\s*없|싫|(?:주|두)?지\s*(?:않|마|말)))", text
     ))
 
 
@@ -670,7 +681,7 @@ def merge_conditions(text, rules, content, *, today=None):
         )
     ]
     parsed.dishes = [
-        x for x in parsed.dishes if x in rules.dishes or names_a_dish(x) and not is_owned(x, text)
+        x for x in parsed.dishes if x in rules.dishes or names_a_dish(x) and not is_only_owned(x, text)
     ]
     # The rules decide these two: one guest's diet, and a child who is picky.
     ours = {match[1] for match in PICKY.finditer(text)}
