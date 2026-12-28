@@ -92,7 +92,8 @@ class SwipePostgresTest {
                     INSERT INTO preference.product_snapshot(product_id,name,catalog_version,source_revision,price_krw,source_payload)
                     VALUES (?,'food','v1',1,1200,?::jsonb)
                     """, product, """
-                    {"recommendationV2":{"productId":"%s","recommendable":true,"saleStatus":"ON_SALE",
+                    {"recommendationV2":{"catalogVersion":"v1","productVersion":"1","ingredientInfoStatus":"COMPLETE",
+                    "productId":"%s","recommendable":true,"saleStatus":"ON_SALE",
                     "safetyInfoStatus":"COMPLETE","safetyMetadataVersion":"v1","allergenIds":[],"ingredientIds":["egg"]}}
                     """.formatted(product));
             db.update("""
@@ -432,7 +433,8 @@ class SwipePostgresTest {
             case "disabled" -> db.update("UPDATE preference.product_snapshot SET recommendable=false WHERE product_id=?", product);
             case "version" -> db.update("""
                     UPDATE preference.product_snapshot SET catalog_version='v2',price_krw=9000,
-                           source_payload=jsonb_set(source_payload,'{recommendationV2,ingredientIds}','["milk"]')
+                           source_payload=jsonb_set(jsonb_set(source_payload,'{recommendationV2,catalogVersion}','"v2"'),
+                                                   '{recommendationV2,ingredientIds}','["milk"]')
                      WHERE product_id=?
                     """, product);
             default -> throw new IllegalArgumentException(change);

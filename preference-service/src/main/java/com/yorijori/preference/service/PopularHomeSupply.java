@@ -1,0 +1,141 @@
+package com.yorijori.preference.service;
+
+import static com.yorijori.preference.exception.SwipeErrorCode.*;
+import com.yorijori.common.exception.BusinessException;
+import com.yorijori.preference.client.CatalogReader;
+import com.yorijori.preference.repository.CatalogReplicaRepository;
+import com.yorijori.preference.repository.ProfileRepository;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+@Service
+@ConditionalOnProperty(name="preference.snapshot.enabled",havingValue="true")
+@RequiredArgsConstructor
+class PopularHomeSupply implements HomeSupply {
+    private final CatalogIndex index;
+    private final CatalogReplicaRepository replicas;
+    private final ProfileRepository profiles;
+    private final ProfileService profile;
+    private final SwipeService swipe;
+    private final CatalogReader catalog;
+    private final JsonMapper json;
+
+    @Override
+    public Optional<Batch> load(Query q) {
+        var view=index.current();
+        if (!"POPULAR".equals(q.mode()) || view==null || replicas.current().filter(view.state()::equals).isEmpty()) {
+            return Optional.empty();
+        }
+        var user=profiles.find(q.user()).orElse(null);
+        if (user==null || user.epoch()!=q.epoch() || user.constraintVersion()!=q.constraints()) return Optional.empty();
+        var safety=profile.safety(user,profiles.constraints(q.user(),q.epoch()));
+        if (!safety.ready()) return Optional.empty();
+
+        long version=version(view,q);
+        if (q.version()!=null && version!=q.version()) {
+            throw new BusinessException(q.cursor()!=null ? CURSOR_INVALID : ANCHOR_UNAVAILABLE);
+        }
+        var candidates=view.candidates(q.category());
+        int start=offset(q,version,candidates.size());
+        boolean anchored=q.anchor()==null;
+        boolean incomplete=false;
+        Map<String,JsonNode> selected=new LinkedHashMap<>();
+        String next=null;
+        for (int i=start;i<candidates.size();i++) {
+            var item=candidates.get(i);
+            String id=item.get("productId").asString();
+            if (!"COMPLETE".equals(item.path("safetyInfoStatus").asString(""))
+                    || !safety.ingredients().isEmpty() && !"COMPLETE".equals(item.path("ingredientInfoStatus").asString(""))) {
+                incomplete=true;
+                continue;
+            }
+            if (!swipe.eligible(id,view.state().dictionary(),item,safety)) continue;
+            if (!anchored && !id.equals(q.anchor())) continue;
+            anchored=true;
+            if (selected.size()==q.limit()) {
+                next=cursor(q,version,i);
+                break;
+            }
+            selected.put(id,item);
+        }
+        if (!anchored) throw new BusinessException(ANCHOR_UNAVAILABLE);
+        if (selected.isEmpty() && incomplete) return Optional.empty();
+        List<ObjectNode> cards=new ArrayList<>();
+        if (!selected.isEmpty()) {
+            try {
+                var display=catalog.display(List.copyOf(selected.keySet()));
+                for (String id:selected.keySet()) {
+                    var card=card(selected.get(id),view.copies().get(id),display.get(id));
+                    if (card==null) return Optional.empty();
+                    cards.add(card);
+                }
+            } catch (RuntimeException unavailable) {
+                return Optional.empty();
+            }
+        }
+        if (view!=index.current() || replicas.current().filter(view.state()::equals).isEmpty()) return Optional.empty();
+        return Optional.of(new Batch(version,view.state().version(),"5.11",cards,next,selected.isEmpty()));
+    }
+
+    // I06의 동일 수정판 판매가만 사용한다. 표시 근거 누락 시 순서를 건너뛰지 않는다.
+    private ObjectNode card(JsonNode item, JsonNode copy, JsonNode display) {
+        if (!"ON_SALE".equals(display.path("saleStatus").asString(""))
+                || !copy.get("sourceRevision").asString().equals(display.path("productVersion").asString(""))
+                || !"KRW".equals(display.at("/price/currency").asString(""))
+                || display.path("imageUrl").asString("").isBlank() || display.path("imageVersion").asString("").isBlank()
+                || display.path("name").asString("").isBlank() || !copy.path("reviewCount").isIntegralNumber()) return null;
+        var amount=display.at("/price/amount");
+        var sale=copy.get("discountPrice");
+        if (!amount.isIntegralNumber() || sale==null || !sale.isIntegralNumber() || amount.asLong()!=sale.asLong()) return null;
+        var card=json.createObjectNode().put("productId",copy.get("productId").asString())
+                .put("name",display.get("name").asString()).put("soldOut",false)
+                .put("requestedSlotType","POPULAR").put("slotType","POPULAR")
+                .put("relaxationLevel",0).put("reasonAvailable",false);
+        for (String field:List.of("brand","price","discountPrice","discountRate","rating","reviewCount")) {
+            card.set(field,copy.get(field));
+        }
+        if (!copy.hasNonNull("price")) {
+            card.set("price",amount);
+            card.putNull("discountPrice").putNull("discountRate");
+        }
+        card.putArray("imageUrls").add(display.get("imageUrl"));
+        var ingredients=card.putArray("ingredients");
+        // I03은 표시명만 제공한다. 검증한 추천판 밖의 재료를 피드백 대상으로 만들지 않는다.
+        if ("COMPLETE".equals(item.path("ingredientInfoStatus").asString(""))
+                && copy.path("ingredients").isArray()) {
+            Set<String> verified=new HashSet<>();
+            item.path("ingredientIds").forEach(id->verified.add(id.asString()));
+            for (var ingredient:copy.get("ingredients")) {
+                if (verified.contains(ingredient.path("semanticId").asString(""))) ingredients.add(ingredient);
+            }
+        }
+        return card;
+    }
+
+    private long version(CatalogIndex.View view,Query q) {
+        String fingerprint=json.writeValueAsString(List.of(view.state().version(),view.state().hash(),
+                q.user(),q.session(),q.epoch(),q.generation(),q.constraints(),Objects.toString(q.category(),"ALL")));
+        return Long.parseLong(CatalogVerifier.sha256(fingerprint.getBytes(StandardCharsets.UTF_8)).substring(0,13),16);
+    }
+
+    private String cursor(Query q,long version,int position) {
+        String key=json.writeValueAsString(List.of(q.session(),version,position));
+        return position+"."+CatalogVerifier.sha256(key.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private int offset(Query q,long version,int size) {
+        if (q.cursor()==null) return 0;
+        String[] parts=q.cursor().split("[.]",-1);
+        if (parts.length==2 && parts[0].matches("[1-9][0-9]{0,8}")) {
+            int n=Integer.parseInt(parts[0]);
+            if (n<size && q.cursor().equals(cursor(q,version,n))) return n;
+        }
+        throw new BusinessException(CURSOR_INVALID);
+    }
+}
