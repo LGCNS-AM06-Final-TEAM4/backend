@@ -53,7 +53,7 @@ public class AuthService {
         if (!loginUser.isNewUser()) {
             // 조회에 실패하면 로그인도 실패하므로 세션을 저장하기 전에 확인합니다.
             onboardingCompleted = onboardingStatusClient.isCompleted(user.getUserId());
-            saveSession(user, refreshTokenHash);
+            transactionTemplate.executeWithoutResult(status -> saveSessionIfActive(user.getUserId(), refreshTokenHash));
         }
 
         SocialLoginResponse response = new SocialLoginResponse(
@@ -95,7 +95,7 @@ public class AuthService {
         }
         UserAccount user = authSessionRepository.findByRefreshTokenHash(oldHash).orElseThrow().getUser();
         if (user.getStatus() == UserStatus.WITHDRAWN) {
-            // TODO [미정] 탈퇴 계정의 전용 에러 코드가 정해지지 않아 INVALID_REFRESH_TOKEN으로 응답합니다.
+            // 재발급하는 사이에 탈퇴하면 세션이 남아 있을 수 있습니다.
             throw new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN);
         }
         authSessionRepository.save(new AuthSession(user, newHash, now.plus(properties.jwt().refreshTtl())));
@@ -127,21 +127,26 @@ public class AuthService {
         }
     }
 
-    /** 새 회원은 세션까지 한 트랜잭션에 저장합니다. 세션 저장에 실패하면 가입도 취소됩니다. */
+    /**
+     * 새 회원은 세션까지 한 트랜잭션에 저장합니다. 세션 저장에 실패하면 가입도 취소됩니다.
+     * 탈퇴한 계정은 복구하지 않고 새 회원으로 가입시킵니다.
+     */
     private LoginUser findOrRegister(OAuthUserInfo userInfo, String refreshTokenHash) {
         Optional<SocialAccount> existing = socialAccountRepository
-                .findByProviderAndProviderSubject(userInfo.provider(), userInfo.providerSubject());
+                .findByProviderAndProviderSubjectAndWithdrawnAtIsNull(userInfo.provider(), userInfo.providerSubject());
         UserAccount user = existing.map(SocialAccount::getUser).orElseGet(() -> register(userInfo));
-
-        if (user.getStatus() == UserStatus.WITHDRAWN) {
-            // TODO [미정] 탈퇴 계정의 재로그인·재가입 정책과 전용 에러 코드가 없어 로그인만 막습니다.
-            throw new BusinessException(AuthErrorCode.OAUTH_FAILED);
-        }
 
         if (existing.isEmpty()) {
             saveSession(user, refreshTokenHash);
         }
         return new LoginUser(user, existing.isEmpty());
+    }
+
+    /** 온보딩 여부를 조회하는 사이에 탈퇴했으면 로그인도 실패합니다. 다시 로그인하면 새 회원으로 가입됩니다. */
+    private void saveSessionIfActive(String userId, String refreshTokenHash) {
+        UserAccount user = userAccountRepository.findByUserIdAndStatus(userId, UserStatus.ACTIVE)
+                .orElseThrow(() -> new BusinessException(AuthErrorCode.OAUTH_FAILED));
+        saveSession(user, refreshTokenHash);
     }
 
     private void saveSession(UserAccount user, String refreshTokenHash) {

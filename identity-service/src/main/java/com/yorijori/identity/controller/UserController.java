@@ -6,27 +6,37 @@ import com.yorijori.identity.dto.MyProfileResponse;
 import com.yorijori.identity.dto.NicknameAvailabilityResponse;
 import com.yorijori.identity.dto.ProfileUpdateRequest;
 import com.yorijori.identity.dto.ProfileUpdateResponse;
+import com.yorijori.identity.dto.WithdrawalRequest;
+import com.yorijori.identity.dto.WithdrawalResponse;
 import com.yorijori.identity.service.ProfileUpdateService;
 import com.yorijori.identity.service.UserProfileService;
+import com.yorijori.identity.service.WithdrawalService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.io.IOException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.util.StringUtils;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-@Tag(name = "회원", description = "API-ID-004~006 · 내 프로필 조회·수정, 닉네임 확인")
+@Tag(name = "회원", description = "API-ID-004~007 · 내 프로필 조회·수정, 닉네임 확인, 회원 탈퇴")
 @RestController
 @RequestMapping(ApiPaths.USERS)
 @RequiredArgsConstructor
@@ -36,6 +46,8 @@ public class UserController {
 
     private final UserProfileService userProfileService;
     private final ProfileUpdateService profileUpdateService;
+    private final WithdrawalService withdrawalService;
+    private final RefreshTokenCookie refreshTokenCookie;
 
     @Operation(summary = "API-ID-004 내 프로필 조회",
             description = "로그인한 사용자의 닉네임, 프로필 사진, 소셜 로그인 제공자를 조회합니다. "
@@ -95,6 +107,29 @@ public class UserController {
         MultipartFile file = request.profileImage();
         byte[] image = isSelected(file) ? file.getBytes() : null;
         return ApiResponse.ok(profileUpdateService.update(userId, request.nickname(), image));
+    }
+
+    @Operation(summary = "API-ID-007 회원 탈퇴",
+            description = "탈퇴 동의를 확인하고 계정을 바로 막습니다. 모든 기기의 로그인이 끊기고 refresh_token 쿠키가 만료됩니다. "
+                    + "다른 서비스의 데이터는 응답한 뒤에 처리되므로 202는 탈퇴 접수를 뜻합니다. "
+                    + "같은 소셜 계정으로 다시 로그인하면 예전 계정을 복구하지 않고 새 회원으로 가입됩니다.")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "202", description = "탈퇴 접수",
+            headers = @Header(name = HttpHeaders.SET_COOKIE, description = "refresh_token 쿠키 만료 (Max-Age=0)", schema = @Schema(type = "string")))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "WITHDRAWAL_NOT_AGREED (agreed가 true가 아님) / VALIDATION_ERROR (요청 본문 누락·형식 오류)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = UNAUTHORIZED_DESC,
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "500", description = "WITHDRAWAL_FAILED (탈퇴 처리 실패. 계정은 그대로이므로 다시 시도할 수 있음)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    @DeleteMapping("/me")
+    public ResponseEntity<ApiResponse<WithdrawalResponse>> withdraw(
+            @Parameter(hidden = true) @AuthenticationPrincipal String userId,
+            @RequestBody WithdrawalRequest request) {
+        String requestId = withdrawalService.withdraw(userId, Boolean.TRUE.equals(request.agreed()));
+        return ResponseEntity.accepted()
+                .header(HttpHeaders.SET_COOKIE, refreshTokenCookie.expire().toString())
+                .body(ApiResponse.ok(new WithdrawalResponse(requestId)));
     }
 
     // 파일을 고르지 않은 폼은 이름 없는 빈 파일을 보냅니다.

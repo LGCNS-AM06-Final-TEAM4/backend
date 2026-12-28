@@ -24,6 +24,7 @@ class SwaggerTest extends TestJwtProperties {
     private static final String USER_BATCH = "$.paths['/internal/v1/users/batch'].post";
     private static final String MY_PROFILE = "$.paths['/api/v1/users/me'].get";
     private static final String PROFILE_UPDATE = "$.paths['/api/v1/users/me'].patch";
+    private static final String WITHDRAWAL = "$.paths['/api/v1/users/me'].delete";
     private static final String NICKNAME = "$.paths['/api/v1/users/nickname-availability'].get";
 
     @Nested
@@ -67,6 +68,21 @@ class SwaggerTest extends TestJwtProperties {
                     .andExpect(jsonPath(REFRESH + ".responses['401'].description",
                             containsString("INVALID_REFRESH_TOKEN")))
                     .andExpect(jsonPath(REFRESH + ".responses['500'].description", containsString("INTERNAL_ERROR")));
+        }
+
+        @Test
+        void documentsWithdrawal() throws Exception {
+            mockMvc.perform(get("/v3/api-docs"))
+                    .andExpect(jsonPath(WITHDRAWAL + ".summary").value("API-ID-007 회원 탈퇴"))
+                    .andExpect(jsonPath(WITHDRAWAL + ".requestBody").exists())
+                    .andExpect(jsonPath(WITHDRAWAL + ".parameters").doesNotExist())
+                    .andExpect(jsonPath(WITHDRAWAL + ".responses['200']").doesNotExist())
+                    .andExpect(jsonPath(WITHDRAWAL + ".responses['202'].headers", hasKey("Set-Cookie")))
+                    .andExpect(jsonPath(WITHDRAWAL + ".responses['400'].description",
+                            containsString("WITHDRAWAL_NOT_AGREED")))
+                    .andExpect(jsonPath(WITHDRAWAL + ".responses['401'].description", containsString("UNAUTHORIZED")))
+                    .andExpect(jsonPath(WITHDRAWAL + ".responses['500'].description",
+                            containsString("WITHDRAWAL_FAILED")));
         }
 
         @Test

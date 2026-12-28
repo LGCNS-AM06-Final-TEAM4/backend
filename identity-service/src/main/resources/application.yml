@@ -91,6 +91,7 @@ events:
   outbox:
     streams:
       ProfileChanged: identity-events # EVT-004
+      UserWithdrawn: identity-events # EVT-001
 
 eureka:
   instance:
