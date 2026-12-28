@@ -38,6 +38,13 @@ class PersonalPlanner {
             seen.add(row.product());
             if (row.home()!=null) categories.put(row.product(), new Category(row.home(), row.subcategory()));
         }
+        // 앞에서 예약한 미노출 카드는 위치와 다양성만 가상 반영한다.
+        for (var id : q.reserved()) {
+            var item = view.personal().get(id);
+            if (item == null || !item.hasNonNull("subcategoryId")) return Optional.empty();
+            seen.add(id);
+            categories.put(id, new Category(item.get("homeCategoryId").asString(), item.get("subcategoryId").asString()));
+        }
         var recent = new ArrayList<Category>();
         for (var id : q.recentProducts()) {
             if (!categories.containsKey(id)) return Optional.empty();

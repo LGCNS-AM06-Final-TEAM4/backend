@@ -5,6 +5,7 @@ import com.yorijori.common.exception.BusinessException;
 import com.yorijori.preference.client.CatalogReader;
 import com.yorijori.preference.repository.CatalogReplicaRepository;
 import com.yorijori.preference.repository.ProfileRepository;
+import com.yorijori.preference.repository.HomeRepository;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +27,7 @@ class PopularHomeSupply implements HomeSupply {
     private final CatalogReader catalog;
     private final JsonMapper json;
     private final PersonalPlanner planner;
+    private final HomeRepository home;
 
     @Override
     public void verifyCurrent(Batch batch) {
@@ -58,7 +60,17 @@ class PopularHomeSupply implements HomeSupply {
         }
         if (!"POPULAR".equals(q.mode())) return Optional.empty();
         var candidates=view.candidates(q.category());
+        var excluded = new HashSet<>(q.reserved());
+        if (q.continuation()) {
+            home.seen(q.user(),q.epoch(),q.session()).forEach(row -> excluded.add(row.product()));
+        }
         int start=offset(q,version,candidates.size());
+        // 목록에서 기준 상품으로 돌아온 경우에도 해당 순위 뒤에서만 이어간다.
+        if (q.afterProduct()!=null) {
+            while (start<candidates.size() && !q.afterProduct().equals(candidates.get(start).get("productId").asString())) start++;
+            if (start==candidates.size()) return Optional.empty();
+            start++;
+        }
         boolean anchored=q.anchor()==null;
         boolean incomplete=false;
         Map<String,JsonNode> selected=new LinkedHashMap<>();
@@ -66,6 +78,7 @@ class PopularHomeSupply implements HomeSupply {
         for (int i=start;i<candidates.size();i++) {
             var item=candidates.get(i);
             String id=item.get("productId").asString();
+            if (excluded.contains(id)) continue;
             if (!"COMPLETE".equals(item.path("safetyInfoStatus").asString(""))
                     || !safety.ingredients().isEmpty() && !"COMPLETE".equals(item.path("ingredientInfoStatus").asString(""))) {
                 incomplete=true;

@@ -1,6 +1,6 @@
 from functools import lru_cache
 from typing import Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -29,6 +29,15 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     app_env: str = "local"
     server_port: int = 8085
+    config_server_uri: str = ""
+    config_server_fail_fast: bool = False
+    spring_profiles_active: str = "dev"
+    eureka_client_enabled: bool = False
+    eureka_uri: str = ""
+    eureka_instance_hostname: str = ""
+    eureka_instance_ip: str = ""
+    eureka_lease_renewal_seconds: int = Field(default=30, ge=5, le=300)
+    eureka_lease_expiration_seconds: int = Field(default=90, ge=30, le=180)
     catalog_service_url: str = "http://catalog-service:8082"
     order_service_url: str = ""
     # Local only: accept CMB-010 with fictional recipes and products. Keep off when deployed.
@@ -77,6 +86,16 @@ class Settings(BaseSettings):
         if value not in POLICIES:
             raise ValueError("GENERATION_QUANTITY_POLICY must be one of " + ", ".join(POLICIES))
         return value
+
+    @model_validator(mode="after")
+    def validate_eureka_settings(self) -> "Settings":
+        if self.eureka_client_enabled:
+            uri = urlsplit(self.eureka_uri)
+            if uri.scheme not in ("http", "https") or not uri.hostname:
+                raise ValueError("EUREKA_URI must be an HTTP URL when Eureka is enabled")
+            if self.eureka_lease_expiration_seconds <= self.eureka_lease_renewal_seconds:
+                raise ValueError("Eureka lease expiration must exceed the renewal interval")
+        return self
 
     @model_validator(mode="after")
     def validate_live_llm_credentials(self) -> "Settings":

@@ -55,6 +55,18 @@ public interface HomeCommand {
         }
     }
 
+    record Cards(String sessionId, String scopeGeneration, String cursor, Integer size) {
+        public static final int MAX_SIZE = 20;
+
+        public void validate() {
+            require(id(sessionId) && number(scopeGeneration));
+            require(cursor == null || id(cursor));
+            require(size == null || size >= 1 && size <= MAX_SIZE);
+        }
+
+        public int limit() { return size == null ? 10 : size; }
+    }
+
     record Products(String sessionId, String scopeGeneration, String epoch, String snapshotVersion,
                     String categoryId, String anchorProductId, String cursor, Boolean restart, Integer size) {
         public void validate() {

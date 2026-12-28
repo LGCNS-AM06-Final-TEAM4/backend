@@ -84,6 +84,46 @@ class InternalServiceTest {
                 .isEqualTo(OrderErrorCode.MY_COMBINATION_NOT_FOUND);
     }
 
+    // ---------------------------------------------------------------- I05 (#258 저장 여부 순서 기준)
+
+    @Test
+    void I05는_저장_여부를_마지막으로_반영한_시각을_준다() {
+        when(repository.findByCombination(eq(USER), eq("c1"), any())).thenReturn(java.util.Optional.of(
+                new InternalRepository.SavedState("sc1", true, false, 3,
+                        OffsetDateTime.of(2026, 12, 28, 4, 0, 0, 0, ZoneOffset.UTC))));
+
+        InternalDto.MyCombinationState res = service.myCombinationState(USER, "c1");
+
+        assertThat(res.saved()).isTrue();
+        assertThat(res.status()).isEqualTo("SAVED");
+        assertThat(res.version()).isEqualTo(3);
+        assertThat(res.savedStateAt()).isEqualTo("2026-12-28T04:00:00Z");
+    }
+
+    @Test
+    void I05에서_지운_조합은_404가_아니라_saved_false_DELETED와_지운_시각() {
+        when(repository.findByCombination(eq(USER), eq("c1"), any())).thenReturn(java.util.Optional.of(
+                new InternalRepository.SavedState("sc1", false, true, 3,
+                        OffsetDateTime.of(2026, 12, 28, 5, 0, 0, 0, ZoneOffset.UTC))));
+
+        InternalDto.MyCombinationState res = service.myCombinationState(USER, "c1");
+
+        assertThat(res.saved()).isFalse();
+        assertThat(res.status()).isEqualTo("DELETED");
+        assertThat(res.savedStateAt()).isEqualTo("2026-12-28T05:00:00Z");
+    }
+
+    @Test
+    void I05에서_저장_여부를_바꾼_적_없는_임시_저장은_savedStateAt이_null() {
+        when(repository.findByCombination(eq(USER), eq("c1"), any())).thenReturn(java.util.Optional.of(
+                new InternalRepository.SavedState("sc1", false, false, 1, null)));
+
+        InternalDto.MyCombinationState res = service.myCombinationState(USER, "c1");
+
+        assertThat(res.status()).isEqualTo("DRAFT");
+        assertThat(res.savedStateAt()).isNull();
+    }
+
     @Test
     void 현재_수는_배지와_같은_묶음_수이고_상품_줄_수가_아니다() {
         when(repository.countAddedSince(eq(CART), any())).thenReturn(1);

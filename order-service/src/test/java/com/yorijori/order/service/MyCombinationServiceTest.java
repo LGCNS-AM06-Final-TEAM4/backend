@@ -82,6 +82,7 @@ class MyCombinationServiceTest {
         assertThat(res.unsavedCount()).isEqualTo(2);
         assertThat(res.totalCount()).isEqualTo(3);
         verify(saved).markDeleted(List.of("sc1", "sc2"));
+        verify(saved).recordSavedState(eq(List.of("sc1", "sc2")), any()); // #258: 삭제 시각을 남겨 늦은 SAVE를 막는다
         verify(saved, never()).setSaved(any(), anyBoolean());
     }
 
@@ -141,6 +142,7 @@ class MyCombinationServiceTest {
         assertThat(res.saved()).isFalse();
         assertThat(res.status()).isEqualTo("DELETED");
         verify(saved).markDeleted(List.of("sc1"));
+        verify(saved).recordSavedState(eq(List.of("sc1")), any()); // #258
         verify(saved, never()).setSaved(any(), anyBoolean());
     }
 
@@ -204,6 +206,7 @@ class MyCombinationServiceTest {
 
         assertThat(res.savedCombinationId()).isEqualTo("sc1");
         verify(saved).markDeleted(List.of("sc1"));
+        verify(saved).recordSavedState(eq(List.of("sc1")), any()); // #258
     }
 
     @Test
@@ -214,6 +217,7 @@ class MyCombinationServiceTest {
         service.setSaved(USER, "pc1", "PURCHASED", false);
 
         verify(saved, never()).markDeleted(any());
+        verify(saved, never()).recordSavedState(any(), any()); // 바뀐 것이 없으니 시각도 남기지 않는다 (#258)
     }
 
     @Test

@@ -9,27 +9,15 @@ from time import monotonic
 from openai import APITimeoutError, AsyncOpenAI
 
 from app.schemas.shopping import Budget, Conditions
+from app.services.allergens import GROUP_TERM_TO_CODES, name_allergen_codes
+from app.services.situations import (
+    DISH_KINDS,
+    SITUATION_LABELS,
+    SITUATIONS,
+    choose_situation,
+    find_situation,
+)
 
-SITUATIONS = [
-    "집들이",
-    "생일파티",
-    "생일",
-    "캠핑",
-    "홈파티",
-    "소풍",
-    "피크닉",
-    "데이트",
-    "회식",
-    "가족모임",
-    "손님맞이",
-    "야식",
-    "혼밥",
-    "파티",
-    "브런치",
-    "아침",
-    "점심",
-    "저녁",
-]
 PLACES = {
     "집에서": "HOME",
     "집에": "HOME",
@@ -149,14 +137,56 @@ ALLERGY = r"알(?:레르기|러기|러지)"
 NEGATION = r"(?:는|은|가|이)?\s*(?:전혀\s*)?(?:없|아니)[가-힣]*"
 # Only split fully recognized lists. 과 can also be part of 사과 or 밀과자.
 ALLERGY_NAME = (
-    r"(?:우유|아몬드|땅콩|두부|오이|사과|밀|대두|콩|달걀|계란|새우|게|호두|잣|복숭아|메밀|고등어|"
-    r"오징어|조개|토마토|돼지고기|소고기|닭고기|견과류|캐슈넛|치즈|버터|두유|연어|키위)"
+    r"(?:우유|아몬드|땅콩|두부|오이|사과|밀가루|밀|대두|콩|달걀|계란|새우|게|호두|잣|복숭아|메밀|"
+    r"고등어|오징어|조개류|조개|토마토|돼지고기|소고기|닭고기|견과류|견과|캐슈넛|치즈|버터|두유|연어|키위|"
+    r"참깨|갑각류|생선|해산물|해물|수산물|어패류|글루텐)"
 )
 COMPACT_LIST = re.compile(rf"{ALLERGY_NAME}(?:(?:와|과|이랑|랑){ALLERGY_NAME})+")
 
 
-EXCLUSION = r"(?:빼|제외|(?:못|안)\s*먹|먹지\s*않)"
-NON_TERMS = {"원", "만원", "천원", "건", "거", "것", "것은", "거는"}
+# A way of eating is stored as one exclusion. allergens.py knows the foods it covers.
+NOT_DIET = r"(?!\s*(?:은|는|이|가)?\s*(?:아니|아닌|말고|안\s))"
+DIETS = {
+    "글루텐": re.compile(rf"글루텐\s*(?:프리|free){NOT_DIET}", re.IGNORECASE),
+    "비건": re.compile(rf"(?:비건|vegan){NOT_DIET}", re.IGNORECASE),
+    "채식": re.compile(rf"(?>채식(?:주의자?)?){NOT_DIET}"),
+}
+# "빼지 말고" keeps the food, and "빼빼로" is a snack.
+EXCLUSION = r"(?:빼(?!지|빼로|로)|제외(?!하지)|(?:못|안)\s*먹|먹지\s*않)"
+NON_TERMS = {"원", "만원", "천원", "건", "거", "거라", "것", "것은", "거는"}
+# Looser ways to turn a food down. They are also said about people, places and times, so
+# is_food() or NOT_FOOD decides what the word before them is.
+REJECTION = re.compile(GROUP + r"\s*(말고|싫|안\s*(?:돼|되|됩)|(?:먹으면|들어가면|넣으면)\s*안|대신|아니라|없이)")
+# "전은 사서 할 거라 빼고": a reason stands between the food and the verb.
+REASONED = re.compile(
+    rf"({TERM})(?:은|는)\s+[^.,!?#]{{1,15}}?(?:거라서?|라서|니까|어서|아서|해서|테니)\s*{EXCLUSION}"
+)
+MENU_WORDS = tuple({*FOODS, *(word for row in SITUATIONS for menu in row.menus for word in menu)})
+NOT_FOOD = re.compile(
+    r"저|나|너|우리|저희|제가|내가|이|그|저것|혼자|둘이|셋이|넷이|명|인분|분|주|월|일|시간|예산|가격|인원|사람|"
+    r"친구|가족|부모님|아이|집|집들이|밖|야외|불|오븐|전자레인지|에어프라이어|버너|설거지|배달|외식|주문|직접|"
+    r"요리|조리|요리모드|조리모드|밀키트|간편식|완제품|음식|메뉴|재료|한식|양식|중식|일식|분식|비건|채식|채식주의자|"
+    r"아침|점심|저녁|밤|오늘|내일|모레|주말|평일|지금|나중|그냥|별로|"
+    # "이렇게 말고", "비싼거 말고", "나가기 싫어", "맵지 말고"
+    r".+(?:요일|에서|으로|거|것|게|기|지)"
+)
+# Foods that end like those words.
+FOOD_ENDINGS = (
+    "버거", "꽃게", "대게", "홍게", "참게", "멍게", "성게", "고기", "딸기", "깍두기", "시래기", "시레기", "줄기", "조기",
+    "과메기", "번데기", "묵은지", "단무지", "짠지", "오이지", "섞박지", "석박지", "소시지", "돼지", "오렌지",
+    "낙지", "도라지", "누룽지", "우거지", "비지", "양지",
+)
+# "가지" is also "여러 가지" and "밖에 가지 말고". It is the eggplant when a list or a sentence starts there.
+NOT_EGGPLANT = re.compile(r"(?:(?:^|\s)(?:여러|몇|한|두|세|네|다섯|이런|그런|\d+|어디|멀리|밖|안|못)|에|로|러)\s*$")
+SENTENCE_START = re.compile(r"(?:^|[,.!?#]|[요야줘다까래]\s)\s*$")
+STAY = re.compile(r"\s*(?:그냥\s*)?(?:집|여기|밖)")
+
+
+# What can follow a food that is turned down, so that "김치" does not match in "김치찌개".
+AFTER_FOOD = (
+    r"(?=(?:이랑|랑|이나|나|와|과|도|은|는|이|가|을|를)?(?:말고|빼|제외|대신|아니라|없이|싫|안|못|먹지|먹으면|들어가면|넣으면)|"
+    r"(?:이랑|랑|이나|나|와|과|도|은|는|이|가|을|를)?(?![가-힣]))"
+)
 
 
 def split_terms(chunk):
@@ -168,6 +198,65 @@ def split_terms(chunk):
     )
     for word in re.split(r"\s*[,/]\s*|(?:와|과|랑)\s+", chunk):
         yield re.sub(r"(?:은|는|을|를|예요|입니다)$", "", word)
+
+
+def is_food(word):
+    return bool(
+        word in GROUP_TERM_TO_CODES
+        or word == "가지"  # is_eggplant() has the last word
+        or word.endswith(FOOD_ENDINGS)
+        or word.endswith(tuple(x for x in MENU_WORDS if len(x) > 1))
+        or name_allergen_codes([word])
+    )
+
+
+def is_eggplant(before, cue, after):
+    if cue == "말고":
+        return bool(SENTENCE_START.search(before)) and not STAY.match(after)
+    return not NOT_EGGPLANT.search(before)
+
+
+def turned_down(word):
+    """Whether a word before "말고" or "싫어" can be a food at all."""
+    return word == "가지" or word.endswith(FOOD_ENDINGS) or not NOT_FOOD.fullmatch(word)
+
+
+def rejected_foods(text):
+    """Foods and dishes turned down without "빼" or "제외": "김밥 말고 샌드위치", "멸치육수도 안 돼"."""
+    found = [match[1] for match in REASONED.finditer(text)]
+    for match in REJECTION.finditer(text):
+        cue, words = match[2], list(split_terms(match[1]))
+        # "안 돼" alone also ends "시간 안 돼". A food has a particle there or is a known one.
+        marked = match[1].endswith(("도", "은", "는")) or "면" in cue
+        for word in words:
+            word = re.sub(r"(?<!포)도$", "", word) if "안" in cue or cue == "싫" else word
+            if cue == "아니라" and not is_food(word):
+                word = re.sub(r"[이가]$", "", word)
+            instead = cue in ("대신", "아니라", "없이")
+            strict = instead or cue.startswith("안") and not marked
+            # "전 대신" is a dish, but "전 안 돼요" can be a short "저는".
+            if strict and not (is_food(word) or instead and word in DISH_KINDS):
+                continue
+            # "김밥 말고 참치김밥" still asks for 김밥.
+            if cue in ("말고", "대신", "아니라") and word in text[match.end():]:
+                continue
+            if word == "가지":
+                # "고기랑 가지 말고" is a list of foods, "친구랑 가지 말고" is not.
+                others = [other for other in words if other != word]
+                if others:
+                    eggplant = any(
+                        turned_down(other) and not re.fullmatch(PERSON, other) for other in others
+                    )
+                else:
+                    eggplant = is_eggplant(text[:match.start(1)], cue, text[match.end():])
+                if not eggplant:
+                    continue
+            found.append(word)
+    return [
+        word for word in found
+        if word and word not in NON_TERMS and word not in PLACES and turned_down(word)
+        and (is_food(word) or not find_situation(word))
+    ]
 
 
 def allergy_items(word):
@@ -202,8 +291,35 @@ def allergy_mentions(text):
 GROUP_COUNT = re.compile(rf"(어른|성인|아이|어린이|아동)\s*{COUNT.pattern}")
 
 
+BARE_COUNTS = {
+    "둘": 2, "셋": 3, "넷": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10,
+}
+BARE = rf"({'|'.join(BARE_COUNTS)})(?=이(?:[서야고]|에요|\s|[,.!?]|$)|[,.!?]|$)"
+# "친구 둘이랑 나랑 셋이", "나까지 여섯이야": the number after the speaker is everyone.
+WITH_ME = re.compile(
+    rf"(?<![가-힣])[나저](?:까지|랑|하고|\s*포함(?:해서|하면|해)?)\s*(?:{COUNT.pattern}|{BARE})"
+)
+PERSON = r"(?:친구|동생|누나|언니|오빠|형|엄마|아빠|부모님|남편|아내|아이|아들|딸|동료|가족|애인|커플|부부)"
+# "친구 세 명이랑 나랑": the speaker is one more.
+AND_ME = re.compile(
+    rf"(?:{COUNT.pattern}|({'|'.join(BARE_COUNTS)}))\s*(?:이랑|랑|하고|과|와)\s*[나저](?:랑|하고)?(?![가-힣])(\s*{PERSON})?"
+)
+
+
 def count_value(token):
-    return COUNTS[token] if token in COUNTS else int(token)
+    return COUNTS[token] if token in COUNTS else BARE_COUNTS.get(token) or int(token)
+
+
+def headcount_with_speaker(text):
+    """(is the speaker counted next to a number, everyone or None when others are not counted)."""
+    if together := WITH_ME.search(text):
+        return True, count_value(together[1] or together[2])
+    if added := AND_ME.search(text):
+        before = text[:added.start()]
+        if added[3] or re.search(rf"{PERSON}[가-힣]{{0,3}}(?:이랑|랑|하고|과|와)\s", before):
+            return True, None
+        return True, count_value(added[1] or added[2]) + 1
+    return False, None
 
 
 def extract_headcount(text):
@@ -211,6 +327,9 @@ def extract_headcount(text):
         return None
     if total := re.search(rf"(?:총|전체|모두)\s*{COUNT.pattern}", text):
         return count_value(total[1])
+    counted, everyone = headcount_with_speaker(text)
+    if counted:
+        return everyone
     groups = GROUP_COUNT.findall(text)
     if len(groups) == 2 and sum(label in ("어른", "성인") for label, _ in groups) == 1:
         return sum(count_value(token) for _, token in groups)
@@ -225,7 +344,8 @@ def extract_headcount(text):
 def extract_rules(text, today):
     text = corrected_text(text)
     c = Conditions()
-    c.situation = next((w for w in SITUATIONS if w in text), None)
+    situation = find_situation(text)
+    c.situation = situation.label if situation else None
     c.place = next((v for k, v in PLACES.items() if k in text), None)
     c.date = parse_date(text, today)
     for k, v in zip(["아침", "점심", "저녁", "밤"], ["MORNING", "LUNCH", "DINNER", "NIGHT"]):
@@ -242,26 +362,49 @@ def extract_rules(text, today):
     elif re.search(r"(?:1\s*시간|60\s*분)", text):
         c.cookingTime = "WITHIN_1H"
     text = re.sub(r"\d[\d,.\s만천]*원", " # ", text)
+    # "고기 빼고, 새우 빼줘" is two requests, not a list that starts with "빼고".
+    text = re.sub(r"(빼고|제외하고|말고|않고|못\s*먹고|안\s*먹고)\s*[,/]", r"\1.", text)
     c.allergens, _ = allergy_mentions(text)
     text = re.sub(
         rf"(?:이|가)\s*들어간\s*(?:건|것은|음식은|거는|거|것)?\s*(?={EXCLUSION})", " ", text
     )
-    text = re.sub(rf"매운\s*(?:건|거|것은|음식은|음식)\s*(?={EXCLUSION})", "매운음식 ", text)
+    text = re.sub(
+        rf"매운\s*(?:건|거|것은|음식은|음식)\s*(?={EXCLUSION}|말고|싫)", "매운음식 ", text
+    )
     c.excludes = list(
         dict.fromkeys(
             "매운 음식" if word == "매운음식" else word
-            for chunk in re.findall(GROUP + rf"\s*{EXCLUSION}", text)
-            for word in split_terms(chunk)
-            if word not in NON_TERMS
+            for word in [
+                *(
+                    word
+                    for chunk in re.findall(GROUP + rf"\s*{EXCLUSION}", text)
+                    for word in split_terms(chunk)
+                ),
+                *rejected_foods(text),
+            ]
+            if word not in NON_TERMS and not word.endswith(("니까", "거라", "라서"))
         )
     )
+    diets = [word for word, pattern in DIETS.items() if pattern.search(text)]
+    if diets:
+        c.excludes = list(dict.fromkeys(c.excludes + diets))
     if len(c.excludes) > 40 or len(c.allergens) > 40:
         raise TooManyTerms
+    # "참치김밥 말고 샌드위치" does not ask for 김밥. "김치 빼고 김치찌개" still asks for the stew.
     remaining = text
+    # "김밥 말고 참치김밥" asks for that 김밥, not for any.
+    instead = {
+        food: match[1] for food in FOODS
+        if (match := re.search(
+            rf"(?<![가-힣]){food}(?:이|가)?\s*(?:말고|대신|아니라).*?([가-힣]+{food})(?=으로|로|이|을|를|\W|$)", text
+        ))
+    }
+    for word in sorted(c.excludes, key=len, reverse=True):
+        remaining = re.sub(rf"(?<![가-힣]){re.escape(word)}{AFTER_FOOD}", " ", remaining)
     dishes = []
     for food in FOODS:
         if food in remaining and food not in c.excludes + c.allergens:
-            dishes.append(food)
+            dishes.append(instead.get(food, food))
             remaining = remaining.replace(food, "")
     if dishes:
         c.dishes = dishes
@@ -315,6 +458,12 @@ def merge_conditions(text, rules, content, *, today=None):
             continue
         setattr(parsed, key, getattr(field, key))
     text = corrected_text(text)
+    parsed.excludes = list(
+        dict.fromkeys(
+            next((word for word, pattern in DIETS.items() if pattern.fullmatch(x)), x)
+            for x in parsed.excludes
+        )
+    )
     # A model can echo a denied item or an unsplit list. Keep explicit positives.
     _, denied = allergy_mentions(text)
     parsed.allergens = [
@@ -331,7 +480,8 @@ def merge_conditions(text, rules, content, *, today=None):
         candidates = {count_value(token) for token in COUNT.findall(text)}
         if candidates and parsed.headcount not in candidates:
             parsed.headcount = None
-    for key in rules.model_fields_set:
+    parsed.situation = choose_situation(text, parsed.situation)
+    for key in rules.model_fields_set - {"situation"}:
         value = getattr(rules, key)
         if key in ("excludes", "allergens", "dishes"):
             value = list(dict.fromkeys(value + getattr(parsed, key)))
@@ -341,7 +491,7 @@ def merge_conditions(text, rules, content, *, today=None):
                 if len(value) > 40:
                     raise TooManyTerms
         elif model_resolves_choice(key, parsed, text, today) or (
-            key in ("place", "situation", "timeOfDay", "cookingTime")
+            key in ("place", "timeOfDay", "cookingTime")
             and key in parsed.model_fields_set
             and getattr(parsed, key) not in (None, "ANY")
         ):
@@ -381,6 +531,11 @@ async def extract(text, settings, metrics=None):
                         "인원 범위와 존재하지 않는 날짜는 확정하지 않는다. "
                         "알러지와 알레르기는 같은 뜻이다. 재료를 각각 분리하고 부정된 항목은 제외한다. "
                         "못 먹는 음식은 excludes에 넣고 건, 없어요 등은 재료로 넣지 않는다. "
+                        "빼 달라거나 말고, 대신, 싫다, 안 된다고 한 재료와 요리도 excludes에 넣는다. "
+                        "김밥 말고 참치김밥처럼 원하는 요리 이름에 들어 있는 말은 넣지 않는다. "
+                        "비건, 채식, 글루텐 프리는 풀어 쓰지 말고 그 말 그대로 excludes에 넣는다. "
+                        f"situation은 뜻이 맞으면 다음 중 하나로 쓴다: {SITUATION_LABELS}. "
+                        "회식처럼 지난 일을 말한 것은 situation이 아니다. "
                         + str(Conditions.model_json_schema()),
                     },
                     {"role": "user", "content": text},

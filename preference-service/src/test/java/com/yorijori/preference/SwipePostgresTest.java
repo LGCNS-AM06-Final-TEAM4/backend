@@ -586,6 +586,55 @@ class SwipePostgresTest {
     }
 
     @Test
+    void cardCursorDoesNotMoveCurrentAndOnlyProvenEmptyBatchExhausts() throws Exception {
+        supply(7,card(1),card(2));
+        var opened = home(SCOPE,fresh().put("mode","POPULAR"),200);
+        String path = "/cards?sessionId="+opened.get("sessionId").asString()
+                +"&scopeGeneration="+opened.get("scopeGeneration").asString();
+        var first = home(path+"&size=1",null,200);
+        assertThat(first.at("/cards/0")).isEqualTo(opened.at("/cards/0"));
+        var next = home(path+"&cursor="+first.get("nextCursor").asString(),null,200);
+        assertThat(next.at("/cards/0")).isEqualTo(opened.at("/cards/1"));
+        String after = path+"&cursor="+next.get("nextCursor").asString();
+        when(supply.load(any())).thenReturn(Optional.empty());
+        home(after,null,503);
+        assertThat(home(path,null,200).get("cards")).isEqualTo(opened.get("cards"));
+        supply(7,card(3));
+        var page = home(after,null,200);
+        assertThat(page.at("/cards/0/productId").asString()).isEqualTo(user+"3");
+        assertThat(home(after,null,200)).isEqualTo(page);
+        assertThat(home(path,null,200).at("/cards/0")).isEqualTo(opened.at("/cards/0"));
+        supply(7);
+        var end = home(path+"&cursor="+page.get("nextCursor").asString(),null,200);
+        assertThat(end.path("exhausted").asBoolean()).isTrue();
+        assertThat(end.get("cards").size()).isZero();
+        assertThat(home(path,null,200).path("exhausted").asBoolean()).isFalse();
+        home(path+"&cursor=unknown",null,409);
+        home(path+"&size=0",null,400);
+        home(path+"&size=2&size=3",null,400);
+        home(path+"&other=1",null,400);
+        home("/cards?sessionId=wrong&scopeGeneration=0",null,409);
+    }
+
+    @Test
+    void stagedRecoveryHidesExcludedSourceAndLinksOnlySafeReplacement() throws Exception {
+        send(SWIPE,command(0,1).put("direction","RIGHT"),200);
+        expose(2);
+        db.update("UPDATE preference.swipe_slot SET slot_state='INVALIDATED' WHERE session_id=? AND slot_no=3",user);
+        var staged = send(FEEDBACK,command(1,2).put("reason","CANNOT_EAT"),202);
+        String path = "/cards?sessionId="+user+"&scopeGeneration=0";
+        var waiting = home(path,null,200);
+        assertThat(waiting.at("/stagedSafety/safetyActionId")).isEqualTo(staged.get("safetyActionId"));
+        assertThat(waiting.path("cards").size()).isZero();
+        assertThat(waiting.path("authorityRevision").asString()).isEqualTo("2");
+        assertThat(waiting.path("pendingActionId").isString()).isTrue();
+        supply(9,card(3));
+        assertThat(home(path,null,200).path("cards").size()).isZero();
+        send(ADVANCE,command(2,0).put("safetyActionId",staged.get("safetyActionId").asString()),200);
+        assertThat(home(path,null,200).at("/cards/0/productId").asString()).isEqualTo(user+"3");
+    }
+
+    @Test
     void homeSupplyFailureAndLockedModeDoNotReplaceSession() throws Exception {
         var create = fresh().put("mode","POPULAR");
         assertThat(home(SCOPE,create,503).path("code").asString()).isEqualTo("CARDS_NOT_READY");

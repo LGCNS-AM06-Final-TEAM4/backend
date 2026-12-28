@@ -1,4 +1,4 @@
-# GitHub Actions → AWS: 액세스 키 없이 OIDC 역할로 접근한다 (CLAUDE.md 6절)
+# GitHub Actions → AWS: 액세스 키 없이 OIDC 역할로만 접근한다. 액세스 키를 만들거나 GitHub Secrets에 넣지 않는다
 # GitHub가 "이 워크플로는 이 레포 · 이 브랜치에서 돌고 있다"는 토큰을 주면, AWS가 그걸 보고 역할을 빌려준다.
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -92,11 +92,11 @@ data "aws_iam_policy_document" "github_ecs_deploy" {
     resources = [for s in aws_ecs_service.service : s.id]
   }
 
-  # 새 태스크 정의에 기존 실행 역할을 그대로 넘기려면 필요. ECS 태스크에만 넘길 수 있다
+  # 새 태스크 정의에 기존 실행 역할 · 태스크 역할을 그대로 넘기려면 필요. ECS 태스크에만 넘길 수 있다
   statement {
-    sid       = "PassEcsExecutionRoles"
+    sid       = "PassEcsRoles"
     actions   = ["iam:PassRole"]
-    resources = [for r in aws_iam_role.ecs_execution : r.arn]
+    resources = concat([for r in aws_iam_role.ecs_execution : r.arn], aws_iam_role.combination_task[*].arn, aws_iam_role.identity_task[*].arn)
 
     condition {
       test     = "StringEquals"

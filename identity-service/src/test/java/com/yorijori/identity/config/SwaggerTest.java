@@ -23,6 +23,7 @@ class SwaggerTest extends TestJwtProperties {
     private static final String LOGOUT = "$.paths['/api/v1/auth/logout'].post";
     private static final String USER_BATCH = "$.paths['/internal/v1/users/batch'].post";
     private static final String MY_PROFILE = "$.paths['/api/v1/users/me'].get";
+    private static final String PROFILE_UPDATE = "$.paths['/api/v1/users/me'].patch";
     private static final String NICKNAME = "$.paths['/api/v1/users/nickname-availability'].get";
 
     @Nested
@@ -104,6 +105,23 @@ class SwaggerTest extends TestJwtProperties {
                     .andExpect(jsonPath(MY_PROFILE + ".responses['401'].description", containsString("UNAUTHORIZED")))
                     .andExpect(jsonPath(MY_PROFILE + ".responses['500'].description",
                             containsString("INTERNAL_ERROR")));
+        }
+
+        @Test
+        void documentsProfileUpdateAsForm() throws Exception {
+            String form = "$.components.schemas.ProfileUpdateRequest";
+            mockMvc.perform(get("/v3/api-docs"))
+                    .andExpect(jsonPath(PROFILE_UPDATE + ".summary").value("API-ID-006 내 프로필 수정"))
+                    .andExpect(jsonPath(PROFILE_UPDATE + ".requestBody.content['multipart/form-data'].schema.$ref")
+                            .value("#/components/schemas/ProfileUpdateRequest"))
+                    .andExpect(jsonPath(form + ".properties.nickname.type").value("string"))
+                    .andExpect(jsonPath(form + ".properties.profileImage.format").value("binary"))
+                    .andExpect(jsonPath(form + ".required").doesNotExist())
+                    .andExpect(jsonPath(PROFILE_UPDATE + ".parameters").doesNotExist())
+                    .andExpect(jsonPath(PROFILE_UPDATE + ".responses['409'].description",
+                            containsString("NICKNAME_DUPLICATED")))
+                    .andExpect(jsonPath(PROFILE_UPDATE + ".responses['413'].description",
+                            containsString("IMAGE_TOO_LARGE")));
         }
 
         @Test

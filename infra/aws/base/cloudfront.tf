@@ -121,6 +121,15 @@ resource "aws_cloudfront_distribution" "main" {
     # 캐시하지 않음 + Host를 뺀 모든 요청 헤더(Authorization 포함) · 쿠키 · 쿼리 전달
     cache_policy_id          = local.cf_cache_policy_caching_disabled
     origin_request_policy_id = local.cf_origin_request_all_viewer_except_host
+
+    # WAF를 켰을 때만: 진짜 사용자 IP를 헤더에 넣는다 (waf.tf)
+    dynamic "function_association" {
+      for_each = aws_cloudfront_function.viewer_ip
+      content {
+        event_type   = "viewer-request"
+        function_arn = function_association.value.arn
+      }
+    }
   }
 
   dynamic "ordered_cache_behavior" {

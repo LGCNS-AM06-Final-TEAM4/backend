@@ -36,9 +36,33 @@ public class HomeController {
         return ok(service.summary(ServiceRequestAuth.member(request)));
     }
 
+    @GetMapping("/cards")
+    public ResponseEntity<?> cards(HttpServletRequest request) {
+        String user = ServiceRequestAuth.member(request);
+        Cards query;
+        try {
+            query = OnboardingController.INPUT.treeToValue(parameters(request), Cards.class);
+            query.validate();
+        } catch (JacksonException | IllegalArgumentException e) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
+        }
+        return ok(service.cards(user, query));
+    }
+
     @GetMapping("/products")
     public ResponseEntity<?> products(HttpServletRequest request) {
         String user = ServiceRequestAuth.member(request);
+        Products query;
+        try {
+            query = OnboardingController.INPUT.treeToValue(parameters(request), Products.class);
+            query.validate();
+        } catch (JacksonException | IllegalArgumentException e) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
+        }
+        return ok(service.products(user, query));
+    }
+
+    private JsonNode parameters(HttpServletRequest request) {
         var params = OnboardingController.INPUT.createObjectNode();
         request.getParameterMap().forEach((key, values) -> {
             if (values.length != 1) throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
@@ -48,14 +72,7 @@ public class HomeController {
             else if ("size".equals(key) && value.matches("[0-9]{1,3}")) params.put(key, Integer.parseInt(value));
             else params.put(key, value);
         });
-        Products query;
-        try {
-            query = OnboardingController.INPUT.treeToValue(params, Products.class);
-            query.validate();
-        } catch (JacksonException | IllegalArgumentException e) {
-            throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
-        }
-        return ok(service.products(user, query));
+        return params;
     }
 
     @PutMapping(value = "/sessions/current/scope", consumes = "application/json")
