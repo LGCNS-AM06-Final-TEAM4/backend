@@ -87,7 +87,8 @@ def card_job(db, backend: Jobs, row, *, field="_cardJob") -> Job | None:
     return job
 
 
-def current_cards(db, backend, row):
+def current_cards(db, backend, row) -> tuple[Card, ...] | None:
+    """None: no finished cards for the current conditions. (): finished, but no dish fits them."""
     job = card_job(db, backend, row)
     if job and job.status == "CANCELED" and job.snapshot.revision == row.revision:
         job = card_job(db, backend, row, field="_lastSuccessfulCardJob")
@@ -97,12 +98,9 @@ def current_cards(db, backend, row):
         or job.status != "SUCCEEDED"
         or job.snapshot.revision != row.revision
     ):
-        return ()
+        return None
     indexed = {card.type: card for card in job.cards}
-    if (
-        len(job.cards) != 4
-        or set(indexed) != set(TYPES)
-        or len({card.eventCardId for card in job.cards}) != 4
-    ):
-        return ()
-    return tuple(indexed[k] for k in TYPES)
+    # There can be fewer than four cards when the conditions leave fewer dishes.
+    if not len(job.cards) == len(indexed) == len({card.eventCardId for card in job.cards}):
+        return None
+    return tuple(indexed[k] for k in TYPES if k in indexed)

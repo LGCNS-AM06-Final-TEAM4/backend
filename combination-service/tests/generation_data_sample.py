@@ -69,7 +69,7 @@ def source():
             key: {"name": name, "quantity": quantity, "unit": unit, "allergenCodes": allergens}
             for key, (_, name, quantity, unit, _, allergens) in PRODUCTS.items()
         },
-        "situations": [{"title": "친구 초대 집들이", "recipeIds": ["R-SALMON", "R-JAM"]}],
+        "situations": [{"title": "비 오는 날 별미", "recipeIds": ["R-SALMON", "R-JAM"]}],
         "sourceRecipes": 7, "excludedRecipes": {"INGREDIENT_NOT_LINKED": 2},
     })
 
