@@ -119,6 +119,20 @@ DIET_WORDS = frozenset({"글루텐", "비건", "채식"})
 # either. A fish allergy stays a fish allergy.
 EXCLUDED_AS = {"생선": "해산물", "생선류": "해산물"}
 
+# Foods an exclusion covers although their names do not have its word.
+COVERED_FOODS = {
+    "젓갈": ("새우젓", "명란", "창난", "오징어젓", "낙지젓", "어리굴젓"),
+    "햄": ("스팸", "리챔", "런천미트"),
+    "초콜릿": ("초코", "코코아"),
+    "초콜렛": ("초콜릿", "초코", "코코아"),
+    "멸치육수": ("멸치", "다시팩"),
+}
+
+
+def with_covered_foods(excludes) -> set[str]:
+    return {compact(term) for term in excludes}.union(*(COVERED_FOODS.get(compact(term), ()) for term in excludes))
+
+
 # Catalog may label a product with only the group ("CRUSTACEAN") or only a member ("SHRIMP").
 ALLERGEN_GROUPS: dict[str, frozenset[str]] = {
     "CRUSTACEAN": frozenset({"SHRIMP", "CRAB"}),

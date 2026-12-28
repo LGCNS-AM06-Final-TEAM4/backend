@@ -94,6 +94,16 @@ DISH_KINDS = {
     "파스타": ("파스타", "스파게티"),
     "스파게티": ("파스타", "스파게티"),
 }
+# Requests wider than one dish: no recipe is called that, so each card gets another dish of the kind.
+GRILLED_MEAT = (("삼겹살", "삼겹살구이"), ("목살구이",), ("스테이크",), ("닭꼬치", "닭구이"))
+BARBECUE = (("삼겹살", "삼겹살구이"), ("목살구이",), ("닭꼬치", "꼬치"), ("새우구이",))
+WARM_SOUP = (("김치찌개",), ("된장찌개",), ("부대찌개",), ("어묵탕", "전골"))
+MEAT_DISH = (("불고기",), ("제육볶음",), ("스테이크",), ("갈비찜", "수육"))
+DISH_GROUPS = {
+    "바베큐": BARBECUE, "바비큐": BARBECUE, "고기구이": GRILLED_MEAT, "국물": WARM_SOUP, "국물요리": WARM_SOUP,
+    "고기": MEAT_DISH, "고기요리": MEAT_DISH,
+    "호박디저트": (("단호박푸딩", "호박푸딩"), ("단호박양갱",), ("단호박머핀",), ("단호박케이크",)),
+}
 # A word that ends like this names a cooked dish, not something to buy.
 DISH_ENDING = re.compile(
     r".(?:국|(?<!설)탕|찌개|전골|찜|볶음|구이|조림|무침|전|밥|죽|파스타|스파게티|피자|샐러드|샌드위치|스테이크|"

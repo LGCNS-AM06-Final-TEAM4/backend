@@ -198,7 +198,11 @@ EXCLUSION = r"(?:빼(?!지|빼로|로)|제외(?!하지)|(?:못|(?<!(?<!우)동)�
 NON_TERMS = {"원", "만원", "천원", "건", "거", "거라", "것", "것은", "거는"}
 # Looser ways to turn a food down. They are also said about people, places and times, so
 # is_food() or NOT_FOOD decides what the word before them is.
-REJECTION = re.compile(GROUP + r"\s*(말고|싫|안\s*(?:돼|되|됩)|(?:먹으면|들어가면|넣으면)\s*안|대신|아니라|없이)")
+REJECTION = re.compile(
+    GROUP
+    # "고수는 많이 넣으면 싫어"
+    + r"\s*(?:(?:(?:많이|너무|조금만?)\s*)*(?:먹으면|들어가면|들어\s*있으면|넣으면|많으면)\s*(?=싫))?(말고|싫|안\s*(?:돼|되|됩)|(?:먹으면|들어가면|넣으면)\s*안|대신|아니라|없이)"
+)
 # "설탕은 안 넣을래", "소금 안 들어간 식단". "안 넣어도 돼" leaves it open.
 NOT_PUT_IN = re.compile(
     GROUP + r"\s*(?:(?:절대|전혀|아예|되도록|가능하면|웬만하면)\s*)?"
@@ -312,6 +316,8 @@ def rejected_foods(text):
             if ("안" in cue or cue == "싫") and not word.endswith(PARTICLE_LIKE):
                 word = re.sub(r"도$", "", word)  # "저도 안 돼" is no food either
             word = without_particle(word)
+            if NOT_AN_INGREDIENT.fullmatch(word):  # "많이 먹으면 싫어"
+                continue
             instead = cue in ("대신", "아니라", "없이")
             strict = instead or cue.startswith("안") and not marked
             # "전 대신" is a dish, but "전 안 돼요" can be a short "저는".
@@ -623,6 +629,8 @@ KIND_OF_FOOD = re.compile(
 )
 # "국물 요리" and "호박 디저트" say what the dish is made of, though no allergen or dish has that name.
 MADE_FROM = frozenset({"국물", "채소", "야채", "과일", "버섯", "호박", "단호박", "감자", "고구마", "전"})
+# "술안주", "기본 식재료", "홈파티", "크리스마스 이브"
+NO_DISH_ENDING = re.compile(r"(?:안주|재료|파티|모임|이브|연휴|캠핑장)$")
 KITCHEN = re.compile(r"불|오븐|전자레인지|에어프라이어|버너|설거지")
 
 
@@ -655,7 +663,7 @@ def is_wanted(word, text):
 def names_a_dish(word):
     """"명절 음식", "가벼운 간식" and "보드게임" are no dishes, "전복 요리" is one."""
     *before, last = word.split() or [""]
-    if KIND_OF_FOOD.fullmatch(word):
+    if KIND_OF_FOOD.fullmatch(word) or NO_DISH_ENDING.search(word):
         return False
     if KIND_OF_FOOD.fullmatch(last):
         return any(
