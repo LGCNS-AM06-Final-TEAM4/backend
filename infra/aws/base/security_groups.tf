@@ -10,7 +10,7 @@
 locals {
   # 누가 누구를 부르나: 받는 쪽 = [부르는 쪽]. 새 호출을 만들면 받는 쪽 줄에 부르는 쪽 이름만 더한다.
   # 서비스는 gateway가 넣은 X-User-Id를 그대로 믿는다. 그래서 실제로 부르는 서비스만 적는다.
-  # eureka · config는 여기에 적지 않는다 (공용 그룹이 붙은 태스크는 모두 부를 수 있다)
+  # eureka · config는 여기에 적지 않는다 (공용 그룹이 붙은 태스크와 combination이 모두 부를 수 있다)
   service_callers = {
     "identity-service"    = ["gateway", "community-service"]
     "catalog-service"     = ["gateway", "order-service", "preference-service", "combination-service"]
@@ -165,9 +165,21 @@ resource "aws_vpc_security_group_ingress_rule" "platform_from_ecs" {
   description                  = "ECS tasks to ${each.key}"
 }
 
+# combination은 공용 그룹이 없어서 eureka · config로 가는 길을 따로 연다. 없으면 넓은 규칙을 끈 뒤 combination이 뜨지 못한다
+resource "aws_vpc_security_group_ingress_rule" "platform_from_combination" {
+  for_each = var.run_stage_enabled ? toset(["eureka-server", "config-server"]) : []
+
+  security_group_id            = local.service_sg_ids["platform"]
+  referenced_security_group_id = local.service_sg_ids["combination-service"]
+  ip_protocol                  = "tcp"
+  from_port                    = var.services[each.key]
+  to_port                      = var.services[each.key]
+  description                  = "combination to ${each.key}"
+}
+
 # ---------- combination (③단계) ----------
 # 공용 그룹을 붙이지 않는다. 공용 그룹끼리 모두 허용하는 규칙(넓은 규칙 2/5)이 남아 있어서, 붙이면 다른 서비스도 combination을 부를 수 있다.
-# RDS · ElastiCache · 밖으로 가는 길은 아래에서 따로 연다.
+# RDS · ElastiCache · 밖으로 가는 길은 아래에서, platform으로 가는 길은 위의 platform_from_combination에서 따로 연다.
 # 넓은 규칙 3/5 · 4/5: "부르는 쪽" 그룹과 그 규칙. service_call이 대신한다
 resource "aws_security_group" "combination_client" {
   count = var.run_stage_enabled && var.wide_service_rules_enabled ? 1 : 0

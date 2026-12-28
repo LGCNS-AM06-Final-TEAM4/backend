@@ -397,6 +397,7 @@ resource "aws_ecs_service" "service" {
     aws_vpc_security_group_ingress_rule.service_call,
     aws_vpc_security_group_ingress_rule.gateway_from_alb,
     aws_vpc_security_group_ingress_rule.platform_from_ecs,
+    aws_vpc_security_group_ingress_rule.platform_from_combination,
   ]
 
   tags = { Service = each.key }
