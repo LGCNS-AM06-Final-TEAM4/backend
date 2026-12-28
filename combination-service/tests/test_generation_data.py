@@ -392,6 +392,29 @@ def test_missing_catalog_data_fails_the_job(flow, data_file, monkeypatch, handle
     assert (status["status"], status["errorCode"], status["resultId"]) == ("FAILED", code, None)
 
 
+@pytest.mark.parametrize(("text", "conditions", "count"), [
+    ("집들이 4명", {}, 4),
+    ("집들이 4명", {"allergens": ["새우"]}, 2),  # no kimchi
+    ("집들이 4명 김치찌개", {"excludes": ["돼지고기"]}, 1),
+    ("집들이 4명 김치찌개", {"allergens": ["새우"]}, 0),
+    ("홈베이킹 4명", {"allergens": ["우유", "계란", "복숭아"]}, 0),
+    ("빵 구울 거야 2명", {}, 0),  # nothing to bake in this data
+])
+def test_every_card_shown_leads_to_a_combination(
+    flow, data_file, monkeypatch, text, conditions, count  # noqa: F811
+):
+    client, _, repo, candidates, _, _ = real_flow(flow, data_file, monkeypatch)
+    path, cards = cards_for(client, text, **conditions)
+    # No card is a finished answer, not "still working" (404) and not a failure to retry.
+    response = client.get(path + "/event-cards")
+    assert (response.status_code, len(response.json()["data"]["cards"])) == (200, count)
+    for card in cards.values():
+        accepted = accept(client, path, card)
+        assert accepted.status_code == 202, accepted.text
+        assert asyncio.run(run_one(repo, candidates))
+        assert status_of(client, accepted)["status"] == "SUCCEEDED"
+
+
 def test_worker_does_not_buy_an_unlabeled_product_that_names_a_shellfish(
     flow, data_file, monkeypatch  # noqa: F811
 ):
@@ -419,15 +442,14 @@ def test_worker_does_not_buy_an_unlabeled_product_that_names_a_shellfish(
         assert expected in {row["productId"] for row in bought}
 
 
-def test_no_matching_recipe_or_data_file_is_503(flow, data_file, monkeypatch):  # noqa: F811
+def test_missing_data_file_is_503(flow, data_file, monkeypatch):  # noqa: F811
     client, *_ = real_flow(flow, data_file, monkeypatch)
-    path, cards = cards_for(client, "집들이 4명 김치찌개", allergens=["새우"])
+    path, cards = cards_for(client, "집들이 4명 김치찌개")
 
     def code():
-        response = accept(client, path, cards["DEFAULT"])
+        response = accept(client, path, cards["DUDU_PICK"])
         return response.status_code, response.json()["error"]["code"]
 
-    assert code() == (503, "GENERATION_INPUT_NOT_READY")
     client.app.state.settings.generation_data_path = str(data_file.parent / "missing.json")
     assert code() == (503, "GENERATION_INPUT_NOT_READY")
     client.app.state.settings.generation_data_path = ""

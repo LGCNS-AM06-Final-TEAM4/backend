@@ -109,7 +109,8 @@ def test_baking_is_never_answered_with_a_meal():
 
 def test_other_situations_are_filled_up_to_four_different_dishes():
     assert cards("데이트", excludes=["크림"]) == ["녹차샐러드", "김치찌개", "두부조림", "소고기미역국"]
-    assert cards("처음 듣는 상황") == ["김치찌개", "두부조림", "소고기미역국", "토마토파스타"]
+    # 토마토파스타 without pasta does not come back as a spare either.
+    assert cards("처음 듣는 상황") == ["김치찌개", "두부조림", "소고기미역국", "녹차샐러드"]
 
 
 def test_repeated_name_does_not_move_a_popular_dish_back():
@@ -181,8 +182,7 @@ def test_cards_name_the_dish_they_lead_to():
     for card in named:
         built = KITCHEN.build(card, snap.conditions, "COOK")
         assert card.title.endswith(built["recipe"]["recipeId"])
-    ready = snapshot("PREPARED")
-    assert with_menus(plain, lambda kind: KITCHEN.menu(kind, ready.conditions, "PREPARED")) == plain
+    assert with_menus(plain, lambda kind: None) == ()
     assert EventRuntime().recipes() is None
 
 
@@ -253,6 +253,18 @@ def test_fewer_dishes_mean_fewer_cards(dishes):
     assert [card.title.split(" · ")[-1] for card in named] == ["공갈빵", "복숭아화채"]
     for card in named:
         assert card.title.endswith(menu.build(card, conditions, "COOK")["recipe"]["recipeId"])
+
+
+def test_requested_bakes_that_are_possible_are_kept():
+    menu = kitchen(
+        ("현미쿠키", ["현미가루"], {"auto": False}), ("케이크", ["박력분", "달걀"], {"auto": False}),
+        ("공갈빵", ["현미가루"], {"auto": False}), ("복숭아화채", ["복숭아"], {"auto": False}),
+    )
+    assert cards("홈베이킹", dishes=["쿠키", "케이크"], kitchen=menu)[0] is not None
+    # Only the cake is impossible, so the cookies stay and nothing else takes their place.
+    assert set(cards("홈베이킹", ["비건"], dishes=["쿠키", "케이크"], kitchen=menu)) == {"현미쿠키"}
+    # A meal is still never offered in part.
+    assert cards("생일", dishes=["불고기", "없는요리"]) == [None] * 4
 
 
 @pytest.mark.parametrize(("text", "count"), [

@@ -86,6 +86,13 @@ def test_selection(cards_api):
     # Conditions can leave fewer than four dishes.
     store.rows[jid] = replace(job, status="SUCCEEDED", cards=cards[1::-1])
     assert c.get(path).json()["data"]["cards"] == [x.model_dump(mode="json") for x in cards[:2]]
+    # None fits: finished with nothing to choose, which is not the same as "not ready".
+    store.rows[jid] = replace(job, status="SUCCEEDED", cards=())
+    assert c.get(path).json()["data"]["cards"] == []
+    with sessions() as db, pytest.raises(Problem, match="EVENT_CARD_NOT_FOUND"):
+        selected_card(db, store, "user-a", rid, cards[0].eventCardId)
+    store.rows[jid] = replace(job, status="FAILED", cards=())
+    assert c.get(path).status_code == 404
     store.rows[jid] = replace(job, status="SUCCEEDED", cards=cards[::-1])
     data = c.get(path).json()["data"]
     assert data["utterance"] == "집들이 4명"

@@ -239,7 +239,10 @@ class GenerationData:
         chosen = [row for place in zip_longest(*options) for row in place if row is not None]
         if known and known.baking:  # A meal is no answer to "I want to bake".
             return self._turn(chosen, turn) if chosen else None
-        automatic = [recipe for recipe in recipes if recipe.autoPick]
+        automatic = [
+            recipe for recipe in recipes
+            if recipe.autoPick and self._made_of(compact(recipe.name), recipe)
+        ]
         title = compact(situation)
         pool = {
             key for row in self.source.situations
@@ -251,13 +254,17 @@ class GenerationData:
 
     def _for_menu(self, word, recipes):
         """Recipes for a dish of the situation: the plain one, then the ones fit to be suggested."""
-        needed = re.compile(MADE_OF.get(word, ""))
         found = [
             recipe for recipe in self._ranked(recipes)
-            if compact(recipe.name).endswith(word)
-            and any(needed.search(compact(line.name)) for line in recipe.lines)
+            if compact(recipe.name).endswith(word) and self._made_of(word, recipe)
         ]
         return sorted(found, key=lambda r: (compact(r.name) != word, not r.autoPick))
+
+    @staticmethod
+    def _made_of(dish, recipe):
+        """False when the source left out the food that makes the dish, like the pasta of a 파스타."""
+        needed = [re.compile(food) for name, food in MADE_OF.items() if dish.endswith(name)]
+        return all(any(food.search(compact(line.name)) for line in recipe.lines) for food in needed)
 
     @staticmethod
     def _ranked(recipes):
@@ -298,8 +305,11 @@ class GenerationData:
             selected = [self._for_dish(dish, recipes, turn) for dish in dishes]
             known = find_situation(conditions["situation"])
             if None in selected and known and known.baking:
-                # No vegan cake exists: offer what can be baked. The card title names the dish.
-                selected = [self._for_situation(conditions["situation"], recipes, turn)]
+                # Bake the requested dishes that are possible. Only when none is (no vegan cake
+                # exists), offer another one. The card title names the dish.
+                selected = [recipe for recipe in selected if recipe] or [
+                    self._for_situation(conditions["situation"], recipes, turn)
+                ]
         else:
             selected = [self._for_situation(conditions["situation"], recipes, turn)]
         # Never silently drop or replace a dish the user asked for.

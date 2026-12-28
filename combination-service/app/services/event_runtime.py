@@ -69,8 +69,8 @@ def generate_cards(snapshot: Snapshot) -> tuple[Card, ...]:
 def with_menus(cards, menu_of):
     """Say which dish a card leads to, with one card for each dish.
 
-    Strict conditions can leave fewer than four dishes. Fewer cards are shown then, not the same
-    dish again. Without recipe data the cards keep their general text.
+    Strict conditions can leave fewer than four dishes, or none. Only as many cards are shown, not
+    the same dish again and never a card that leads nowhere.
     """
     dishes = {}
     for card in cards:
@@ -79,7 +79,7 @@ def with_menus(cards, menu_of):
     return tuple(
         card.model_copy(update={"title": f"{card.title} · {menu}"})
         for menu, card in dishes.items()
-    ) or cards
+    )
 
 
 class EventRuntime:
@@ -136,7 +136,8 @@ class EventRuntime:
     def execute(self, engine, job_id: UUID, snapshot: Snapshot):
         try:
             cards = generate_cards(snapshot)
-            if menu := getattr(self.recipes(), "menu", None):
+            # Without recipe data, and for ready meals until WBS 3.4.7, the text stays general.
+            if snapshot.cook_mode == "COOK" and (menu := getattr(self.recipes(), "menu", None)):
                 cards = with_menus(
                     cards, lambda kind: menu(kind, snapshot.conditions, snapshot.cook_mode)
                 )

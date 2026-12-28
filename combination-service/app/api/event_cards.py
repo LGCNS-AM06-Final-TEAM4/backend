@@ -61,7 +61,8 @@ def chips(conditions):
 @router.get(PATH)
 def get_cards(requestId: UUID, request: Request, user: User, db: DB):
     row = owned(db, requestId, user)
-    if not row.payload.get("_cardJob") or not (cards := current_cards(db, jobs(request), row)):
+    cards = current_cards(db, jobs(request), row) if row.payload.get("_cardJob") else None
+    if cards is None:
         raise Problem(404, "EVENT_CARDS_NOT_READY")
     return ok(
         {
@@ -77,7 +78,7 @@ def selected_card(db, backend, user: str, request_id: UUID, event_card_id: str):
     row = owned(db, request_id, user, True)
     if row.payload["status"] != "CONFIRMED":
         raise Problem(409, "CONDITIONS_NOT_CONFIRMED")
-    for card in current_cards(db, backend, row):
+    for card in current_cards(db, backend, row) or ():
         if card.eventCardId == event_card_id:
             return card, row.revision, deepcopy(row.payload["conditions"])
     raise Problem(404, "EVENT_CARD_NOT_FOUND")
