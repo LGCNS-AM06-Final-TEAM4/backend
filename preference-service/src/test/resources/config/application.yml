@@ -1,0 +1,4 @@
+# 운영 application.yml 위에 이 값만 덮어쓴다. 같은 경로(src/test/resources/application.yml)에 두면 운영 설정 전체를 가린다.
+# 이벤트를 쓰는 테스트만 events.enabled=true로 다시 켠다.
+events:
+  enabled: false
