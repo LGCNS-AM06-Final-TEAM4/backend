@@ -805,6 +805,8 @@ def test_model_does_not_guess_how_many_people(text, guess, count):
     ("친구는 새우 알러지고 나는 새우 괜찮고 게 알러지야", ["새우", "게"]),  # two people
     ("새우 알러지 있어. 새우는 괜찮은 줄 알았어", ["새우"]),
     ("넷이서 먹는데 한 명이 땅콩 알레르지가 있대", ["땅콩"]),
+    ("넷이서 먹는데 한 명이 땅콩알로지가 있대", ["땅콩"]),
+    ("땅콩 알로지는 없어", []),
 ])
 def test_an_allergy_said_aloud_is_read(text, allergens):
     rules = extract_rules(text, TODAY)

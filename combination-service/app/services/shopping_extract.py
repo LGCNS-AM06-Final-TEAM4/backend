@@ -161,7 +161,7 @@ def parse_date(text, today):
 
 TERM = r"[가-힣a-zA-Z]+"
 GROUP = rf"({TERM}(?:(?:\s*[,/]\s*|와\s+|과\s+|랑\s+){TERM})*)"
-ALLERGY = r"(?:알(?:레르기|레르지|레지|러기|러지|러쥐)|앨러지)"  # also as speech is written down
+ALLERGY = r"(?:알(?:레르기|레르지|레지|러기|러지|러쥐|로지)|앨러지)"  # also as speech is written down
 NEGATION = r"(?:는|은|가|이)?\s*(?:전혀\s*)?(?:없|아니)[가-힣]*"
 # Only split fully recognized lists. 과 can also be part of 사과 or 밀과자.
 ALLERGY_NAME = (
