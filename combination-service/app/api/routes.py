@@ -3,10 +3,14 @@ from fastapi import APIRouter
 from app.core.config import get_settings
 from app.schemas import CombinationHealthResponse
 
-router = APIRouter(prefix="/api/v1/combinations", tags=["combinations"])
+router = APIRouter(prefix="/api/v1/combinations", tags=["Combinations"])
 
 
-@router.get("/health", response_model=CombinationHealthResponse)
+@router.get(
+    "/health",
+    response_model=CombinationHealthResponse,
+    summary="Combination Service 도메인 헬스 체크",
+)
 async def combination_health() -> CombinationHealthResponse:
     """API-CMB 도메인 헬스 체크 엔드포인트."""
     settings = get_settings()
