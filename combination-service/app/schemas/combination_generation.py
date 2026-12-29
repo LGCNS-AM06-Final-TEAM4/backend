@@ -36,6 +36,10 @@ class SideCandidate(DetailModel):
     tags: list[Identifier] = Field(default_factory=list, max_length=30)
     ingredientNames: list[Identifier] = Field(default_factory=list, max_length=50)
     allergenCodes: list[Identifier] = Field(default_factory=list, max_length=30)
+    attributeLabels: dict[Identifier, Identifier] = Field(default_factory=dict)
+    ingredientIds: list[Identifier] = Field(default_factory=list)
+    dictionaryVersion: Identifier | None = None
+    catalogVersion: Identifier | None = None
 
 
 class CombinationGenerationInput(DetailModel):
