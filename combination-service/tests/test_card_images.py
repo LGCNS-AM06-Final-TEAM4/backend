@@ -9,6 +9,8 @@ from uuid import UUID
 
 import httpx
 import pytest
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.services.card_images import (
@@ -216,11 +218,11 @@ def test_the_gpu_server_has_a_daily_limit(cards):
     assert used_gpu(cards.sessions) == 3
 
 
-@pytest.mark.parametrize(("error", "used"), [
+@pytest.mark.parametrize(("error", "counted"), [
     (httpx.ConnectError("down"), 0),
     (httpx.ReadTimeout("slow"), 1),  # the server may have made it
 ])
-def test_a_refused_gpu_image_is_not_counted(shopping, error, used):
+def test_a_refused_gpu_image_is_not_counted(shopping, error, counted):
     def answer(request):
         raise error
 
@@ -230,7 +232,7 @@ def test_a_refused_gpu_image_is_not_counted(shopping, error, used):
         http=httpx.Client(transport=httpx.MockTransport(answer)),
     )
     make(sessions.kw["bind"], images, "job", SOUP)
-    assert used_gpu(sessions) == used
+    assert used_gpu(sessions) == counted
 
 
 def test_an_image_another_request_makes_is_waited_for(cards, monkeypatch):
@@ -271,6 +273,79 @@ def test_a_claim_of_a_stopped_server_ends(shopping, monkeypatch):
         monkeypatch.setattr("app.services.card_images.time", lambda: later)
         assert not images.is_claimed(db, SOUP)
         assert images.claim(db, SOUP, "next")
+
+
+def failing_saves(monkeypatch, broken):
+    """The database refuses the row of an image while broken(image) is true."""
+    merge = Session.merge
+
+    def refuse(self, row, **options):
+        if broken(row):
+            raise OperationalError("INSERT", {}, Exception("database is away"))
+        return merge(self, row, **options)
+
+    monkeypatch.setattr(Session, "merge", refuse)
+    monkeypatch.setattr("app.services.event_runtime.IMAGE_POLL_SECONDS", 0.01)
+
+
+def test_an_image_that_was_not_saved_is_saved_again(cards, monkeypatch):
+    refused, storage, calls = [], Storage(), []
+
+    def first_two_times(row):
+        refused.append(row.s3_key)
+        return refused.count(row.s3_key) <= 2 and row.s3_key == refused[0]
+
+    failing_saves(monkeypatch, first_two_times)
+    images = CardImages(settings(), http=servers(calls), storage=storage, openai=Writer())
+    shown, _ = cards(images)
+    assert {card["imageStatus"] for card in shown} == {"READY"}
+    assert refused.count(refused[0]) == 3
+    assert len(calls) == len(storage.files) == 4  # nothing was made or stored twice
+    with cards.sessions() as db:
+        assert {row.s3_key for row in db.query(CardImage)} == {f["Key"] for f in storage.files}
+
+
+def test_an_image_that_cannot_be_saved_does_not_stop_the_others(cards, monkeypatch):
+    refused = []
+
+    def always_the_first(row):
+        refused.append(row.s3_key)
+        return row.s3_key == refused[0]
+
+    failing_saves(monkeypatch, always_the_first)
+    monkeypatch.setattr("app.services.event_runtime.CLAIM_SECONDS", 0.5)
+    images = CardImages(settings(), http=servers([]), storage=Storage(), openai=Writer())
+    shown, _ = cards(images)
+    assert sorted(card["imageStatus"] for card in shown) == ["FAILED"] + ["READY"] * 3
+    with cards.sessions() as db:
+        assert db.query(CardImage).count() == 3
+        assert db.query(ImageClaim).count() == 0
+
+
+def test_a_late_image_is_dropped_when_another_request_took_over(cards, monkeypatch):
+    images = CardImages(settings(), storage=Storage(), openai=Writer(), http=servers([]))
+    monkeypatch.setattr("app.services.event_runtime.IMAGE_POLL_SECONDS", 0.01)
+    release, taken = images.release, []
+
+    def taken_over(db, owner, subject=None):  # The claim ran out and the other one is finished.
+        if subject and not taken:
+            taken.append(subject)
+            db.query(ImageClaim).filter_by(recipe_id=subject.recipe_id, scene=subject.scene).delete()
+            db.add(CardImage(
+                id="other", recipe_id=subject.recipe_id, scene=subject.scene, theme=subject.theme,
+                s3_key="images/other.png", status="UNREVIEWED", provider="gpu", prompt="p",
+                created_at=1.0,
+            ))
+            db.flush()
+        return release(db, owner, subject)
+
+    monkeypatch.setattr(images, "release", taken_over)
+    shown, _ = cards(images)
+    assert {card["imageStatus"] for card in shown} == {"READY"}
+    assert f"{CDN}/images/other.png" in {card["imageUrl"] for card in shown}
+    with cards.sessions() as db:
+        assert db.query(CardImage).filter_by(recipe_id=taken[0].recipe_id).count() == 1
+        assert db.query(CardImage).count() == 4
 
 
 def test_two_cards_with_the_same_image_make_it_once(shopping):

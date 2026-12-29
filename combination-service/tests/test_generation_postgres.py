@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, func, select, text
+from sqlalchemy import create_engine, event, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
@@ -1979,6 +1979,39 @@ def test_requests_for_the_same_image_make_it_once(pg_repo):
     assert sorted(calls) == ["cloudflare", "gpu"]
     with pg_repo.sessions() as db:
         assert db.scalar(select(func.count()).select_from(CardImage)) == 1
+        assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
+
+
+def test_a_late_image_is_not_saved_after_another_request_took_over(pg_repo, monkeypatch):
+    """The first request is still uploading when its claim runs out and a second one takes it."""
+    engine, uploading, second_done = pg_repo.sessions.kw["bind"], Event(), Event()
+    monkeypatch.setattr("app.services.event_runtime.IMAGE_POLL_SECONDS", 0.05)
+    answer = {"result": {"image": base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()}}
+
+    class SlowStorage(Storage):
+        def put_object(self, **file):
+            uploading.set()
+            assert second_done.wait(20)
+            super().put_object(**file)
+
+    def images(storage):
+        http = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=answer)))
+        return CardImages(image_settings(), http=http, storage=storage, openai=Writer())
+
+    slow, fast = SlowStorage(), Storage()
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(EventRuntime.make_images, engine, images(slow), "first", {"a": SOUP})
+        assert uploading.wait(20)
+        with pg_repo.sessions.begin() as db:
+            db.execute(update(ImageClaim).values(expires_at=0))
+        try:
+            EventRuntime.make_images(engine, images(fast), "second", {"b": SOUP})
+        finally:
+            second_done.set()
+        first.result(20)
+    assert len(slow.files) == len(fast.files) == 1
+    with pg_repo.sessions() as db:
+        assert db.scalars(select(CardImage.s3_key)).all() == [fast.files[0]["Key"]]
         assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
 
 

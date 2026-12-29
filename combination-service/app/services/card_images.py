@@ -285,8 +285,8 @@ class CardImages:
         return row is not None and row.expires_at > time()
 
     @staticmethod
-    def release(db: Session, owner: str, subject: Subject | None = None):
-        """End one claim of the owner, or all of them."""
+    def release(db: Session, owner: str, subject: Subject | None = None) -> bool:
+        """End one claim of the owner, or all of them. False when another request took it over."""
         ended = delete(ImageClaim).where(ImageClaim.owner == owner)
         if subject:
             recipe_id, scene, theme = subject.key
@@ -294,7 +294,7 @@ class CardImages:
                 ImageClaim.recipe_id == recipe_id, ImageClaim.scene == scene,
                 ImageClaim.theme == theme,
             )
-        db.execute(ended.execution_options(synchronize_session=False))
+        return db.execute(ended.execution_options(synchronize_session=False)).rowcount > 0
 
     def reserve_gpu(self, db: Session) -> str | None:
         """Take one of the GPU images of today, and return the day, or None when none is left.
@@ -338,9 +338,16 @@ class CardImages:
     def put(self, key: str, data: bytes, mime: str):
         if self._storage is None:
             import boto3  # Slow to load and only needed to store an image.
+            from botocore.config import Config
 
             # On ECS the SDK finds the task role by itself.
-            self._storage = boto3.client("s3", region_name=self.settings.aws_default_region)
+            self._storage = boto3.client(
+                "s3", region_name=self.settings.aws_default_region,
+                # Ends well before the claim on the image does.
+                config=Config(
+                    connect_timeout=5, read_timeout=15, retries={"total_max_attempts": 2}
+                ),
+            )
         owner = self.settings.s3_expected_bucket_owner
         self._storage.put_object(
             Bucket=self.settings.s3_image_bucket, Key=key, Body=data, ContentType=mime,
