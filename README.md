@@ -26,7 +26,7 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 | ASGI 서버 | Uvicorn `0.x` | 비동기 HTTP 서버 |
 | LLM | OpenAI (`gpt-5.4-mini` 기본, 작업별 모델 오버라이드 지원) | 자연어 해석, 상황 분석, 추천 컨셉 생성 (`LLM_MODE=mock/live`) |
 | 컨텍스트 추출 | LangExtract + Hybrid Extraction (Rule-based + LLM) | 자연어 정보 구조화 및 원문 추출 근거 확보 |
-| 음성 인식 (STT) | Whisper `medium` + 후처리 GPT-5.4 mini | GPU 없이 CPU 기반 음성 인식 |
+| 음성 인식 (STT) | OpenAI `gpt-4o-mini-transcribe` + 후처리 GPT-5.4 mini (`STT_BACKEND=openai` 기본), local Whisper `medium` (`STT_BACKEND=local` 기준선) | 이중화 STT 및 2단계 도메인 후보정 (기본 `STT_ENABLED=false`·`LLM_MODE=mock`, 상세: [combination-service/docs/stt.md](combination-service/docs/stt.md)) |
 | 이미지 생성 | FLUX.1 [schnell] via Cloudflare Workers AI | 자체 GPU 없이 외부 API로 추천 컨셉 이미지 생성 |
 | ORM / DB / 캐시 | SQLAlchemy 2.0 (PostgreSQL 18 `combination` 스키마), Valkey 8.1 | DB 매핑, 트랜잭션, 캐시/스트림 |
 | 랭킹 / 데이터 | Score-based Ranking, HTTPX | 상품 후보 적합도 계산 및 비동기 외부 호출 |

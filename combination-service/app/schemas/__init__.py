@@ -13,6 +13,9 @@ class CombinationHealthResponse(HealthResponse):
     model: str
     image_model: str
     whisper_model: str
+    stt_backend: str
+    stt_model: str
+    stt_postprocess_enabled: bool
 
 
 __all__ = ["CombinationHealthResponse", "HealthResponse"]
