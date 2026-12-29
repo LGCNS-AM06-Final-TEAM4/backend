@@ -60,7 +60,10 @@ class FoodMappingTest {
         ReflectionTestUtils.setField(swipe,"dictionary","d");
         ReflectionTestUtils.setField(swipe,"metadata","s");
         var settings = new RankingProperties("d","legacy",legacy,null,null);
-        return new PersonalPlanner(home, mock(CombinationContextRepository.class), swipe, settings, mapping(mode), json);
+        var activity = mock(CombinationContextRepository.class);
+        when(activity.signals(any(), anyLong(), any()))
+                .thenReturn(new CombinationContextRepository.Signals(List.of(), Map.of()));
+        return new PersonalPlanner(home, activity, swipe, settings, mapping(mode), json);
     }
 
     private HomeSupply.Query query(long epoch, long position) {

@@ -2,6 +2,7 @@ package com.yorijori.preference.service;
 
 import com.yorijori.preference.repository.ActivityRepository;
 import com.yorijori.preference.repository.ActivityRepository.*;
+import com.yorijori.preference.repository.CatalogReplicaRepository;
 import com.yorijori.preference.repository.CombinationContextRepository;
 import com.yorijori.preference.repository.CombinationContextRepository.Signal;
 import com.yorijori.preference.repository.ContributionRepository;
@@ -9,6 +10,7 @@ import com.yorijori.preference.repository.OnboardingRepository;
 import java.time.LocalDate;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -16,6 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class ActivityService {
     private static final int CHECKPOINT_INTERVAL = 32;
@@ -23,6 +26,7 @@ public class ActivityService {
     private final ContributionRepository contributions;
     private final CombinationContextRepository context;
     private final OnboardingRepository users;
+    private final CatalogReplicaRepository replicas;
     private final JsonMapper json;
 
     // 스와이프·홈·찜의 사용자 잠금과 쓰기 트랜잭션을 공유한다.
@@ -101,7 +105,9 @@ public class ActivityService {
         // 원본에서 채널별 유효일을 다시 선정해야 찜 해제로 밀려났던 8번째 날짜도 돌아온다.
         var groups = new EnumMap<Channel, Map<LocalDate,List<Signal>>>(Channel.class);
         for (var channel : Channel.values()) groups.put(channel, new TreeMap<>());
-        for (var s : context.signals(h.user(), h.epoch())) {
+        String dictionary = replicas.current().map(CatalogReplicaRepository.Applied::dictionary).orElse(null);
+        var signals = context.signals(h.user(), h.epoch(), dictionary);
+        for (var s : signals.items()) {
             var channel = switch (s.type()) {
                 case "PRICE_DISLIKE" -> Channel.PRICE;
                 case "GENERAL_MODAL" -> Channel.MODAL;
@@ -110,6 +116,10 @@ public class ActivityService {
             groups.get(channel).computeIfAbsent(s.date(), d -> new ArrayList<>()).add(s);
         }
         ObjectNode state = json.createObjectNode();
+        if (dictionary != null) state.put("dictionaryVersion",dictionary);
+        // 일별 집계는 당시 사전으로 거른 결과다. 사전이 다르거나 기록되지 않았으면 순번 기준으로만 쓴다.
+        boolean reusable = cp != null && dictionary != null
+                && dictionary.equals(cp.state().path("dictionaryVersion").asString(null));
         for (var channel : Channel.values()) {
             String key = channel.key + "Days";
             var previous = new HashMap<LocalDate,JsonNode>();
@@ -122,10 +132,10 @@ public class ActivityService {
                 }
             }
             var days = state.putArray(key);
-            groups.get(channel).forEach((date, signals) -> {
-                var bucket = previous.get(date);
+            groups.get(channel).forEach((date, observed) -> {
+                var bucket = reusable ? previous.get(date) : null;
                 if (bucket == null || changed.contains(date)) {
-                    var activity = new ContextActivity(signals, new HashSet<>(), json);
+                    var activity = new ContextActivity(observed, new HashSet<>(), json);
                     bucket = json.valueToTree(switch (channel) {
                         case GENERAL -> activity.general().dailyBuckets().get(0);
                         case PRICE -> activity.price();
@@ -136,7 +146,12 @@ public class ActivityService {
             });
             store.replace(h, channel, days);
         }
-        if (save) store.save(h, state);
+        if (save) {
+            store.save(h, state);
+            if (!signals.excluded().isEmpty()) {
+                log.info("사전 불일치 신호 제외 source=CHECKPOINT dictionary={} excluded={}", dictionary, signals.excluded());
+            }
+        }
     }
 
     private static void check(boolean valid) {
