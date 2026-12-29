@@ -39,7 +39,7 @@ LG CNS AM Inspire Camp 6기 최종 프로젝트 4조(리테일 도메인) **요�
 | 리전 | AWS 서울 (`ap-northeast-2`) 단일 리전 | 타 리전 미사용 |
 | 배포 구성 | ECS Fargate (8개 서비스, Config와 Eureka는 한 서비스), 비공개 ALB(Gateway 단일 진입), CloudFront(S3 OAC + VPC Origin `/api/*`), ECR(`IMMUTABLE` SHA), Secrets Manager | GPU 및 별도 AI 서버 미사용 |
 | IaC / CI/CD | Terraform (`bootstrap` state 버킷 + `base` 상시 스택) + GitHub Actions OIDC (`main` 브랜치 전용) | 고정 AWS 액세스 키 금지 |
-| 운영 시간 | 평일 `09:00~18:00` KST (RDS·NAT `08:40` 켜기 · `18:10` 끄기, ECS 태스크는 아침에 켜고 `18:00`에 끄기) | 외 시간 ECS 태스크 0개 및 NAT·RDS 중지 (Valkey 8.1은 상시 과금) |
+| 운영 시간 | 평일 `09:00~18:00` KST (RDS·NAT `08:40` 켜기 · `18:10` 끄기, ECS 태스크는 `08:45`부터 켜고 `18:00`에 끄기) | 외 시간 ECS 태스크 0개 및 NAT·RDS 중지 (Valkey 8.1은 상시 과금) |
 | 외부 AI 호출 | OpenAI API, Cloudflare Workers AI | `combination-service`가 NAT 경유 HTTPS 호출 |
 | 캐시 보안 | ElastiCache Valkey 8.1 TLS + AUTH (`transit_encryption_enabled = true`) | 로컬 `127.0.0.1` + `--requirepass`, 운영 ECS는 `REDIS_SSL_ENABLED=true`/`REDIS_SSL=true` + `REDIS_PASSWORD` 시크릿 |
 | 로컬 개발 | `docker compose` (`infra/local/`, `config -> eureka -> gateway -> 서비스`) | PostgreSQL 18, Valkey 8.1, `--profile all` 또는 서비스별 프로필 |
@@ -150,7 +150,7 @@ yorijori-backend/
 ```
 
 - **상시 스택**: AWS 서울(`ap-northeast-2`)에 8개 ECS Fargate 서비스(Config와 Eureka는 한 서비스), RDS PostgreSQL 18(6개 스키마), ElastiCache Valkey 8.1(TLS), Cloud Map(`yorijori.internal`)을 Terraform(`infra/aws/`)으로 관리합니다. 코드는 ① 기초(VPC · 보안 그룹 · ECR · Secrets Manager · GitHub OIDC · Cloud Map), ② 데이터(RDS · Valkey · RDS 켜기/끄기 예약), ③ 실행(ECS · ALB · CloudFront · NAT)으로 나뉘며, ②와 ③은 `data_stage_enabled`와 `run_stage_enabled`를 켜야 만들어집니다. 모니터링 서비스는 아직 없습니다.
-- **비용 절감 스케줄**: EventBridge Scheduler가 평일 `08:40 KST`에 RDS와 NAT를 켜고 `18:10 KST`에 끕니다(휴강 · 공휴일 제외, Valkey 8.1은 상시 과금). ECS 태스크는 GitHub Actions의 `morning-up`이 아침에 1개로 늘리고 `night-down`이 `18:00 KST`에 0개로 줄입니다(저장소 변수 `ECS_SCHEDULE_ENABLED`가 `true`일 때). `18:05 KST`에 EventBridge가 한 번 더 0개로 줄입니다.
+- **비용 절감 스케줄**: EventBridge Scheduler가 평일 `08:40 KST`에 RDS와 NAT를 켜고 `18:10 KST`에 끕니다(휴강 · 공휴일 제외, Valkey 8.1은 상시 과금). ECS 태스크는 EventBridge가 `08:45~08:55 KST`에 1개로 늘리고, GitHub Actions의 `night-down`이 `18:00 KST`에 0개로 줄입니다. `morning-up`은 아침 켜기의 예비입니다(GitHub Actions 예약은 저장소 변수 `ECS_SCHEDULE_ENABLED`가 `true`일 때). `18:05 KST`에 EventBridge가 한 번 더 0개로 줄입니다.
 
 ## 관련 문서
 

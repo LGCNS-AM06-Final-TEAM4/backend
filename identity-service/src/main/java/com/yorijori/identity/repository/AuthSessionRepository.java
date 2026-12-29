@@ -21,4 +21,9 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, String
             where s.refreshTokenHash = :hash and s.revokedAt is null and s.expiresAt > :now
             """)
     int revokeIfActive(@Param("hash") String refreshTokenHash, @Param("now") Instant now);
+
+    /** 모든 기기의 세션을 끊습니다. */
+    @Modifying
+    @Query("update AuthSession s set s.revokedAt = :now where s.user.userId = :userId and s.revokedAt is null")
+    void revokeAll(@Param("userId") String userId, @Param("now") Instant now);
 }

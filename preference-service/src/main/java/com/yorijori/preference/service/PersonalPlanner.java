@@ -9,6 +9,7 @@ import com.yorijori.preference.service.PersonalRanking.Product;
 import com.yorijori.preference.service.PersonalSelection.Pick;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -16,6 +17,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 @EnableConfigurationProperties(RankingProperties.class)
 class PersonalPlanner {
@@ -23,6 +25,7 @@ class PersonalPlanner {
     private final CombinationContextRepository activity;
     private final SwipeService swipe;
     private final RankingProperties settings;
+    private final FoodMapping foodMapping;
     private final JsonMapper json;
 
     // 빈 Optional은 준비 대기, 빈 계획은 실제 소진이다.
@@ -55,7 +58,10 @@ class PersonalPlanner {
         var signals = activity.signals(q.user(), q.epoch());
         if (signals.stream().anyMatch(s -> !dictionary.equals(s.dictionary()))) return Optional.empty();
         var engine = new PersonalRanking(new ContextActivity(signals, new HashSet<>(), json));
-        var mapped = settings.mapped(dictionary, favorites);
+        var scoring = foodMapping.scoring(view, favorites, state.likes());
+        boolean active = scoring.mode() == FoodMapping.Mode.ACTIVE;
+        Set<String> mapped = active ? Set.of() : settings.mapped(dictionary, favorites);
+        int observed = 0;
         var products = new ArrayList<Product>();
         boolean incomplete = false;
         for (var entry : view.personal().entrySet()) {
@@ -67,7 +73,13 @@ class PersonalPlanner {
                 incomplete = true;
                 continue;
             }
-            if (swipe.eligible(id, dictionary, item, safety)) products.add(product(id, item, mapped));
+            if (!swipe.eligible(id, dictionary, item, safety)) continue;
+            double bonus = scoring.dynamic(id);
+            if (bonus > 0) observed++;
+            products.add(product(id, item, mapped, active ? bonus : 0.0));
+        }
+        if (scoring.mode() == FoodMapping.Mode.OBSERVE) {
+            log.debug("온보딩 분류 관찰 version={} eligible={} matches={}", scoring.version(), products.size(), observed);
         }
         var popularity = view.popular().stream().map(i -> i.get("productId").asString()).toList();
         var selection = new PersonalSelection(view.state().version(), engine.rank(products),
@@ -81,16 +93,21 @@ class PersonalPlanner {
             }
             var p = pick.candidate().product();
             recent.add(p.category());
-            plan.put(p.id(), evidence(q, view, engine, pick, !mapped.isEmpty()));
+            var record = evidence(q, view, engine, pick, !mapped.isEmpty());
+            if (active && scoring.version() != null) {
+                record.put("mappingVersion", scoring.version()).put("onboardingPolicy", "dynamic-like-v1")
+                        .put("onboardingLikes", scoring.likes());
+            }
+            plan.put(p.id(), record);
         }
         return Optional.of(plan);
     }
 
-    private Product product(String id, JsonNode item, Set<String> mapped) {
+    private Product product(String id, JsonNode item, Set<String> mapped, double onboarding) {
         var attrs = new ArrayList<String>();
         item.get("attributeIds").forEach(a -> attrs.add(a.asString()));
         attrs.sort(CatalogVerifier::compareIds);
-        double onboarding = mapped.isEmpty() ? 0 : (double) attrs.stream().filter(mapped::contains).count()/mapped.size();
+        if (!mapped.isEmpty()) onboarding = (double) attrs.stream().filter(mapped::contains).count()/mapped.size();
         var sub = item.path("subcategoryId");
         var category = new Category(item.get("homeCategoryId").asString(), sub.isString() ? sub.asString() : null);
         return new Product(id, category, attrs, item.path("departmentId").asString(null),

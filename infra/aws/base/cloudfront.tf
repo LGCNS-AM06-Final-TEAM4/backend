@@ -73,6 +73,44 @@ resource "aws_cloudfront_function" "spa_rewrite" {
   EOT
 }
 
+# 모든 응답에 붙이는 보안 헤더. 추가 요금은 없다. gateway와 S3는 이 헤더를 보내지 않아서 여기 한 곳에서만 정한다
+#   - CORS는 넣지 않는다. /api의 CORS는 gateway가 붙이고(CORS_ALLOWED_ORIGINS), 화면과 이미지는 같은 주소라 필요 없다
+#   - Content-Security-Policy도 넣지 않는다. 화면이 부르는 주소(상품 이미지 등)를 모두 알기 전에 넣으면 화면이 깨질 수 있다
+#     TODO(team): FE와 주소 목록을 정하면 Report-Only로 먼저 넣는다
+resource "aws_cloudfront_response_headers_policy" "security" {
+  count = var.run_stage_enabled ? 1 : 0
+
+  name    = "${var.name}-security-headers"
+  comment = "Security headers for app, images and api"
+
+  security_headers_config {
+    # 1년 동안 HTTPS로만 접속. 기본 주소(*.cloudfront.net)를 쓰므로 하위 도메인과 preload는 넣지 않는다
+    strict_transport_security {
+      access_control_max_age_sec = 31536000
+      include_subdomains         = false
+      preload                    = false
+      override                   = true
+    }
+
+    # X-Content-Type-Options: nosniff
+    content_type_options {
+      override = true
+    }
+
+    # 다른 사이트가 우리 화면을 iframe에 넣지 못하게 한다. 우리 화면도 iframe을 쓰지 않는다
+    frame_options {
+      frame_option = "DENY"
+      override     = true
+    }
+
+    # 다른 사이트로 나갈 때 주소의 경로와 쿼리(로그인 code 등)를 보내지 않는다
+    referrer_policy {
+      referrer_policy = "strict-origin-when-cross-origin"
+      override        = true
+    }
+  }
+}
+
 resource "aws_cloudfront_distribution" "main" {
   count = var.run_stage_enabled ? 1 : 0
 
@@ -122,6 +160,8 @@ resource "aws_cloudfront_distribution" "main" {
     cache_policy_id          = local.cf_cache_policy_caching_disabled
     origin_request_policy_id = local.cf_origin_request_all_viewer_except_host
 
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.security[0].id
+
     # WAF를 켰을 때만: 진짜 사용자 IP를 헤더에 넣는다 (waf.tf)
     dynamic "function_association" {
       for_each = aws_cloudfront_function.viewer_ip
@@ -142,6 +182,8 @@ resource "aws_cloudfront_distribution" "main" {
       cached_methods         = ["GET", "HEAD"]
       compress               = true
       cache_policy_id        = local.cf_cache_policy_caching_optimized
+
+      response_headers_policy_id = aws_cloudfront_response_headers_policy.security[0].id
     }
   }
 
@@ -152,6 +194,8 @@ resource "aws_cloudfront_distribution" "main" {
     cached_methods         = ["GET", "HEAD"]
     compress               = true
     cache_policy_id        = local.cf_cache_policy_caching_optimized
+
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.security[0].id
 
     function_association {
       event_type   = "viewer-request"

@@ -108,6 +108,7 @@ locals {
           TRUST_GATEWAY       = "true"
           CATALOG_SERVICE_URL = local.catalog_uri
           ORDER_SERVICE_URL   = local.order_uri
+          # HOUSEHOLD_READ_URL · HOUSEHOLD_WRITE_URL(preference)을 넣을 때는 service_callers에도 combination을 더한다 (security_groups.tf)
           # LLM_MODE는 넣지 않아 기본값 mock. TODO(team): live로 바꿀 때 OPENAI_API_KEY 금고 키를 먼저 넣고 연결
         }, local.image_upload_env)
         secrets = [
@@ -127,6 +128,7 @@ locals {
           # order-service는 이 값이 없으면 기동하지 않는다
           svc == "order-service" ? { COMBINATION_SERVICE_URI = local.combination_uri } : {},
           svc == "catalog-service" ? local.catalog_search_env : {},
+          svc == "community-service" ? local.photo_env : {},
           svc == "identity-service" ? local.profile_image_env : {},
           lookup(var.service_extra_env, svc, {}), # 값이 정해지면 variables.tf에 적는다
         )
@@ -171,13 +173,11 @@ locals {
     memory_gb  = (sum([for s in local.ecs_services : s.memory]) + sum([for r in local.ecs_reserved : r.memory])) / 1024
   }
 
-  # combination은 전용 그룹만 쓰고, 부를 수 있는 gateway · order에는 "부르는 쪽" 그룹을 하나 더 붙인다 (security_groups.tf)
+  # 공용 그룹 + 자기 그룹. combination만 자기 그룹 하나를 쓴다. 누가 누구를 부르는지는 security_groups.tf의 service_callers
   ecs_security_groups = {
-    for svc in keys(local.ecs_services) : svc => (
-      svc == "combination-service" ? aws_security_group.combination[*].id : concat(
-        [aws_security_group.ecs.id],
-        contains(["gateway", "order-service"], svc) ? aws_security_group.combination_client[*].id : [],
-      )
+    for svc in keys(local.ecs_services) : svc => concat(
+      svc == "combination-service" ? [] : [aws_security_group.ecs.id],
+      [for name, id in local.service_sg_ids : id if name == svc],
     )
   }
 
@@ -223,7 +223,7 @@ resource "aws_cloudwatch_log_group" "ecs" {
 # ---------- 실행 역할 (서비스마다 따로) ----------
 # ECS가 태스크를 띄울 때 쓰는 역할: 자기 ECR 저장소에서 이미지 받기, 자기 로그 그룹에 쓰기, 자기 금고 읽기.
 # 서비스마다 나눠서 JWT 금고는 identity-service · gateway만, DB 비밀번호 금고는 그 서비스만 열 수 있게 한다.
-# 앱 코드가 AWS API를 부르는 태스크 역할(task role)은 ECS 서비스 중 combination-service(image_upload.tf)와 identity-service(profile_image.tf)만 있다.
+# 앱 코드가 AWS API를 부르는 태스크 역할(task role)은 ECS 서비스 중 combination-service(image_upload.tf) · community-service(photo_upload.tf) · identity-service(profile_image.tf)만 있다.
 data "aws_iam_policy_document" "ecs_task_execution_trust" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -301,6 +301,7 @@ resource "aws_ecs_task_definition" "service" {
   execution_role_arn       = aws_iam_role.ecs_execution[each.key].arn
   task_role_arn = lookup({
     "combination-service" = one(aws_iam_role.combination_task[*].arn)
+    "community-service"   = one(aws_iam_role.community_task[*].arn)
     "identity-service"    = one(aws_iam_role.identity_task[*].arn)
   }, each.key, null)
 
@@ -356,7 +357,7 @@ resource "aws_ecs_service" "service" {
   name            = each.key
   cluster         = aws_ecs_cluster.main[0].id
   task_definition = aws_ecs_task_definition.service[each.key].arn
-  desired_count   = 0 # 처음에는 0개. 아침에 늘리고 저녁에 0으로 줄이는 건 GitHub Actions
+  desired_count   = 0 # 처음에는 0개. 아침 · 저녁 켜고 끄기는 scheduler.tf와 GitHub Actions
   launch_type     = "FARGATE"
 
   network_configuration {
@@ -401,8 +402,13 @@ resource "aws_ecs_service" "service" {
     ignore_changes = [desired_count, task_definition]
   }
 
-  # 태스크가 밖(ECR API · Secrets Manager · 로그)으로 나갈 경로가 먼저 있어야 한다
-  depends_on = [aws_route.app_nat, aws_lb_listener.http, aws_iam_role_policy.ecs_execution]
+  # 태스크가 밖(ECR API · Secrets Manager · 로그)으로 나갈 경로와 서로 부를 규칙이 먼저 있어야 한다
+  depends_on = [
+    aws_route.app_nat, aws_lb_listener.http, aws_iam_role_policy.ecs_execution,
+    aws_vpc_security_group_ingress_rule.service_call,
+    aws_vpc_security_group_ingress_rule.gateway_from_alb,
+    aws_vpc_security_group_ingress_rule.platform_from_ecs,
+  ]
 
   tags = { Service = each.key }
 }

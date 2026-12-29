@@ -354,7 +354,7 @@ public class OrderRepository {
     /** 주문 내역 화면용 줄: 그룹 정보 + 그 그룹의 줄 하나. 그룹 순서(order_group_id) → 줄 순서(order_line_id). */
     public record HistoryLineRow(String orderId, String orderGroupId, String groupKind, String titleSnapshot,
                                  String combinationImageUrl, String productName, String productImageUrl,
-                                 java.math.BigDecimal lineTotal) {}
+                                 String role, java.math.BigDecimal lineTotal) {}
 
     /**
      * PAID 주문의 표시 항목을 결제 최신순(paid_at DESC, order_id DESC), 같은 주문 안은 일반 상품 → 조합(그룹 순) 순서로 limit개.
@@ -396,7 +396,7 @@ public class OrderRepository {
         return jdbc.sql("""
                         SELECT g.order_id, g.order_group_id, g.group_kind, g.title_snapshot,
                                pc.image_url AS combination_image, l.product_name_snapshot, l.image_url_snapshot,
-                               l.paid_line_total_krw
+                               l.role, l.paid_line_total_krw
                           FROM order_group g
                           JOIN order_line l ON l.order_group_id = g.order_group_id
                           LEFT JOIN purchased_combination pc ON pc.order_group_id = g.order_group_id
@@ -407,7 +407,7 @@ public class OrderRepository {
                 .query((rs, i) -> new HistoryLineRow(rs.getString("order_id"), rs.getString("order_group_id"),
                         rs.getString("group_kind"), rs.getString("title_snapshot"), rs.getString("combination_image"),
                         rs.getString("product_name_snapshot"), rs.getString("image_url_snapshot"),
-                        rs.getBigDecimal("paid_line_total_krw")))
+                        rs.getString("role"), rs.getBigDecimal("paid_line_total_krw")))
                 .list();
     }
 }

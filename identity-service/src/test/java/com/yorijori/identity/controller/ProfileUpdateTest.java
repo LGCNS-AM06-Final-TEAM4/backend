@@ -422,8 +422,9 @@ class ProfileUpdateTest extends TestJwtProperties {
         }
 
         @Override
-        public synchronized void delete(String imageUrl) {
+        public synchronized boolean delete(String imageUrl) {
             deletes.add(imageUrl);
+            return true;
         }
     }
 

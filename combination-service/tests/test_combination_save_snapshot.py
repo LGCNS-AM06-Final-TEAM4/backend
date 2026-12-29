@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import httpx
@@ -20,6 +21,7 @@ from app.services.combination_editor import (
     CombinationError,
     combination_snapshot,
     edit_combination,
+    format_utc_seconds,
     owned_combination_snapshot,
     save_combination,
     save_edit,
@@ -291,6 +293,7 @@ def test_save_outbox_insert_and_context_roll_back(engine, completed):
         row = db.get(Combination, completed[1].combinationId)
         assert row.version == 1
         assert row.context["saved"] is False
+        assert row.last_save_occurred_at is None
         assert db.query(CombinationSaveCommand).count() == 0
         assert db.query(CombinationOutbox).count() == 1
         draft = db.query(CombinationOutbox).one()
@@ -407,6 +410,9 @@ def test_save_then_patch_and_item_edit_preserve_saved(engine, completed):
             True,
         )
         assert saved["eventId"]
+        saved_row = db.get(Combination, completed[1].combinationId)
+        initial_save_at = format_utc_seconds(saved_row.last_save_occurred_at)
+        assert initial_save_at is not None
 
     with Session(engine) as db:
         row = db.get(Combination, completed[1].combinationId)
@@ -424,6 +430,7 @@ def test_save_then_patch_and_item_edit_preserve_saved(engine, completed):
         row = db.get(Combination, completed[1].combinationId)
         assert row.context["saved"] is True
         assert row.context["title"] == "SAVE 후 편집"
+        assert format_utc_seconds(row.last_save_occurred_at) == initial_save_at
 
         replay = save_combination(
             db,
@@ -439,9 +446,32 @@ def test_save_then_patch_and_item_edit_preserve_saved(engine, completed):
         save_edit(db, row, context, completed[2], row.calculation)
 
     with Session(engine) as db:
+        from app.services.item_edit import change_items, commit_items
+
         row = db.get(Combination, completed[1].combinationId)
         assert row.context["saved"] is True
         assert row.version == 3
+        assert format_utc_seconds(row.last_save_occurred_at) == initial_save_at
+
+        # CMB-014/016/017 item edit path (commit_items) also preserves saved & last_save_occurred_at
+        detached = owned_combination_snapshot(db, completed[1].combinationId, "user-1")
+        ctx = DetailContext.model_validate(detached.context)
+        side_item = next(item for item in ctx.items if item.role == "SIDE")
+        excluded_target = side_item.model_copy(update={"excluded": True})
+        prepared = (
+            change_items(ctx, excluded_target),
+            completed[2],
+            detached.calculation,
+            excluded_target.itemId,
+        )
+        item_result = commit_items(db, detached, prepared)
+        assert item_result["version"] == 4
+
+    with Session(engine) as db:
+        row = db.get(Combination, completed[1].combinationId)
+        assert row.version == 4
+        assert row.context["saved"] is True
+        assert format_utc_seconds(row.last_save_occurred_at) == initial_save_at
 
 
 def test_edit_then_save_uses_lock_version(engine, completed):
@@ -518,8 +548,14 @@ def test_stale_edit_after_save_commit_preserves_saved(engine, completed, edit_ki
 
     with Session(engine) as verify_db:
         row = verify_db.get(Combination, cid)
+        save_outbox = next(
+            outbox
+            for outbox in verify_db.query(CombinationOutbox).all()
+            if outbox.payload["action"] == "SAVE"
+        )
         assert row.version == 2
         assert row.context["saved"] is True
+        assert format_utc_seconds(row.last_save_occurred_at) == save_outbox.payload["occurredAt"]
         if edit_kind == "patch":
             assert row.context["title"] == "SAVE 직후 PATCH"
         else:
@@ -784,8 +820,15 @@ def test_save_edit_rolls_back_on_render_detail_assembly_error(engine, completed,
 
 
 @pytest.mark.asyncio
-async def test_detail_reflects_order_delete_404_after_cmb018_save(engine, completed, monkeypatch):
+async def test_detail_reflects_order_delete_and_pending_window_after_cmb018_save(
+    engine, completed, monkeypatch,
+):
     from app.api.combination_details import current_products
+
+    base_time = datetime(2026, 12, 28, 5, 0, 0, tzinfo=UTC)
+    clock = {"now": base_time}
+    monkeypatch.setattr("app.services.combination_editor.utc_now_seconds", lambda: clock["now"])
+    monkeypatch.setattr("app.api.combination_details._utc_now", lambda: clock["now"])
 
     app = create_app(Settings(
         _env_file=None,
@@ -793,6 +836,7 @@ async def test_detail_reflects_order_delete_404_after_cmb018_save(engine, comple
         trust_gateway=True,
         internal_key="internal-test",
         order_service_url="http://order-service:8086",
+        order_save_pending_seconds=30,
     ))
 
     def database():
@@ -809,20 +853,45 @@ async def test_detail_reflects_order_delete_404_after_cmb018_save(engine, comple
         store_completed_combination(db, "user-1", *completed)
         db.commit()
 
-    order_state = {"exists": True, "calls": 0}
+    order_state = {"mode": "DRAFT", "calls": 0, "saved_state_at": None}
     real_async_client = httpx.AsyncClient
 
     def order_handler(request: httpx.Request) -> httpx.Response:
         order_state["calls"] += 1
         assert request.headers.get("X-Internal-Key") == "internal-test"
-        if order_state["exists"]:
+        if order_state["mode"] == "SAVED":
             return httpx.Response(200, json={
                 "success": True,
                 "data": {
                     "savedCombinationId": "sc-1",
                     "saved": True,
-                    "state": "SAVED",
+                    "status": "SAVED",
                     "version": 1,
+                    "savedStateAt": order_state["saved_state_at"],
+                },
+                "error": None,
+            })
+        if order_state["mode"] == "DRAFT":
+            return httpx.Response(200, json={
+                "success": True,
+                "data": {
+                    "savedCombinationId": "sc-1",
+                    "saved": False,
+                    "status": "DRAFT",
+                    "version": 1,
+                    "savedStateAt": None,
+                },
+                "error": None,
+            })
+        if order_state["mode"] == "DELETED":
+            return httpx.Response(200, json={
+                "success": True,
+                "data": {
+                    "savedCombinationId": "sc-1",
+                    "saved": False,
+                    "status": "DELETED",
+                    "version": 1,
+                    "savedStateAt": order_state["saved_state_at"],
                 },
                 "error": None,
             })
@@ -859,16 +928,136 @@ async def test_detail_reflects_order_delete_404_after_cmb018_save(engine, comple
         assert saved.status_code == 200
         assert saved.json()["data"]["saved"] is True
 
-        before_delete = await client.get(path, headers={"X-User-Id": "user-1"})
-        assert before_delete.status_code == 200
-        assert before_delete.json()["data"]["saved"] is True
-        assert order_state["calls"] == 1
+        # Right after CMB-018: Order still shows DRAFT (savedStateAt=None) -> pending keeps True
+        clock["now"] = base_time + timedelta(seconds=5)
+        pending_draft = await client.get(path, headers={"X-User-Id": "user-1"})
+        assert pending_draft.status_code == 200
+        assert pending_draft.json()["data"]["saved"] is True
+        assert "lastSaveOccurredAt" not in pending_draft.json()["data"]
 
-        order_state["exists"] = False
+        # Right after CMB-018: DRAFT not arrived yet (404 MY_COMBINATION_NOT_FOUND) -> True (1 call)
+        order_state["mode"] = "NOT_FOUND"
+        pending_404 = await client.get(path, headers={"X-User-Id": "user-1"})
+        assert pending_404.status_code == 200
+        assert pending_404.json()["data"]["saved"] is True
+        assert order_state["calls"] == 2
+
+        # Order consumes SAVE -> 200 SAVED -> True
+        order_state["mode"] = "SAVED"
+        order_state["saved_state_at"] = "2026-12-28T05:00:00Z"
+        after_consume = await client.get(path, headers={"X-User-Id": "user-1"})
+        assert after_consume.status_code == 200
+        assert after_consume.json()["data"]["saved"] is True
+
+        # Order deletes combination (PR #292 200 DELETED with savedStateAt >= lastSaveOccurredAt)
+        order_state["mode"] = "DELETED"
+        order_state["saved_state_at"] = "2026-12-28T05:00:05Z"
         after_delete = await client.get(path, headers={"X-User-Id": "user-1"})
         assert after_delete.status_code == 200
         assert after_delete.json()["data"]["saved"] is False
-        assert order_state["calls"] == 2  # no retry on 404 MY_COMBINATION_NOT_FOUND
+
+        # Re-save at 05:00:10Z while Order still has older DELETED(05:00:05Z) -> pending keeps True
+        clock["now"] = base_time + timedelta(seconds=10)
+        resaved = await client.put(
+            path + "/saved",
+            headers={
+                "X-User-Id": "user-1",
+                "Idempotency-Key": str(uuid4()),
+                "If-Match": "1",
+            },
+            json={"saved": True},
+        )
+        assert resaved.status_code == 200
+        resave_pending = await client.get(path, headers={"X-User-Id": "user-1"})
+        assert resave_pending.status_code == 200
+        assert resave_pending.json()["data"]["saved"] is True
+
+        # Pending window expires (>30s after 05:00:10Z) -> Order wins (False) even on 404/DELETED
+        clock["now"] = base_time + timedelta(seconds=45)
+        expired_deleted = await client.get(path, headers={"X-User-Id": "user-1"})
+        assert expired_deleted.status_code == 200
+        assert expired_deleted.json()["data"]["saved"] is False
+
+        order_state["mode"] = "NOT_FOUND"
+        expired_404 = await client.get(path, headers={"X-User-Id": "user-1"})
+        assert expired_404.status_code == 200
+        assert expired_404.json()["data"]["saved"] is False
+
+
+@pytest.mark.asyncio
+async def test_save_records_matching_occurred_at_blocks_future_reuse_and_replay_preserves_it(
+    engine, completed, monkeypatch,
+):
+    cid = completed[1].combinationId
+    with Session(engine) as db:
+        store_completed_combination(db, "user-1", *completed)
+        db.commit()
+
+    t0 = datetime(2026, 12, 28, 5, 0, 10, tzinfo=UTC)
+    clock = {"now": t0}
+    monkeypatch.setattr("app.services.combination_editor.utc_now_seconds", lambda: clock["now"])
+
+    first_key = str(uuid4())
+    with Session(engine) as db:
+        first = save_combination(db, cid, "user-1", first_key, 1, True)
+
+    with Session(engine) as db:
+        row = db.get(Combination, cid)
+        save_outbox = db.get(CombinationOutbox, first["eventId"])
+        assert "lastSaveOccurredAt" not in row.context
+        assert DetailContext.model_validate(row.context).saved is True
+        assert format_utc_seconds(row.last_save_occurred_at) == "2026-12-28T05:00:10Z"
+        assert save_outbox.payload["occurredAt"] == "2026-12-28T05:00:10Z"
+        assert format_utc_seconds(save_outbox.occurred_at) == "2026-12-28T05:00:10Z"
+
+    # Replay with same Idempotency-Key after clock advances must NOT overwrite timestamp or outbox.
+    clock["now"] = t0 + timedelta(seconds=20)
+    with Session(engine) as db:
+        replay = save_combination(db, cid, "user-1", first_key, 1, True)
+        assert replay == first
+
+    with Session(engine) as db:
+        row = db.get(Combination, cid)
+        save_rows = [
+            item for item in db.query(CombinationOutbox).all() if item.payload["action"] == "SAVE"
+        ]
+        assert len(save_rows) == 1
+        assert format_utc_seconds(row.last_save_occurred_at) == "2026-12-28T05:00:10Z"
+
+    # Small backward clock skew (1s and 5s) preserves previous_save_at so Order does not drop SAVE.
+    for skew_seconds in (1, 5):
+        clock["now"] = t0 - timedelta(seconds=skew_seconds)
+        with Session(engine) as db:
+            skewed = save_combination(db, cid, "user-1", str(uuid4()), 1, True)
+            assert skewed["eventId"] != first["eventId"]
+
+        with Session(engine) as db:
+            row = db.get(Combination, cid)
+            skewed_outbox = db.get(CombinationOutbox, skewed["eventId"])
+            assert format_utc_seconds(row.last_save_occurred_at) == "2026-12-28T05:00:10Z"
+            assert skewed_outbox.payload["occurredAt"] == "2026-12-28T05:00:10Z"
+            assert format_utc_seconds(skewed_outbox.occurred_at) == "2026-12-28T05:00:10Z"
+
+    # Future DB timestamp beyond 5s skew cap (6s and 1h): must NOT reuse future value; use now_sec.
+    for idx, future_delta in enumerate((timedelta(seconds=6), timedelta(hours=1)), start=1):
+        now_sec = t0 + timedelta(seconds=30 * idx)
+        expected_iso = format_utc_seconds(now_sec)
+        clock["now"] = now_sec
+        with Session(engine) as db:
+            row = db.get(Combination, cid)
+            row.last_save_occurred_at = now_sec + future_delta
+            db.commit()
+
+        with Session(engine) as db:
+            clamped = save_combination(db, cid, "user-1", str(uuid4()), 1, True)
+            assert clamped["eventId"] != first["eventId"]
+
+        with Session(engine) as db:
+            row = db.get(Combination, cid)
+            clamped_outbox = db.get(CombinationOutbox, clamped["eventId"])
+            assert format_utc_seconds(row.last_save_occurred_at) == expected_iso
+            assert clamped_outbox.payload["occurredAt"] == expected_iso
+            assert format_utc_seconds(clamped_outbox.occurred_at) == expected_iso
 
 
 @pytest.mark.asyncio

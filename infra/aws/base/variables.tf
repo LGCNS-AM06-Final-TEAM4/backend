@@ -157,7 +157,7 @@ variable "secret_generation" {
 
 variable "operation_periods" {
   description = <<-EOT
-    RDS(③단계부터 NAT 인스턴스도)를 평일 아침에 켜고 저녁에 끄는 기간 (한국시간, 양 끝 포함).
+    RDS(③단계부터 NAT 인스턴스도)를 평일 아침에 켜고 저녁에 끄는 기간 (한국시간, 양 끝 포함). ECS 아침 켜기도 이 기간에만 돈다.
     사용신청서 v2.11: 2026.12.18~2027.01.27, 휴강 · 공휴일 12/21 · 12/25 · 12/31 · 1/1 · 1/18 제외.
     ②단계는 12/28(월) 주부터 켜서 12/26 기간부터 둔다. 주말은 cron(MON-FRI)이 거른다.
     이미 시작한 기간은 시작일 없이 만들어진다 (scheduler.tf). 이미 끝난 기간은 목록에서 뺀다.
@@ -206,6 +206,12 @@ variable "run_stage_enabled" {
   }
 }
 
+variable "wide_service_rules_enabled" {
+  description = "서비스끼리 8080~8888을 넓게 여는 예전 규칙을 남겨 둘지. 새 그룹이 모든 태스크에 붙은 것을 확인한 뒤 false로 바꾼다 (README의 서비스끼리 부르는 길)"
+  type        = bool
+  default     = true
+}
+
 variable "nat_instance_type" {
   description = "사용신청서: NAT EC2 t4g.micro 1대 (arm64)"
   type        = string
@@ -222,6 +228,22 @@ variable "nat_stop_cron" {
   description = "NAT 인스턴스 끄기 (한국시간). 18:00에 ECS를 0개로 줄인 뒤, RDS와 같은 시각"
   type        = string
   default     = "cron(10 18 ? * MON-FRI *)"
+}
+
+variable "ecs_start_crons" {
+  description = <<-EOT
+    ECS 태스크를 1개로 늘리는 예약 (한국시간). 09:00 수업 전에 모두 준비되게 한다.
+      platform  08:45  Eureka · Config Server. RDS는 필요 없고 NAT(08:40, 1~2분)만 켜져 있으면 된다
+      business  08:50  platform · gateway가 아닌 서비스. RDS(08:40, 5~10분)가 준비될 무렵
+      gateway   08:55  마지막
+    12월 28~29일 측정: 늘린 뒤 준비되기까지 platform 1분 28초~1분 46초, 업무 서비스 약 2분, gateway 1분 30초~1분 46초.
+  EOT
+  type        = object({ platform = string, business = string, gateway = string })
+  default = {
+    platform = "cron(45 8 ? * MON-FRI *)"
+    business = "cron(50 8 ? * MON-FRI *)"
+    gateway  = "cron(55 8 ? * MON-FRI *)"
+  }
 }
 
 variable "ecs_stop_cron" {

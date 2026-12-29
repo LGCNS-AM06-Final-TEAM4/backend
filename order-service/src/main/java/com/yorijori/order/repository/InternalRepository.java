@@ -41,7 +41,7 @@ public class InternalRepository {
                         String imageUrl, Integer servings, String situationCode, String orderGroupId) {}
 
     public record LineRow(String orderGroupId, String productId, String skuId, int quantity, String role,
-                          String productName, BigDecimal unitPrice, BigDecimal lineTotal) {}
+                          String productName, String imageUrl, BigDecimal unitPrice, BigDecimal lineTotal) {}
 
     /** 이 사용자의 결제 완료 구매 조합. ids가 있으면 그것만, shared가 있으면 공유한 것/안 한 것만. 결제 최신순. */
     public List<PcRow> findPurchased(String userId, Collection<String> ids, Boolean shared) {
@@ -76,7 +76,7 @@ public class InternalRepository {
         }
         return jdbc.sql("""
                         SELECT order_group_id, product_id, sku_id, quantity, role, product_name_snapshot,
-                               unit_price_krw, paid_line_total_krw
+                               image_url_snapshot, unit_price_krw, paid_line_total_krw
                           FROM order_line
                          WHERE order_group_id IN (:ids)
                          ORDER BY order_group_id, CASE role WHEN 'MAIN' THEN 0 ELSE 1 END, order_line_id
@@ -84,7 +84,8 @@ public class InternalRepository {
                 .param("ids", groupIds)
                 .query((rs, i) -> new LineRow(rs.getString("order_group_id"), rs.getString("product_id"),
                         rs.getString("sku_id"), rs.getInt("quantity"), rs.getString("role"),
-                        rs.getString("product_name_snapshot"), rs.getBigDecimal("unit_price_krw"),
+                        rs.getString("product_name_snapshot"), rs.getString("image_url_snapshot"),
+                        rs.getBigDecimal("unit_price_krw"),
                         rs.getBigDecimal("paid_line_total_krw")))
                 .list();
     }

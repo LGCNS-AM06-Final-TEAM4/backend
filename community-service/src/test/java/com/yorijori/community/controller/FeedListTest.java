@@ -35,7 +35,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-/** API-COM-001을 PostgreSQL로 확인한다. 게시 API(3.6.9)가 아직 없어 글은 DB에 직접 넣는다. */
+/** API-COM-001·017을 PostgreSQL로 확인한다. 게시 API(3.6.9)가 아직 없어 글은 DB에 직접 넣는다. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("pgtest")
@@ -47,6 +47,8 @@ class FeedListTest {
     @ServiceConnection
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
             .withUrlParam("currentSchema", "community");
+
+    private static final String POPULAR_COMBINATIONS = "/popular-combinations";
 
     private static final FakeIdentityServer identity = new FakeIdentityServer();
 
@@ -171,6 +173,58 @@ class FeedListTest {
     void requestWithoutUserIdIsUnauthorized() throws Exception {
         mockMvc.perform(get(ApiPaths.FEEDS)).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    void popularCombinationsReturnOnlyCardFields() throws Exception {
+        insertPost("f1", 7, "2026-12-22T01:02:03Z");
+        insertPost("hidden", 100, "2026-12-22T01:02:03Z");
+        jdbc.update("UPDATE post SET status = 'ANY_OTHER_STATUS' WHERE post_id = 'hidden'");
+        jdbc.update("INSERT INTO post_photo VALUES ('ph2', 'f1', 2, 'https://img/2.png'), ('ph1', 'f1', 1, 'https://img/1.png')");
+        insertProduct("on-sale", "2500", "false", "NULL");
+        insertProduct("sold-out", "9000", "true", "NULL");
+        insertItems("f1", "on-sale", "sold-out");
+
+        list(POPULAR_COMBINATIONS).andExpect(status().isOk()).andExpect(content().json("""
+                {"success":true,"error":null,"data":{
+                  "items":[{"feedId":"f1","imageUrl":"https://img/1.png","title":"제목 f1","itemCount":2,
+                            "totalAmount":5000,"likeCount":7}]}}""", JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void popularCombinationsFollowPopularFeedOrder() throws Exception {
+        for (int i = 10; i <= 21; i++) {
+            insertPost("f" + i, i / 3, "2026-12-22T00:00:00Z"); // 좋아요 수가 같은 피드를 섞는다
+        }
+
+        List<String> popularFeeds = readAll("POPULAR", 50);
+        assertThat(popularCombinationIds("")).isEqualTo(popularFeeds.subList(0, 10));
+        assertThat(popularCombinationIds("?size=3")).isEqualTo(popularFeeds.subList(0, 3));
+        assertThat(popularCombinationIds("?size=50")).isEqualTo(popularFeeds);
+    }
+
+    @Test
+    void popularCombinationsAreEmptyWithoutFeeds() throws Exception {
+        list(POPULAR_COMBINATIONS).andExpect(status().isOk()).andExpect(content().json("""
+                {"success":true,"error":null,"data":{"items":[]}}""", JsonCompareMode.STRICT));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"?size=0", "?size=51", "?size=abc"})
+    void popularCombinationsRejectInvalidSize(String query) throws Exception {
+        expectValidationError(POPULAR_COMBINATIONS + query);
+    }
+
+    @Test
+    void popularCombinationsRequireUserId() throws Exception {
+        mockMvc.perform(get(ApiPaths.FEEDS + POPULAR_COMBINATIONS)).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+    }
+
+    private List<String> popularCombinationIds(String query) throws Exception {
+        String body = list(POPULAR_COMBINATIONS + query).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        return JsonPath.read(body, "$.data.items[*].feedId");
     }
 
     private List<String> readAll(String sort, int size) throws Exception {

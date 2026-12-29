@@ -52,8 +52,8 @@ terraform apply base.tfplan
 
 ### ②단계 켜기
 
-기본값은 ①단계만 만들어요. RDS · Valkey를 켤 때 `variables.tf`의 `data_stage_enabled` 기본값을 `true`로 바꿔 커밋한 뒤 `plan` · `apply` 해요.
-`-var`로만 켜면 다음 사람이 그냥 `apply`할 때 RDS · Valkey가 삭제 대상으로 나와서, 꼭 코드에서 바꿔요.
+12/28에 켰어요. `variables.tf`의 `data_stage_enabled` 기본값이 `true`라서 그대로 `plan` · `apply` 하면 돼요.
+`false`로 되돌리면 RDS · Valkey가 삭제 대상이 되니 바꾸지 않아요. 스위치는 `-var`로 바꾸지 않고 꼭 코드에서 바꿔 커밋해요. `-var`로만 켜면 다음 사람이 그냥 `apply`할 때 삭제 대상으로 나와요.
 
 ### 서비스 내부 주소 (Cloud Map)
 
@@ -78,7 +78,7 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 
 ### ③단계 켜기
 
-`data_stage_enabled`가 이미 `true`인 상태에서 `run_stage_enabled` 기본값을 `true`로 바꿔 커밋한 뒤 `plan` · `apply` 해요 (②단계와 같은 이유로 `-var`로만 켜지 않아요).
+③단계도 12/28에 켰고 `run_stage_enabled` 기본값이 `true`예요. `false`로 되돌리면 ③단계 리소스가 모두 삭제 대상이 되니 바꾸지 않아요. 아래는 처음 켤 때 알아 둘 점이에요.
 ②단계 없이 켜면 `plan`이 바로 멈춰요 (태스크가 RDS · Valkey 주소와 금고 값을 쓰고, NAT 일정이 ②단계 Scheduler 역할을 같이 써서).
 
 - 켜는 순간부터 요금: 비공개 ALB와 NAT 인스턴스(+ 디스크 8GiB · 공인 IPv4). **태스크가 0개여도 나가요.** ALB는 끄는 기능이 없어서 밤 · 주말에도 나가고, NAT는 만들자마자 켜진 채라 다음 평일 18:10까지 나가요. ECS는 태스크를 늘릴 때부터예요.
@@ -86,7 +86,7 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - 태스크를 늘리기 전에 아래 "DB 계정 만들기"를 한 번 돌려요. 안 하면 Java 서비스 5개가 DB에 접속하지 못해 종료돼요.
 - 상품 검색은 DB의 `catalog.dictionary_release`에 `SEARCH_DICTIONARY_VERSION`과 같은 버전이 `PUBLISHED`로 있어야 돼요. 아래 "상품 데이터 넣기"가 상품과 함께 넣어요. 그 전에는 검색이 503이에요.
 - 값이 정해지지 않은 환경변수(재료 사전 `SEARCH_INGREDIENT_*`, 홈 추천 안전 기준)는 `service_extra_env`(`base/variables.tf`)에 이름만 적어 뒀어요. 비어 있는 동안 해당 기능은 닫혀 있어요.
-- combination은 전용 보안 그룹을 써서 gateway와 order만 부를 수 있어요 (`TRUST_GATEWAY=true`라 `X-User-Id`를 그대로 믿기 때문).
+- 서비스는 정해진 서비스만 부를 수 있어요. 새 호출을 만들면 아래 "서비스끼리 부르는 길"을 봐요.
 - CloudFront VPC Origin은 배포 완료까지 최대 15분 걸려요. ALB 보안 그룹은 VPC Origin이 만든 보안 그룹(`CloudFront-VPCOrigins-Service-SG`)에서만 받는데, 이 그룹은 VPC Origin이 생긴 뒤에 있어요. 처음 `apply`가 이 그룹을 못 찾아 멈추면 `apply`를 한 번 더 해요.
 - ECS 서비스는 태스크 0개로 만들어요. 이미지 태그 `bootstrap`은 ECR에 없어서, deploy.yml로 이미지를 올리기 전에 태스크를 늘리면 이미지를 못 받아 실패해요.
 - 태스크 수와 실행 중인 태스크 정의는 GitHub Actions가 바꿔서 Terraform은 무시해요. Terraform에서 환경변수를 바꾸면 다음 deploy.yml 실행 때 반영돼요.
@@ -94,7 +94,19 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - 태스크를 늘리는 순서: platform(eureka · config)이 healthy가 된 뒤 업무 서비스 6개, 마지막에 gateway예요. Java 서비스는 Config Server가 없으면 재시도 없이 약 10초 만에 종료돼요 (`SPRING_CLOUD_CONFIG_FAIL_FAST=true`).
 - 배포하는 동안만 새 태스크를 하나 더 띄우고, 새 태스크가 준비되면 옛 태스크를 꺼요 (`minimum 100 / maximum 200`). 몇 분 동안 태스크 요금이 두 배예요. 새 태스크가 계속 못 뜨면 ECS가 마지막으로 성공한 배포로 되돌려요.
 - platform도 같은 방식이에요. 먼저 끄고 띄우면 그동안 뜨는 Java 서비스가 Config Server를 못 찾아 종료되기 때문이에요. 대신 새 Eureka가 빈 목록으로 시작해서, 서비스들이 스스로 다시 등록할 때까지 API가 30초~1분쯤 503일 수 있어요. 발표나 시연 직전에는 `all`이나 platform 배포를 피해요.
-- 아침: NAT · RDS가 08:40에 켜진 뒤 태스크를 늘려요. 저녁: 18:00에 태스크를 0개로 줄인 뒤 18:10에 NAT · RDS를 꺼요.
+- 아침: NAT · RDS가 08:40에 켜지고 08:45부터 태스크를 늘려요. 저녁: 18:00에 태스크를 0개로 줄인 뒤 18:10에 NAT · RDS를 꺼요.
+
+### 게시 사진 올리기
+
+community-service가 presigned PUT 주소를 만들고 브라우저가 S3에 바로 올려요. ③단계에서만 생기고 고정 요금은 없어요 (`base/photo_upload.tf`).
+
+| 경로 | 쓰임 | community-service 권한 | CloudFront |
+|---|---|---|---|
+| `community/tmp/` | 게시 전 사진. 올린 뒤 1~2일 사이에 지워져요 | 올리기 · 읽기 · 지우기 | 막힘 |
+| `community/feeds/` | 게시한 사진 | 올리기 | 공개 |
+
+- S3 업로드는 CloudFront 주소의 화면에서만 돼요 (CORS). 로컬 화면을 열지는 아직 정하지 않았어요.
+- ③단계를 켠 뒤에 이 내용을 `apply`하면 community 태스크 정의가 새 리비전으로 바뀌어서 plan에 `1 to destroy`가 나와요. 그 하나는 정상이고, 다음 community 배포 때 반영돼요.
 
 ### DB 계정 만들기 (③단계 뒤 한 번)
 
@@ -225,23 +237,56 @@ aws ecs describe-task-definition --task-definition "$RUNNING" \
 
 `10.0.`이 나와야 해요. 비어 있으면 `apply`한 뒤 deploy.yml을 `all`로 다시 돌려요. 값이 있는데도 `169.254.`면 태스크를 끄고 원인을 찾아요.
 
+### 서비스끼리 부르는 길
+
+서비스는 gateway가 넣어 준 `X-User-Id`를 그대로 믿어요. 그래서 실제로 부르는 서비스만 들어오게 보안 그룹으로 막아요. 목록은 `base/security_groups.tf`의 `service_callers` 한 곳에 있어요.
+
+**새 호출을 만들 때는 받는 서비스 줄에 부르는 서비스 이름만 더해요.** 예를 들어 community가 catalog를 부르게 되면 이렇게 해요.
+
+```hcl
+"catalog-service" = ["gateway", "order-service", "preference-service", "combination-service", "community-service"]
+```
+
+- `apply`하면 바로 열려요. 태스크를 다시 띄울 필요는 없어요.
+- 빠뜨리면 로컬에서는 되는데 AWS에서만 연결 시간 초과가 나요.
+- Eureka, Config, RDS, Valkey로 가는 길은 이미 모두 열려 있어서 적지 않아요.
+
+예전의 넓은 규칙(서비스끼리 8080~8888 전부)은 `wide_service_rules_enabled`가 `true`인 동안 남아 있어요. **`false`로 바꾸기 전까지는 막히지 않아요.** 모든 태스크가 새 그룹으로 다시 뜬 것을 확인한 뒤 바꿔요. 연결이 안 되면 `true`로 되돌려 `apply`해요.
+
 ### 태스크 켜고 끄기
 
-RDS · NAT는 EventBridge가, ECS 태스크는 GitHub Actions(`morning-up`, `night-down`)가 켜고 꺼요. 저녁에는 EventBridge가 한 번 더 꺼요.
+RDS · NAT는 EventBridge가 켜고 꺼요. ECS 태스크는 아침에 EventBridge가 켜고 `morning-up`이 한 번 더 확인해요. 저녁에는 `night-down`이 끄고 EventBridge가 한 번 더 꺼요.
 
 | 무엇 | 예약 (한국시간) | 하는 일 |
 |---|---|---|
-| `morning-up` | 월~금 08:33, 09:17 | `operation_periods`에 있는 날만 RDS · NAT를 확인하고 platform → 업무 서비스 → gateway 순서로 1개씩 켜요 |
+| EventBridge `yorijori-ecs-start-*` | 월~금 platform 08:45, 업무 서비스 6개 08:50, gateway 08:55 | `operation_periods`에 있는 날만 1개로 늘려요. 준비됐는지 확인하지는 않아요. 제때 뜨면 08:58쯤 모두 준비돼요 |
+| `morning-up` | 월~금 08:33, 09:17 (몇 시간 늦을 수 있음) | 예비 예약이에요. `operation_periods`에 있는 날만 RDS · NAT를 확인하고 platform → 업무 서비스 → gateway 순서로 1개씩 켜요 |
 | `night-down` | 매일 17:35(18:00까지 기다림), 18:20, 20:20 | 휴일 · 주말에도 gateway → 나머지 순서로 0개로 줄이고 남은 태스크가 없는지 봐요 |
 | EventBridge `yorijori-ecs-stop-*` | 매일 18:05 | 예비 예약이에요. `night-down`이 늦거나 빠져도 서비스 8개를 0개로 줄여요. 순서는 지키지 않고, 다 꺼졌는지 확인하지도 않아요 |
 
-- **예약 켜기**: ③단계를 `apply`하고 두 파일이 `develop`과 `main`에 모두 있을 때 저장소 변수 `ECS_SCHEDULE_ENABLED`를 `true`로 만들어요. 이 변수는 GitHub Actions 예약(`morning-up`, `night-down`)만 켜고 꺼요. ③단계를 `apply`하면 변수와 상관없이 매일 18:05에 EventBridge가 서비스 8개를 꺼요. 처음 손으로 켜 보는 날도 마찬가지예요.
+- **예약 켜기**: ③단계를 `apply`하고 두 파일이 `develop`과 `main`에 모두 있을 때 저장소 변수 `ECS_SCHEDULE_ENABLED`를 `true`로 만들어요. 이 변수는 GitHub Actions 예약(`morning-up`, `night-down`)만 켜고 꺼요. EventBridge는 변수와 상관없이 운영일 아침에 서비스 8개를 켜고 매일 18:05에 꺼요. 처음 손으로 켜 보는 날도 마찬가지예요.
 - **손으로 켜고 끄기**: Actions → `morning-up`이나 `night-down` → Run workflow → 브랜치를 꼭 `main`으로 골라요(처음에는 `develop`이 골라져 있어요). 저장소 변수와 상관없이 바로 돌아요.
 - **저녁 확인**: 18:15쯤 Actions에서 `night-down`이 초록색인지 봐요. 없거나 실패했으면 18:05 예비 예약이 껐을 수 있지만 확인은 안 해 주니, `night-down`을 손으로 돌려 남은 태스크가 없는지 봐요. 18:10이 지나 RDS · NAT가 꺼져 있어도 끌 수 있어요.
 - **GitHub이 멈췄을 때**: 인프라 담당이 ECS 콘솔의 `yorijori-dev` 클러스터에서 서비스마다 원하는 태스크 수를 0으로 바꿔요. gateway부터 해요. 태스크 수는 Terraform이 무시해서 코드와 어긋나지 않아요.
 - **18:05 뒤에도 써야 할 때**: 매일 18:05에 꺼지고 `night-down`도 20:20까지 다시 꺼요. 늦게까지 켜 두려면 인프라 담당과 먼저 정해요.
-- **아침 예약이 빠졌을 때**: 태스크가 0개라 화면이 열리지 않아요. `morning-up`을 손으로 돌려요. 17:30부터는 시작되지 않아요. 그 전에 시작했어도 17:50이 지나면 남은 서비스를 켜지 않고 실패로 끝나요. 그때까지 켜진 서비스는 저녁 끄기가 꺼요.
-- **휴일 바꾸기**: `operation_periods`만 고쳐요. `apply`해야 RDS · NAT에, `main`까지 병합돼야 태스크에 반영돼요.
+- **아침에 화면이 안 열릴 때**: `morning-up`을 손으로 돌려요. 꺼진 서비스는 켜고, 켜져 있는데 준비되지 않은 서비스는 이름을 알려 줘요. RDS나 Config Server가 늦으면 서비스가 종료되지만 ECS가 다시 띄우니 몇 분 기다려요. 이벤트에 `unable to consistently start tasks`가 보이면 다시 시도하는 간격이 최대 27분까지 길어진 거예요. NAT가 켜졌는지 보고, ECS 콘솔에서 그 서비스를 "새 배포 강제 적용"으로 업데이트해요.
+- **08:40~09:00에는 배포하지 않아요**: RDS나 Config Server가 준비되기 전에 새 배포가 시작되면 세 번 실패한 뒤 배포가 되돌려져요. 태스크 수만 늘리는 아침 예약은 새 배포가 아니라서 이 제한에 걸리지 않고 계속 다시 띄워요.
+- **켜기 제한 시각**: `morning-up`은 17:30부터 시작되지 않아요. 그 전에 시작했어도 17:50이 지나면 남은 서비스를 켜지 않고 실패로 끝나요. 그때까지 켜진 서비스는 저녁 끄기가 꺼요.
+- **낮에 일부러 끌 때**: EventBridge는 다음 운영일 아침까지 다시 켜지 않아요. 늦게 도착한 `morning-up`은 17:30 전이면 다시 켤 수 있으니, 그날 계속 꺼 두려면 Actions에서 `morning-up`을 잠시 꺼 둬요(Disable workflow).
+- **휴일 바꾸기**: `operation_periods`만 고쳐요. `apply`해야 RDS · NAT와 아침 ECS 켜기에, `main`까지 병합돼야 `morning-up`에 반영돼요.
+
+### 보안 헤더
+
+CloudFront가 화면, 이미지, API 응답에 보안 헤더 4개를 붙여요 (`base/cloudfront.tf`). 추가 요금은 없어요. `apply`한 뒤 아래로 확인해요.
+
+```bash
+CF=$(terraform output -raw cloudfront_domain)
+for path in / /images/none.png /api/v1/products; do
+  echo "$path"; curl -s -o /dev/null -D - "https://$CF$path" | grep -iE '^(HTTP|strict-transport|x-content-type|x-frame|referrer-policy)'
+done
+```
+
+세 주소 모두 헤더 4개가 하나씩 나와야 해요. 없는 이미지의 `403`과 로그인하지 않은 API의 `401`은 정상이에요.
 
 ### 보안 서비스 (기본 꺼짐)
 

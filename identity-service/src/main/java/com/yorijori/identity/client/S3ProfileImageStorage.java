@@ -36,17 +36,19 @@ public class S3ProfileImageStorage implements ProfileImageStorage {
     }
 
     @Override
-    public void delete(String imageUrl) {
+    public boolean delete(String imageUrl) {
         String folderUrl = properties.publicBaseUrl() + "/" + properties.prefix() + "/";
         if (!imageUrl.startsWith(folderUrl) || imageUrl.length() == folderUrl.length()) {
-            return;
+            return true;
         }
         String key = imageUrl.substring(properties.publicBaseUrl().length() + 1);
         try {
             s3.deleteObject(request -> request.bucket(properties.bucket()).key(key)
                     .overrideConfiguration(o -> o.apiCallTimeout(DELETE_TIMEOUT)));
+            return true;
         } catch (SdkException e) {
-            log.warn("예전 프로필 사진을 지우지 못했습니다. key={}", key, e);
+            log.warn("프로필 사진을 지우지 못했습니다. key={}", key, e);
+            return false;
         }
     }
 }

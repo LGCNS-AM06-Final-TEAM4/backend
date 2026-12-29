@@ -23,6 +23,14 @@ class ProfileImageConfigTest {
                         e -> assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.SERVICE_UNAVAILABLE));
     }
 
+    /** 지웠다고 답하면 재시도가 끝나 버려, 버킷 설정을 고쳐도 사진이 남는다. */
+    @Test
+    void withoutBucketDeleteIsReportedAsFailure() {
+        ProfileImageStorage storage = config.profileImageStorage(new ProfileImageProperties("", "images/profile", ""));
+
+        assertThat(storage.delete("https://cdn.example/images/profile/a.png")).isFalse();
+    }
+
     @Test
     void bucketWithoutPublicUrlFailsAtStartup() {
         assertThatThrownBy(() -> config.profileImageStorage(new ProfileImageProperties("bucket", "images/profile", "")))

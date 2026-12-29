@@ -119,3 +119,22 @@ def test_openai_model_defaults_and_task_overrides(monkeypatch: pytest.MonkeyPatc
     )
     assert overridden.resolved_extract_model == "gpt-5.4-nano"
     assert overridden.resolved_concept_model == "gpt-5.4"
+
+
+def test_order_save_pending_seconds_defaults_override_and_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ORDER_SAVE_PENDING_SECONDS", raising=False)
+    defaults = Settings(_env_file=None, db_password="pw")
+    assert defaults.order_save_pending_seconds == 30
+
+    monkeypatch.setenv("ORDER_SAVE_PENDING_SECONDS", "0")
+    disabled = Settings(_env_file=None, db_password="pw")
+    assert disabled.order_save_pending_seconds == 0
+
+    monkeypatch.setenv("ORDER_SAVE_PENDING_SECONDS", "45")
+    custom = Settings(_env_file=None, db_password="pw")
+    assert custom.order_save_pending_seconds == 45
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, db_password="pw", order_save_pending_seconds=-1)
