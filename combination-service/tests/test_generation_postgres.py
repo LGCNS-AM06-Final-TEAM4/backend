@@ -1780,3 +1780,151 @@ def test_postgres_command_lock_scopes_57014_to_lock_acquisition_only(pg_repo):
                 holder.result(10)
     finally:
         timeout_engine.dispose()
+
+
+def test_postgres_title_rename_syncs_detail_snapshot_outbox_and_ord_i03_http(pg_repo, completed):
+    from tests.test_combination_items import product
+    from tests.test_ord_i03_title_sync import _start_loopback_server
+
+    calculation, context, products = completed
+    with pg_repo.sessions() as db:
+        store_completed_combination(db, "test-user", calculation, context, products)
+        db.commit()
+
+    rows = {
+        p.productId: product(
+            p.productId,
+            category="snack" if p.productId == "0003001" else "rice",
+            discount_price=p.discountPrice,
+            price=p.price,
+        )
+        for p in products
+    }
+    rows.update(
+        {
+            "pg-alt-1": product("pg-alt-1", category="rice", discount_price=900, price=1100),
+            "pg-alt-2": product("pg-alt-2", category="rice", discount_price=1200, price=1400),
+        }
+    )
+
+    server, thread, base_url, recorded = _start_loopback_server(
+        rows, bought_ids={"pg-alt-1"}, internal_key="pg-internal-key"
+    )
+    try:
+        settings = Settings(
+            _env_file=None,
+            db_password="test-only",
+            trust_gateway=True,
+            internal_key="pg-internal-key",
+            catalog_service_url=base_url,
+            order_service_url=base_url,
+        )
+        app = create_app(settings)
+
+        def sessions():
+            with pg_repo.sessions() as db:
+                yield db
+
+        app.dependency_overrides[get_db] = sessions
+        cid = context.combinationId
+        path = f"/api/v1/combinations/{cid}"
+        snapshot_path = f"/internal/v1/combinations/{cid}/snapshot"
+
+        with TestClient(app) as client:
+            # 1. CMB-013 ORD-I03 loopback over real PostgreSQL
+            alt = client.get(
+                f"{path}/items/item-rice/alternatives?sort=POPULAR",
+                headers={"X-User-Id": "test-user"},
+            )
+            assert alt.status_code == 200, alt.text
+            candidates = alt.json()["data"]["candidates"]
+            assert [c["productId"] for c in candidates] == ["pg-alt-1", "pg-alt-2"]
+            assert [c["purchasedBefore"] for c in candidates] == [True, False]
+
+            # 2. Concurrent CMB-012 title renames at v1 -> exactly one 200 and one 409
+            barrier = Barrier(2, timeout=10)
+
+            def concurrent_rename(title: str):
+                barrier.wait()
+                return client.patch(
+                    path,
+                    headers={"X-User-Id": "test-user", "If-Match": "1"},
+                    json={"title": title},
+                )
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                responses = list(pool.map(concurrent_rename, ["동시 이름 A", "동시 이름 B"]))
+            assert sorted(r.status_code for r in responses) == [200, 409]
+            winning_title = next(r.json()["data"]["title"] for r in responses if r.status_code == 200)
+            conflict = next(r for r in responses if r.status_code == 409)
+            assert conflict.json()["error"]["code"] == "VERSION_CONFLICT"
+
+            # 3. CMB-011 detail & CMB-I01 snapshot immediately match winning title at v2
+            detail_v2 = client.get(path, headers={"X-User-Id": "test-user"})
+            assert detail_v2.status_code == 200, detail_v2.text
+            assert detail_v2.json()["data"]["title"] == winning_title
+            assert detail_v2.json()["data"]["version"] == 2
+
+            snap_v2 = client.get(
+                snapshot_path,
+                params={"userId": "test-user"},
+                headers={"X-Internal-Key": "pg-internal-key"},
+            )
+            assert snap_v2.status_code == 200, snap_v2.text
+            assert snap_v2.json()["data"]["title"] == winning_title
+            assert snap_v2.json()["data"]["version"] == 2
+
+            # 4. CMB-018 save + idempotent replay, then post-save CMB-012 rename (v2 -> v3)
+            save_key = str(uuid4())
+            save_headers = {
+                "X-User-Id": "test-user",
+                "If-Match": "2",
+                "Idempotency-Key": save_key,
+            }
+            saved = client.put(path + "/saved", headers=save_headers, json={"saved": True})
+            replay = client.put(path + "/saved", headers=save_headers, json={"saved": True})
+            assert saved.status_code == 200 and replay.json() == saved.json()
+
+            post_save = client.patch(
+                path,
+                headers={"X-User-Id": "test-user", "If-Match": "2"},
+                json={"title": "저장 후 PG 최종 이름"},
+            )
+            assert post_save.status_code == 200, post_save.text
+            assert post_save.json()["data"]["version"] == 3
+
+            snap_v3 = client.get(
+                snapshot_path,
+                params={"userId": "test-user"},
+                headers={"X-Internal-Key": "pg-internal-key"},
+            )
+            assert snap_v3.status_code == 200
+            assert snap_v3.json()["data"]["title"] == "저장 후 PG 최종 이름"
+            assert snap_v3.json()["data"]["version"] == 3
+
+        with pg_repo.sessions() as db:
+            row = db.get(Combination, cid)
+            assert row.version == 3
+            assert row.context["title"] == "저장 후 PG 최종 이름"
+            assert row.context["saved"] is True
+            assert row.last_save_occurred_at is not None
+
+            events = sorted(
+                db.scalars(select(CombinationOutbox)).all(),
+                key=lambda e: (e.aggregate_revision, 0 if e.payload["action"] == "DRAFT" else 1),
+            )
+            assert [
+                (e.payload["action"], e.aggregate_revision, e.payload["title"]) for e in events
+            ] == [
+                ("DRAFT", 1, context.title),
+                ("DRAFT", 2, winning_title),
+                ("SAVE", 2, winning_title),
+                ("DRAFT", 3, "저장 후 PG 최종 이름"),
+            ]
+        order_calls = [c for c in recorded if c["path"].endswith("/purchased-products/check")]
+        assert len(order_calls) == 1
+        assert order_calls[0]["body"] == {"productIds": ["pg-alt-1", "pg-alt-2"]}
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
