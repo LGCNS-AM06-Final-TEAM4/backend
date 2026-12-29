@@ -8,7 +8,7 @@ import base64
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from time import time
 from typing import NamedTuple
 from uuid import uuid4
@@ -137,8 +137,11 @@ class ImageClaim(Base):
     expires_at: Mapped[float] = mapped_column(Double)
 
 
-class GpuUsage(Base):
-    __tablename__ = "ai_image_gpu_usage"
+class ImageUsage(Base):
+    """Images asked of a server on one of its days."""
+
+    __tablename__ = "ai_image_usage"
+    server: Mapped[str] = mapped_column(String(40), primary_key=True)
     day: Mapped[str] = mapped_column(String(10), primary_key=True)
     used: Mapped[int] = mapped_column(Integer)
 
@@ -151,12 +154,14 @@ ON CONFLICT (recipe_id, scene, theme) DO UPDATE
 SET owner = excluded.owner, expires_at = excluded.expires_at
 WHERE ai_card_image_claim.expires_at <= :now
 """)
-RESERVE_GPU = text("""
-INSERT INTO ai_image_gpu_usage (day, used) VALUES (:day, 1)
-ON CONFLICT (day) DO UPDATE SET used = ai_image_gpu_usage.used + 1
-WHERE ai_image_gpu_usage.used < :daily_limit
+RESERVE = text("""
+INSERT INTO ai_image_usage (server, day, used) VALUES (:server, :day, 1)
+ON CONFLICT (server, day) DO UPDATE SET used = ai_image_usage.used + 1
+WHERE ai_image_usage.used < :daily_limit
 """)
-RETURN_GPU = text("UPDATE ai_image_gpu_usage SET used = used - 1 WHERE day = :day AND used > 0")
+GIVE_BACK = text(
+    "UPDATE ai_image_usage SET used = used - 1 WHERE server = :server AND day = :day AND used > 0"
+)
 
 
 class ImageServerError(Exception):
@@ -296,20 +301,25 @@ class CardImages:
             )
         return db.execute(ended.execution_options(synchronize_session=False)).rowcount > 0
 
-    def reserve_gpu(self, db: Session) -> str | None:
-        """Take one of the GPU images of today, and return the day, or None when none is left.
+    def reserve(self, db: Session, server: str) -> str | None:
+        """Take one of the images of today, and return the day, or None when none is left.
 
-        The team shares the GPU server, so this service stays under its own daily number.
+        Cloudflare starts its day at midnight UTC. The team shares the GPU server, so this service
+        stays under its own number there.
         """
-        limit, day = self.settings.gpu_daily_limit, datetime.now(KST).date().isoformat()
+        s = self.settings
+        limit, zone = (
+            (s.gpu_daily_limit, KST) if server == GPU else (s.cloudflare_daily_limit, UTC)
+        )
+        day = datetime.now(zone).date().isoformat()
         if limit < 1:
             return None
-        taken = db.execute(RESERVE_GPU, {"day": day, "daily_limit": limit}).rowcount == 1
-        return day if taken else None
+        asked = {"server": server, "day": day, "daily_limit": limit}
+        return day if db.execute(RESERVE, asked).rowcount == 1 else None
 
     @staticmethod
-    def return_gpu(db: Session, day: str):
-        db.execute(RETURN_GPU, {"day": day})
+    def give_back(db: Session, server: str, day: str):
+        db.execute(GIVE_BACK, {"server": server, "day": day})
 
     @property
     def servers(self) -> list[str]:

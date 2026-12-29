@@ -12,7 +12,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.core.database import Base
 from app.models.shopping import Shopping
-from app.services.card_images import CLAIM_SECONDS, GPU, ImageServerError, subject_of
+from app.services.card_images import CLAIM_SECONDS, ImageServerError, subject_of
 from app.services.card_jobs import TYPES, Card, Job, Snapshot
 from app.services.job_completion import publish_if_running
 from app.services.situations import campaign_near
@@ -299,15 +299,14 @@ class ImageWork:
     def ask_next(self, pool, subject, prompt, servers):
         """Ask the first of these servers that can take the image. None can: the card has none."""
         for place, server in enumerate(servers, 1):
-            day = None
-            if server == GPU:  # Taken only now, so an image made elsewhere never holds one.
-                with Session(self.engine) as db, db.begin():
-                    day = self.images.reserve_gpu(db)
-                if not day:
-                    log.warning("No GPU images left for today")
-                    continue
+            # Taken only now, so an image made elsewhere never holds one.
+            with Session(self.engine) as db, db.begin():
+                day = self.images.reserve(db, server)
+            if not day:
+                log.warning("No %s images left for today", server)
+                continue
             future = pool.submit(self.images.make, subject, prompt, server)
-            self.running[future] = (subject, prompt, servers[place:], day)
+            self.running[future] = (subject, prompt, server, servers[place:], day)
             return
         self.show(subject, "FAILED")
 
@@ -333,13 +332,13 @@ class ImageWork:
                 self.waiting, self.unsaved = [], []
 
     def settle(self, pool, future):
-        subject, prompt, servers, day = self.running.pop(future)
+        subject, prompt, server, servers, day = self.running.pop(future)
         try:
             image = future.result()
         except ImageServerError as error:
             log.warning("No image from %s", error)
-            if day and not error.spent:
-                self.apart(self.give_back, day)
+            if not error.spent:
+                self.apart(self.give_back, server, day)
             self.ask_next(pool, subject, prompt, servers)
         except Exception as error:  # noqa: BLE001 - another server cannot help, like a full bucket
             log.warning("Image not stored: %s", type(error).__name__)
@@ -348,9 +347,9 @@ class ImageWork:
             if not self.apart(self.save, subject, image):
                 self.unsaved.append((subject, image))
 
-    def give_back(self, day):
+    def give_back(self, server, day):
         with Session(self.engine) as db, db.begin():
-            self.images.return_gpu(db, day)
+            self.images.give_back(db, server, day)
 
     def save(self, subject, image):
         """Save the row of a stored image and show it. True when nothing is left to do.

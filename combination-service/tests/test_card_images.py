@@ -2,7 +2,7 @@
 
 import base64
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from time import time
 from types import SimpleNamespace
 from uuid import UUID
@@ -18,8 +18,8 @@ from app.services.card_images import (
     KST,
     CardImage,
     CardImages,
-    GpuUsage,
     ImageClaim,
+    ImageUsage,
     Subject,
     subject_of,
     wished_theme,
@@ -151,14 +151,14 @@ def test_approved_first_and_never_a_rejected_one(shopping):
         assert images.find(db, SOUP._replace(scene="PICNIC")) is None
 
 
-def used_gpu(sessions, used=None):
-    """The GPU images counted today. Sets the number first when one is given."""
-    day = datetime.now(KST).date().isoformat()
+def used(sessions, server="gpu", start=None):
+    """The images counted today for a server. Sets the number first when one is given."""
+    day = datetime.now(KST if server == "gpu" else UTC).date().isoformat()
     with sessions() as db, db.begin():
-        if used is not None:
-            db.add(GpuUsage(day=day, used=used))
-            db.add(GpuUsage(day="2026-01-01", used=50))  # another day does not count
-        row = db.get(GpuUsage, day)
+        if start is not None:
+            db.add(ImageUsage(server=server, day=day, used=start))
+            db.add(ImageUsage(server=server, day="2026-01-01", used=50))  # not today
+        row = db.get(ImageUsage, (server, day))
         return row.used if row else 0
 
 
@@ -177,7 +177,7 @@ def test_the_other_server_is_asked_when_one_fails(cards):
     with cards.sessions() as db:
         assert {row.provider for row in db.query(CardImage)} == {"gpu"}
         assert db.query(ImageClaim).count() == 0
-    assert used_gpu(cards.sessions) == 4
+    assert used(cards.sessions) == 4
 
 
 def test_a_card_made_elsewhere_leaves_the_last_gpu_image_to_the_next(shopping):
@@ -192,7 +192,7 @@ def test_a_card_made_elsewhere_leaves_the_last_gpu_image_to_the_next(shopping):
         first = body["prompt"].startswith("Prompt 0")
         return httpx.Response(200 if first else 429, json={"result": {"image": image}})
 
-    used_gpu(sessions, 49)
+    used(sessions, start=49)
     images = CardImages(
         settings(), http=httpx.Client(transport=httpx.MockTransport(answer)), storage=Storage(),
         openai=Writer(),
@@ -202,11 +202,11 @@ def test_a_card_made_elsewhere_leaves_the_last_gpu_image_to_the_next(shopping):
         made = {row.recipe_id: row.provider for row in db.query(CardImage)}
     assert made == {"R1": "cloudflare", "R2": "gpu"}
     assert max(calls) == ("gpu", "Prompt 1")
-    assert used_gpu(sessions) == 50
+    assert used(sessions) == 50
 
 
 def test_the_gpu_server_has_a_daily_limit(cards):
-    used_gpu(cards.sessions, 1)
+    used(cards.sessions, start=1)
     calls = []
     images = CardImages(
         settings(image_providers="gpu", gpu_daily_limit=3), http=servers(calls),
@@ -215,7 +215,7 @@ def test_the_gpu_server_has_a_daily_limit(cards):
     shown, _ = cards(images)
     assert calls == ["gpu"] * 2
     assert sorted(card["imageStatus"] for card in shown) == ["FAILED"] * 2 + ["READY"] * 2
-    assert used_gpu(cards.sessions) == 3
+    assert used(cards.sessions) == 3
 
 
 @pytest.mark.parametrize(("error", "counted"), [
@@ -232,7 +232,7 @@ def test_a_refused_gpu_image_is_not_counted(shopping, error, counted):
         http=httpx.Client(transport=httpx.MockTransport(answer)),
     )
     make(sessions.kw["bind"], images, "job", SOUP)
-    assert used_gpu(sessions) == counted
+    assert used(sessions) == counted
 
 
 def test_an_image_another_request_makes_is_waited_for(cards, monkeypatch):
@@ -273,6 +273,17 @@ def test_a_claim_of_a_stopped_server_ends(shopping, monkeypatch):
         monkeypatch.setattr("app.services.card_images.time", lambda: later)
         assert not images.is_claimed(db, SOUP)
         assert images.claim(db, SOUP, "next")
+
+
+def test_cloudflare_has_a_daily_limit_too(cards):
+    calls = []
+    images = CardImages(settings(), http=servers(calls), storage=Storage(), openai=Writer())
+    assert images.settings.cloudflare_daily_limit == 10
+    used(cards.sessions, "cloudflare", start=8)
+    shown, _ = cards(images)
+    assert {card["imageStatus"] for card in shown} == {"READY"}
+    assert sorted(calls) == ["cloudflare"] * 2 + ["gpu"] * 2
+    assert used(cards.sessions, "cloudflare") == 10
 
 
 def failing_saves(monkeypatch, broken):

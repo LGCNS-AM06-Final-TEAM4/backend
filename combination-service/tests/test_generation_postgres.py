@@ -31,7 +31,7 @@ from app.models.combination import (
 from app.models.generation_job import GenerationJob
 from app.models.shopping import AiCallLog, Command, CommandClaim, Shopping
 from app.schemas.combination_detail import CombinationUpdate, DetailContext
-from app.services.card_images import KST, CardImage, CardImages, GpuUsage, ImageClaim
+from app.services.card_images import KST, CardImage, CardImages, ImageClaim, ImageUsage
 from app.services.card_jobs import Snapshot
 from app.services.combination_editor import (
     CombinationError,
@@ -1942,7 +1942,7 @@ def card_image_requests(pg_repo, subjects, limit_used):
     """One request for each subject, at the same time, with Cloudflare down. Returns the calls."""
     engine, calls, start = pg_repo.sessions.kw["bind"], [], Barrier(len(subjects))
     with pg_repo.sessions.begin() as db:
-        db.add(GpuUsage(day=datetime.now(KST).date().isoformat(), used=limit_used))
+        db.add(ImageUsage(server="gpu", day=datetime.now(KST).date().isoformat(), used=limit_used))
 
     def answer(request):
         gpu = request.url.host == "gpu.test"
@@ -1969,7 +1969,7 @@ def test_two_requests_at_49_of_50_take_one_gpu_image(pg_repo):
     calls = card_image_requests(pg_repo, [SOUP, SOUP._replace(recipe_id="R2")], 49)
     assert sorted(calls) == ["cloudflare", "cloudflare", "gpu"]
     with pg_repo.sessions() as db:
-        assert db.scalar(select(func.max(GpuUsage.used))) == 50
+        assert db.scalar(select(ImageUsage.used).where(ImageUsage.server == "gpu")) == 50
         assert db.scalar(select(func.count()).select_from(CardImage)) == 1
         assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
 
@@ -2013,6 +2013,24 @@ def test_a_late_image_is_not_saved_after_another_request_took_over(pg_repo, monk
     with pg_repo.sessions() as db:
         assert db.scalars(select(CardImage.s3_key)).all() == [fast.files[0]["Key"]]
         assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
+
+
+def test_the_card_image_migration_completes_an_older_version(pg_repo):
+    ddl = (Path(__file__).parents[1] / "migrations/012_card_image.sql").read_text(encoding="utf-8")
+    with pg_repo.sessions.begin() as db:
+        schema = db.scalar(text("SELECT current_schema()"))
+        db.add(CardImage(
+            id="kept", recipe_id="R1", scene="S", theme="T", s3_key="k", status="APPROVED",
+            provider="gpu", prompt="p", created_at=1.0,
+        ))
+        db.flush()
+        db.execute(text("DROP TABLE ai_card_image_claim, ai_image_usage"))
+    with pg_repo.sessions.kw["bind"].begin() as db:
+        db.exec_driver_sql(ddl.replace("combination.", f"{schema}."))
+    with pg_repo.sessions() as db:
+        assert db.scalars(select(CardImage.id)).all() == ["kept"]
+        assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
+        assert db.scalar(select(func.count()).select_from(ImageUsage)) == 0
 
 
 def test_postgres_voice_transcription_openai_and_local_to_shopping_request(pg_repo, monkeypatch):

@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
     cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
+    cloudflare_daily_limit: int = Field(default=10, ge=0)
     gpu_api_key: str = Field(default="", repr=False)
     gpu_base_url: str = ""
     gpu_daily_limit: int = Field(default=50, ge=0, le=100)
