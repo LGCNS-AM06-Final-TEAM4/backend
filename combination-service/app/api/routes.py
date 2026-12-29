@@ -17,4 +17,7 @@ async def combination_health() -> CombinationHealthResponse:
         model=settings.openai_model,
         image_model=settings.cloudflare_image_model,
         whisper_model=settings.whisper_model_size,
+        stt_backend=settings.stt_backend,
+        stt_model=settings.resolved_stt_model,
+        stt_postprocess_enabled=settings.stt_postprocess_enabled,
     )

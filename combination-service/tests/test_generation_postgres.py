@@ -26,7 +26,7 @@ from app.models.combination import (
     CombinationSaveCommand,
 )
 from app.models.generation_job import GenerationJob
-from app.models.shopping import Command, CommandClaim, Shopping
+from app.models.shopping import AiCallLog, Command, CommandClaim, Shopping
 from app.schemas.combination_detail import CombinationUpdate, DetailContext
 from app.services.card_jobs import Snapshot
 from app.services.combination_editor import (
@@ -69,6 +69,7 @@ def pg_repo():
     migration_names = [
         "001_shopping.sql",
         "002_command.sql",
+        "003_ai_call_log.sql",
         "004_combination_detail.sql",
         "005_combination_generation_command.sql",
         "006_combination_outbox.sql",
@@ -1928,3 +1929,130 @@ def test_postgres_title_rename_syncs_detail_snapshot_outbox_and_ord_i03_http(pg_
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_postgres_voice_transcription_openai_and_local_to_shopping_request(pg_repo, monkeypatch):
+    """Real PG18 check: /transcriptions persists nothing; its output persists cleanly via CMB-001."""
+    import json
+    from types import SimpleNamespace
+
+    from app.services import stt_postprocess, stt_service
+    from app.services.stt_service import WhisperSTTService
+    from tests.test_voice_api import _make_fake_openai_pair, wav
+
+    settings = Settings(
+        _env_file=None,
+        db_password="test",
+        trust_gateway=True,
+        llm_mode="mock",
+        stt_enabled=True,
+        stt_backend="openai",
+        openai_api_key="sk-test-pg-mock-key",
+        stt_postprocess_enabled=True,
+    )
+    app = create_app(settings)
+    app.state.generation_repository = pg_repo
+
+    def sessions():
+        with pg_repo.sessions() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = sessions
+
+    post_json = json.dumps(
+        {
+            "corrected_text": "집들이 4명 5만원이고 땅콩 알레르기 있어",
+            "changes": [
+                {"source": "알레르지", "target": "알레르기", "reason": "STT 발음 오인식"}
+            ],
+            "needs_retry": False,
+        },
+        ensure_ascii=False,
+    )
+    fake_stt, fake_chat, stt_calls, chat_calls = _make_fake_openai_pair(
+        "집들이 네 명 오만 원이고 땅콩 알레르지 있어", post_json
+    )
+    monkeypatch.setattr(stt_service, "AsyncOpenAI", fake_stt)
+    monkeypatch.setattr(stt_postprocess, "AsyncOpenAI", fake_chat)
+
+    with TestClient(app, headers={"X-User-Id": "voice-pg-user"}) as client:
+        # 0. LLM_MODE=mock blocks external OpenAI STT even when OPENAI_API_KEY is populated.
+        mock_blocked = client.post(
+            "/api/v1/ai-shopping/transcriptions",
+            files={"file": ("speech.wav", wav(), "audio/wav")},
+        )
+        assert mock_blocked.status_code == 503
+        assert mock_blocked.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+        assert len(stt_calls) == 0 and len(chat_calls) == 0
+
+        # 1. OpenAI production default path (LLM_MODE=live): gpt-4o-mini-transcribe + gpt-5.4-mini postprocess
+        app.state.settings.llm_mode = "live"
+        voice_res = client.post(
+            "/api/v1/ai-shopping/transcriptions",
+            files={"file": ("speech.wav", wav(), "audio/wav")},
+        )
+        assert voice_res.status_code == 200, voice_res.text
+        voice_data = voice_res.json()["data"]
+        assert voice_data == {
+            "inputType": "VOICE",
+            "utterance": "집들이 4명 5만원이고 땅콩 알레르기 있어",
+        }
+        assert len(stt_calls) == 1 and stt_calls[0]["model"] == "gpt-4o-mini-transcribe"
+        assert len(chat_calls) == 1 and chat_calls[0]["model"] == "gpt-5.4-mini"
+
+        # Privacy contract: /transcriptions must not persist any DB rows.
+        with pg_repo.sessions() as db:
+            assert db.query(Shopping).count() == 0
+            assert db.query(AiCallLog).count() == 0
+
+        # 2. Downstream CMB-001 request persists postprocessed utterance & extracted conditions in PG18.
+        app.state.settings.llm_mode = "mock"
+        req_res = client.post(
+            "/api/v1/ai-shopping/requests",
+            json={**voice_data, "cookMode": "COOK"},
+        )
+        assert req_res.status_code == 201, req_res.text
+        req_data = req_res.json()["data"]
+        assert req_data["utterance"] == "집들이 4명 5만원이고 땅콩 알레르기 있어"
+        assert req_data["conditions"]["situation"] == "집들이"
+        assert req_data["conditions"]["headcount"] == 4
+        assert req_data["conditions"]["budget"]["amountKrw"] == 50000
+        assert req_data["conditions"]["allergens"] == ["땅콩"]
+        assert req_data["missingFields"] == []
+
+        fetched = client.get(f"/api/v1/ai-shopping/requests/{req_data['requestId']}")
+        assert fetched.status_code == 200
+        assert fetched.json()["data"]["utterance"] == voice_data["utterance"]
+
+        # 3. Explicit local Whisper baseline path (origin/develop identical signature)
+        app.state.settings.stt_backend = "local"
+        app.state.settings.stt_postprocess_enabled = False
+
+        def local_transcribe(samples, language, vad_filter):
+            assert language == "ko" and vad_filter is True
+            return [SimpleNamespace(text="캠핑 3명 3만원")], None
+
+        monkeypatch.setattr(
+            WhisperSTTService,
+            "_load_model",
+            lambda self: SimpleNamespace(transcribe=local_transcribe),
+        )
+        local_voice = client.post(
+            "/api/v1/ai-shopping/transcriptions",
+            files={"file": ("baseline.wav", wav(), "audio/wav")},
+        )
+        assert local_voice.status_code == 200, local_voice.text
+        local_data = local_voice.json()["data"]
+        assert local_data == {"inputType": "VOICE", "utterance": "캠핑 3명 3만원"}
+
+        local_req = client.post("/api/v1/ai-shopping/requests", json=local_data)
+        assert local_req.status_code == 201, local_req.text
+        assert local_req.json()["data"]["conditions"]["headcount"] == 3
+
+    with pg_repo.sessions() as db:
+        rows = db.scalars(select(Shopping)).all()
+        assert len(rows) == 2
+        assert {row.payload["utterance"] for row in rows} == {
+            "집들이 4명 5만원이고 땅콩 알레르기 있어",
+            "캠핑 3명 3만원",
+        }
