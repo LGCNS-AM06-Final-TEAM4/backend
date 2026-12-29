@@ -158,6 +158,17 @@ def test_the_gpu_server_has_a_daily_limit(cards):
     assert sorted(card["imageStatus"] for card in shown) == ["FAILED"] * 2 + ["READY"] * 2
 
 
+def test_the_prompt_is_told_the_scene():
+    writer = Writer()
+    subjects = [
+        subject_of("DEFAULT", {"situation": "일상 식사", "place": place}, "", [("R1", "잡채", [])])
+        for place in ("HOME", "OFFICE")
+    ]
+    CardImages(settings(), openai=writer).write_prompts(subjects)
+    assert [item["scene"] for item in writer.items] == ["HOME_DINING", "OFFICE_MEAL"]
+    assert {item["situation"] for item in writer.items} == {"일상 식사"}
+
+
 def test_cards_stay_when_no_server_answers(cards):
     images = CardImages(
         settings(), http=servers([], cloudflare=500, gpu=500), storage=Storage(), openai=Writer()

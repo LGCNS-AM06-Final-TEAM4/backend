@@ -76,7 +76,10 @@ Each prompt is one realistic food photograph, 60 to 120 words, ASCII only, and s
 - the finished dish in plain visual words: its shape, color, texture and dish or pot. Never only its
   Korean name. Show the main ingredients that stay visible. Never add food that is not listed.
 - a normal home serving, low in the bowl or pot, never piled above the rim.
-- the place that fits the situation, softly behind the food, with the light of that time of day.
+- the place, softly behind the food, with the light of that time of day. "scene" decides it: HOME_*
+  is a home, OFFICE_MEAL an office break room or desk, PICNIC a park, CAMPING a campsite, GLAMPING a
+  furnished tent, CAR_CAMPING a car at a campsite, WATERSIDE_OUTING a riverside, WINTER_OUTING a
+  snowy place. Any other scene is a situation in Korean: show the place where it happens.
 - the theme, when there is one, in tableware, small decorations or the shape of the food.
 Reviewers rejected images that broke these rules:
 - cream soup is a smooth puree without chunks: pumpkin and carrot are orange, potato is white.
@@ -204,7 +207,7 @@ class CardImages:
         client = self._openai or OpenAI(api_key=s.openai_api_key, timeout=20, max_retries=0)
         items = [
             {
-                "dish": x.dish, "ingredients": x.foods, "situation": x.situation,
+                "dish": x.dish, "ingredients": x.foods, "scene": x.scene, "situation": x.situation,
                 "theme": None if x.theme == DEFAULT else x.theme,
             }
             for x in subjects
