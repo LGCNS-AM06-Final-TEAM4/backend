@@ -6,6 +6,7 @@ dependencies {
     implementation libs.spring.cloud.starter.netflix.eureka.client
     implementation libs.spring.cloud.starter.config
     implementation libs.spring.boot.starter.actuator
+    implementation libs.micrometer.registry.prometheus // 지표 전용 포트(metrics/MetricsServerConfig)가 직접 쓴다
     implementation libs.spring.security.oauth2.jose
 
     testImplementation testFixtures(project(':common'))

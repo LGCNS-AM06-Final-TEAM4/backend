@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: yorijori
+    type: file
+    allowUiUpdates: false
+    options:
+      path: $DASHBOARD_DIR
