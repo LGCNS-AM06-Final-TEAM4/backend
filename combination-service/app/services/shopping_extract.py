@@ -202,7 +202,7 @@ def parse_date(text, today):
 TERM = r"[가-힣a-zA-Z]+"
 GROUP = rf"({TERM}(?:(?:\s*[,/]\s*|와\s+|과\s+|랑\s+){TERM})*)"
 ALLERGY = r"(?:알(?:레르기|레르지|레지|러기|러지|러쥐|로지)|앨러지)"  # also as speech is written down
-NEGATION = r"(?:는|은|가|이)?\s*(?:전혀\s*)?(?:없|아니)[가-힣]*"
+NEGATION = r"(?:는|은|가|이)?\s*(?:전혀\s*)?(?:없|아니(?!면))[가-힣]*"  # "아니면" is "or"
 # Only split fully recognized lists. 과 can also be part of 사과 or 밀과자.
 ALLERGY_NAME = (
     r"(?:우유|아몬드|땅콩|두부|오이|사과|밀가루|밀|대두|콩|달걀|계란|새우|게|호두|잣|복숭아|메밀|"
@@ -399,12 +399,18 @@ def allergy_items(word):
     return re.findall(ALLERGY_NAME, word) if COMPACT_LIST.fullmatch(word) else [word]
 
 
+# Only these endings say for sure that a food is fine. Questions ("괜찮을까요"), conditions ("괜찮으면")
+# and "아니면" keep the allergy, and so does any ending that is not listed.
+SURELY_FINE = (
+    r"(?:괜찮(?:고요?|아요?|은데요?|대요?|다고|습니다|거든요?)|아니(?:고요?|야|라|에요|예요|래요?|거든요?)?)(?![가-힣])"
+)
 # Only right after the allergy, about the same food, and with another allergy instead: "새우 알러지고
-# 나는 새우 괜찮아" is about two people.
+# 나는 새우 괜찮아" is about two people, and "게 알러지는 없어요" names nothing instead.
 TAKEN_BACK = re.compile(
     rf"(?<![가-힣])({ALLERGY_NAME})\s*{ALLERGY}(?:인데|이?야|이?에요|예요|이?요)?(?![가-힣])[^가-힣]*"
     r"(?:(?:아니|아차|아|참)[^가-힣]+)*"
-    rf"\1(?:은|는)?\s*(?:괜찮|아니)[가-힣]*[^가-힣]*(?:대신[^가-힣]+)?(?={ALLERGY_NAME}\s*{ALLERGY}(?!도))"
+    rf"\1(?:은|는)?\s*{SURELY_FINE}[^가-힣?？]*(?:대신[^가-힣]+)?"
+    rf"(?={ALLERGY_NAME}\s*{ALLERGY}(?!도|일|인가|인지|이?면|{NEGATION}))"
 )
 
 

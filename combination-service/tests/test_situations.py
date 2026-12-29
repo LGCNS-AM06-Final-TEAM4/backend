@@ -855,6 +855,35 @@ def test_an_allergy_said_aloud_is_read(text, allergens):
     assert merge_conditions(text, rules, model, today=TODAY).allergens == allergens
 
 
+@pytest.mark.parametrize("text, allergens", [
+    ("새우 알러지인데 새우는 괜찮을까요? 게 알러지는 없어요", ["새우"]),
+    ("새우 알러지인데 새우는 괜찮겠죠? 게 알러지는 없어요.", ["새우"]),
+    ("새우 알러지인데 새우는 괜찮아요. 게 알러지는 없어요", ["새우"]),  # nothing instead
+    ("새우 알러지예요. 새우 아니면 게 알러지예요", ["새우", "게"]),
+    ("새우 알러지 아니면 게 알러지예요", ["새우", "게"]),
+    ("새우 알러지인데 새우는 괜찮나요? 게 알러지예요", ["새우", "게"]),
+    ("새우 알러지인데 새우는 괜찮아요? 게 알러지예요", ["새우", "게"]),
+    ("새우 알러지인데 새우는 괜찮으면 게 알러지야", ["새우", "게"]),
+    ("새우 알러지인데 새우는 괜찮다면 게 알러지야", ["새우", "게"]),
+    ("새우 알러지인데 새우는 괜찮고 게 알러지일까요?", ["새우", "게"]),
+])
+def test_a_question_or_condition_never_takes_an_allergy_back(text, allergens):
+    rules = extract_rules(text, TODAY)
+    assert rules.allergens == allergens
+    # Nor does a model that leaves it out.
+    model = json.dumps({"allergens": []})
+    assert merge_conditions(text, rules, model, today=TODAY).allergens == allergens
+
+
+@pytest.mark.parametrize("text", [
+    "새우 알러지, 새우 아니고 게 알러지야", "새우 알러지, 아 새우 아니야 게 알러지야",
+    "새우 알러지, 아 새우는 괜찮아요. 게 알러지예요", "새우 알러지, 새우는 괜찮은데 게 알러지야",
+    "새우 알러지, 아니 새우는 괜찮대 게 알러지래",
+])
+def test_a_clear_correction_takes_an_allergy_back(text):
+    assert extract_rules(text, TODAY).allergens == ["게"]
+
+
 @pytest.mark.parametrize("text, excludes", [
     ("오징어 좀 빼줘", ["오징어"]), ("고수는 꼭 빼줘", ["고수"]), ("고수도 배 줘", ["고수"]),
     ("소스는 매운 거 베어줘", ["매운 음식"]), ("오징어 좀 베줘", ["오징어"]), ("사과랑 배 줘", []),
