@@ -103,8 +103,9 @@ community-service가 presigned PUT 주소를 만들고 브라우저가 S3에 바
 | 경로 | 쓰임 | community-service 권한 | CloudFront |
 |---|---|---|---|
 | `community/tmp/` | 게시 전 사진. 올린 뒤 1~2일 사이에 지워져요 | 올리기 · 읽기 · 지우기 | 막힘 |
-| `community/feeds/` | 게시한 사진 | 올리기 | 공개 |
+| `community/feeds/` | 게시한 사진 | 올리기 · 지우기 | 공개 |
 
+- 게시 사진을 지워도 CloudFront에 남은 복사본은 하루까지 보일 수 있어요. 올릴 때 `Cache-Control`을 짧게 넣으면 그 시간만큼으로 줄어요. S3에는 이전 버전이 7일 남지만 CloudFront로는 열 수 없어요.
 - S3 업로드는 CloudFront 주소의 화면에서만 돼요 (CORS). 로컬 화면을 열지는 아직 정하지 않았어요.
 - ③단계를 켠 뒤에 이 내용을 `apply`하면 community 태스크 정의가 새 리비전으로 바뀌어서 plan에 `1 to destroy`가 나와요. 그 하나는 정상이고, 다음 community 배포 때 반영돼요.
 
