@@ -26,18 +26,24 @@ public record IngredientImportPlan(List<Ingredient> ingredients, List<Alias> ali
 
     public record Evidence(String type, String text, String reviewer, String reviewedAt) {}
 
-    /** ingredientInfoStatus가 COMPLETE이고 연결이 없으면 확인된 빈 목록, INCOMPLETE면 미확인이다. */
-    public record Review(String productId, String ingredientInfoStatus, String labelText, String reviewer, String reviewedAt) {}
+    /**
+     * ingredientInfoStatus가 COMPLETE이고 연결이 없으면 확인된 빈 목록, INCOMPLETE면 미확인이다.
+     *
+     * @param ingredientIds 검수한 재료 ID 전체. 발행할 때 현재 연결과 비교한다. null이면 비교할 근거가 없다
+     */
+    public record Review(String productId, String ingredientInfoStatus, String labelText, String reviewer, String reviewedAt,
+            List<String> ingredientIds) {}
 
     /**
      * 파일과 대조할 현재 DB 값.
      *
+     * @param attributeDictionary 속성 정의가 있고 현재 상품이 쓰는 사전인지. 알레르기 사전에는 속성 정의가 없다
      * @param productVersions 삭제되지 않은 상품의 ID와 상품 데이터 버전
      * @param attributeIds 모든 사전판의 상품 속성 ID
      * @param ingredientNames 이미 있는 재료의 semantic_id와 정규화한 표준명. 비활성 재료도 포함한다
      */
-    public record Current(boolean dictionaryPublished, Map<String, String> productVersions, Set<String> attributeIds,
-            Map<String, String> ingredientNames) {}
+    public record Current(boolean dictionaryPublished, boolean attributeDictionary, Map<String, String> productVersions,
+            Set<String> attributeIds, Map<String, String> ingredientNames) {}
 
     public static IngredientImportPlan of(IngredientImportFile file, Current current) {
         return new Builder(file, current).build();
@@ -67,6 +73,7 @@ public record IngredientImportPlan(List<Ingredient> ingredients, List<Alias> ali
         private IngredientImportPlan build() {
             check(IngredientImportFile.SCHEMA_VERSION.equals(file.schemaVersion()), "지원하지 않는 schemaVersion: " + file.schemaVersion());
             check(current.dictionaryPublished(), "발행된 사전이 아님: " + file.dictionaryVersion());
+            check(current.attributeDictionary(), "상품이 쓰는 속성 사전이 아님: " + file.dictionaryVersion());
             if (file.ingredients() == null || file.products() == null) {
                 errors.add("ingredients와 products는 필수");
                 throw new IngredientImportException(errors);
@@ -76,6 +83,11 @@ public record IngredientImportPlan(List<Ingredient> ingredients, List<Alias> ali
             check(!ingredients.isEmpty(), "승인한 재료가 없음");
             Set<String> seen = new HashSet<>();
             file.products().forEach(product -> product(product, seen));
+            // 파일에 없는 상품의 연결도 지우므로 그 상품의 버전도 확인한다. products가 비어 있어도 마찬가지다.
+            check(!current.productVersions().isEmpty(), "현재 상품이 없음");
+            long different = current.productVersions().entrySet().stream()
+                    .filter(product -> !seen.contains(product.getKey()) && !product.getValue().equals(file.catalogVersion())).count();
+            check(different == 0, "파일에 없는 상품 " + different + "개의 상품 데이터 버전이 파일과 다름 (파일 " + file.catalogVersion() + ")");
             if (!errors.isEmpty()) {
                 throw new IngredientImportException(errors);
             }
@@ -154,7 +166,7 @@ public record IngredientImportPlan(List<Ingredient> ingredients, List<Alias> ali
             if ("UNVERIFIED".equals(row.reviewStatus())) {
                 excludedProducts++;
                 excludedLinks += row.ingredients() == null ? 0 : row.ingredients().size();
-                reviews.add(new Review(id, "INCOMPLETE", null, null, null));
+                reviews.add(new Review(id, "INCOMPLETE", null, null, null, null));
                 return;
             }
             if (!"VERIFIED".equals(row.reviewStatus())) {
@@ -165,9 +177,9 @@ public record IngredientImportPlan(List<Ingredient> ingredients, List<Alias> ali
                 errors.add("상품 " + id + ": 검수한 상품에는 labelText, reviewer, reviewedAt(UTC), ingredients가 필요함");
                 return;
             }
-            reviews.add(new Review(id, "COMPLETE", row.labelText(), row.reviewer(), row.reviewedAt()));
             Set<String> linked = new HashSet<>();
             row.ingredients().forEach(link -> link(row, link, linked));
+            reviews.add(new Review(id, "COMPLETE", row.labelText(), row.reviewer(), row.reviewedAt(), linked.stream().sorted().toList()));
         }
 
         private void link(IngredientImportFile.Product product, IngredientImportFile.Link link, Set<String> linked) {

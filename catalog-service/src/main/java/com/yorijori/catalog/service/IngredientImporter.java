@@ -9,11 +9,14 @@ import com.yorijori.catalog.repository.IngredientImportRepository.AliasRow;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,6 +66,7 @@ public class IngredientImporter {
         List<AliasRow> aliases = plan.aliases().stream().map(a -> new AliasRow(
                 sha256((a.semanticId() + "\n" + a.normalizedAlias()).getBytes(StandardCharsets.UTF_8)),
                 a.semanticId(), a.aliasName(), a.normalizedAlias())).toList();
+        var before = repository.visibleIngredients();
         int changed = repository.syncIngredients(file.dictionaryVersion(), plan.ingredients())
                 + repository.syncAliases(aliases) + repository.syncLinks(plan.links());
         var result = new IngredientImportResult(version, plan.ingredients().size(), plan.excludedIngredients(), aliases.size(),
@@ -70,8 +74,19 @@ public class IngredientImporter {
                 plan.excludedLinks(), changed);
         if (recorded.isEmpty()) {
             repository.insertRelease(version, manifest(file, sha256, result), plan.reviews());
-        } else if (!repository.currentVersion().equals(Optional.of(version))) {
-            repository.touchRelease(version);
+        } else {
+            repository.syncReviews(version, plan.reviews());
+            if (!repository.currentVersion().equals(Optional.of(version))) {
+                repository.touchRelease(version);
+            }
+        }
+        // 커밋 시각에 가깝게 마지막에 바꾼다.
+        var after = repository.visibleIngredients();
+        Set<String> touched = new HashSet<>(before.keySet());
+        touched.addAll(after.keySet());
+        touched.removeIf(id -> Objects.equals(before.get(id), after.get(id)));
+        if (!touched.isEmpty()) {
+            repository.touchProducts(touched);
         }
         return result;
     }
