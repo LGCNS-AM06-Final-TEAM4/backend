@@ -47,7 +47,7 @@ def slider_context(context: DetailContext) -> DetailContext:
             level=index,
             includedItemIds=main + side[:index],
             totalAmount=0,
-            reasonMessage=("메인 상품을 유지한 기본 구성입니다." if index == 0 else
+            reasonMessage=(None if index == 0 else
                            reasons.get(side[index - 1],
                                        f"메인 상품에 추천 사이드 {index}개를 더한 구성입니다.")),
         )

@@ -11,13 +11,16 @@
    검증된 간식·음료 상품 후보를 전달한다. 메인 레시피나 재료를 LLM이 다시 작성하지 않는다.
 2. 품절·가격 미확인·알레르기 미검증/충돌·제외/비선호 상품을 후보에서 제거한다.
    식품 부서와 카테고리, 어린이 등 상황의 카페인 조건, 원두·옵션 상품 등 원본 필터도 적용한다.
-3. 메뉴 궁합(도시락·매콤함·구이 등), 휴대성, 실제 선호어 일치, 기대 곁들임으로 후보를 평가한다.
-   점수 동률은 판매가와 문자열 상품 ID 순이다. 요청한 개수보다 후보가 적으면 오류로 남긴다.
+3. 메뉴 궁합(도시락·매콤함·구이 등), 휴대성, API-PREF-I01의 찜 상품 ID·양수 속성 가중치,
+   기대 곁들임으로 후보를 평가한다. 점수 동률은 판매가와 문자열 상품 ID 순이다.
+   내부 생성 훅은 요청 개수를 엄격히 확인하고, 공개 생성 worker는 부족한 곁들임만 생략한다.
 4. 선택된 간식들, 그 뒤 음료들의 상품·궁합 근거·일치 선호를 **한 번의 Structured Outputs
    요청**에 담아 `gpt-5.4-mini`로 상품마다 구체적인 한국어 추천 이유를 생성한다.
    선호가 없으면 취향을 지어내지 않고 레시피·상황 궁합을 설명하도록 한다.
 5. 이유와 상품·단계 구성을 함께 저장한다. LLM이 상품을 만들거나 누락하거나, 없는 선호를
-   근거로 반환하거나, 응답이 거절·미완료되면 저장하지 않는다. live 오류를 고정 문구로 대체하지 않는다.
+   근거로 반환하거나, 응답이 거절·미완료되면 저장하지 않는다. API 오류를 고정 문구로 대체하지 않는다.
+   구조는 맞지만 구매·빈도·건강 효과를 주장하거나 상품·근거가 빠진 문구는 같은 검증 근거의
+   로컬 문구로 대체한다. 이때 AI를 재호출하지 않는다.
 6. FE는 상세 응답 하나로 메인 재료 + 모든 간식·음료 + 상품별 이유 + 전체 단계 금액을 받는다.
    슬라이더 최소값은 메인만 포함한다. 간식 한 줄씩, 그 뒤 음료 한 줄씩 추가한다.
    화면에서 단계와 이유를 로컬로 바꿀 수 있고, 저장할 때 기존 CMB-012 PATCH를 사용한다.
@@ -37,9 +40,9 @@
 - 공개 FE 조회: `GET /api/v1/combinations/{combinationId}`.
 - 공개 저장: `PATCH /api/v1/combinations/{combinationId}`.
 
-현재 develop에는 #129의 생성 worker가 없다. 따라서 **CMB-010의 카드 선택 → 메인 계산 →
-후보 공급**까지 연결됐다고 주장하지 않는다. 이번 구현은 그 worker가 호출할 수 있는 실제
-내부 생성 API와 직접 호출 함수, 저장 및 FE 조회·수정 경로까지 제공한다.
+3.9.2에서 공개 CMB-010의 실제 DB polling worker에도 연결했다. `SideSource`가 PREF-I01을 읽고,
+같은 추천 발행판의 CAT-I05 후보와 CAT-I01 현재 표시·가격·속성 정보를 결합한다. 설명은 DB
+완료 트랜잭션 전에 한 번에 생성하며 결과·상태·조합 상세·DRAFT outbox는 함께 커밋한다.
 입력 계약과 실행 가능한 가상 예시는 `tests/fixtures/combination/generation_input.json`이다.
 worker가 넘긴 상품 분류·알레르기 판정·원재료명은 신뢰된 내부 입력이어야 한다.
 LLM 설명은 알레르기 검증을 대신하지 않는다.
@@ -70,7 +73,11 @@ LLM 설명은 알레르기 검증을 대신하지 않는다.
   "recommendationGeneration": {
     "provider": "OPENAI",
     "model": "gpt-5.4-mini",
-    "promptVersion": "lab-side-reasons-v1"
+    "promptVersion": "preference-side-reasons-v2",
+    "preferenceEpoch": "1",
+    "preferenceRevision": "12",
+    "catalogVersion": "추천 발행판 ID",
+    "dictionaryVersion": "사전 판 ID"
   }
 }
 ```
@@ -80,6 +87,9 @@ LLM 설명은 알레르기 검증을 대신하지 않는다.
 FE가 별도로 상품/이유를 요청할 필요가 없다. `sliderLevels[].includedItemIds`와 `totalAmount`로
 화면을 조립하며, 새로 추가된 상품의 이유는 `sideRecommendations[].addedAtLevel`로 찾는다.
 각 단계의 `reasonMessage`에도 그 단계에서 추가되는 상품의 저장된 이유를 넣는다.
+메인만 있는 `sliderLevels[0].reasonMessage`는 `null`이다. 단계 0에서는 말풍선을 숨기고,
+단계 n에서는 `sliderLevels[n].reasonMessage`를 표시한다. CMB-012 응답 형식은 그대로이며
+FE는 최초 상세 응답의 단계별 문구를 재사용한다.
 
 `mainItems`/`sideItems`/`excludedItems`는 현재 선택 단계를 나타내는 기존 계약을 유지한다.
 조회 시 판매가·품절 변화는 금액에 반영되지만 상품, 추가 순서, LLM 이유는 재생성하지 않는다.
@@ -93,6 +103,7 @@ FE가 별도로 상품/이유를 요청할 필요가 없다. `sliderLevels[].inc
 
 ```dotenv
 LLM_MODE=live
+PREFERENCE_SERVICE_URL=http://localhost:8084
 OPENAI_API_KEY=replace-with-your-own-key
 OPENAI_MODEL=gpt-5.4-mini
 OPENAI_RECOMMENDATION_MODEL=gpt-5.4-mini
@@ -149,12 +160,15 @@ Python 서비스가 이 SQL을 자동 실행하지는 않는다. 가상 프리�
 SDK/스키마 구현은 [OpenAI Structured Outputs 문서](https://developers.openai.com/api/docs/guides/structured-outputs)를
 따르며 응답 거절·미완료와 ID/취향 근거 같은 업무 규칙은 애플리케이션에서 추가 검증한다.
 
-실제 키로 OpenAI 호출, PostgreSQL 마이그레이션, #129 worker 및 실제 상품 데이터 통합은
+실제 키로 OpenAI 호출, PostgreSQL 마이그레이션 및 실제 상품 데이터 통합은
 이번 자동 테스트에서 실행하지 않는다. 테스트는 OpenAI SDK의 실제 직렬화·응답 파싱 경로를
 httpx.MockTransport로 검증한다. 실호출 성공을 확인한 것으로 기록하지 않는다.
 
-2026-12-24 검증: Python 3.11 전체 pytest 267개·subtest 138건 통과,
+2026-12-24 당시 검증: Python 3.11 전체 pytest 267개·subtest 138건 통과,
 비공개 Catalog ZIP 미제공으로 1개 건너뜀. 신규 생성 검증 20개에는 실제 SDK를 사용하는
 일괄 요청, 여러 간식의 단계별 추가, 재조회/편집 시 호출 없음, 동시 재시도의 단일 호출,
 실패 후 rollback·재시도, 상품/선호 조작 응답 거절이 포함된다.
 Node 테스트 7개·변경 Python 파일 Ruff 검사·mock 프리뷰도 통과했다.
+
+3.9.2의 연결·안전·커뮤니티 경계와 검증 범위는
+[취향 근거와 곁들임 말풍선](personalized-side-reasons.md)을 따른다.

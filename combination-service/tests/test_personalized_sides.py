@@ -18,7 +18,8 @@ from app.services.side_recommendations import explain_sides, select_sides
 from app.services.side_sources import SideSource
 from tests.test_generation_jobs import accept_sample, provider
 
-pytest_plugins = ["tests.test_generation_jobs", "tests.test_preference_context"]
+pytest_plugins = ["tests.test_generation_jobs", "tests.test_preference_context",
+                  "tests.test_combination_generation"]
 
 
 @pytest.fixture
@@ -149,6 +150,7 @@ async def test_worker_stores_explanations_and_slider_never_calls_sources(
         assert detail.recommendationGeneration.preferenceRevision == "12"
         assert [r.addedAtLevel for r in detail.sideRecommendations] == [1, 2]
         assert detail.sliderLevel == 0 and not detail.sideItems
+        assert detail.sliderLevels[0].reasonMessage is None
         assert db.get(CalculatedCombination, row.id).calculation == row.calculation
         draft = db.scalar(select(CombinationOutbox)).payload
         assert all(item["role"] == "MAIN" for item in draft["items"])
@@ -180,3 +182,31 @@ async def test_context_failure_does_not_publish_partial_combination(repo):
     with repo.sessions() as db:
         assert db.scalar(select(Combination)) is None
         assert db.scalar(select(CombinationOutbox)) is None
+
+
+@pytest.mark.asyncio
+async def test_other_member_cannot_read_or_regenerate_original_reasons(
+    live_generation, generation_request, monkeypatch,
+):
+    from app.services import combination_generation
+
+    app, calls, _, _ = live_generation
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        created = await client.post("/internal/v1/combinations",
+                                    json=generation_request.model_dump(mode="json"),
+                                    headers={"X-Internal-Key": "internal-test"})
+        assert created.status_code == 200
+
+        async def forbidden(*args):
+            raise AssertionError("A detail/slider route must never read preferences or generate reasons")
+
+        monkeypatch.setattr(combination_generation, "load_context", forbidden)
+        path = f"/api/v1/combinations/{generation_request.context.combinationId}"
+        for method, body in [("GET", None), ("PATCH", {"sliderLevel": 1})]:
+            response = await client.request(method, path, json=body,
+                                            headers={"X-User-Id": "someone-else", "If-Match": "1"})
+            assert response.status_code == 403
+            assert response.json()["error"]["code"] == "FORBIDDEN"
+        own = await client.get(path, headers={"X-User-Id": "user-1"})
+        assert own.status_code == 200
+        assert len(calls) == 1

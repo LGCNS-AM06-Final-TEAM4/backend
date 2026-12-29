@@ -272,6 +272,7 @@ services:
       EUREKA_URI: http://eureka-server:8761/eureka/
       CATALOG_SERVICE_URL: http://catalog-service:8082
       ORDER_SERVICE_URL: http://order-service:8086
+        PREFERENCE_SERVICE_URL: http://preference-service:8084
       # 업무 서비스 공통 내부 API 공유 키 (x-service-env와 같은 값). 내부 API를 부르거나 받을 때 쓴다
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
       # gateway가 넣은 X-User-Id를 믿는다. 밖에서 온 X-User-Id는 gateway가 지우고 이 서비스의 포트는 열지 않아서 안전하다
