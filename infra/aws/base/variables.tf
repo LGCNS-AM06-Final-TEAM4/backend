@@ -195,9 +195,9 @@ variable "run_stage_enabled" {
 }
 
 variable "wide_service_rules_enabled" {
-  description = "서비스끼리 8080~8888을 넓게 여는 예전 규칙을 남겨 둘지. 새 그룹이 모든 태스크에 붙은 것을 확인한 뒤 false로 바꾼다 (README의 서비스끼리 부르는 길)"
+  description = "서비스끼리 8080~8888을 넓게 여는 예전 규칙을 켤지. 서비스 연결이 막혔을 때만 잠시 true로 되돌린다 (README의 서비스끼리 부르는 길)"
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "nat_instance_type" {
