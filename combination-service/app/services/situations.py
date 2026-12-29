@@ -519,7 +519,8 @@ def campaign_near(day: date) -> tuple[str, date] | None:
     """The next occasion with a meal of its own, for the 기획전 card. Days for baking are left out."""
     for ahead in range(CAMPAIGN_DAYS + 1):
         name = _occasion(on := day + timedelta(days=ahead))
-        if name and not _first(name).baking:
+        found = _first(name) if name else None
+        if found and not found.baking:
             return name, on
     return None
 
