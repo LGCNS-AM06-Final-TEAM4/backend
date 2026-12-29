@@ -12,7 +12,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.core.database import Base
 from app.models.shopping import Shopping
-from app.services.card_images import CLAIM_SECONDS, ImageServerError, subject_of
+from app.services.card_images import CLAIM_SECONDS, ImageServerError, rejected_urls, subject_of
 from app.services.card_jobs import TYPES, Card, Job, Snapshot
 from app.services.job_completion import publish_if_running
 from app.services.situations import campaign_near
@@ -132,6 +132,8 @@ class EventRuntime:
         status = run.status
         if status == "RUNNING" and run.deadline <= time():
             status = "FAILED"
+        cards = [Card.model_validate(card) for card in run.cards]
+        rejected = rejected_urls(db, [str(card.imageUrl) for card in cards if card.imageUrl])
         return Job(
             job_id,
             Snapshot(**run.snapshot),
@@ -139,8 +141,9 @@ class EventRuntime:
             cards=tuple(
                 # A server that stopped halfway leaves images nobody is making any more.
                 with_image(card, "FAILED")
-                if card.imageStatus == "PENDING" and run.deadline <= time() else card
-                for card in map(Card.model_validate, run.cards)
+                if card.imageStatus == "PENDING" and run.deadline <= time()
+                or str(card.imageUrl) in rejected else card
+                for card in cards
             ),
         )
 
