@@ -10,6 +10,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import com.yorijori.preference.client.CatalogReader;
 import com.yorijori.preference.client.CatalogSnapshotApi;
+import com.yorijori.preference.config.RankingProperties;
+import com.yorijori.preference.repository.CombinationContextRepository;
+import com.yorijori.preference.repository.ProfileRepository;
 import com.yorijori.preference.dto.HomeCommand;
 import com.yorijori.preference.dto.SwipeCommand;
 import com.yorijori.preference.dto.WishCommand;
@@ -487,6 +490,34 @@ class CatalogSyncPostgresTest {
         var state=home.state(user);
         return new HomeSupply.Query(user,"s",state.epoch(),0,state.revision(),state.constraints(),
                 "PERSONAL",null,null,null,null,2,position,List.of(),false);
+    }
+
+    @Test
+    void approvedFoodUsesCurrentProfileAndLikeCountOnSyncedRelease(
+            @Autowired CombinationContextRepository activity, @Autowired ProfileRepository users,
+            @Autowired OnboardingCatalog catalog, @Autowired RankingProperties ranking) throws Exception {
+        ((ObjectNode) second.at("/items/0")).put("productTypeId", "8110");
+        mappedRelease();
+        String user = unlockedUser();
+        db.update("UPDATE preference.onboarding SET favorite_food_ids='[\"BUNSIK\"]' WHERE user_id=?", user);
+        var path = Files.writeString(temp.resolve("food.json"), """
+                {"schemaVersion":"1","catalogVersion":"rec-a","dictionaryVersion":"d1","mappingVersion":"foods-1",
+                 "entries":[{"productId":"2","productVersion":"3","productTypeId":"8110",
+                             "requiredAttributeIds":["11"],"foodIds":["BUNSIK"]}]}
+                """);
+        var mapping = new FoodMapping(FoodMapping.Mode.ACTIVE, path.toString(),
+                CatalogVerifier.sha256(Files.readAllBytes(path)), catalog);
+        var planner = new PersonalPlanner(home,activity,swipe,ranking,mapping,json);
+        var active = new PopularHomeSupply(index,replicas,users,profiles,swipe,reader,json,planner,home);
+        assertThat(supply.load(personal(user,0)).orElseThrow().cards().get(0).get("productId").asString())
+                .isEqualTo("001");
+        for (int likes : List.of(10,30,100,99)) {
+            db.update("UPDATE preference.user_preference SET confirmed_like_count=? WHERE user_id=?", likes,user);
+            var card = active.load(personal(user,0)).orElseThrow().cards().get(0);
+            assertThat(card.get("productId").asString()).isEqualTo("2");
+            assertThat(card.at("/selection/score").asDouble()).isEqualTo(1.25 / likes);
+            assertThat(card.at("/selection/mappingVersion").asString()).isEqualTo("foods-1");
+        }
     }
 
     @Test
