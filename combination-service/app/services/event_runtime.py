@@ -1,10 +1,10 @@
 """Request-scoped EVENT_CARDS persistence. No polling or separate queue."""
 
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
-from time import time
+from time import sleep, time
 from uuid import UUID, uuid4
 
 from sqlalchemy import JSON, Double, ForeignKey, String, update
@@ -12,10 +12,13 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.core.database import Base
 from app.models.shopping import Shopping
-from app.services.card_images import subject_of
+from app.services.card_images import GPU, ImageServerError, subject_of
 from app.services.card_jobs import TYPES, Card, Job, Snapshot
 from app.services.job_completion import publish_if_running
 from app.services.situations import campaign_near
+
+log = logging.getLogger(__name__)
+IMAGE_POLL_SECONDS = 1  # How often to look for an image another request is making.
 
 
 class CardRun(Base):
@@ -221,39 +224,124 @@ class EventRuntime:
     @staticmethod
     def make_images(engine, images, job_id, missing):
         """Fill the images in one by one, so the first does not wait for the last."""
+        ImageWork(engine, images, str(job_id), missing).run()
 
-        def show(card_id, status, url=None, image=None):
-            with Session(engine) as db, db.begin():
-                if image:
-                    db.add(image)
-                # The request may be gone by now.
-                if run := db.get(CardRun, str(job_id), with_for_update=True):
-                    run.cards = [
-                        with_image(card, status, url).stored() if card.eventCardId == card_id
-                        else card.stored() for card in map(Card.model_validate, run.cards)
-                    ]
 
+class ImageWork:
+    """Makes the images of one job. An image another request is making is waited for instead.
+
+    The threads only talk to the image servers and S3. The database stays in the calling thread.
+    """
+
+    def __init__(self, engine, images, job_id, missing):
+        self.engine, self.images, self.job_id = engine, images, job_id
+        self.cards_of = {}  # Two cards of one job may show the same image too.
+        for card_id, subject in missing.items():
+            self.cards_of.setdefault(subject.key, (subject, []))[1].append(card_id)
+        self.running = {}
+
+    def run(self):
+        subjects = [subject for subject, _ in self.cards_of.values()]
         try:
-            prompts = images.write_prompts(list(missing.values()))
+            mine = [subject for subject in subjects if self.is_mine(subject)]
+            waiting = [subject for subject in subjects if subject not in mine]
+            with ThreadPoolExecutor(max(len(mine), 1)) as pool:
+                for subject, prompt in self.prompts(mine):
+                    self.ask_next(pool, subject, prompt, self.images.servers)
+                self.finish(pool, waiting)
+        finally:
+            with Session(self.engine) as db, db.begin():
+                self.images.release(db, self.job_id)
+
+    def is_mine(self, subject):
+        with Session(self.engine) as db, db.begin():
+            return self.images.claim(db, subject, self.job_id)
+
+    def prompts(self, mine):
+        """(subject, prompt) of the images to make. The cards of the others are settled here."""
+        left = []
+        for subject in mine:
+            # It may have been finished between the first look and the claim.
+            with Session(self.engine) as db:
+                key = self.images.find(db, subject)
+            if key:
+                self.show(subject, "READY", key)
+            else:
+                left.append(subject)
+        if not left:
+            return []
+        try:
+            return list(zip(left, self.images.write_prompts(left), strict=True))
         except Exception as error:  # noqa: BLE001
-            logging.getLogger(__name__).warning("No image prompts: %s", type(error).__name__)
-            for card_id in missing:
-                show(card_id, "FAILED")
+            log.warning("No image prompts: %s", type(error).__name__)
+            for subject in left:
+                self.show(subject, "FAILED")
+            return []
+
+    def ask_next(self, pool, subject, prompt, servers):
+        """Ask the first of these servers that can take the image. None can: the card has none."""
+        for place, server in enumerate(servers, 1):
+            day = None
+            if server == GPU:  # Taken only now, so an image made elsewhere never holds one.
+                with Session(self.engine) as db, db.begin():
+                    day = self.images.reserve_gpu(db)
+                if not day:
+                    log.warning("No GPU images left for today")
+                    continue
+            future = pool.submit(self.images.make, subject, prompt, server)
+            self.running[future] = (subject, prompt, servers[place:], day)
             return
-        with Session(engine) as db:
-            gpu_left = images.gpu_left(db)
-        # The threads only talk to the image servers and S3. The database stays in this one.
-        with ThreadPoolExecutor(len(missing)) as pool:
-            work = {
-                pool.submit(images.make, subject, prompt, gpu=n < gpu_left): card_id
-                for n, ((card_id, subject), prompt) in enumerate(
-                    zip(missing.items(), prompts, strict=True)
+        self.show(subject, "FAILED")
+
+    def finish(self, pool, waiting):
+        while self.running or waiting:
+            if self.running:
+                done, _ = wait(
+                    self.running, IMAGE_POLL_SECONDS if waiting else None, FIRST_COMPLETED
                 )
-            }
-            for done in as_completed(work):
-                if error := done.exception():
-                    logging.getLogger(__name__).warning("No image: %s", type(error).__name__)
-                    show(work[done], "FAILED")
-                else:
-                    image = done.result()
-                    show(work[done], "READY", images.url(image.s3_key), image)
+                for future in done:
+                    self.settle(pool, future)
+            else:
+                sleep(IMAGE_POLL_SECONDS)
+            waiting = [subject for subject in waiting if not self.arrived(subject)]
+
+    def settle(self, pool, future):
+        subject, prompt, servers, day = self.running.pop(future)
+        try:
+            image = future.result()
+        except ImageServerError as error:
+            log.warning("No image from %s", error)
+            if day and not error.spent:
+                with Session(self.engine) as db, db.begin():
+                    self.images.return_gpu(db, day)
+            self.ask_next(pool, subject, prompt, servers)
+        except Exception as error:  # noqa: BLE001 - another server cannot help, like a full bucket
+            log.warning("Image not stored: %s", type(error).__name__)
+            self.show(subject, "FAILED")
+        else:
+            self.show(subject, "READY", image.s3_key, image)
+
+    def arrived(self, subject):
+        """True when the other request is done. It ends its claim together with saving the image."""
+        with Session(self.engine) as db:
+            claimed = self.images.is_claimed(db, subject)
+        with Session(self.engine) as db:  # Looked up after the claim, so no image is missed.
+            key = self.images.find(db, subject)
+        if key or not claimed:
+            self.show(subject, "READY" if key else "FAILED", key)
+        return bool(key) or not claimed
+
+    def show(self, subject, status, key=None, image=None):
+        card_ids = self.cards_of[subject.key][1]
+        url = self.images.url(key) if key else None
+        with Session(self.engine) as db, db.begin():
+            if image:
+                db.add(image)
+                db.flush()
+            self.images.release(db, self.job_id, subject)
+            # The request may be gone by now.
+            if run := db.get(CardRun, self.job_id, with_for_update=True):
+                run.cards = [
+                    (with_image(card, status, url) if card.eventCardId in card_ids else card).stored()
+                    for card in map(Card.model_validate, run.cards)
+                ]

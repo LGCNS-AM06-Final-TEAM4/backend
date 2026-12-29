@@ -2,6 +2,7 @@
 
 import base64
 import json
+from datetime import datetime
 from time import time
 from types import SimpleNamespace
 from uuid import UUID
@@ -10,7 +11,17 @@ import httpx
 import pytest
 
 from app.core.config import Settings
-from app.services.card_images import CardImage, CardImages, Subject, subject_of, wished_theme
+from app.services.card_images import (
+    CLAIM_SECONDS,
+    KST,
+    CardImage,
+    CardImages,
+    GpuUsage,
+    ImageClaim,
+    Subject,
+    subject_of,
+    wished_theme,
+)
 from app.services.event_runtime import CardRun, EventRuntime
 from tests.test_confirmation import create
 from tests.test_event_cards import key
@@ -138,16 +149,62 @@ def test_approved_first_and_never_a_rejected_one(shopping):
         assert images.find(db, SOUP._replace(scene="PICNIC")) is None
 
 
-def test_the_other_server_is_asked_when_one_fails():
+def used_gpu(sessions, used=None):
+    """The GPU images counted today. Sets the number first when one is given."""
+    day = datetime.now(KST).date().isoformat()
+    with sessions() as db, db.begin():
+        if used is not None:
+            db.add(GpuUsage(day=day, used=used))
+            db.add(GpuUsage(day="2026-01-01", used=50))  # another day does not count
+        row = db.get(GpuUsage, day)
+        return row.used if row else 0
+
+
+def make(engine, images, job, *subjects):
+    EventRuntime.make_images(engine, images, job, {f"{job}{n}": s for n, s in enumerate(subjects)})
+
+
+def test_the_other_server_is_asked_when_one_fails(cards):
     calls = []
-    images = CardImages(settings(), http=servers(calls, cloudflare=429), storage=Storage())
-    assert images.make(SOUP, "prompt").provider == "gpu"
-    assert calls == ["cloudflare", "gpu"]
+    images = CardImages(
+        settings(), http=servers(calls, cloudflare=429), storage=Storage(), openai=Writer()
+    )
+    shown, _ = cards(images)
+    assert {card["imageStatus"] for card in shown} == {"READY"}
+    assert sorted(calls) == ["cloudflare"] * 4 + ["gpu"] * 4
+    with cards.sessions() as db:
+        assert {row.provider for row in db.query(CardImage)} == {"gpu"}
+        assert db.query(ImageClaim).count() == 0
+    assert used_gpu(cards.sessions) == 4
+
+
+def test_a_card_made_elsewhere_leaves_the_last_gpu_image_to_the_next(shopping):
+    sessions, calls = shopping[1], []
+
+    def answer(request):
+        body, gpu = json.loads(request.content), request.url.host == "gpu.test"
+        calls.append(("gpu" if gpu else "cloudflare", body["prompt"][:8]))
+        image = base64.b64encode(PNG).decode()
+        if gpu:
+            return httpx.Response(200, json={"data": [{"b64_json": image}]})
+        first = body["prompt"].startswith("Prompt 0")
+        return httpx.Response(200 if first else 429, json={"result": {"image": image}})
+
+    used_gpu(sessions, 49)
+    images = CardImages(
+        settings(), http=httpx.Client(transport=httpx.MockTransport(answer)), storage=Storage(),
+        openai=Writer(),
+    )
+    make(sessions.kw["bind"], images, "job", SOUP, SOUP._replace(recipe_id="R2"))
+    with sessions() as db:
+        made = {row.recipe_id: row.provider for row in db.query(CardImage)}
+    assert made == {"R1": "cloudflare", "R2": "gpu"}
+    assert max(calls) == ("gpu", "Prompt 1")
+    assert used_gpu(sessions) == 50
 
 
 def test_the_gpu_server_has_a_daily_limit(cards):
-    saved(cards.sessions, SOUP, "yesterday", "UNREVIEWED", 1)
-    saved(cards.sessions, SOUP, "today", "REJECTED", time())
+    used_gpu(cards.sessions, 1)
     calls = []
     images = CardImages(
         settings(image_providers="gpu", gpu_daily_limit=3), http=servers(calls),
@@ -156,6 +213,71 @@ def test_the_gpu_server_has_a_daily_limit(cards):
     shown, _ = cards(images)
     assert calls == ["gpu"] * 2
     assert sorted(card["imageStatus"] for card in shown) == ["FAILED"] * 2 + ["READY"] * 2
+    assert used_gpu(cards.sessions) == 3
+
+
+@pytest.mark.parametrize(("error", "used"), [
+    (httpx.ConnectError("down"), 0),
+    (httpx.ReadTimeout("slow"), 1),  # the server may have made it
+])
+def test_a_refused_gpu_image_is_not_counted(shopping, error, used):
+    def answer(request):
+        raise error
+
+    sessions = shopping[1]
+    images = CardImages(
+        settings(image_providers="gpu"), storage=Storage(), openai=Writer(),
+        http=httpx.Client(transport=httpx.MockTransport(answer)),
+    )
+    make(sessions.kw["bind"], images, "job", SOUP)
+    assert used_gpu(sessions) == used
+
+
+def test_an_image_another_request_makes_is_waited_for(cards, monkeypatch):
+    calls = []
+    images = CardImages(settings(), http=servers(calls), storage=Storage(), openai=Writer())
+    subjects = []
+    find_images = EventRuntime.find_images
+
+    def claimed_by_another(*args):
+        found, missing = find_images(*args)
+        subjects.extend(missing.values())
+        with cards.sessions() as db, db.begin():
+            for subject in subjects:
+                assert images.claim(db, subject, "other")
+        return found, missing
+
+    def other_finishes(_):  # The first image is saved, and the other request gives up the rest.
+        first = subjects.pop(0) if len(subjects) == 4 else None
+        if first:
+            saved(cards.sessions, first, "made", "UNREVIEWED")
+        with cards.sessions() as db, db.begin():
+            images.release(db, "other")
+
+    monkeypatch.setattr(EventRuntime, "find_images", staticmethod(claimed_by_another))
+    monkeypatch.setattr("app.services.event_runtime.sleep", other_finishes)
+    shown, _ = cards(images)
+    assert calls == []
+    assert [card["imageStatus"] for card in shown] == ["READY"] + ["FAILED"] * 3
+    assert shown[0]["imageUrl"] == f"{CDN}/images/made.png"
+
+
+def test_a_claim_of_a_stopped_server_ends(shopping, monkeypatch):
+    images = CardImages(settings())
+    with shopping[1]() as db:
+        assert images.claim(db, SOUP, "stopped")
+        assert not images.claim(db, SOUP, "next")
+        later = time() + CLAIM_SECONDS + 1
+        monkeypatch.setattr("app.services.card_images.time", lambda: later)
+        assert not images.is_claimed(db, SOUP)
+        assert images.claim(db, SOUP, "next")
+
+
+def test_two_cards_with_the_same_image_make_it_once(shopping):
+    calls = []
+    images = CardImages(settings(), http=servers(calls), storage=Storage(), openai=Writer())
+    make(shopping[1].kw["bind"], images, "job", SOUP, SOUP)
+    assert calls == ["cloudflare"]
 
 
 def test_the_prompt_is_told_the_scene():

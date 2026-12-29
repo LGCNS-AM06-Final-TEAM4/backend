@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import httpx
 from openai import OpenAI
-from sqlalchemy import Double, String, Text, func, select
+from sqlalchemy import Double, Integer, String, Text, delete, select, text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.core.database import Base
@@ -25,6 +25,8 @@ KST = timezone(timedelta(hours=9))
 DEFAULT = "DEFAULT"
 GPU = "gpu"
 CLOUDFLARE = "cloudflare"
+# Longer than one image can take. A claim left by a server that stopped ends after this.
+CLAIM_SECONDS = 150
 
 # The scene codes of the reviewed images. A situation that is not here is a scene of its own, so it
 # never borrows a photo taken for another one.
@@ -122,6 +124,47 @@ class CardImage(Base):
     provider: Mapped[str] = mapped_column(String(40))
     prompt: Mapped[str] = mapped_column(Text)
     created_at: Mapped[float] = mapped_column(Double)
+
+
+class ImageClaim(Base):
+    """The image somebody is making now, so two requests never make the same one."""
+
+    __tablename__ = "ai_card_image_claim"
+    recipe_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    scene: Mapped[str] = mapped_column(String(80), primary_key=True)
+    theme: Mapped[str] = mapped_column(String(80), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(36))
+    expires_at: Mapped[float] = mapped_column(Double)
+
+
+class GpuUsage(Base):
+    __tablename__ = "ai_image_gpu_usage"
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    used: Mapped[int] = mapped_column(Integer)
+
+
+# One statement each, so the database decides between requests that come at the same time.
+CLAIM = text("""
+INSERT INTO ai_card_image_claim (recipe_id, scene, theme, owner, expires_at)
+VALUES (:recipe_id, :scene, :theme, :owner, :expires_at)
+ON CONFLICT (recipe_id, scene, theme) DO UPDATE
+SET owner = excluded.owner, expires_at = excluded.expires_at
+WHERE ai_card_image_claim.expires_at <= :now
+""")
+RESERVE_GPU = text("""
+INSERT INTO ai_image_gpu_usage (day, used) VALUES (:day, 1)
+ON CONFLICT (day) DO UPDATE SET used = ai_image_gpu_usage.used + 1
+WHERE ai_image_gpu_usage.used < :daily_limit
+""")
+RETURN_GPU = text("UPDATE ai_image_gpu_usage SET used = used - 1 WHERE day = :day AND used > 0")
+
+
+class ImageServerError(Exception):
+    """An image server made no image. `spent` is False when it surely did no work for it."""
+
+    def __init__(self, reason: str, spent: bool):
+        super().__init__(reason)
+        self.spent = spent
 
 
 def place_of(scene: str, theme: str) -> str:
@@ -226,17 +269,70 @@ class CardImages:
         # The image servers take at most 2,048 ASCII characters.
         return [p.encode("ascii", "ignore").decode()[:1900] + PROMPT_END for p in prompts]
 
-    def make(self, subject: Subject, prompt: str, *, gpu: bool = True) -> CardImage:
-        """Make one image and store the file. The caller saves the row."""
-        data, provider = self._draw(prompt, gpu)
-        suffix, mime = extension(data)
+    @staticmethod
+    def claim(db: Session, subject: Subject, owner: str) -> bool:
+        """True when this owner is the one to make the image."""
+        recipe_id, scene, theme = subject.key
+        now = time()
+        return db.execute(CLAIM, {
+            "recipe_id": recipe_id, "scene": scene, "theme": theme, "owner": owner,
+            "now": now, "expires_at": now + CLAIM_SECONDS,
+        }).rowcount == 1
+
+    @staticmethod
+    def is_claimed(db: Session, subject: Subject) -> bool:
+        row = db.get(ImageClaim, subject.key, populate_existing=True)
+        return row is not None and row.expires_at > time()
+
+    @staticmethod
+    def release(db: Session, owner: str, subject: Subject | None = None):
+        """End one claim of the owner, or all of them."""
+        ended = delete(ImageClaim).where(ImageClaim.owner == owner)
+        if subject:
+            recipe_id, scene, theme = subject.key
+            ended = ended.where(
+                ImageClaim.recipe_id == recipe_id, ImageClaim.scene == scene,
+                ImageClaim.theme == theme,
+            )
+        db.execute(ended.execution_options(synchronize_session=False))
+
+    def reserve_gpu(self, db: Session) -> str | None:
+        """Take one of the GPU images of today, and return the day, or None when none is left.
+
+        The team shares the GPU server, so this service stays under its own daily number.
+        """
+        limit, day = self.settings.gpu_daily_limit, datetime.now(KST).date().isoformat()
+        if limit < 1:
+            return None
+        taken = db.execute(RESERVE_GPU, {"day": day, "daily_limit": limit}).rowcount == 1
+        return day if taken else None
+
+    @staticmethod
+    def return_gpu(db: Session, day: str):
+        db.execute(RETURN_GPU, {"day": day})
+
+    @property
+    def servers(self) -> list[str]:
+        return [name for name in self.settings.image_provider_order if self._ready(name)]
+
+    def make(self, subject: Subject, prompt: str, server: str) -> CardImage:
+        """Make one image on this server and store the file. The caller saves the row."""
+        try:
+            data = self._ask(server, prompt)
+            suffix, mime = extension(data)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError) as error:
+            status = getattr(getattr(error, "response", None), "status_code", "")
+            refused = isinstance(error, httpx.HTTPStatusError | httpx.ConnectError)
+            raise ImageServerError(
+                f"{server} {type(error).__name__} {status}", spent=not refused
+            ) from error
         image_id = str(uuid4())
         key = f"{self.settings.s3_image_prefix.rstrip('/')}/{image_id}{suffix}"
         self.put(key, data, mime)
         recipe_id, scene, theme = subject.key
         return CardImage(
             id=image_id, recipe_id=recipe_id, scene=scene, theme=theme, s3_key=key,
-            status="UNREVIEWED", provider=provider, prompt=prompt, created_at=time(),
+            status="UNREVIEWED", provider=server, prompt=prompt, created_at=time(),
         )
 
     def put(self, key: str, data: bytes, mime: str):
@@ -258,28 +354,6 @@ class CardImages:
         if name == GPU:
             return is_set(s.gpu_api_key) and is_set(s.gpu_base_url)
         return is_set(s.cloudflare_account_id) and is_set(s.cloudflare_api_token)
-
-    def _draw(self, prompt: str, gpu: bool) -> tuple[bytes, str]:
-        """Ask the image servers in order. The next one is asked when one fails or is used up."""
-        for name in self.settings.image_provider_order:
-            if not self._ready(name) or name == GPU and not gpu:
-                continue
-            try:
-                data = self._ask(name, prompt)
-                extension(data)
-                return data, name
-            except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError) as error:
-                status = getattr(getattr(error, "response", None), "status_code", "")
-                log.warning("Image server %s failed: %s %s", name, type(error).__name__, status)
-        raise RuntimeError("No image server made the image")
-
-    def gpu_left(self, db: Session) -> int:
-        """The team shares the GPU server, so this service stays under its own daily number."""
-        midnight = datetime.now(KST).replace(hour=0, minute=0, second=0, microsecond=0)
-        made = db.scalar(select(func.count()).select_from(CardImage).where(
-            CardImage.provider == GPU, CardImage.created_at >= midnight.timestamp()
-        ))
-        return self.settings.gpu_daily_limit - made
 
     def _ask(self, name: str, prompt: str) -> bytes:
         s = self.settings
