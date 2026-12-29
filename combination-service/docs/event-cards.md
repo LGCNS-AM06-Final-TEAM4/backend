@@ -47,6 +47,7 @@ PERSONAL은 명시한 요리·시간·예산 등 요청 조건 기준이며 프�
   `GPU_DAILY_LIMIT`장까지만 만든다.
 - `LLM_MODE=live`, `S3_IMAGE_BUCKET`, `S3_IMAGE_PUBLIC_BASE_URL`과 이미지 서버 키가 모두 있어야 새로 만든다.
   S3 이름과 권한은 infra/aws/base/image_upload.tf가 준비한다. 태스크 역할은 올리기만 할 수 있어 파일 유무는 DB로 판단한다.
+- 승인 이미지는 `scripts/import_approved_images.py`로 올린다. `--upload`는 S3에 파일을, `--sql`은 DB에 넣을 SQL을 만든다.
 - 탈락시킬 때는 `UPDATE combination.ai_card_image SET status = 'REJECTED' WHERE s3_key = '...'`를 실행한다.
 
 확인 결과(2026-12-29): 453장을 검수해 264장을 승인했다. 상황 98개의 카드 392장에 이 규칙을 적용하면 승인 이미지를
