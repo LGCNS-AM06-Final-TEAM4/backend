@@ -8,6 +8,7 @@ import com.yorijori.community.dto.FeedDetail;
 import com.yorijori.community.dto.FeedDetailResponse;
 import com.yorijori.community.dto.FeedListResponse;
 import com.yorijori.community.dto.FeedSort;
+import com.yorijori.community.dto.PopularCombinationsResponse;
 import com.yorijori.community.exception.CommunityErrorCode;
 import com.yorijori.community.repository.PostBookmarkRepository;
 import com.yorijori.community.repository.PostRepository;
@@ -33,6 +34,11 @@ public class FeedService {
                 rows.stream().limit(size).map(FeedRow::feed).toList(),
                 hasNext ? rows.get(size - 1).cursor().encode() : null,
                 hasNext);
+    }
+
+    public PopularCombinationsResponse getPopularCombinations(int size) {
+        return new PopularCombinationsResponse(posts.findPublishedPage(FeedSort.POPULAR, null, size).stream()
+                .map(row -> PopularCombinationsResponse.Item.of(row.feed())).toList());
     }
 
     // identity 응답을 기다리는 동안 DB 연결을 잡고 있지 않도록 여기에는 트랜잭션을 걸지 않는다
