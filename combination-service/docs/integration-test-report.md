@@ -6,7 +6,7 @@ AWS에서만 확인할 수 있는 항목은 실행하지 않았고 [ECS 배포 �
 | 항목 | 결과 | 확인 방법 |
 |---|---|---|
 | 권한 (401·403) | 통과 | 자동 테스트 |
-| 멱등성·동시 요청 | 통과, 알려진 결함 1건 (#221) | 자동 테스트, PostgreSQL 18 |
+| 멱등성·동시 요청 | 통과 (#221 수정 및 회귀 테스트 추가 완료) | 자동 테스트, PostgreSQL 18 |
 | 실패 복구 | 통과 | 자동 테스트와 실제 프로세스 |
 | 저장 이벤트·스냅샷 → Order | 통과 | 실제 프로세스 |
 | ECS 배포 | **실행하지 않음** | 배포 후 확인 |
@@ -82,7 +82,10 @@ worker 강제 종료는 `test_killed_worker_process_is_replaced_after_its_lease`
 
 이 작업에서는 고치지 않았다.
 
-1. **#221 재현됨.** 서로 다른 요청에 같은 `Idempotency-Key`를 동시에 쓰면, 409로 거부된 요청이 Preference의 기본 인원은 이미 바꾼다. Preference를 연결하기 전에 고쳐야 한다.
+1. **#221 해결 완료.** `(owner, idempotency_key)` 단위 트랜잭션 직렬화(`pg_advisory_xact_lock`)와 Preference 호출 직전 영속 선점 테이블(`combination.ai_shopping_command_claim`, `migrations/011_shopping_command_claim.sql`)을 추가해 Preference 호출 전 기존 명령·선점을 재조회하도록 수정했고, `tests/test_generation_postgres.py`에 정순·역순·동시 재전송·503 응답 유실 후 타 요청 차단/동일 요청 재시도·412/409 버전 충돌 및 `dirty_count` 보존·DB 락 타임아웃(503)·병렬성 회귀 테스트를 추가했다.
+   - **롤링 배포·Preference 활성화 가이드**: 배포 전 `migrations/apply.psql`(`011_shopping_command_claim.sql`)을 먼저 적용한다. `ai_shopping_command_claim`은 구버전이 읽는 `ai_shopping_command`와 분리되어 있어 구버전이 미완료 선점 행을 200으로 재생하지 않지만, 혼재 배포 중 구버전 인스턴스가 `pg_advisory_xact_lock` 없이 Preference를 호출하는 경합을 원천 차단하려면 **구버전 `combination-service` 인스턴스가 모두 종료된 뒤(신버전 단독 배포 완료 후)** Preference 실연동(`PREF-I02`)을 활성화하는 것을 권장한다.
+   - **운영 DB 2초 타임아웃(`statement_timeout`/`lock_timeout`) 동작**: 운영 DB 연결(`app/core/database.py`)은 `statement_timeout=2000ms`로 설정되어 있으며, 동일 `(owner, idempotency_key)` 락 대기 중 타임아웃(`57014` `query_canceled` / `55P03` `lock_not_available`)이 발생하면 트랜잭션을 즉시 롤백하고 `503 SERVICE_UNAVAILABLE`를 반환한다(Preference 미호출). 클라이언트는 동일한 `Idempotency-Key`로 안전하게 재시도할 수 있다.
+   - **후속 범위 분리**: Preference `412` 응답을 현재 `409 VERSION_CONFLICT`로 변환하는 `API-CMB-003`의 `409`→`412` 상태코드 정합화는 별도 후속 이슈 범위로 유지한다.
 2. **Order가 응답하지 않으면 상세 조회가 약 4초 늦어진다.** 0.6초에서 4.6초가 됐다. ORD-I05를 2초씩 두 번 기다리기 때문이다. 로컬 Windows에서 잰 값이다.
 3. **저장 직후 잠시 `saved=false`로 보일 수 있다.** 이벤트가 Order에 반영되기 전이며 #258에서 다룬다.
 
