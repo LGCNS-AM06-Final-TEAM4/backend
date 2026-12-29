@@ -43,6 +43,19 @@ spring:
             connect-timeout: 2000
             read-timeout: 3000
 
+# 스트림·이벤트 이름은 common-event/README.md 6절을 따른다.
+# outbox에 'EVT-003'으로 쌓인 기존 기록은 여기 없으므로 발행하지 않는다.
+events:
+  group: preference-service
+  outbox:
+    streams:
+      WithdrawalProcessed: withdrawal-results # EVT-007
+  user-withdrawn: # EVT-001
+    stream: identity-events
+    event-type: UserWithdrawn
+  ignored:
+    identity-events: [ProfileChanged]
+
 eureka:
   instance:
     prefer-ip-address: true

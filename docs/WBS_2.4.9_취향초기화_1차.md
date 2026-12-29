@@ -40,4 +40,4 @@
 
 Java 17과 Docker에서 `./gradlew build`를 실행한다. ResetPostgresTest, SwipePostgresTest, CombinationContextPostgresTest의 XML에서 생략 여부를 확인한다. 테스트는 PostgreSQL 18 Testcontainers와 MockMvc로 진행한다.
 
-1차는 현재 사용자 ID 및 privacy_operation의 기존 차단 기록을 사용한다. Identity의 계정 수명 발급·검증, EVT-001 수신, 탈퇴 삭제 상태와 보존 기간, EVT-007 결과 발행 및 장애 복구·재가입 실연동은 2차 별도 이슈와 PR로 진행한다.
+1차는 현재 사용자 ID 및 privacy_operation의 기존 차단 기록을 사용한다. EVT-001 수신, 탈퇴 상태, EVT-007 결과 발행, 장애 복구와 재가입은 [2차 회원탈퇴 처리](WBS_2.4.9_회원탈퇴_2차.md)에서 다룬다.
