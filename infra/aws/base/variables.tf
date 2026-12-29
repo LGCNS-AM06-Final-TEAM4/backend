@@ -333,11 +333,11 @@ variable "cdn_blocked_prefixes" {
   default     = ["community/tmp"]
 }
 
-# ---------- 보안 서비스 (사용신청서 v2.11에 없음. 운영자 승인을 받은 뒤에만 켠다) ----------
+# ---------- 보안 서비스 (사용신청서 v2.11에 없음. WAF는 승인받음. GuardDuty는 운영자 승인을 받은 뒤에만 켠다) ----------
 variable "waf_enabled" {
   description = "ALB 앞에 WAF를 둘지 여부 (waf.tf). 켜면 요금이 시작된다. false로 되돌리면 삭제되고 요금이 멈춘다"
   type        = bool
-  default     = false
+  default     = true
 
   validation {
     condition     = !var.waf_enabled || var.run_stage_enabled
