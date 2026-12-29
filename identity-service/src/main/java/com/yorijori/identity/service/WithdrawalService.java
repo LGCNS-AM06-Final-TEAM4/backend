@@ -3,14 +3,16 @@ package com.yorijori.identity.service;
 import com.yorijori.common.event.EventOutbox;
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.common.exception.CommonErrorCode;
-import com.yorijori.identity.client.ProfileImageStorage;
+import com.yorijori.identity.config.WithdrawalProperties;
 import com.yorijori.identity.domain.UserAccount;
 import com.yorijori.identity.domain.UserStatus;
+import com.yorijori.identity.domain.WithdrawalAck;
 import com.yorijori.identity.domain.WithdrawalTask;
 import com.yorijori.identity.exception.UserErrorCode;
 import com.yorijori.identity.repository.AuthSessionRepository;
 import com.yorijori.identity.repository.SocialAccountRepository;
 import com.yorijori.identity.repository.UserAccountRepository;
+import com.yorijori.identity.repository.WithdrawalAckRepository;
 import com.yorijori.identity.repository.WithdrawalTaskRepository;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -26,13 +28,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class WithdrawalService {
 
-    private static final String USER_WITHDRAWN = "UserWithdrawn";
+    static final String USER_WITHDRAWN = "UserWithdrawn";
 
     private final UserAccountRepository users;
     private final SocialAccountRepository socialAccounts;
     private final AuthSessionRepository sessions;
     private final WithdrawalTaskRepository tasks;
-    private final ProfileImageStorage imageStorage;
+    private final WithdrawalAckRepository acks;
+    private final WithdrawalImageRemover imageRemover;
+    private final WithdrawalProperties properties;
     private final EventOutbox outbox;
     private final TransactionTemplate transaction;
 
@@ -52,7 +56,7 @@ public class WithdrawalService {
         }
         if (saved.profileImageUrl() != null) {
             // 탈퇴가 되돌려지면 사진도 그대로 있어야 하므로 커밋한 뒤에 지웁니다.
-            imageStorage.delete(saved.profileImageUrl());
+            imageRemover.remove(saved.requestId(), saved.profileImageUrl());
         }
         return saved.requestId();
     }
@@ -70,6 +74,12 @@ public class WithdrawalService {
         // 재가입하면 새 userId를 만들므로 userId가 곧 계정 수명 식별자(lifecycleKey)입니다.
         outbox.append(USER_WITHDRAWN, "User", userId, user.getVersion(), "1", withdrawnAt.atOffset(ZoneOffset.UTC),
                 new UserWithdrawn(task.getRequestId(), userId, withdrawnAt.toString(), userId));
+        if (user.getProfileImageUrl() != null) {
+            // 사진을 지우기 전에 서버가 꺼져도 다시 지울 수 있게 함께 저장합니다.
+            WithdrawalAck image = new WithdrawalAck(task.getRequestId(), WithdrawalResultService.SELF);
+            image.scheduleFirstRetry(withdrawnAt, properties.retryDelays());
+            acks.save(image);
+        }
         return new Saved(task.getRequestId(), user.getProfileImageUrl());
     }
 

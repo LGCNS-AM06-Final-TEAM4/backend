@@ -1,7 +1,6 @@
 package com.yorijori.identity.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sun.net.httpserver.HttpServer;
@@ -84,7 +83,7 @@ class S3ProfileImageStorageTest {
         String url = storage().upload(new byte[] {1}, ProfileImageType.PNG);
         requests.clear();
 
-        storage().delete(url);
+        assertThat(storage().delete(url)).isTrue();
 
         assertThat(requests).hasSize(1).first().asString().startsWith("DELETE /bucket" + URI.create(url).getPath());
     }
@@ -97,14 +96,14 @@ class S3ProfileImageStorageTest {
             "https://cdn.example.evil/images/profile/a.png",
             "https://cdn.example/images/profile/"})
     void otherImagesAreNotDeleted(String url) {
-        storage().delete(url);
+        assertThat(storage().delete(url)).isTrue();
         assertThat(requests).isEmpty();
     }
 
     @Test
-    void deleteFailureIsIgnored() {
+    void deleteFailureIsReportedWithoutException() {
         status = 403;
-        assertThatCode(() -> storage().delete("https://cdn.example/images/profile/a.png")).doesNotThrowAnyException();
+        assertThat(storage().delete("https://cdn.example/images/profile/a.png")).isFalse();
         assertThat(requests).isNotEmpty();
     }
 

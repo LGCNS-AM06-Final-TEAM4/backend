@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -104,7 +105,25 @@ class IdentityPostgresTest extends TestJwtProperties {
                 .filter(Objects::nonNull)
                 .map(Object::toString)
                 .toList();
-        assertThat(versions).containsExactly("1", "2", "3", "4");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5");
+    }
+
+    /** V5 전에는 사진 삭제가 실패해도 기록이 없었으므로, 사진이 있던 탈퇴 회원은 한 번 더 지우게 한다. */
+    @Test
+    void v5SchedulesImageDeleteForExistingWithdrawals() {
+        var config = Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                .schemas("v5check").defaultSchema("v5check");
+        config.target("4").load().migrate();
+        jdbc.execute("INSERT INTO v5check.user_account (user_id, nickname, profile_image_url, status) VALUES "
+                + "('photo', '사진있음', 'https://img/a.png', 'WITHDRAWN'), ('none', '사진없음', NULL, 'WITHDRAWN')");
+        jdbc.execute("INSERT INTO v5check.withdrawal_task (request_id, user_id) VALUES ('r1', 'photo'), ('r2', 'none')");
+
+        config.target("5").load().migrate();
+
+        assertThat(jdbc.queryForList("SELECT request_id, service_name, status, retry_count, "
+                + "next_retry_at <= now() AS due FROM v5check.withdrawal_ack")).containsExactly(Map.of(
+                "request_id", "r1", "service_name", "identity-service", "status", "PENDING", "retry_count", 0,
+                "due", true));
     }
 
     @Test

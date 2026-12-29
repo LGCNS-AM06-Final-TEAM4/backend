@@ -45,8 +45,9 @@ public class ProfileImageConfig {
         }
 
         @Override
-        public void delete(String imageUrl) {
-            // 올린 사진이 없어 지울 것도 없습니다.
+        public boolean delete(String imageUrl) {
+            log.warn("PROFILE_IMAGE_BUCKET이 없어 프로필 사진을 지우지 못했습니다");
+            return false;
         }
     }
 }
