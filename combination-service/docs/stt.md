@@ -93,5 +93,5 @@ STT_TIMEOUT_SECONDS=30
 ## 서버 및 프라이버시 원칙
 
 - 신뢰하는 Gateway 뒤에서만 `TRUST_GATEWAY=true`를 사용한다. `STT_ENABLED` 기본값은 `false`, `LLM_MODE` 기본값은 `mock`이며, 이 상태에서는 `OPENAI_API_KEY` 없이도 서비스가 정상 기동하고 외부 OpenAI 호출이 발생하지 않는다.
-- **음성 파일 미저장·전사 후 즉시 폐기**: 업로드된 녹음 데이터와 디코딩된 PCM/WAV 바이트는 디스크나 DB에 저장하지 않고 인메모리에서만 처리한 뒤 요청 종료와 함께 즉시 폐기한다. 변환문 또한 이 엔드포인트에서 DB에 저장하거나 로그로 남기지 않는다.
+- **음성 파일 미저장·전사 후 즉시 폐기 및 외부 전송 고지**: 업로드된 녹음 데이터와 디코딩된 PCM/WAV 바이트는 서버 디스크나 DB에 저장하지 않고 인메모리에서만 처리한 뒤 요청 종료와 함께 즉시 폐기한다. 변환문 또한 이 엔드포인트에서 DB에 저장하거나 로그로 남기지 않는다. 다만 `STT_BACKEND=openai` 또는 `STT_POSTPROCESS_ENABLED=true`(`LLM_MODE=live`) 사용 시 녹음 오디오(16kHz WAV)와 전사 텍스트가 외부 OpenAI API로 전송되므로, 서비스 공개 전 사용자 안내·동의 필요 여부를 팀 차원에서 검토·반영한다.
 - `/api/v1/combinations/health`는 기존 `whisper_model` 하위 호환 필드와 함께 `stt_backend`, `stt_model`, `stt_postprocess_enabled`를 노출한다.

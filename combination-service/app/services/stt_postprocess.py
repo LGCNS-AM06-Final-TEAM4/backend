@@ -45,7 +45,9 @@ VOICE_POSTPROCESS_SYSTEM_PROMPT = (
 )
 
 _ALLERGY_VARIANT_RE = re.compile(r"알(?:러지|레르지|러기|로지)")
-_PHONETIC_EXCLUDE_FIX_RE = re.compile(r"(?<![가-힣])배\s*(?=줘|주|주세요|달라)")
+_PHONETIC_EXCLUDE_FIX_RE = re.compile(
+    r"(?<!이랑\s)(?<!랑\s)(?<!하고\s)(?<!와\s)(?<!과\s)(?<![가-힣])배\s*(?=줘|주|주세요|달라)"
+)
 _EXCLUDE_SPACE_FIX_RE = re.compile(r"(?<![가-힣])빼\s+(?=줘|주|주세요)")
 _ATTACHED_MOT_RE = re.compile(
     r"(?<![가-힣])못(?=(?:먹|드|넣|쓰|마|하|가|오|보|사|만들|끓|구|볶|삶|참|견))"
@@ -212,6 +214,17 @@ for _tens_idx, _tens_prefix in enumerate(
         ("여섯", 6), ("일곱", 7), ("여덟", 8), ("아홉", 9),
     ):
         _NATIVE_COUNTS[_tens_prefix + _unit_word] = _tens_idx * 10 + _unit_val
+
+for _sino_tens_idx, _sino_tens_word in enumerate(
+    ("십", "이십", "삼십", "사십", "오십", "육십", "칠십", "팔십", "구십"), 1
+):
+    if _sino_tens_idx >= 2:
+        _NATIVE_COUNTS[_sino_tens_word] = _sino_tens_idx * 10
+    for _sino_u_word, _sino_u_val in (
+        ("일", 1), ("이", 2), ("삼", 3), ("사", 4), ("오", 5),
+        ("육", 6), ("칠", 7), ("팔", 8), ("구", 9),
+    ):
+        _NATIVE_COUNTS[_sino_tens_word + _sino_u_word] = _sino_tens_idx * 10 + _sino_u_val
 
 _STANDALONE_NATIVE_COUNTS: dict[str, int] = {
     "하나": 1, "둘": 2, "셋": 3, "넷": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9, "열": 10,

@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import wave
-from collections import Counter
 from io import BytesIO
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -137,7 +136,7 @@ def pcm_float32_to_wav_bytes(samples: np.ndarray, sample_rate: int = SAMPLE_RATE
 
 
 def is_prompt_echo(text: str, prompt: str = KOREAN_GROCERY_INITIAL_PROMPT) -> bool:
-    """Detect when OpenAI STT echoes the initial domain prompt verbatim or as a core slice."""
+    """Detect when OpenAI STT echoes the full or majority (>=60% & >=6 tokens) initial prompt."""
     tokens = _TOKEN_RE.findall(text)
     if not tokens:
         return False
@@ -159,19 +158,18 @@ def is_prompt_echo(text: str, prompt: str = KOREAN_GROCERY_INITIAL_PROMPT) -> bo
     joined = " ".join(tokens)
     if joined == prompt_joined:
         return True
-    if len(tokens) >= 3 and f" {joined} " in f" {prompt_joined} ":
+    min_echo_tokens = max(6, math.ceil(len(prompt_tokens) * 0.60))
+    if len(tokens) >= min_echo_tokens and f" {joined} " in f" {prompt_joined} ":
         return True
-    if "요리조리" in tokens and "장보기" in tokens and ("음성" in tokens or "요청" in tokens):
-        return True
-    if len(tokens) >= 5:
+    if len(tokens) >= min_echo_tokens:
         overlap = sum(1 for tok in tokens if tok in prompt_set)
-        if overlap >= 5 and (overlap / len(tokens)) >= 0.80:
+        if overlap >= min_echo_tokens and (overlap / len(tokens)) >= 0.80:
             return True
     return False
 
 
 def is_stt_hallucination(text: str) -> bool:
-    """Detect degenerate STT repetition loops or known boilerplate hallucinations."""
+    """Detect adjacent consecutive word/phrase repetition loops or boilerplate hallucinations."""
     cleaned = text.strip()
     if not cleaned:
         return False
@@ -179,31 +177,27 @@ def is_stt_hallucination(text: str) -> bool:
         return True
     tokens = _TOKEN_RE.findall(cleaned)
     total = len(tokens)
-    if total < 8:
+    if total < 4:
         return False
-    unique_ratio = len(set(tokens)) / total
-    if unique_ratio < 0.38:
-        return True
-    max_run = 1
-    current_run = 1
-    for prev, curr in pairwise(tokens):
-        if curr == prev:
-            current_run += 1
-            max_run = max(max_run, current_run)
-        else:
-            current_run = 1
-    if max_run >= 5 or (max_run >= 4 and (max_run / total) >= 0.40):
-        return True
-    if unique_ratio < 0.55:
-        non_filler = [tok for tok in tokens if tok not in _FILLER_TOKENS]
-        if non_filler:
-            top_count = Counter(non_filler).most_common(1)[0][1]
-            if top_count >= 4 and (top_count / total) >= 0.35:
+    # 1) Same word repeated >=4 times consecutively (immediately adjacent).
+    run = 1
+    for idx in range(1, total):
+        if tokens[idx] == tokens[idx - 1]:
+            run += 1
+            if run >= 4:
                 return True
-        bigrams = list(pairwise(tokens))
-        if bigrams:
-            top_bigram = Counter(bigrams).most_common(1)[0][1]
-            if top_bigram >= 3 and (top_bigram * 2 / total) >= 0.35:
+        else:
+            run = 1
+    # 2) Same multi-word phrase (2..4 tokens) repeated >=3 times consecutively back-to-back.
+    for phrase_len in (2, 3, 4):
+        if total < phrase_len * 3:
+            continue
+        for start in range(total - phrase_len * 3 + 1):
+            phrase = tokens[start : start + phrase_len]
+            if (
+                tokens[start + phrase_len : start + phrase_len * 2] == phrase
+                and tokens[start + phrase_len * 2 : start + phrase_len * 3] == phrase
+            ):
                 return True
     return False
 

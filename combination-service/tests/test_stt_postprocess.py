@@ -85,6 +85,11 @@ def test_guardrail_allows_simple_notation_and_phonetic_fixes() -> None:
         True,
         None,
     )
+    assert validate_postprocessed_text("이십 명 장볼게", "20명 장볼게") == (True, None)
+    assert validate_postprocessed_text("삼십 명 장볼게", "30명 장볼게") == (True, None)
+    assert validate_postprocessed_text("스무 명 장볼게", "20명 장볼게") == (True, None)
+    assert validate_postprocessed_text("서른 명 장볼게", "30명 장볼게") == (True, None)
+    assert validate_postprocessed_text("십오 명 장볼게", "15명 장볼게") == (True, None)
 
 
 def test_guardrail_allows_explicit_scoped_self_corrections() -> None:
@@ -342,6 +347,18 @@ def test_guardrail_rejects_headcount_budget_and_polarity_changes() -> None:
             "양파 두 개 당근 세 개",
             "양파 세 개 당근 두 개",
             "number_changed",
+        ),
+        (
+            "fruit_bae_not_miscorrected_to_exclude",
+            "사과랑 배 주세요",
+            "사과랑 빼주세요",
+            "exclusion_changed",
+        ),
+        (
+            "two_digit_sino_headcount_value_changed",
+            "이십 명 장볼게",
+            "30명 장볼게",
+            "headcount_changed",
         ),
     ],
 )

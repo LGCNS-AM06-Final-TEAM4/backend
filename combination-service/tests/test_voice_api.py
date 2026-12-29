@@ -606,8 +606,8 @@ async def _return_bad_response():
     "echo_or_hallucination",
     [
         KOREAN_GROCERY_INITIAL_PROMPT,
-        "요리조리 한국어 장보기 음성 요청.",
-        "집들이, 캠핑, 소풍, 생일파티",
+        "요리조리 한국어 장보기 음성 요청. 집들이, 캠핑, 소풍, 생일파티, 인원, 예산, 밀푀유나베, 감바스",
+        "감사합니다 감사합니다 감사합니다 감사합니다",
         "시청해 주셔서 감사합니다.",
         "MBC 뉴스 이덕영입니다 MBC 뉴스 이덕영입니다 MBC 뉴스 이덕영입니다",
     ],
@@ -629,6 +629,30 @@ def test_openai_stt_prompt_echo_and_hallucination_return_no_speech_without_postp
     assert r.json()["error"]["code"] == "NO_SPEECH"
     assert len(stt_calls) == 1
     assert len(chat_calls) == 0
+
+
+@pytest.mark.parametrize(
+    "valid_grocery_utterance",
+    [
+        "우유 한 개 계란 한 개 두부 한 개 빵 한 개",
+        "밀푀유나베 감바스 김치찌개",
+        "김치찌개, 잡채, 밀키트",
+        "집들이 캠핑 소풍",
+    ],
+)
+def test_openai_stt_valid_grocery_lists_not_blocked_as_echo_or_hallucination(
+    shopping, monkeypatch, valid_grocery_utterance
+):
+    c, _ = shopping
+    _enable_live_openai(c, postprocess=False)
+
+    fake_stt, _, stt_calls, _ = _make_fake_openai_pair(valid_grocery_utterance, "")
+    monkeypatch.setattr(stt_service, "AsyncOpenAI", fake_stt)
+
+    r = c.post(URL, files={"file": ("a.wav", wav(), "audio/wav")})
+    assert r.status_code == 200
+    assert r.json()["data"]["utterance"] == valid_grocery_utterance
+    assert len(stt_calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -890,6 +914,22 @@ def test_openai_stt_prompt_echo_and_hallucination_return_no_speech_without_postp
                 ensure_ascii=False,
             ),
         ),
+        (
+            "guardrail_pr353_fruit_bae_not_exclude",
+            "사과랑 배 주세요",
+            json.dumps(
+                {"corrected_text": "사과랑 빼주세요", "changes": [], "needs_retry": False},
+                ensure_ascii=False,
+            ),
+        ),
+        (
+            "guardrail_pr353_two_digit_headcount_changed",
+            "이십 명 장볼게",
+            json.dumps(
+                {"corrected_text": "30명 장볼게", "changes": [], "needs_retry": False},
+                ensure_ascii=False,
+            ),
+        ),
     ],
 )
 def test_postprocess_failures_fallback_to_raw_transcript(
@@ -949,6 +989,8 @@ def test_self_cancellation_allergen_and_headcount_pass_guardrail(shopping, monke
         ("양파 두 개 아니 세 개", "양파 세 개"),
         ("양파 두 개 아니 세 개", "양파 3개"),
         ("예산 한 삼만원 정도로", "예산 한 3만원 정도로"),
+        ("이십 명 장볼게", "20명 장볼게"),
+        ("삼십 명 장볼게", "30명 장볼게"),
     ):
         post_json = json.dumps(
             {"corrected_text": corrected, "changes": [], "needs_retry": False},
