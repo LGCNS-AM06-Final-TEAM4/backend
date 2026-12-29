@@ -9,6 +9,7 @@ import com.yorijori.order.client.Composition;
 import com.yorijori.order.client.InventoryClient;
 import com.yorijori.order.client.ProductInfo;
 import com.yorijori.order.domain.Ids;
+import com.yorijori.order.domain.ImageFallback;
 import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.domain.Times;
 import com.yorijori.order.dto.CartDto;
@@ -33,6 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -299,8 +301,13 @@ public class CheckoutService {
                 }
                 if (g.isCombination()) {
                     String pcId = Ids.newId();
+                    // 조합 사진이 없으면 메인 먼저, 그다음 줄 순서대로 사진이 있는 첫 상품 (fallbackImageUrl과 같은 규칙, WBS 2.6.10).
+                    // 첫 줄을 그대로 쓰면 메인을 빼고 다시 넣은 조합([사이드, 메인])에서 사이드 사진이 대표가 된다
+                    String productImage = ImageFallback.firstUsable(g.lines().stream()
+                            .sorted(Comparator.comparingInt(l -> "MAIN".equals(l.role()) ? 0 : 1))
+                            .map(PaidLine::imageUrl).toList());
                     orders.insertPurchasedCombination(pcId, groupId, userId, g.title(), g.servings(),
-                            g.imageUrl() != null ? g.imageUrl() : g.lines().get(0).imageUrl(),
+                            g.imageUrl() != null ? g.imageUrl() : productImage,
                             g.situationKey(), paidAt);
                     purchased.add(new OrderDto.PurchasedCombinationRef(pcId, g.title()));
                 }
