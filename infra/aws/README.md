@@ -253,7 +253,7 @@ aws ecs describe-task-definition --task-definition "$RUNNING" \
 - 빠뜨리면 로컬에서는 되는데 AWS에서만 연결 시간 초과가 나요.
 - Eureka, Config, RDS, Valkey로 가는 길은 이미 모두 열려 있어서 적지 않아요.
 
-예전의 넓은 규칙(서비스끼리 8080~8888 전부)은 `wide_service_rules_enabled`가 `true`인 동안 남아 있어요. **`false`로 바꾸기 전까지는 막히지 않아요.** 모든 태스크가 새 그룹으로 다시 뜬 것을 확인한 뒤 바꿔요. 연결이 안 되면 `true`로 되돌려 `apply`해요.
+예전의 넓은 규칙(서비스끼리 8080~8888 전부)은 `wide_service_rules_enabled = false`로 닫았어요. 목록에 없는 서비스끼리는 연결되지 않아요. 연결이 안 되면 먼저 목록에 빠진 호출이 있는지 봐요. 급하면 `true`로 되돌려 `apply`하면 예전처럼 열려요.
 
 ### 태스크 켜고 끄기
 
