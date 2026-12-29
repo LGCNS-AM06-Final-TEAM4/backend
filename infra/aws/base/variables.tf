@@ -302,6 +302,17 @@ variable "service_extra_env" {
   }
 }
 
+variable "combination_llm_mode" {
+  description = "combination의 LLM_MODE. live = OpenAI 호출(금고의 OPENAI_API_KEY 연결), mock = 호출 없이 규칙으로 처리(키 연결도 빠짐). 바꾼 뒤 combination을 배포해야 반영된다"
+  type        = string
+  default     = "live"
+
+  validation {
+    condition     = contains(["live", "mock"], var.combination_llm_mode)
+    error_message = "combination_llm_mode는 live 또는 mock이어야 해요."
+  }
+}
+
 # 앱 S3 버킷 안의 경로. CloudFront로 공개하는 경로만 적는다 (적재 CSV 경로는 공개하지 않는다)
 # TODO(team): 프론트 빌드를 올릴 경로와 공개 이미지 경로 이름은 FE · BE와 확인 전 임시값
 variable "cdn_web_prefix" {
