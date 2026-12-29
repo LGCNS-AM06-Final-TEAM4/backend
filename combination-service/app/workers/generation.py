@@ -5,9 +5,11 @@ import asyncio
 import importlib
 import logging
 
+from app.core.config import get_settings
 from app.core.database import get_session_local
 from app.services.job_repository import JobRepository
 from app.services.job_worker import run_one
+from app.services.side_sources import SideSource
 
 log = logging.getLogger(__name__)
 
@@ -21,10 +23,12 @@ async def main():
     module, function = args.candidate_factory.split(":", 1)
     candidates = getattr(importlib.import_module(module), function)()
     repository = JobRepository(get_session_local())
+    settings = get_settings()
+    sides = SideSource(settings) if settings.preference_service_url else None
     log.info("Generation worker started candidates=%s", args.candidate_factory)
     while True:
         try:
-            worked = await run_one(repository, candidates)
+            worked = await run_one(repository, candidates, sides)
         except Exception:
             log.exception("Storage unavailable; durable jobs remain recoverable")
             if args.once:

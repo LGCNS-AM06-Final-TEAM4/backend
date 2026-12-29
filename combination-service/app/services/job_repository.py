@@ -11,11 +11,13 @@ from app.api.common import Problem
 from app.models.combination import Combination, CombinationOutbox
 from app.models.generation_job import CalculatedCombination, GenerationJob
 from app.schemas.combination_detail import (
+    CurrentProduct,
     DetailContext,
     ItemAssignment,
 )
 from app.services.card_jobs import Jobs
 from app.services.combination_editor import slider_context
+from app.services.combination_generation import compose_sides
 from app.services.job_contracts import JobClaim, JobError
 
 
@@ -194,7 +196,7 @@ class JobRepository:
             job.token, job.lease_until = None, None
             return True
 
-    def complete(self, claim, calculation, payload):
+    def complete(self, claim, calculation, payload, sides=None):
         # Result, DRAFT intent and success are a single commit, never a broker call here.
         with self.sessions.begin() as db:
             job = self._locked(db, claim)
@@ -254,6 +256,21 @@ class JobRepository:
                 mode=context["mode"],
                 servings=calculation["headcount"],
             )
+            reviews = [{
+                "productId": item["productId"],
+                "skuId": context.get("skuByProductId", {}).get(item["productId"]),
+                "warnings": [], "allergyChecked": False,
+                "name": item["productId"], "imageUrl": None,
+                "price": item["unitPrice"], "discountPrice": item["unitPrice"],
+                "saleStatus": "ON_SALE", "soldOut": False,
+            } for item in calculation["items"]]
+            if sides is not None:
+                calculation, detail_context, products = compose_sides(
+                    calculation, detail_context, [CurrentProduct.model_validate(r) for r in reviews],
+                    sides.selected, sides.reasons, sides.generation,
+                )
+                reviews = [p.model_dump(mode="json") for p in products]
+                result.calculation = calculation
             detail_context = slider_context(detail_context)
             db.add(Combination(
                 id=detail_context.combinationId,
@@ -261,18 +278,7 @@ class JobRepository:
                 version=1,
                 calculation=calculation,
                 context=detail_context.model_dump(mode="json"),
-                product_reviews=[{
-                    "productId": item["productId"],
-                    "skuId": context.get("skuByProductId", {}).get(item["productId"]),
-                    "warnings": [],
-                    "allergyChecked": False,
-                    "name": item["productId"],
-                    "imageUrl": None,
-                    "price": item["unitPrice"],
-                    "discountPrice": item["unitPrice"],
-                    "saleStatus": "ON_SALE",
-                    "soldOut": False,
-                } for item in calculation["items"]],
+                product_reviews=reviews,
             ))
             db.flush()
             occurred_at = datetime.fromisoformat(payload["occurredAt"])

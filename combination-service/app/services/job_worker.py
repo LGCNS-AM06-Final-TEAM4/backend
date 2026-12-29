@@ -8,6 +8,7 @@ from uuid import uuid4
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.services.combination_calculator import calculate_combination
+from app.services.combination_editor import CombinationError
 from app.services.combination_models import parse_calculation_input
 
 log = logging.getLogger(__name__)
@@ -70,7 +71,7 @@ async def renew_while_running(repository, claim):
             log.warning("Generation lease renewal failed: %s", type(error).__name__)
 
 
-async def run_one(repository, candidates):
+async def run_one(repository, candidates, side_source=None):
     claim = await asyncio.to_thread(repository.claim)
     if claim is None:
         return False
@@ -80,6 +81,9 @@ async def run_one(repository, candidates):
         try:
             async with asyncio.timeout(EXECUTION_TIMEOUT_SECONDS):
                 result = await calculate_combination(calculation, candidates)
+                sides = (await side_source.prepare(claim, result)
+                         if side_source is not None and result["status"] == "SUCCEEDED"
+                         and result["items"] else None)
         except TimeoutError:
             await asyncio.to_thread(repository.fail, claim, "COMBINATION_EXECUTION_TIMEOUT")
             return True
@@ -94,7 +98,12 @@ async def run_one(repository, candidates):
             except (KeyError, TypeError, ValueError):
                 await asyncio.to_thread(repository.fail, claim, "DRAFT_CONTEXT_INVALID", result)
                 return True
-            await asyncio.to_thread(repository.complete, claim, result, payload)
+            if sides is None:
+                await asyncio.to_thread(repository.complete, claim, result, payload)
+            else:
+                await asyncio.to_thread(repository.complete, claim, result, payload, sides)
+    except CombinationError as error:
+        await asyncio.to_thread(repository.fail, claim, error.code)
     except Exception as error:  # noqa: BLE001 - persist unexpected worker failures.
         log.error("Generation execution failed: %s", type(error).__name__)
         # complete() has already rolled back if either result or outbox insertion failed.

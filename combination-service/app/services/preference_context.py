@@ -41,7 +41,10 @@ class Weight(Projection):
     @field_validator("weight")
     @classmethod
     def finite_weight(cls, value):
-        number = Decimal(value)
+        try:
+            number = Decimal(value)
+        except ArithmeticError:
+            raise ValueError("invalid weight") from None
         if not number.is_finite() or not -1 <= number <= 1:
             raise ValueError("invalid weight")
         return value
