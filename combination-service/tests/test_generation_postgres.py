@@ -77,6 +77,7 @@ def pg_repo():
         "009_combination_save_command.sql",
         "010_combination_last_save_occurred_at.sql",
         "011_shopping_command_claim.sql",
+        "012_card_image.sql",
     ]
     migration_dir = Path(__file__).parents[1] / "migrations"
     try:

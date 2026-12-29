@@ -400,6 +400,14 @@ class GenerationData:
         found = self._selected(card_type, conditions, mode, campaign)
         return ", ".join(recipe.name for recipe in found[0]) if found else None
 
+    def dishes(self, card_type, conditions, mode, campaign=None):
+        """(recipe id, name, foods) of the dishes behind a card, for its image."""
+        found = self._selected(card_type, conditions, mode, campaign)
+        return [
+            (recipe.recipeId, recipe.name, [line.name for line in recipe.lines])
+            for recipe in (found[0] if found else ())
+        ]
+
     def build(self, card, conditions, mode):
         found = self._selected(card.type, conditions, mode, getattr(card, "campaign", None))
         if found is None:

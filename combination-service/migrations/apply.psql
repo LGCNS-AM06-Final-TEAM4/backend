@@ -61,4 +61,9 @@ SELECT to_regclass('combination.ai_shopping_command_claim') IS NULL AS needs_sho
 \ir 011_shopping_command_claim.sql
 \endif
 
+SELECT to_regclass('combination.ai_card_image') IS NULL AS needs_card_image \gset
+\if :needs_card_image
+\ir 012_card_image.sql
+\endif
+
 SELECT pg_advisory_unlock(hashtext('combination.migrations'));

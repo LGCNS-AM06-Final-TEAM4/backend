@@ -76,6 +76,19 @@ class Settings(BaseSettings):
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
     cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
+    gpu_api_key: str = Field(default="", repr=False)
+    gpu_base_url: str = ""
+    gpu_daily_limit: int = Field(default=50, ge=0, le=100)
+    # Asked from left to right until one makes the image.
+    image_providers: str = "cloudflare,gpu"
+    image_timeout_seconds: float = Field(default=40, gt=0, le=60)
+
+    # Names set by infra/aws/base/image_upload.tf.
+    aws_default_region: str = "ap-northeast-2"
+    s3_image_bucket: str = ""
+    s3_image_prefix: str = "images/combination/dev/"
+    s3_expected_bucket_owner: str = ""
+    s3_image_public_base_url: str = ""
 
     whisper_model_size: str = "medium"
     whisper_device: str = "cpu"
@@ -86,6 +99,13 @@ class Settings(BaseSettings):
     def known_quantity_policy(cls, value: str) -> str:
         if value not in POLICIES:
             raise ValueError("GENERATION_QUANTITY_POLICY must be one of " + ", ".join(POLICIES))
+        return value
+
+    @field_validator("image_providers")
+    @classmethod
+    def known_image_providers(cls, value: str) -> str:
+        if not {name.strip() for name in value.split(",")} <= {"cloudflare", "gpu"}:
+            raise ValueError("IMAGE_PROVIDERS may list cloudflare and gpu")
         return value
 
     @model_validator(mode="after")
@@ -107,6 +127,10 @@ class Settings(BaseSettings):
                     "OPENAI_API_KEY must be configured with a valid key when LLM_MODE=live"
                 )
         return self
+
+    @property
+    def image_provider_order(self) -> list[str]:
+        return [name.strip() for name in self.image_providers.split(",")]
 
     @property
     def resolved_extract_model(self) -> str:

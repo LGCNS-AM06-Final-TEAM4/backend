@@ -1,6 +1,7 @@
 """Request-scoped EVENT_CARDS persistence. No polling or separate queue."""
 
 import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from time import time
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.core.database import Base
 from app.models.shopping import Shopping
+from app.services.card_images import subject_of
 from app.services.card_jobs import TYPES, Card, Job, Snapshot
 from app.services.job_completion import publish_if_running
 from app.services.situations import campaign_near
@@ -93,9 +95,14 @@ def with_menus(cards, menu_of):
     )
 
 
+def with_image(card, status, url=None):
+    return Card.model_validate({**card.stored(), "imageStatus": status, "imageUrl": url})
+
+
 class EventRuntime:
-    def __init__(self, recipes=lambda: None):
+    def __init__(self, recipes=lambda: None, images=lambda: None):
         self.recipes = recipes  # Read when cards are made, so startup needs no recipe data.
+        self.images = images
 
     def start_cards(self, db, snapshot, key):
         job_id = uuid4()
@@ -126,7 +133,12 @@ class EventRuntime:
             job_id,
             Snapshot(**run.snapshot),
             status,
-            cards=tuple(Card.model_validate(item) for item in run.cards),
+            cards=tuple(
+                # A server that stopped halfway leaves images nobody is making any more.
+                with_image(card, "FAILED")
+                if card.imageStatus == "PENDING" and run.deadline <= time() else card
+                for card in map(Card.model_validate, run.cards)
+            ),
         )
 
     def transition(self, db, job_id, owner, status):
@@ -157,6 +169,10 @@ class EventRuntime:
                 cards = with_menus(
                     cards, lambda kind: menu(kind, *asked, *([campaign[0]] if campaign else []))
                 )
+            images, missing = self.images(), {}
+            dishes = getattr(self.recipes(), "dishes", None) if menu else None
+            if images and images.can_show and dishes:
+                cards, missing = self.find_images(engine, images, cards, snapshot, dishes)
             with Session(engine) as db, db.begin():
                 row = db.get(Shopping, snapshot.request_id, with_for_update=True)
                 if (
@@ -174,8 +190,70 @@ class EventRuntime:
                     run = session.get(CardRun, str(job_id))
                     run.cards = [c.stored() for c in cards]
 
-                publish_if_running(db, self, job_id, snapshot.owner, save_cards)
+                published = publish_if_running(db, self, job_id, snapshot.owner, save_cards)
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).error("Event card generation failed for %s", job_id)
             with Session(engine) as db, db.begin():
                 self.transition(db, job_id, snapshot.owner, "FAILED")
+            return
+        if published and missing:  # The cards are on the screen already. Their images follow.
+            self.make_images(engine, images, job_id, missing)
+
+    @staticmethod
+    def find_images(engine, images, cards, snapshot, dishes):
+        """Cards with the images there are, and the subjects of the images still to be made."""
+        found, missing = [], {}
+        with Session(engine) as db:
+            for card in cards:
+                extra = [card.campaign] if card.campaign else []
+                recipes = dishes(card.type, snapshot.conditions, snapshot.cook_mode, *extra)
+                subject = subject_of(
+                    card.type, snapshot.conditions, snapshot.utterance, recipes, card.campaign
+                )
+                if key := images.find(db, subject):
+                    card = with_image(card, "READY", images.url(key))
+                elif images.can_make:
+                    card = with_image(card, "PENDING")
+                    missing[card.eventCardId] = subject
+                found.append(card)
+        return tuple(found), missing
+
+    @staticmethod
+    def make_images(engine, images, job_id, missing):
+        """Fill the images in one by one, so the first does not wait for the last."""
+
+        def show(card_id, status, url=None, image=None):
+            with Session(engine) as db, db.begin():
+                if image:
+                    db.add(image)
+                # The request may be gone by now.
+                if run := db.get(CardRun, str(job_id), with_for_update=True):
+                    run.cards = [
+                        with_image(card, status, url).stored() if card.eventCardId == card_id
+                        else card.stored() for card in map(Card.model_validate, run.cards)
+                    ]
+
+        try:
+            prompts = images.write_prompts(list(missing.values()))
+        except Exception as error:  # noqa: BLE001
+            logging.getLogger(__name__).warning("No image prompts: %s", type(error).__name__)
+            for card_id in missing:
+                show(card_id, "FAILED")
+            return
+        with Session(engine) as db:
+            gpu_left = images.gpu_left(db)
+        # The threads only talk to the image servers and S3. The database stays in this one.
+        with ThreadPoolExecutor(len(missing)) as pool:
+            work = {
+                pool.submit(images.make, subject, prompt, gpu=n < gpu_left): card_id
+                for n, ((card_id, subject), prompt) in enumerate(
+                    zip(missing.items(), prompts, strict=True)
+                )
+            }
+            for done in as_completed(work):
+                if error := done.exception():
+                    logging.getLogger(__name__).warning("No image: %s", type(error).__name__)
+                    show(work[done], "FAILED")
+                else:
+                    image = done.result()
+                    show(work[done], "READY", images.url(image.s3_key), image)
