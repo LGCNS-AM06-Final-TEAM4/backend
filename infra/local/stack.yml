@@ -302,7 +302,14 @@ services:
     volumes: *combination-volumes
 
   postgres:
-    image: postgres:${POSTGRES_VERSION:?versions.env에 POSTGRES_VERSION 필요}
+    # 공식 postgres 이미지에 피드 검색용 확장 pg_bigm을 더한 것
+    build:
+      context: ../../docker/postgres
+      args:
+        POSTGRES_VERSION: ${POSTGRES_VERSION:?versions.env에 POSTGRES_VERSION 필요}
+        PG_BIGM_VERSION: ${PG_BIGM_VERSION:?versions.env에 PG_BIGM_VERSION 필요}
+        PG_BIGM_SHA256: ${PG_BIGM_SHA256:?versions.env에 PG_BIGM_SHA256 필요}
+    command: ["postgres", "-c", "shared_preload_libraries=pg_bigm"]
     environment:
       POSTGRES_DB: yorijori
       POSTGRES_USER: postgres
