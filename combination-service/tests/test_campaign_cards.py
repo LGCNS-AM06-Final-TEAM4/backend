@@ -8,7 +8,7 @@ import pytest
 from app.services.card_jobs import TYPES, Card
 from app.services.event_runtime import generate_cards, with_menus
 from app.services.shopping_extract import extract_rules, merge_conditions
-from app.services.situations import MOVING_DAYS, campaign_near, find_situation
+from app.services.situations import DAYS, MOVING_DAYS, campaign_near, find_situation
 from tests.test_situations import kitchen, snapshot
 
 TODAY = date(2026, 12, 29)
@@ -39,8 +39,14 @@ def test_the_campaign_is_the_next_occasion_within_two_weeks(day, expected):
     assert campaign_near(day) == expected
 
 
-def test_every_moving_day_has_dishes():
-    assert all(find_situation(name).menus for name in MOVING_DAYS.values())
+@pytest.mark.parametrize("name", sorted({*DAYS.values(), *MOVING_DAYS.values()}))
+def test_every_occasion_has_dishes(name):
+    assert find_situation(name).menus
+
+
+def test_a_day_without_a_situation_is_passed_over(monkeypatch):
+    monkeypatch.setitem(DAYS, (12, 30), "없는 날")
+    assert campaign_near(date(2026, 12, 29)) == ("연말", date(2026, 12, 31))
 
 
 def test_a_date_that_moves_is_read_as_its_occasion():

@@ -1,18 +1,21 @@
 """Real PostgreSQL tests: isolated schema per test, production DDL, concurrent sessions."""
 
 import asyncio
+import base64
 import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from threading import Barrier, Event
 from time import monotonic, sleep, time
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, select, text
+from sqlalchemy import create_engine, event, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
@@ -28,6 +31,7 @@ from app.models.combination import (
 from app.models.generation_job import GenerationJob
 from app.models.shopping import AiCallLog, Command, CommandClaim, Shopping
 from app.schemas.combination_detail import CombinationUpdate, DetailContext
+from app.services.card_images import KST, CardImage, CardImages, ImageClaim, ImageUsage
 from app.services.card_jobs import Snapshot
 from app.services.combination_editor import (
     CombinationError,
@@ -47,6 +51,8 @@ from app.services.item_edit import change_items, commit_items
 from app.services.job_contracts import JobError
 from app.services.job_repository import JobRepository
 from app.services.job_worker import draft_payload, run_one
+from tests.test_card_images import SOUP, Storage, Writer
+from tests.test_card_images import settings as image_settings
 from tests.test_combination_generation import generation_request  # noqa: F401
 from tests.test_confirmation import create
 from tests.test_generation_jobs import accept_sample, counts, provider
@@ -78,6 +84,7 @@ def pg_repo():
         "009_combination_save_command.sql",
         "010_combination_last_save_occurred_at.sql",
         "011_shopping_command_claim.sql",
+        "012_card_image.sql",
     ]
     migration_dir = Path(__file__).parents[1] / "migrations"
     try:
@@ -1929,6 +1936,101 @@ def test_postgres_title_rename_syncs_detail_snapshot_outbox_and_ord_i03_http(pg_
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def card_image_requests(pg_repo, subjects, limit_used):
+    """One request for each subject, at the same time, with Cloudflare down. Returns the calls."""
+    engine, calls, start = pg_repo.sessions.kw["bind"], [], Barrier(len(subjects))
+    with pg_repo.sessions.begin() as db:
+        db.add(ImageUsage(server="gpu", day=datetime.now(KST).date().isoformat(), used=limit_used))
+
+    def answer(request):
+        gpu = request.url.host == "gpu.test"
+        calls.append("gpu" if gpu else "cloudflare")
+        sleep(0.2)
+        image = base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()
+        return httpx.Response(200 if gpu else 429, json={"data": [{"b64_json": image}]})
+
+    images = CardImages(
+        image_settings(), http=httpx.Client(transport=httpx.MockTransport(answer)),
+        storage=Storage(), openai=Writer(),
+    )
+
+    def request(n):
+        start.wait(10)
+        EventRuntime.make_images(engine, images, f"job-{n}", {f"card-{n}": subjects[n]})
+
+    with ThreadPoolExecutor(len(subjects)) as pool:
+        list(pool.map(request, range(len(subjects))))
+    return calls
+
+
+def test_two_requests_at_49_of_50_take_one_gpu_image(pg_repo):
+    calls = card_image_requests(pg_repo, [SOUP, SOUP._replace(recipe_id="R2")], 49)
+    assert sorted(calls) == ["cloudflare", "cloudflare", "gpu"]
+    with pg_repo.sessions() as db:
+        assert db.scalar(select(ImageUsage.used).where(ImageUsage.server == "gpu")) == 50
+        assert db.scalar(select(func.count()).select_from(CardImage)) == 1
+        assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
+
+
+def test_requests_for_the_same_image_make_it_once(pg_repo):
+    calls = card_image_requests(pg_repo, [SOUP] * 4, 0)
+    assert sorted(calls) == ["cloudflare", "gpu"]
+    with pg_repo.sessions() as db:
+        assert db.scalar(select(func.count()).select_from(CardImage)) == 1
+        assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
+
+
+def test_a_late_image_is_not_saved_after_another_request_took_over(pg_repo, monkeypatch):
+    """The first request is still uploading when its claim runs out and a second one takes it."""
+    engine, uploading, second_done = pg_repo.sessions.kw["bind"], Event(), Event()
+    monkeypatch.setattr("app.services.event_runtime.IMAGE_POLL_SECONDS", 0.05)
+    answer = {"result": {"image": base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()}}
+
+    class SlowStorage(Storage):
+        def put_object(self, **file):
+            uploading.set()
+            assert second_done.wait(20)
+            super().put_object(**file)
+
+    def images(storage):
+        http = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=answer)))
+        return CardImages(image_settings(), http=http, storage=storage, openai=Writer())
+
+    slow, fast = SlowStorage(), Storage()
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(EventRuntime.make_images, engine, images(slow), "first", {"a": SOUP})
+        assert uploading.wait(20)
+        with pg_repo.sessions.begin() as db:
+            db.execute(update(ImageClaim).values(expires_at=0))
+        try:
+            EventRuntime.make_images(engine, images(fast), "second", {"b": SOUP})
+        finally:
+            second_done.set()
+        first.result(20)
+    assert len(slow.files) == len(fast.files) == 1
+    with pg_repo.sessions() as db:
+        assert db.scalars(select(CardImage.s3_key)).all() == [fast.files[0]["Key"]]
+        assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
+
+
+def test_the_card_image_migration_completes_an_older_version(pg_repo):
+    ddl = (Path(__file__).parents[1] / "migrations/012_card_image.sql").read_text(encoding="utf-8")
+    with pg_repo.sessions.begin() as db:
+        schema = db.scalar(text("SELECT current_schema()"))
+        db.add(CardImage(
+            id="kept", recipe_id="R1", scene="S", theme="T", s3_key="k", status="APPROVED",
+            provider="gpu", prompt="p", created_at=1.0,
+        ))
+        db.flush()
+        db.execute(text("DROP TABLE ai_card_image_claim, ai_image_usage"))
+    with pg_repo.sessions.kw["bind"].begin() as db:
+        db.exec_driver_sql(ddl.replace("combination.", f"{schema}."))
+    with pg_repo.sessions() as db:
+        assert db.scalars(select(CardImage.id)).all() == ["kept"]
+        assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
+        assert db.scalar(select(func.count()).select_from(ImageUsage)) == 0
 
 
 def test_postgres_voice_transcription_openai_and_local_to_shopping_request(pg_repo, monkeypatch):
