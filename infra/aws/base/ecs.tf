@@ -128,6 +128,7 @@ locals {
           # order-service는 이 값이 없으면 기동하지 않는다
           svc == "order-service" ? { COMBINATION_SERVICE_URI = local.combination_uri } : {},
           svc == "catalog-service" ? local.catalog_search_env : {},
+          svc == "community-service" ? local.photo_env : {},
           svc == "identity-service" ? local.profile_image_env : {},
           lookup(var.service_extra_env, svc, {}), # 값이 정해지면 variables.tf에 적는다
         )
@@ -222,7 +223,7 @@ resource "aws_cloudwatch_log_group" "ecs" {
 # ---------- 실행 역할 (서비스마다 따로) ----------
 # ECS가 태스크를 띄울 때 쓰는 역할: 자기 ECR 저장소에서 이미지 받기, 자기 로그 그룹에 쓰기, 자기 금고 읽기.
 # 서비스마다 나눠서 JWT 금고는 identity-service · gateway만, DB 비밀번호 금고는 그 서비스만 열 수 있게 한다.
-# 앱 코드가 AWS API를 부르는 태스크 역할(task role)은 ECS 서비스 중 combination-service(image_upload.tf)와 identity-service(profile_image.tf)만 있다.
+# 앱 코드가 AWS API를 부르는 태스크 역할(task role)은 ECS 서비스 중 combination-service(image_upload.tf) · community-service(photo_upload.tf) · identity-service(profile_image.tf)만 있다.
 data "aws_iam_policy_document" "ecs_task_execution_trust" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -300,6 +301,7 @@ resource "aws_ecs_task_definition" "service" {
   execution_role_arn       = aws_iam_role.ecs_execution[each.key].arn
   task_role_arn = lookup({
     "combination-service" = one(aws_iam_role.combination_task[*].arn)
+    "community-service"   = one(aws_iam_role.community_task[*].arn)
     "identity-service"    = one(aws_iam_role.identity_task[*].arn)
   }, each.key, null)
 
