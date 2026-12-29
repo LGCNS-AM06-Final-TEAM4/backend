@@ -1,5 +1,6 @@
 package com.yorijori.order.dto;
 
+import com.yorijori.order.domain.ImageFallback;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -81,6 +82,7 @@ public final class OrderDto {
             @Schema(description = "조합 항목: 조합 이름. 일반 상품 항목: 첫 상품명 + 나머지가 있으면 \" 외 N건\"", example = "캠핑 바비큐 4인")
             String representativeName,
             @Schema(description = "조합 항목: 구매 조합 이미지(없으면 첫 상품 이미지). 일반 상품 항목: 첫 상품 이미지") String thumbnailUrl,
+            @Schema(description = ImageFallback.DESCRIPTION) String fallbackImageUrl,
             @Schema(description = "항목 기준. PRODUCTS(이 주문의 일반 상품 묶음) → M-05a(ORD-014) | COMBINATION(조합 하나) → C-01(ORD-025 type=PURCHASED)",
                     example = "COMBINATION") String orderType,
             @Schema(description = "조합 항목만, 그 조합의 구매 조합 ID 1개 (PRODUCTS면 빈 목록)") List<String> purchaseCombinationIds

@@ -1,5 +1,6 @@
 package com.yorijori.order.dto;
 
+import com.yorijori.order.domain.ImageFallback;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import jakarta.validation.constraints.NotBlank;
@@ -29,6 +30,7 @@ public final class InternalDto {
             @Schema(example = "2026-12-18T06:27:42Z") String purchasedAt,
             String title,
             String imageUrl,
+            @Schema(description = ImageFallback.DESCRIPTION) String fallbackImageUrl,
             @Schema(description = "인원 (없으면 null)", example = "4") Integer servings,
             @Schema(description = "상황 코드 (없으면 null)", example = "CAMPING") String situationCode,
             @Schema(description = "이 조합의 결제 금액 (품절로 빠진 상품 제외)", example = "89740") long paidAmount,
