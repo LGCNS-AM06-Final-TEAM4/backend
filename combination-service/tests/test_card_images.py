@@ -21,6 +21,7 @@ from app.services.card_images import (
     ImageClaim,
     ImageUsage,
     Subject,
+    rejected_urls,
     subject_of,
     wished_theme,
 )
@@ -124,6 +125,36 @@ def test_new_images_are_stored_and_reused(cards):
     second, _ = cards(images)
     assert [card["imageUrl"] for card in second] == [card["imageUrl"] for card in first]
     assert len(calls) == 4  # nothing new was made
+
+
+def test_a_rejected_image_leaves_the_cards_that_show_it(cards):
+    images = CardImages(settings(), http=servers([]), storage=Storage(), openai=Writer())
+    shown, job = cards(images)
+    bad = shown[0]["imageUrl"]
+    with cards.sessions() as db, db.begin():
+        db.query(CardImage).filter_by(s3_key=bad.removeprefix(f"{CDN}/")).one().status = "REJECTED"
+        db.query(CardImage).filter_by(
+            s3_key=shown[1]["imageUrl"].removeprefix(f"{CDN}/")
+        ).one().status = "APPROVED"
+    with cards.sessions() as db:
+        now = EventRuntime().read(db, job).cards
+    now = {card.eventCardId: card for card in now}
+    hidden = now[shown[0]["eventCardId"]]
+    assert (hidden.imageStatus, hidden.imageUrl) == ("FAILED", None)
+    assert (hidden.title, hidden.description) == (shown[0]["title"], shown[0]["description"])
+    for card in shown[1:]:
+        assert str(now[card["eventCardId"]].imageUrl) == card["imageUrl"]
+
+
+def test_rejected_urls_compare_the_whole_key(shopping):
+    sessions = shopping[1]
+    saved(sessions, SOUP, "bad", "REJECTED")
+    saved(sessions, SOUP, "good", "UNREVIEWED")
+    bad = [f"{CDN}/images/bad.png", "https://old-cdn.test/images/bad.png?v=1"]
+    others = [f"{CDN}/images/good.png", f"{CDN}/images/not-bad.png", f"{CDN}/bad.png", None, ""]
+    with sessions() as db:
+        assert rejected_urls(db, bad + others) == set(bad)
+        assert rejected_urls(db, []) == set()
 
 
 def test_a_wished_theme_changes_only_the_dudu_pick_image(cards):

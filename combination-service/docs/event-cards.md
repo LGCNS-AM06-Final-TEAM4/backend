@@ -55,6 +55,9 @@ PERSONAL은 명시한 요리·시간·예산 등 요청 조건 기준이며 프�
   S3 이름과 권한은 infra/aws/base/image_upload.tf가 준비한다. 태스크 역할은 올리기만 할 수 있어 파일 유무는 DB로 판단한다.
 - 승인 이미지는 `scripts/import_approved_images.py`로 올린다. `--upload`는 S3에 파일을, `--sql`은 DB에 넣을 SQL을 만든다.
 - 탈락시킬 때는 `UPDATE combination.ai_card_image SET status = 'REJECTED' WHERE s3_key = '...'`를 실행한다.
+  이미 만든 카드와 조합에도 바로 적용된다. 보여줄 때마다 상태를 확인해 카드는 FAILED로, 조합은 `imageUrl`을 비워 내려준다.
+  조합은 탈락 뒤에 다시 저장하거나 수정하면 비운 값이 저장되고 order-service에도 전달된다. 그 전에 order-service가
+  저장한 주소와 S3 파일은 그대로 남는다.
 
 확인 결과(2026-12-29): 453장을 검수해 264장을 승인했다. 상황 98개의 카드 392장에 이 규칙을 적용하면 승인 이미지를
 재사용하는 카드는 4장이다. 승인 이미지가 예전 추천 요리로 만들어져 지금 추천하는 요리와 거의 겹치지 않기 때문이다.

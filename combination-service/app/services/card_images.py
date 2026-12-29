@@ -11,6 +11,7 @@ import re
 from datetime import UTC, datetime, timedelta, timezone
 from time import time
 from typing import NamedTuple
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 import httpx
@@ -162,6 +163,25 @@ WHERE ai_image_usage.used < :daily_limit
 GIVE_BACK = text(
     "UPDATE ai_image_usage SET used = used - 1 WHERE server = :server AND day = :day AND used > 0"
 )
+
+
+def rejected_urls(db: Session, urls) -> set[str]:
+    """Those of these image URLs whose image did not pass the review.
+
+    Cards and combinations keep a copy of the URL, so it is looked up again whenever one is shown.
+    The address before the S3 key may have changed since, so only the end of the URL is compared.
+    """
+    keys = {}
+    for url in filter(None, urls):
+        parts = unquote(urlsplit(url).path).strip("/").split("/")
+        for start in range(len(parts)):
+            keys.setdefault("/".join(parts[start:]), set()).add(url)
+    if not keys:
+        return set()
+    rejected = db.scalars(
+        select(CardImage.s3_key).where(CardImage.s3_key.in_(keys), CardImage.status == "REJECTED")
+    )
+    return set().union(*(keys[key] for key in rejected))
 
 
 class ImageServerError(Exception):
