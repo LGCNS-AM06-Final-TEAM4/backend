@@ -1,5 +1,6 @@
 package com.yorijori.order.dto;
 
+import com.yorijori.order.domain.ImageFallback;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -26,6 +27,7 @@ public final class MyCombinationDto {
             @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String savedCombinationId,
             @Schema(example = "주말 파스타 2인") String title,
             String imageUrl,
+            @Schema(description = ImageFallback.DESCRIPTION) String fallbackImageUrl,
             @Schema(description = "구성 상품 줄 수 (품절 포함)", example = "3") int itemCount,
             @Schema(description = "지금 판매가(할인가 우선) × 수량, 품절 제외", example = "42790") long totalAmount,
             @Schema(example = "2026-12-17T00:36:25Z") String savedAt,
@@ -42,6 +44,7 @@ public final class MyCombinationDto {
             String combinationId,
             String title,
             String imageUrl,
+            @Schema(description = ImageFallback.DESCRIPTION) String fallbackImageUrl,
             int itemCount,
             long totalAmount,
             @Schema(description = "마지막 수정 시각", example = "2026-12-14T00:36:25Z") String updatedAt,

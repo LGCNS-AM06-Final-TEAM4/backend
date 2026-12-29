@@ -2,6 +2,7 @@
 # 서비스별 스키마 6개와 DB 계정 <스키마>_svc 를 만든다.
 # - 각 계정은 자기 스키마의 주인이다. 다른 스키마에는 USAGE 권한이 없어서 읽지도 쓰지도 못한다.
 # - public 스키마는 아무도 쓰지 않는다.
+# - 피드 검색 색인용 확장 pg_bigm은 community 스키마에 둔다. AWS(infra/aws/base/db_init.sh)와 같다.
 # - 비밀번호는 환경변수 <스키마>_DB_PASSWORD 에서 읽는다. 비어 있으면 바로 멈춘다.
 #   psql의 \getenv로 읽어서 명령줄 · 로그에 비밀번호가 찍히지 않게 한다.
 # postgres 이미지는 데이터 볼륨이 비어 있을 때(처음 띄울 때, down -v 뒤)만 이 스크립트를 한 번 실행한다.
@@ -35,6 +36,7 @@ ALTER ROLE ${role} SET search_path = ${schema};
 SQL
     done
     echo '\unset pw'
+    echo "CREATE EXTENSION IF NOT EXISTS pg_bigm WITH SCHEMA community;"
 } | psql -v ON_ERROR_STOP=1 --quiet --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}"
 
 echo "스키마 ${#SCHEMAS[@]}개와 서비스 계정을 만들었어요: ${SCHEMAS[*]}"

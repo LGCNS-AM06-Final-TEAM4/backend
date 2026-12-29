@@ -104,10 +104,10 @@ def running(confirmed, monkeypatch):
     entered, release = Event(), Event()
     original = event_runtime.generate_cards
 
-    def pause(snapshot):
+    def pause(*args):
         entered.set()
         assert release.wait(10)
-        return original(snapshot)
+        return original(*args)
 
     monkeypatch.setattr(event_runtime, "generate_cards", pause)
     with ThreadPoolExecutor(max_workers=1) as pool:

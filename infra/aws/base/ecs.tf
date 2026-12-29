@@ -53,11 +53,25 @@ locals {
   # 금고 키 → ECS secrets. 키가 금고 JSON에 없으면 태스크가 시작하지 못하므로 Terraform이 넣는 키만 쓴다
   # (DB_PASSWORD · REDIS_PASSWORD · JWT_SECRET · INTERNAL_API_KEY · SEARCH_TOKEN_KEY).
   # 예외는 identity의 GOOGLE_CLIENT_ID · GOOGLE_CLIENT_SECRET이다. 없으면 어차피 기동하지 못해서 연결해 두고 사람이 금고에 넣는다.
-  # OPENAI_API_KEY · CLOUDFLARE_*는 없어도 combination이 뜨므로(LLM_MODE=mock) 아직 연결하지 않는다
+  # OPENAI_API_KEY도 사람이 넣는다. combination_llm_mode = "live"일 때만 연결한다 (아래 combination_llm).
+  # CLOUDFLARE_*는 부르는 코드가 아직 없어 연결하지 않는다
   secret_ref = {
     redis        = { name = "REDIS_PASSWORD", arn = aws_secretsmanager_secret.common.arn }
     jwt          = { name = "JWT_SECRET", arn = aws_secretsmanager_secret.jwt.arn }
     internal_api = { name = "INTERNAL_API_KEY", arn = aws_secretsmanager_secret.internal_api.arn }
+  }
+
+  # combination의 OpenAI 연결. mock이면 아무것도 넣지 않는다 (코드 기본값이 mock이고, 금고에 키가 없어도 뜬다)
+  combination_llm = {
+    env = { for k, v in {
+      LLM_MODE = "live"
+      # ai_call_log의 비용 계산용. gpt-5.4-mini 100만 토큰당 달러. 모델을 바꾸면 같이 고친다
+      EXTRACT_INPUT_USD_PER_MILLION  = "0.75"
+      EXTRACT_OUTPUT_USD_PER_MILLION = "4.5"
+    } : k => v if var.combination_llm_mode == "live" }
+    secrets = [for s in [
+      { name = "OPENAI_API_KEY", arn = aws_secretsmanager_secret.service["combination-service"].arn },
+    ] : s if var.combination_llm_mode == "live"]
   }
 
   # 서비스 하나만 쓰는 비밀값. 자기 금고(yorijori/dev/<서비스>)에서 읽는다
@@ -109,13 +123,12 @@ locals {
           CATALOG_SERVICE_URL = local.catalog_uri
           ORDER_SERVICE_URL   = local.order_uri
           # HOUSEHOLD_READ_URL · HOUSEHOLD_WRITE_URL(preference)을 넣을 때는 service_callers에도 combination을 더한다 (security_groups.tf)
-          # LLM_MODE는 넣지 않아 기본값 mock. TODO(team): live로 바꿀 때 OPENAI_API_KEY 금고 키를 먼저 넣고 연결
-        }, local.image_upload_env)
-        secrets = [
+        }, local.combination_llm.env, local.image_upload_env)
+        secrets = concat([
           { name = "DB_PASSWORD", arn = aws_secretsmanager_secret.service["combination-service"].arn },
           local.secret_ref.redis,
           local.secret_ref.internal_api,
-        ]
+        ], local.combination_llm.secrets)
         health = "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${var.services["combination-service"]}/actuator/health', timeout=2)\" || exit 1"
       }
     },
@@ -173,7 +186,8 @@ locals {
     memory_gb  = (sum([for s in local.ecs_services : s.memory]) + sum([for r in local.ecs_reserved : r.memory])) / 1024
   }
 
-  # 공용 그룹 + 자기 그룹. combination만 자기 그룹 하나를 쓴다. 누가 누구를 부르는지는 security_groups.tf의 service_callers
+  # 모든 서비스에 자기 그룹이 있다. 공용 그룹은 combination에만 붙이지 않는다 (이유는 security_groups.tf의 combination 절).
+  # 누가 누구를 부르는지는 security_groups.tf의 service_callers
   ecs_security_groups = {
     for svc in keys(local.ecs_services) : svc => concat(
       svc == "combination-service" ? [] : [aws_security_group.ecs.id],
@@ -357,7 +371,7 @@ resource "aws_ecs_service" "service" {
   name            = each.key
   cluster         = aws_ecs_cluster.main[0].id
   task_definition = aws_ecs_task_definition.service[each.key].arn
-  desired_count   = 0 # 처음에는 0개. 아침에 늘리고 저녁에 0으로 줄이는 건 GitHub Actions
+  desired_count   = 0 # 처음에는 0개. 아침 · 저녁 켜고 끄기는 scheduler.tf와 GitHub Actions
   launch_type     = "FARGATE"
 
   network_configuration {
@@ -408,6 +422,7 @@ resource "aws_ecs_service" "service" {
     aws_vpc_security_group_ingress_rule.service_call,
     aws_vpc_security_group_ingress_rule.gateway_from_alb,
     aws_vpc_security_group_ingress_rule.platform_from_ecs,
+    aws_vpc_security_group_ingress_rule.platform_from_combination,
   ]
 
   tags = { Service = each.key }

@@ -94,7 +94,7 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - 태스크를 늘리는 순서: platform(eureka · config)이 healthy가 된 뒤 업무 서비스 6개, 마지막에 gateway예요. Java 서비스는 Config Server가 없으면 재시도 없이 약 10초 만에 종료돼요 (`SPRING_CLOUD_CONFIG_FAIL_FAST=true`).
 - 배포하는 동안만 새 태스크를 하나 더 띄우고, 새 태스크가 준비되면 옛 태스크를 꺼요 (`minimum 100 / maximum 200`). 몇 분 동안 태스크 요금이 두 배예요. 새 태스크가 계속 못 뜨면 ECS가 마지막으로 성공한 배포로 되돌려요.
 - platform도 같은 방식이에요. 먼저 끄고 띄우면 그동안 뜨는 Java 서비스가 Config Server를 못 찾아 종료되기 때문이에요. 대신 새 Eureka가 빈 목록으로 시작해서, 서비스들이 스스로 다시 등록할 때까지 API가 30초~1분쯤 503일 수 있어요. 발표나 시연 직전에는 `all`이나 platform 배포를 피해요.
-- 아침: NAT · RDS가 08:40에 켜진 뒤 태스크를 늘려요. 저녁: 18:00에 태스크를 0개로 줄인 뒤 18:10에 NAT · RDS를 꺼요.
+- 아침: NAT · RDS가 08:40에 켜지고 08:45부터 태스크를 늘려요. 저녁: 18:00에 태스크를 0개로 줄인 뒤 18:10에 NAT · RDS를 꺼요.
 
 ### 게시 사진 올리기
 
@@ -103,15 +103,16 @@ community-service가 presigned PUT 주소를 만들고 브라우저가 S3에 바
 | 경로 | 쓰임 | community-service 권한 | CloudFront |
 |---|---|---|---|
 | `community/tmp/` | 게시 전 사진. 올린 뒤 1~2일 사이에 지워져요 | 올리기 · 읽기 · 지우기 | 막힘 |
-| `community/feeds/` | 게시한 사진 | 올리기 | 공개 |
+| `community/feeds/` | 게시한 사진 | 올리기 · 지우기 | 공개 |
 
+- 게시 사진을 지워도 CloudFront에 남은 복사본은 하루까지 보일 수 있어요. 올릴 때 `Cache-Control`을 짧게 넣으면 그 시간만큼으로 줄어요. S3에는 이전 버전이 7일 남지만 CloudFront로는 열 수 없어요.
 - S3 업로드는 CloudFront 주소의 화면에서만 돼요 (CORS). 로컬 화면을 열지는 아직 정하지 않았어요.
 - ③단계를 켠 뒤에 이 내용을 `apply`하면 community 태스크 정의가 새 리비전으로 바뀌어서 plan에 `1 to destroy`가 나와요. 그 하나는 정상이고, 다음 community 배포 때 반영돼요.
 
 ### DB 계정 만들기 (③단계 뒤 한 번)
 
-RDS 안에 스키마 6개와 서비스별 계정(`<스키마>_svc`)을 만들어요. `apply`로는 실행되지 않아서 사람이 직접 돌려요.
-다시 돌려도 데이터는 그대로이고 비밀번호만 금고 값에 맞춰요. `secret_generation`을 올린 뒤에는 꼭 다시 돌리고 서비스도 다시 띄워요.
+RDS 안에 스키마 6개와 서비스별 계정(`<스키마>_svc`)을 만들고, 피드 검색용 확장 `pg_bigm`을 `community` 스키마에 설치해요. `apply`로는 실행되지 않아서 사람이 직접 돌려요.
+다시 돌려도 데이터는 그대로이고 비밀번호만 금고 값에 맞춰요. 비밀번호가 바뀌지 않았다면 서비스를 켜 둔 채 돌려도 돼요. `secret_generation`을 올린 뒤에는 꼭 다시 돌리고 서비스도 다시 띄워요.
 
 RDS와 NAT 인스턴스가 켜져 있을 때 실행해요.
 
@@ -130,7 +131,8 @@ aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" \
 aws logs tail /ecs/yorijori-dev/db-init --since 15m
 ```
 
-- 성공: `exitCode`가 `0`이고 로그 마지막 줄이 `완료: 스키마 6개와 서비스 계정이 준비됐어요`예요.
+- 성공: `exitCode`가 `0`이고 로그에 `완료: 스키마 6개와 서비스 계정이 준비됐어요`와 `완료: pg_bigm이 준비됐어요`가 나와요.
+- `실패: pg_bigm을 준비하지 못했어요`가 나와도 계정과 권한은 준비된 상태라 서비스는 쓸 수 있어요. RDS가 `pg_bigm`을 불러오지 않았다고 나오면 RDS를 재시작한 뒤 다시 돌려요. 파라미터 그룹(`yorijori-postgres18`)은 붙이거나 값을 바꾼 뒤 재시작해야 적용돼요. RDS를 새로 만들 때는 처음부터 적용돼 있어요.
 - `exitCode`가 `0`이 아니면 로그에서 이유를 보고, 고친 뒤 같은 명령을 다시 돌려요.
 - `exitCode`가 `null`이면 작업이 시작하지 못한 거예요. `reason`에서 이미지 받기(NAT)나 금고 읽기 오류를 확인해요.
 
@@ -181,6 +183,26 @@ aws logs tail /ecs/yorijori-dev/catalog-load --since 15m --format short
 - `ACTION=undo`는 넣은 상품을 재고, 옵션, 카테고리까지 모두 지워요. **서비스가 상품을 쓰기 시작한 뒤에는 쓰지 않아요.**
 - 로그는 7일 뒤 지워져요. 대조표와 JSON은 그 전에 따로 저장해요.
 - 데이터가 새 버전으로 바뀌면 새 배치를 S3에 올리고 세 값만 바꿔 실행해요. 그래도 코드를 고쳐야 하는 경우는 `base/catalog_load.tf` 맨 위에 있어요.
+
+### 조합 서비스의 OpenAI 연결
+
+조합 서비스는 사용자가 쓴 글에서 장보기 조건을 뽑을 때 OpenAI를 불러요. `combination_llm_mode`(`base/variables.tf`) 하나로 켜고 꺼요.
+
+| 값 | 태스크에 들어가는 것 | 동작 |
+|---|---|---|
+| `live` (기본값) | `LLM_MODE=live`, 금고의 `OPENAI_API_KEY`, 비용 기록용 단가 2개 | OpenAI를 불러요 |
+| `mock` | 없음 | OpenAI 없이 정해진 규칙으로 뽑아요. 금고에 키가 없어도 떠요 |
+
+켜는 순서를 지켜요.
+
+1. `yorijori/dev/combination-service` 금고에 `OPENAI_API_KEY`를 넣어요. 이미 있는 `DB_PASSWORD`는 그대로 두고 함께 저장해요.
+2. PR을 병합하고 `apply`해요. plan에는 combination 태스크 정의 교체(`1 to add, 1 to destroy`)만 나와요. 켜져 있는 태스크는 그대로예요.
+3. deploy.yml을 `combination-service`로 돌려요. 이때부터 OpenAI를 불러요.
+
+- **금고에 키가 없는데 `apply`하고 배포하면** 새 태스크가 시작하지 못해요. 켜져 있던 태스크는 계속 돌고 ECS가 이전 배포로 되돌리지만, 최신 태스크 정의에 연결이 남아서 키를 넣거나 `mock`으로 바꿔 `apply`할 때까지 다음 배포도 실패해요.
+- **되돌리기**: `combination_llm_mode` 기본값을 `mock`으로 바꿔 `apply`하고 combination을 배포해요. 급하면 `-var="combination_llm_mode=mock"`으로 먼저 `apply`하고 기본값도 바로 바꿔요. 안 바꾸면 다음 `apply` 때 `live`로 돌아가요. 금고의 키는 남겨 둬도 돼요.
+- 금고의 키를 바꾸면 combination을 다시 배포해요. 켜져 있는 태스크는 새 값을 읽지 않아요.
+- OpenAI가 실패하면 조건 추출이 502나 504로 끝나요. 규칙으로 자동으로 바뀌지는 않아요.
 
 ### 생성 이미지 저장
 
@@ -251,25 +273,29 @@ aws ecs describe-task-definition --task-definition "$RUNNING" \
 - 빠뜨리면 로컬에서는 되는데 AWS에서만 연결 시간 초과가 나요.
 - Eureka, Config, RDS, Valkey로 가는 길은 이미 모두 열려 있어서 적지 않아요.
 
-예전의 넓은 규칙(서비스끼리 8080~8888 전부)은 `wide_service_rules_enabled`가 `true`인 동안 남아 있어요. **`false`로 바꾸기 전까지는 막히지 않아요.** 모든 태스크가 새 그룹으로 다시 뜬 것을 확인한 뒤 바꿔요. 연결이 안 되면 `true`로 되돌려 `apply`해요.
+예전의 넓은 규칙(서비스끼리 8080~8888 전부)은 `wide_service_rules_enabled = false`로 닫았어요. 목록에 없는 서비스끼리는 연결되지 않아요. 연결이 안 되면 먼저 목록에 빠진 호출이 있는지 봐요. 급하면 `true`로 되돌려 `apply`하면 예전처럼 열려요.
 
 ### 태스크 켜고 끄기
 
-RDS · NAT는 EventBridge가, ECS 태스크는 GitHub Actions(`morning-up`, `night-down`)가 켜고 꺼요. 저녁에는 EventBridge가 한 번 더 꺼요.
+RDS · NAT는 EventBridge가 켜고 꺼요. ECS 태스크는 아침에 EventBridge가 켜고 `morning-up`이 한 번 더 확인해요. 저녁에는 `night-down`이 끄고 EventBridge가 한 번 더 꺼요.
 
 | 무엇 | 예약 (한국시간) | 하는 일 |
 |---|---|---|
-| `morning-up` | 월~금 08:33, 09:17 | `operation_periods`에 있는 날만 RDS · NAT를 확인하고 platform → 업무 서비스 → gateway 순서로 1개씩 켜요 |
+| EventBridge `yorijori-ecs-start-*` | 월~금 platform 08:45, 업무 서비스 6개 08:50, gateway 08:55 | `operation_periods`에 있는 날만 1개로 늘려요. 준비됐는지 확인하지는 않아요. 제때 뜨면 08:58쯤 모두 준비돼요 |
+| `morning-up` | 월~금 08:33, 09:17 (몇 시간 늦을 수 있음) | 예비 예약이에요. `operation_periods`에 있는 날만 RDS · NAT를 확인하고 platform → 업무 서비스 → gateway 순서로 1개씩 켜요 |
 | `night-down` | 매일 17:35(18:00까지 기다림), 18:20, 20:20 | 휴일 · 주말에도 gateway → 나머지 순서로 0개로 줄이고 남은 태스크가 없는지 봐요 |
 | EventBridge `yorijori-ecs-stop-*` | 매일 18:05 | 예비 예약이에요. `night-down`이 늦거나 빠져도 서비스 8개를 0개로 줄여요. 순서는 지키지 않고, 다 꺼졌는지 확인하지도 않아요 |
 
-- **예약 켜기**: ③단계를 `apply`하고 두 파일이 `develop`과 `main`에 모두 있을 때 저장소 변수 `ECS_SCHEDULE_ENABLED`를 `true`로 만들어요. 이 변수는 GitHub Actions 예약(`morning-up`, `night-down`)만 켜고 꺼요. ③단계를 `apply`하면 변수와 상관없이 매일 18:05에 EventBridge가 서비스 8개를 꺼요. 처음 손으로 켜 보는 날도 마찬가지예요.
+- **예약 켜기**: ③단계를 `apply`하고 두 파일이 `develop`과 `main`에 모두 있을 때 저장소 변수 `ECS_SCHEDULE_ENABLED`를 `true`로 만들어요. 이 변수는 GitHub Actions 예약(`morning-up`, `night-down`)만 켜고 꺼요. EventBridge는 변수와 상관없이 운영일 아침에 서비스 8개를 켜고 매일 18:05에 꺼요. 처음 손으로 켜 보는 날도 마찬가지예요.
 - **손으로 켜고 끄기**: Actions → `morning-up`이나 `night-down` → Run workflow → 브랜치를 꼭 `main`으로 골라요(처음에는 `develop`이 골라져 있어요). 저장소 변수와 상관없이 바로 돌아요.
 - **저녁 확인**: 18:15쯤 Actions에서 `night-down`이 초록색인지 봐요. 없거나 실패했으면 18:05 예비 예약이 껐을 수 있지만 확인은 안 해 주니, `night-down`을 손으로 돌려 남은 태스크가 없는지 봐요. 18:10이 지나 RDS · NAT가 꺼져 있어도 끌 수 있어요.
 - **GitHub이 멈췄을 때**: 인프라 담당이 ECS 콘솔의 `yorijori-dev` 클러스터에서 서비스마다 원하는 태스크 수를 0으로 바꿔요. gateway부터 해요. 태스크 수는 Terraform이 무시해서 코드와 어긋나지 않아요.
 - **18:05 뒤에도 써야 할 때**: 매일 18:05에 꺼지고 `night-down`도 20:20까지 다시 꺼요. 늦게까지 켜 두려면 인프라 담당과 먼저 정해요.
-- **아침 예약이 빠졌을 때**: 태스크가 0개라 화면이 열리지 않아요. `morning-up`을 손으로 돌려요. 17:30부터는 시작되지 않아요. 그 전에 시작했어도 17:50이 지나면 남은 서비스를 켜지 않고 실패로 끝나요. 그때까지 켜진 서비스는 저녁 끄기가 꺼요.
-- **휴일 바꾸기**: `operation_periods`만 고쳐요. `apply`해야 RDS · NAT에, `main`까지 병합돼야 태스크에 반영돼요.
+- **아침에 화면이 안 열릴 때**: `morning-up`을 손으로 돌려요. 꺼진 서비스는 켜고, 켜져 있는데 준비되지 않은 서비스는 이름을 알려 줘요. RDS나 Config Server가 늦으면 서비스가 종료되지만 ECS가 다시 띄우니 몇 분 기다려요. 이벤트에 `unable to consistently start tasks`가 보이면 다시 시도하는 간격이 최대 27분까지 길어진 거예요. NAT가 켜졌는지 보고, ECS 콘솔에서 그 서비스를 "새 배포 강제 적용"으로 업데이트해요.
+- **08:40~09:00에는 배포하지 않아요**: RDS나 Config Server가 준비되기 전에 새 배포가 시작되면 세 번 실패한 뒤 배포가 되돌려져요. 태스크 수만 늘리는 아침 예약은 새 배포가 아니라서 이 제한에 걸리지 않고 계속 다시 띄워요.
+- **켜기 제한 시각**: `morning-up`은 17:30부터 시작되지 않아요. 그 전에 시작했어도 17:50이 지나면 남은 서비스를 켜지 않고 실패로 끝나요. 그때까지 켜진 서비스는 저녁 끄기가 꺼요.
+- **낮에 일부러 끌 때**: EventBridge는 다음 운영일 아침까지 다시 켜지 않아요. 늦게 도착한 `morning-up`은 17:30 전이면 다시 켤 수 있으니, 그날 계속 꺼 두려면 Actions에서 `morning-up`을 잠시 꺼 둬요(Disable workflow).
+- **휴일 바꾸기**: `operation_periods`만 고쳐요. `apply`해야 RDS · NAT와 아침 ECS 켜기에, `main`까지 병합돼야 `morning-up`에 반영돼요.
 
 ### 보안 헤더
 
@@ -284,9 +310,9 @@ done
 
 세 주소 모두 헤더 4개가 하나씩 나와야 해요. 없는 이미지의 `403`과 로그인하지 않은 API의 `401`은 정상이에요.
 
-### 보안 서비스 (기본 꺼짐)
+### 보안 서비스
 
-사용신청서에 없는 서비스라 **운영자 승인을 받은 뒤에만** 켜요. `base/variables.tf`의 기본값을 바꿔 커밋한 뒤 `plan` · `apply` 해요 (`-var`로만 켜지 않아요).
+WAF는 승인받아서 켜 두었어요(기록만). GuardDuty는 사용신청서에 없는 서비스라 **운영자 승인을 받은 뒤에만** 켜요. `base/variables.tf`의 기본값을 바꿔 커밋한 뒤 `plan` · `apply` 해요 (`-var`로만 켜지 않아요).
 
 | 스위치 | 만드는 것 | 요금 |
 |---|---|---|

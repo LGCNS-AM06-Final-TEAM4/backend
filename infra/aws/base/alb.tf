@@ -17,6 +17,10 @@ resource "aws_lb" "main" {
   idle_timeout               = 60
   enable_deletion_protection = false # 정리할 때 apply 한 번으로 지울 수 있게 (RDS와 달리 데이터가 없음)
 
+  # WAF가 답하지 않으면 검사 없이 통과시킨다. 기본값(false)이면 기록만 할 때도 API가 500이 된다
+  # 차단(waf_block_enabled)으로 바꿀 때 다시 정한다: 그대로 두면 WAF가 고장 난 동안 공격도 통과하고, false면 API가 멈춘다
+  enable_waf_fail_open = var.waf_enabled
+
   # 접속 로그는 S3 비용 · 설정이 늘어서 켜지 않는다
 
   tags = { Name = "${var.name}-alb", Service = "alb" }

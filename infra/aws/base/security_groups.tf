@@ -3,20 +3,20 @@
 #   CloudFront VPC Origin ─▶ ALB ─(8080)▶ gateway ─▶ 서비스들 ─▶ RDS(5432) · ElastiCache(6379)
 #                                                      └──────▶ NAT 인스턴스 ─▶ OpenAI 등 외부
 #
-# 태스크마다 그룹이 두 개 붙는다: 공용(ecs) + 자기 그룹(gateway, identity-service …). combination은 자기 그룹만 쓴다.
-#   공용 그룹: 밖으로 나가기, RDS · ElastiCache · platform(eureka · config)에 들어가기
+# 모든 서비스에 자기 그룹(gateway, identity-service …)이 있고, combination을 뺀 태스크에는 공용 그룹(ecs)도 붙는다.
+#   공용 그룹: 밖으로 나가기, RDS · ElastiCache(Valkey) · platform(eureka · config)에 들어가기
 #   자기 그룹: 아래 service_callers에 적힌 서비스가 자기 포트로만 들어온다
 
 locals {
   # 누가 누구를 부르나: 받는 쪽 = [부르는 쪽]. 새 호출을 만들면 받는 쪽 줄에 부르는 쪽 이름만 더한다.
   # 서비스는 gateway가 넣은 X-User-Id를 그대로 믿는다. 그래서 실제로 부르는 서비스만 적는다.
-  # eureka · config는 여기에 적지 않는다 (공용 그룹이 붙은 태스크는 모두 부를 수 있다)
+  # eureka · config는 여기에 적지 않는다 (공용 그룹이 붙은 태스크와 combination이 모두 부를 수 있다)
   service_callers = {
     "identity-service"    = ["gateway", "community-service"]
     "catalog-service"     = ["gateway", "order-service", "preference-service", "combination-service"]
     "preference-service"  = ["gateway", "identity-service", "catalog-service"] # combination은 HOUSEHOLD_*_URL을 넣을 때 더한다
     "combination-service" = ["gateway", "order-service"]
-    "order-service"       = ["gateway", "combination-service"]
+    "order-service"       = ["gateway", "combination-service", "community-service"] # community는 피드 게시(3.6.7, 3.6.9)에서 ORD-I02 · I04를 부른다
     "community-service"   = ["gateway", "order-service"]
   }
 
@@ -165,8 +165,21 @@ resource "aws_vpc_security_group_ingress_rule" "platform_from_ecs" {
   description                  = "ECS tasks to ${each.key}"
 }
 
+# combination은 공용 그룹이 없어서 eureka · config로 가는 길을 따로 연다. 없으면 넓은 규칙을 끈 뒤 combination이 뜨지 못한다
+resource "aws_vpc_security_group_ingress_rule" "platform_from_combination" {
+  for_each = var.run_stage_enabled ? toset(["eureka-server", "config-server"]) : []
+
+  security_group_id            = local.service_sg_ids["platform"]
+  referenced_security_group_id = local.service_sg_ids["combination-service"]
+  ip_protocol                  = "tcp"
+  from_port                    = var.services[each.key]
+  to_port                      = var.services[each.key]
+  description                  = "combination to ${each.key}"
+}
+
 # ---------- combination (③단계) ----------
-# Eureka · Config를 쓰지 않아 공용 그룹을 붙이지 않는다. RDS · ElastiCache · 밖으로 가는 길은 아래에서 따로 연다.
+# 공용 그룹을 붙이지 않는다. 공용 그룹끼리 모두 허용하는 규칙(넓은 규칙 2/5)이 남아 있어서, 붙이면 다른 서비스도 combination을 부를 수 있다.
+# RDS · ElastiCache · 밖으로 가는 길은 아래에서, platform으로 가는 길은 위의 platform_from_combination에서 따로 연다.
 # 넓은 규칙 3/5 · 4/5: "부르는 쪽" 그룹과 그 규칙. service_call이 대신한다
 resource "aws_security_group" "combination_client" {
   count = var.run_stage_enabled && var.wide_service_rules_enabled ? 1 : 0
@@ -276,6 +289,8 @@ resource "aws_vpc_security_group_ingress_rule" "cache_from_ecs" {
 }
 
 # ---------- NAT 인스턴스 (인스턴스는 nat.tf, ③단계) ----------
+# 밖으로는 HTTPS(443)만 보낸다. OpenAI · 소셜 로그인 · AWS API · 이미지 받기 · NAT 패키지 설치가 모두 443이다.
+# VPC 안 통신과 DNS는 NAT를 거치지 않아 영향이 없다. 주소까지 가리지는 못한다 (443으로 나가는 곳은 모두 허용).
 resource "aws_security_group" "nat" {
   name        = "${var.name}-nat"
   description = "NAT instance. From private app subnets only"
@@ -287,13 +302,17 @@ resource "aws_vpc_security_group_ingress_rule" "nat_from_app" {
   for_each          = toset(var.app_subnet_cidrs)
   security_group_id = aws_security_group.nat.id
   cidr_ipv4         = each.value
-  ip_protocol       = "-1"
-  description       = "from private app subnet"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  description       = "HTTPS from private app subnet"
 }
 
 resource "aws_vpc_security_group_egress_rule" "nat_all" {
   security_group_id = aws_security_group.nat.id
   cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "-1"
-  description       = "to internet"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  description       = "HTTPS to internet"
 }

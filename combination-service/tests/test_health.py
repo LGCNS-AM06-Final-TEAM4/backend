@@ -12,6 +12,9 @@ def _configure_test_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("DB_PASSWORD", "test-db-password")
     monkeypatch.setenv("LLM_MODE", "mock")
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("STT_BACKEND", raising=False)
+    monkeypatch.delenv("OPENAI_STT_MODEL", raising=False)
+    monkeypatch.delenv("STT_POSTPROCESS_ENABLED", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -50,6 +53,27 @@ async def test_combinations_health_endpoint() -> None:
     assert body["model"] == "gpt-5.4-mini"
     assert body["image_model"] == "@cf/black-forest-labs/flux-1-schnell"
     assert body["whisper_model"] == "medium"
+    assert body["stt_backend"] == "openai"
+    assert body["stt_model"] == "gpt-4o-mini-transcribe"
+    assert body["stt_postprocess_enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_combinations_health_endpoint_local_stt(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STT_BACKEND", "local")
+    monkeypatch.setenv("STT_POSTPROCESS_ENABLED", "false")
+    get_settings.cache_clear()
+
+    app = create_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/api/v1/combinations/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["whisper_model"] == "medium"
+    assert body["stt_backend"] == "local"
+    assert body["stt_model"] == "medium"
+    assert body["stt_postprocess_enabled"] is False
 
 
 @pytest.mark.asyncio
