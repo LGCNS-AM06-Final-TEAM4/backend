@@ -35,7 +35,14 @@ public class IngredientImportRepository {
         boolean published = jdbc.sql("""
                 SELECT count(*) FROM catalog.dictionary_release WHERE dictionary_version = :v AND status = 'PUBLISHED'
                 """).param("v", dictionaryVersion).query(Integer.class).single() == 1;
-        return new Current(published,
+        // 알레르기 사전도 dictionary_release에 PUBLISHED로 있다. 상품이 쓰지 않는 사전에 재료를 넣으면 추천용 발행이 멈춘다.
+        boolean attributeDictionary = jdbc.sql("""
+                WITH used AS (SELECT DISTINCT a.dictionary_version FROM catalog.product_attribute a
+                                JOIN catalog.product p USING (product_id) WHERE p.deleted_at IS NULL)
+                SELECT EXISTS (SELECT 1 FROM catalog.attribute_definition WHERE dictionary_version = :v)
+                       AND (NOT EXISTS (SELECT 1 FROM used) OR EXISTS (SELECT 1 FROM used WHERE dictionary_version = :v))
+                """).param("v", dictionaryVersion).query(Boolean.class).single();
+        return new Current(published, attributeDictionary,
                 map("SELECT product_id, catalog_version FROM catalog.product WHERE deleted_at IS NULL"),
                 Set.copyOf(jdbc.sql("SELECT DISTINCT attribute_id FROM catalog.attribute_definition").query(String.class).list()),
                 map("SELECT semantic_id, normalized_name FROM catalog.ingredient"));
@@ -90,6 +97,28 @@ public class IngredientImportRepository {
                 """).param("rows", data).update();
     }
 
+    /** 상품 조회(API-CAT-I01·I03)에 나오는 상품별 재료. 재료 정보가 나오지 않는 상품은 없다. */
+    public Map<String, String> visibleIngredients() {
+        return map("""
+                SELECT x.product_id, jsonb_agg(jsonb_build_array(x.kind, i.semantic_id, i.canonical_name, i.dictionary_version)
+                                               ORDER BY x.kind, i.semantic_id)::text
+                  FROM (SELECT product_id, semantic_id, 'link' AS kind FROM catalog.product_ingredient
+                        UNION ALL
+                        SELECT product_id, semantic_id, 'main' FROM catalog.product WHERE semantic_id IS NOT NULL) x
+                  JOIN catalog.ingredient i ON i.semantic_id = x.semantic_id AND i.active
+                  JOIN catalog.dictionary_release d ON d.dictionary_version = i.dictionary_version AND d.status = 'PUBLISHED'
+                 GROUP BY x.product_id
+                """);
+    }
+
+    /** 변경분 조회(API-CAT-I03 updatedSince)에 나오게 한다. source_revision은 원천 데이터의 버전이라 바꾸지 않는다. */
+    public void touchProducts(Set<String> productIds) {
+        jdbc.sql("""
+                UPDATE catalog.product SET updated_at = clock_timestamp()
+                 WHERE product_id IN (SELECT jsonb_array_elements_text(:ids::jsonb))
+                """).param("ids", json.writeValueAsString(productIds)).update();
+    }
+
     public Optional<String> releaseStatus(String version) {
         return jdbc.sql("SELECT status FROM catalog.catalog_release WHERE catalog_version = :v")
                 .param("v", version).query(String.class).optional();
@@ -112,9 +141,16 @@ public class IngredientImportRepository {
                 INSERT INTO catalog.catalog_release (catalog_version, manifest, status, published_at)
                 VALUES (:v, :manifest::jsonb, 'PUBLISHED', clock_timestamp())
                 """).param("v", version).param("manifest", json.writeValueAsString(manifest)).update();
+        syncReviews(version, reviews);
+    }
+
+    /** 같은 파일의 기록이면 내용도 같다. 재료 ID를 남기지 않던 이전 기록은 같은 파일을 다시 적재할 때 채운다. */
+    public void syncReviews(String version, List<Review> reviews) {
         jdbc.sql("""
-                INSERT INTO catalog.catalog_release_item (catalog_version, product_id, payload)
+                INSERT INTO catalog.catalog_release_item AS r (catalog_version, product_id, payload)
                 SELECT :v, x->>'productId', x - 'productId' FROM jsonb_array_elements(:rows::jsonb) x
+                ON CONFLICT (catalog_version, product_id) DO UPDATE SET payload = EXCLUDED.payload
+                 WHERE r.payload IS DISTINCT FROM EXCLUDED.payload
                 """).param("v", version).param("rows", json.writeValueAsString(reviews)).update();
     }
 

@@ -381,6 +381,29 @@ class RecommendationSnapshotPostgresTest {
                 "2 COMPLETE [\"milk\"]");
     }
 
+    @Test
+    void movedOrReplacedLinkWithTheSameTotalIsDetected() throws Exception {
+        load(reviewFile());
+        jdbc.execute("UPDATE catalog.product_ingredient SET product_id='01' WHERE product_id='001' AND semantic_id='milk'");
+        assertThat(ingredients(publish())).containsExactly("001 INCOMPLETE []", "01 INCOMPLETE []", "1 INCOMPLETE []",
+                "2 COMPLETE [\"milk\"]");
+        load(reviewFile());
+        assertThat(ingredients(publish())).isEqualTo(REVIEWED);
+        // 근거는 그대로 두고 같은 상품에서 재료만 바꾼다.
+        jdbc.execute("UPDATE catalog.product_ingredient SET semantic_id='egg' WHERE product_id='2'");
+        assertThat(ingredients(publish())).containsExactly("001 COMPLETE [\"egg\",\"milk\"]", "01 COMPLETE []",
+                "1 INCOMPLETE []", "2 INCOMPLETE []");
+    }
+
+    @Test
+    void releaseWithoutIngredientIdsIsIncompleteUntilTheSameFileIsReloaded() throws Exception {
+        String version = load(reviewFile());
+        jdbc.update("UPDATE catalog.catalog_release_item SET payload=payload-'ingredientIds' WHERE catalog_version=?", version);
+        assertThat(ingredients(publish())).isEqualTo(UNKNOWN);
+        assertThat(load(reviewFile())).isEqualTo(version);
+        assertThat(ingredients(publish())).isEqualTo(REVIEWED);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "DELETE FROM catalog.product_ingredient WHERE product_id='2'",

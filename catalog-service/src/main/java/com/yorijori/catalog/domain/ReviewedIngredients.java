@@ -4,6 +4,7 @@ import com.yorijori.catalog.domain.IngredientImportPlan.Evidence;
 import com.yorijori.catalog.domain.IngredientImportPlan.Review;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
@@ -35,7 +36,11 @@ public record ReviewedIngredients(Map<String, List<String>> byProduct, String pr
         return null;
     }
 
-    /** @param links 상품과 재료의 모든 연결. 일부가 지워졌는지 적재한 수와 비교한다 */
+    /**
+     * 전체 연결 수와 상품별 재료 ID를 모두 적재 기록과 비교한다. 연결이 다른 상품으로 옮겨지거나 다른 재료로 바뀌면 전체 수는 같다.
+     *
+     * @param links 상품과 재료의 모든 연결
+     */
     public static ReviewedIngredients of(Release release, List<Review> reviews, List<Link> links) {
         if (!Integer.toString(links.size()).equals(release.links())) {
             return unknown("재료 연결 수가 적재 기록과 다름: 기록 " + release.links() + ", 현재 " + links.size());
@@ -61,9 +66,16 @@ public record ReviewedIngredients(Map<String, List<String>> byProduct, String pr
                 invalid.add(link.productId());
             }
         }
+        result.forEach((productId, ids) -> {
+            // 재료 ID를 남기지 않은 이전 기록도 확인할 수 없는 상품이다. 빈 목록으로 보지 않는다.
+            var expected = verified.get(productId).ingredientIds();
+            if (expected == null || !new HashSet<>(expected).equals(new HashSet<>(ids))) {
+                invalid.add(productId);
+            }
+        });
         // 잘못된 연결만 빼면 재료가 빠진 목록이 확인된 목록으로 나간다.
         result.keySet().removeAll(invalid);
-        return new ReviewedIngredients(result, invalid.isEmpty() ? null : "재료 연결이 잘못된 상품 " + invalid.size()
+        return new ReviewedIngredients(result, invalid.isEmpty() ? null : "재료 연결이 적재 기록과 다르거나 잘못된 상품 " + invalid.size()
                 + "개: " + invalid.stream().limit(5).toList());
     }
 

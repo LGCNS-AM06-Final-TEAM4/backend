@@ -6,6 +6,7 @@ import com.yorijori.catalog.domain.ReviewedIngredients;
 import com.yorijori.catalog.domain.SearchProduct.Allergen;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -107,10 +108,13 @@ public class RecommendationSourceRepository {
         }
         var reviews = jdbc.sql("""
                 SELECT product_id, payload->>'ingredientInfoStatus', payload->>'labelText', payload->>'reviewer',
-                       payload->>'reviewedAt'
+                       payload->>'reviewedAt',
+                       CASE WHEN jsonb_typeof(payload->'ingredientIds') = 'array' THEN
+                           ARRAY(SELECT jsonb_array_elements_text(payload->'ingredientIds')) END
                   FROM catalog.catalog_release_item WHERE catalog_version = :v
                 """).param("v", version.get()).query((rs, row) -> new Review(rs.getString(1), rs.getString(2),
-                        rs.getString(3), rs.getString(4), rs.getString(5))).list();
+                        rs.getString(3), rs.getString(4), rs.getString(5),
+                        rs.getArray(6) == null ? null : Arrays.asList((String[]) rs.getArray(6).getArray()))).list();
         var links = jdbc.sql("""
                 SELECT l.product_id, i.semantic_id, i.active, i.dictionary_version, l.evidence->>'type',
                        l.evidence->>'text', l.evidence->>'reviewer', l.evidence->>'reviewedAt'
