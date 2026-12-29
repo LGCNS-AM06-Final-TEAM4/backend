@@ -48,7 +48,7 @@
 
 ## 확인된 빈 목록과 미확인
 
-적재 기록은 `catalog_release`에 `ingredient-{파일 SHA-256}` 버전으로, 상품별 상태는 `catalog_release_item.payload`에 남는다. `published_at`이 가장 늦은 기록이 현재 상태다.
+적재 기록은 `catalog_release`에 `ingredient-{파일 SHA-256}` 버전으로, 상품별 상태는 `catalog_release_item.payload`에 남는다. `published_at`이 가장 늦은 기록이 현재 상태다. 추천용 발행판이 이 상태를 읽는다([WBS 2.3.10](WBS_2.3.10_추천용발행판.md)).
 
 | 상품 | `ingredientInfoStatus` | 연결 |
 | --- | --- | --- |
@@ -57,7 +57,7 @@
 | 검수하지 않음 | `INCOMPLETE` | 없음 |
 | 파일에 없음 | 기록 없음. 미확인으로 본다 | 없음 |
 
-잘못 승인한 파일은 아래처럼 철회하면 다시 적재되지 않는다. 철회만으로는 재료 데이터가 바뀌지 않으므로 이전 파일이나 고친 파일을 이어서 적재한다.
+잘못 승인한 파일은 아래처럼 철회하면 다시 적재되지 않는다. 마지막 기록을 철회하면 추천용 발행판은 이전 기록으로 돌아가지 않고 모든 상품을 `INCOMPLETE`로 내보낸다. 철회만으로는 재료 데이터가 바뀌지 않으므로 이전 파일이나 고친 파일을 이어서 적재한다.
 
 ```sql
 UPDATE catalog.catalog_release SET status = 'REVOKED' WHERE catalog_version = 'ingredient-…';
@@ -65,8 +65,8 @@ UPDATE catalog.catalog_release SET status = 'REVOKED' WHERE catalog_version = 'i
 
 ## 남은 일
 
-- 추천용 발행판은 아직 상품별 상태를 읽지 않는다. `SEARCH_INGREDIENT_DATA_READY=true`면 검수하지 않은 상품도 `COMPLETE`로 나가므로 이 상태를 반영하기 전에는 켜지 않는다.
-- 적재한 연결은 상품 일괄 조회(API-CAT-I03)의 `ingredients`에 바로 나온다. 이 API는 위 설정을 보지 않는다.
+- 적재한 연결은 상품 일괄 조회(API-CAT-I03)의 `ingredients`에 바로 나온다. 이 API는 `SEARCH_INGREDIENT_DATA_READY`를 보지 않는다.
+- 상품 일괄 조회와 조합용 후보 조회(API-CAT-I02)는 상품별 확인 상태와 철회를 보지 않는다.
 - 현재 재료 후보(474종)는 운영 미승인이고 `semanticId`도 없어 이 형식의 승인 파일이 아직 없다.
 - 운영 서버에 파일을 전달하는 방법은 정하지 않았다. `infra/aws/base/catalog_load_check.sql`은 상품과 재료 연결을 0건으로 예상하므로 재료 적재 뒤에는 그 줄이 "다름"으로 나온다.
 - 취향서비스의 기존 못 먹는 재료 제약 재매핑은 별도 작업이다.

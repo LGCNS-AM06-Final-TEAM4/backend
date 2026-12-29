@@ -1,5 +1,8 @@
 package com.yorijori.catalog.repository;
 
+import com.yorijori.catalog.domain.IngredientImportPlan.Evidence;
+import com.yorijori.catalog.domain.IngredientImportPlan.Review;
+import com.yorijori.catalog.domain.ReviewedIngredients;
 import com.yorijori.catalog.domain.SearchProduct.Allergen;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -16,6 +19,7 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class RecommendationSourceRepository {
     private final JdbcClient jdbc;
+    private final IngredientImportRepository ingredientImports;
 
     public record Dictionary(String version, String contentSha256, boolean published) {}
 
@@ -86,15 +90,36 @@ public class RecommendationSourceRepository {
         return result;
     }
 
-    public Map<String, List<String>> ingredientIds(String dictionaryVersion) {
-        Map<String, List<String>> result = new HashMap<>();
-        jdbc.sql("""
-                SELECT l.product_id, i.semantic_id FROM catalog.product_ingredient l
-                  JOIN catalog.ingredient i USING (semantic_id)
-                 WHERE i.active AND i.dictionary_version = :v ORDER BY i.semantic_id COLLATE "C"
-                """).param("v", dictionaryVersion)
-                .query((RowCallbackHandler) rs -> add(result, rs.getString(1), rs.getString(2)));
-        return result;
+    /** 마지막 재료 적재 기록과 현재 연결을 대조한다. 철회한 기록이 마지막이면 이전 기록으로 대신하지 않는다. */
+    public ReviewedIngredients reviewedIngredients(String dictionaryVersion, String catalogVersion) {
+        var version = ingredientImports.currentVersion();
+        if (version.isEmpty()) {
+            return ReviewedIngredients.unknown("재료 적재 기록이 없음");
+        }
+        var release = jdbc.sql("""
+                SELECT catalog_version, status, manifest->>'dictionaryVersion', manifest->>'catalogVersion', manifest->>'links'
+                  FROM catalog.catalog_release WHERE catalog_version = :v
+                """).param("v", version.get()).query((rs, row) -> new ReviewedIngredients.Release(rs.getString(1),
+                        rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5))).single();
+        String problem = ReviewedIngredients.problem(release, dictionaryVersion, catalogVersion);
+        if (problem != null) {
+            return ReviewedIngredients.unknown(problem);
+        }
+        var reviews = jdbc.sql("""
+                SELECT product_id, payload->>'ingredientInfoStatus', payload->>'labelText', payload->>'reviewer',
+                       payload->>'reviewedAt'
+                  FROM catalog.catalog_release_item WHERE catalog_version = :v
+                """).param("v", version.get()).query((rs, row) -> new Review(rs.getString(1), rs.getString(2),
+                        rs.getString(3), rs.getString(4), rs.getString(5))).list();
+        var links = jdbc.sql("""
+                SELECT l.product_id, i.semantic_id, i.active, i.dictionary_version, l.evidence->>'type',
+                       l.evidence->>'text', l.evidence->>'reviewer', l.evidence->>'reviewedAt'
+                  FROM catalog.product_ingredient l JOIN catalog.ingredient i USING (semantic_id)
+                 ORDER BY i.semantic_id COLLATE "C"
+                """).query((rs, row) -> new ReviewedIngredients.Link(rs.getString(1), rs.getString(2), rs.getBoolean(3),
+                        rs.getString(4), new Evidence(rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8))))
+                .list();
+        return ReviewedIngredients.of(release, reviews, links);
     }
 
     public Map<String, List<Allergen>> allergens() {

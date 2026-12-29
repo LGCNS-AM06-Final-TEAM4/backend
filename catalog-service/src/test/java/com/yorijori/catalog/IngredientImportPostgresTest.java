@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.yorijori.catalog.config.IngredientImportProperties;
+import com.yorijori.catalog.domain.ReviewedIngredients;
 import com.yorijori.catalog.dto.IngredientImportResult;
 import com.yorijori.catalog.exception.IngredientImportException;
 import com.yorijori.catalog.repository.IngredientImportRepository;
@@ -130,7 +131,8 @@ class IngredientImportPostgresTest {
         assertThat(jdbc.queryForObject("SELECT evidence::text FROM catalog.product_ingredient WHERE semantic_id='SEM-SHRIMP'", String.class))
                 .contains("INGREDIENT_LABEL", "새우(국산)", "reviewer-1", "2026-12-29T00:00:00Z");
         // 추천용 발행판, 조합용 후보 검색이 읽는 값
-        assertThat(source.ingredientIds("attribute-1")).isEqualTo(Map.of("001", List.of("SEM-MILK", "SEM-SHRIMP")));
+        assertThat(source.reviewedIngredients("attribute-1", "batch-1")).isEqualTo(new ReviewedIngredients(
+                Map.of("001", List.of("SEM-MILK", "SEM-SHRIMP"), "01", List.of()), null));
         assertThat(search.ingredientProducts("shrimp", "attribute-1")).containsExactly("001");
         // 연결이 없는 두 상품도 확인된 빈 목록과 미확인으로 구분된다.
         assertThat(status(result.version(), "001")).isEqualTo("COMPLETE");
@@ -159,7 +161,7 @@ class IngredientImportPostgresTest {
         assertThat(repository.currentVersion()).contains(second.version());
         assertThat(jdbc.queryForObject("SELECT active FROM catalog.ingredient WHERE semantic_id='SEM-SHRIMP'", Boolean.class)).isFalse();
         assertThat(search.ingredientProducts("새우", "attribute-1")).isEmpty();
-        assertThat(source.ingredientIds("attribute-1")).isEqualTo(Map.of("001", List.of("SEM-MILK")));
+        assertThat(source.reviewedIngredients("attribute-1", "batch-1").byProduct()).isEqualTo(Map.of("001", List.of("SEM-MILK")));
 
         assertThat(load(full()).changedRows()).isPositive();
         assertThat(repository.currentVersion()).contains(first.version());

@@ -95,11 +95,14 @@ public class IngredientImportRepository {
                 .param("v", version).query(String.class).optional();
     }
 
-    /** 마지막에 적재한 파일의 기록. 상품별 확인 상태는 이 버전의 catalog_release_item에 있다. */
+    /**
+     * 마지막에 적재한 파일의 기록. 상품별 확인 상태는 이 버전의 catalog_release_item에 있다.
+     * 철회해도 연결 데이터는 그대로라서 철회한 기록도 준다. 쓰는 쪽이 상태를 확인한다.
+     */
     public Optional<String> currentVersion() {
         return jdbc.sql("""
                 SELECT catalog_version FROM catalog.catalog_release
-                 WHERE starts_with(catalog_version, :prefix) AND status = 'PUBLISHED'
+                 WHERE starts_with(catalog_version, :prefix) AND published_at IS NOT NULL
                  ORDER BY published_at DESC LIMIT 1
                 """).param("prefix", PREFIX).query(String.class).optional();
     }
