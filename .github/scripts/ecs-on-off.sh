@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ECS 태스크 켜기 · 끄기. morning-up.yml과 night-down.yml이 부른다.
-#   up          : 운영일이면 RDS · NAT 확인 → platform → 업무 서비스 → gateway 순서로 1개씩
+#   up          : (예비. 먼저 켜는 것은 EventBridge 08:45~08:55) 운영일이면 RDS · NAT 확인 → platform → 업무 서비스 → gateway 순서로 1개씩
 #   down        : gateway → 나머지 순서로 0개. 날짜를 보지 않고 언제나 끈다
 #   relay-night : cron이 부른다. 18:00까지 기다렸다가 main의 night-down.yml을 실행한다
 # 테스트: bash .github/scripts/ecs-on-off.test.sh (실제 AWS를 부르지 않음)

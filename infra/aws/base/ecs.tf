@@ -357,7 +357,7 @@ resource "aws_ecs_service" "service" {
   name            = each.key
   cluster         = aws_ecs_cluster.main[0].id
   task_definition = aws_ecs_task_definition.service[each.key].arn
-  desired_count   = 0 # 처음에는 0개. 아침에 늘리고 저녁에 0으로 줄이는 건 GitHub Actions
+  desired_count   = 0 # 처음에는 0개. 아침 · 저녁 켜고 끄기는 scheduler.tf와 GitHub Actions
   launch_type     = "FARGATE"
 
   network_configuration {

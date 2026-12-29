@@ -1,11 +1,12 @@
 name: morning-up
 
-# 평일 아침 ECS 태스크를 0개에서 1개로 늘린다. 켜는 날은 infra/aws/base/variables.tf의 operation_periods를 읽는다.
+# 아침 ECS 켜기의 예비 예약. 먼저 켜는 것은 EventBridge다 (08:45~08:55, infra/aws/base/scheduler.tf의 ecs_start).
+# 0개로 남은 서비스만 1개로 늘리고, 모두 준비됐는지 확인한다. 켜는 날은 infra/aws/base/variables.tf의 operation_periods를 읽는다.
 # cron은 기본 브랜치(develop)에서만 돌고 AWS 역할은 main에서만 받을 수 있어서, cron은 main의 이 워크플로를 실행하기만 한다.
 # 손으로 켤 때: Actions → morning-up → Run workflow → 브랜치 main (저장소 변수와 상관없이 동작)
 on:
   schedule:
-    # UTC 기준. GitHub cron은 늦거나 빠질 수 있어 두 번 둔다. 이미 켜져 있으면 바꾸지 않는다
+    # UTC 기준. GitHub cron은 몇 시간씩 늦거나 빠질 수 있다. 17:30이 지나 도착하면 켜지 않는다
     - cron: "33 23 * * 0-4" # 한국 월~금 08:33 (RDS · NAT가 08:40에 켜지는 것을 기다림)
     - cron: "17 0 * * 1-5" # 한국 월~금 09:17
   workflow_dispatch:

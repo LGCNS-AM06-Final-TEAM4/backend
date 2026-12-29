@@ -94,7 +94,7 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - 태스크를 늘리는 순서: platform(eureka · config)이 healthy가 된 뒤 업무 서비스 6개, 마지막에 gateway예요. Java 서비스는 Config Server가 없으면 재시도 없이 약 10초 만에 종료돼요 (`SPRING_CLOUD_CONFIG_FAIL_FAST=true`).
 - 배포하는 동안만 새 태스크를 하나 더 띄우고, 새 태스크가 준비되면 옛 태스크를 꺼요 (`minimum 100 / maximum 200`). 몇 분 동안 태스크 요금이 두 배예요. 새 태스크가 계속 못 뜨면 ECS가 마지막으로 성공한 배포로 되돌려요.
 - platform도 같은 방식이에요. 먼저 끄고 띄우면 그동안 뜨는 Java 서비스가 Config Server를 못 찾아 종료되기 때문이에요. 대신 새 Eureka가 빈 목록으로 시작해서, 서비스들이 스스로 다시 등록할 때까지 API가 30초~1분쯤 503일 수 있어요. 발표나 시연 직전에는 `all`이나 platform 배포를 피해요.
-- 아침: NAT · RDS가 08:40에 켜진 뒤 태스크를 늘려요. 저녁: 18:00에 태스크를 0개로 줄인 뒤 18:10에 NAT · RDS를 꺼요.
+- 아침: NAT · RDS가 08:40에 켜지고 08:45부터 태스크를 늘려요. 저녁: 18:00에 태스크를 0개로 줄인 뒤 18:10에 NAT · RDS를 꺼요.
 
 ### 게시 사진 올리기
 
@@ -255,21 +255,25 @@ aws ecs describe-task-definition --task-definition "$RUNNING" \
 
 ### 태스크 켜고 끄기
 
-RDS · NAT는 EventBridge가, ECS 태스크는 GitHub Actions(`morning-up`, `night-down`)가 켜고 꺼요. 저녁에는 EventBridge가 한 번 더 꺼요.
+RDS · NAT는 EventBridge가 켜고 꺼요. ECS 태스크는 아침에 EventBridge가 켜고 `morning-up`이 한 번 더 확인해요. 저녁에는 `night-down`이 끄고 EventBridge가 한 번 더 꺼요.
 
 | 무엇 | 예약 (한국시간) | 하는 일 |
 |---|---|---|
-| `morning-up` | 월~금 08:33, 09:17 | `operation_periods`에 있는 날만 RDS · NAT를 확인하고 platform → 업무 서비스 → gateway 순서로 1개씩 켜요 |
+| EventBridge `yorijori-ecs-start-*` | 월~금 platform 08:45, 업무 서비스 6개 08:50, gateway 08:55 | `operation_periods`에 있는 날만 1개로 늘려요. 준비됐는지 확인하지는 않아요. 제때 뜨면 08:58쯤 모두 준비돼요 |
+| `morning-up` | 월~금 08:33, 09:17 (몇 시간 늦을 수 있음) | 예비 예약이에요. `operation_periods`에 있는 날만 RDS · NAT를 확인하고 platform → 업무 서비스 → gateway 순서로 1개씩 켜요 |
 | `night-down` | 매일 17:35(18:00까지 기다림), 18:20, 20:20 | 휴일 · 주말에도 gateway → 나머지 순서로 0개로 줄이고 남은 태스크가 없는지 봐요 |
 | EventBridge `yorijori-ecs-stop-*` | 매일 18:05 | 예비 예약이에요. `night-down`이 늦거나 빠져도 서비스 8개를 0개로 줄여요. 순서는 지키지 않고, 다 꺼졌는지 확인하지도 않아요 |
 
-- **예약 켜기**: ③단계를 `apply`하고 두 파일이 `develop`과 `main`에 모두 있을 때 저장소 변수 `ECS_SCHEDULE_ENABLED`를 `true`로 만들어요. 이 변수는 GitHub Actions 예약(`morning-up`, `night-down`)만 켜고 꺼요. ③단계를 `apply`하면 변수와 상관없이 매일 18:05에 EventBridge가 서비스 8개를 꺼요. 처음 손으로 켜 보는 날도 마찬가지예요.
+- **예약 켜기**: ③단계를 `apply`하고 두 파일이 `develop`과 `main`에 모두 있을 때 저장소 변수 `ECS_SCHEDULE_ENABLED`를 `true`로 만들어요. 이 변수는 GitHub Actions 예약(`morning-up`, `night-down`)만 켜고 꺼요. EventBridge는 변수와 상관없이 운영일 아침에 서비스 8개를 켜고 매일 18:05에 꺼요. 처음 손으로 켜 보는 날도 마찬가지예요.
 - **손으로 켜고 끄기**: Actions → `morning-up`이나 `night-down` → Run workflow → 브랜치를 꼭 `main`으로 골라요(처음에는 `develop`이 골라져 있어요). 저장소 변수와 상관없이 바로 돌아요.
 - **저녁 확인**: 18:15쯤 Actions에서 `night-down`이 초록색인지 봐요. 없거나 실패했으면 18:05 예비 예약이 껐을 수 있지만 확인은 안 해 주니, `night-down`을 손으로 돌려 남은 태스크가 없는지 봐요. 18:10이 지나 RDS · NAT가 꺼져 있어도 끌 수 있어요.
 - **GitHub이 멈췄을 때**: 인프라 담당이 ECS 콘솔의 `yorijori-dev` 클러스터에서 서비스마다 원하는 태스크 수를 0으로 바꿔요. gateway부터 해요. 태스크 수는 Terraform이 무시해서 코드와 어긋나지 않아요.
 - **18:05 뒤에도 써야 할 때**: 매일 18:05에 꺼지고 `night-down`도 20:20까지 다시 꺼요. 늦게까지 켜 두려면 인프라 담당과 먼저 정해요.
-- **아침 예약이 빠졌을 때**: 태스크가 0개라 화면이 열리지 않아요. `morning-up`을 손으로 돌려요. 17:30부터는 시작되지 않아요. 그 전에 시작했어도 17:50이 지나면 남은 서비스를 켜지 않고 실패로 끝나요. 그때까지 켜진 서비스는 저녁 끄기가 꺼요.
-- **휴일 바꾸기**: `operation_periods`만 고쳐요. `apply`해야 RDS · NAT에, `main`까지 병합돼야 태스크에 반영돼요.
+- **아침에 화면이 안 열릴 때**: `morning-up`을 손으로 돌려요. 꺼진 서비스는 켜고, 켜져 있는데 준비되지 않은 서비스는 이름을 알려 줘요. RDS나 Config Server가 늦으면 서비스가 종료되지만 ECS가 다시 띄우니 몇 분 기다려요. 이벤트에 `unable to consistently start tasks`가 보이면 다시 시도하는 간격이 최대 27분까지 길어진 거예요. NAT가 켜졌는지 보고, ECS 콘솔에서 그 서비스를 "새 배포 강제 적용"으로 업데이트해요.
+- **08:40~09:00에는 배포하지 않아요**: RDS나 Config Server가 준비되기 전에 새 배포가 시작되면 세 번 실패한 뒤 배포가 되돌려져요. 태스크 수만 늘리는 아침 예약은 새 배포가 아니라서 이 제한에 걸리지 않고 계속 다시 띄워요.
+- **켜기 제한 시각**: `morning-up`은 17:30부터 시작되지 않아요. 그 전에 시작했어도 17:50이 지나면 남은 서비스를 켜지 않고 실패로 끝나요. 그때까지 켜진 서비스는 저녁 끄기가 꺼요.
+- **낮에 일부러 끌 때**: EventBridge는 다음 운영일 아침까지 다시 켜지 않아요. 늦게 도착한 `morning-up`은 17:30 전이면 다시 켤 수 있으니, 그날 계속 꺼 두려면 Actions에서 `morning-up`을 잠시 꺼 둬요(Disable workflow).
+- **휴일 바꾸기**: `operation_periods`만 고쳐요. `apply`해야 RDS · NAT와 아침 ECS 켜기에, `main`까지 병합돼야 `morning-up`에 반영돼요.
 
 ### 보안 헤더
 
