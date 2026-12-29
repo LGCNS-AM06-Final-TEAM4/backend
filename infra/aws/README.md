@@ -110,8 +110,8 @@ community-service가 presigned PUT 주소를 만들고 브라우저가 S3에 바
 
 ### DB 계정 만들기 (③단계 뒤 한 번)
 
-RDS 안에 스키마 6개와 서비스별 계정(`<스키마>_svc`)을 만들어요. `apply`로는 실행되지 않아서 사람이 직접 돌려요.
-다시 돌려도 데이터는 그대로이고 비밀번호만 금고 값에 맞춰요. `secret_generation`을 올린 뒤에는 꼭 다시 돌리고 서비스도 다시 띄워요.
+RDS 안에 스키마 6개와 서비스별 계정(`<스키마>_svc`)을 만들고, 피드 검색용 확장 `pg_trgm`을 `community` 스키마에 설치해요. `apply`로는 실행되지 않아서 사람이 직접 돌려요.
+다시 돌려도 데이터는 그대로이고 비밀번호만 금고 값에 맞춰요. 비밀번호가 바뀌지 않았다면 서비스를 켜 둔 채 돌려도 돼요. `secret_generation`을 올린 뒤에는 꼭 다시 돌리고 서비스도 다시 띄워요.
 
 RDS와 NAT 인스턴스가 켜져 있을 때 실행해요.
 
@@ -130,7 +130,7 @@ aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" \
 aws logs tail /ecs/yorijori-dev/db-init --since 15m
 ```
 
-- 성공: `exitCode`가 `0`이고 로그 마지막 줄이 `완료: 스키마 6개와 서비스 계정이 준비됐어요`예요.
+- 성공: `exitCode`가 `0`이고 로그 끝에 `확인: pg_trgm (community_svc)`와 `완료: 스키마 6개와 서비스 계정이 준비됐어요`가 나와요.
 - `exitCode`가 `0`이 아니면 로그에서 이유를 보고, 고친 뒤 같은 명령을 다시 돌려요.
 - `exitCode`가 `null`이면 작업이 시작하지 못한 거예요. `reason`에서 이미지 받기(NAT)나 금고 읽기 오류를 확인해요.
 

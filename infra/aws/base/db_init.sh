@@ -1,5 +1,5 @@
 # RDS 안에 서비스별 스키마 6개와 DB 계정 <스키마>_svc를 만든다. ECS 1회성 작업(db_init.tf)이 bash -c로 실행한다.
-# 결과는 로컬(infra/local/db/init/01-schemas.sh)과 같다. 스키마 목록 · 권한을 바꾸면 두 파일을 함께 고친다.
+# 결과는 로컬(infra/local/db/init/01-schemas.sh)과 같다. 스키마 목록 · 권한 · 확장을 바꾸면 두 파일을 함께 고친다.
 #
 # 로컬과 다른 점
 # - 다시 실행해도 된다. 이미 있으면 비밀번호만 금고 값으로 맞춘다.
@@ -22,7 +22,7 @@ for var in PGPASSWORD "${SCHEMAS[@]/%/_DB_PASSWORD}"; do
   fi
 done
 
-# 2) 계정 · 스키마 · 권한. 한 트랜잭션이라 중간에 실패하면 모두 취소된다
+# 2) 계정 · 스키마 · 권한 · 확장. 한 트랜잭션이라 중간에 실패하면 모두 취소된다
 {
   echo "SET client_min_messages = warning;"
   echo "BEGIN;"
@@ -38,6 +38,9 @@ GRANT CONNECT ON DATABASE "${PGDATABASE}" TO ${role};
 ALTER ROLE ${role} SET search_path = ${schema};
 SQL
   done
+  # 피드 검색 색인용 확장. 서비스 계정은 DB에 CREATE 권한이 없어 관리자가 설치한다.
+  # search_path가 자기 스키마뿐이라 community 스키마에 두어야 community_svc가 gin_trgm_ops를 바로 쓴다
+  echo "CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA community;"
   echo "COMMIT;"
 } | run_psql
 
@@ -72,5 +75,21 @@ END
 SQL
   echo "확인: ${schema} (${schema}_svc)"
 done
+
+# 5) community_svc가 pg_trgm 색인을 만들 수 있고 한글이 trigram으로 나뉘는지 본다. 시험 테이블은 ROLLBACK으로 남지 않는다
+PGPASSWORD="${COMMUNITY_DB_PASSWORD}" PGUSER=community_svc run_psql <<'SQL'
+BEGIN;
+CREATE TABLE pg_trgm_check (v text);
+CREATE INDEX ON pg_trgm_check USING gin (v gin_trgm_ops);
+DO $$
+BEGIN
+  IF cardinality(show_trgm('떡볶이')) = 0 THEN
+    RAISE EXCEPTION 'pg_trgm이 한글을 나누지 못해요. DB의 LC_CTYPE을 확인하세요';
+  END IF;
+END
+$$;
+ROLLBACK;
+SQL
+echo "확인: pg_trgm (community_svc)"
 
 echo "완료: 스키마 ${#SCHEMAS[@]}개와 서비스 계정이 준비됐어요"
