@@ -108,7 +108,14 @@ def money_in_digits(match):
     return f"{(man or 1) * 10000 + (DIGITS[thousands or ''] or 1) * 1000 * bool(thousand)}원"
 
 
+# "오징어 좀 빼줘": the word between is no food.
+SOFTENER = re.compile(r"(?<=[가-힣])\s+(?:좀|꼭|제발|그냥)\s+(?=빼(?!빼로)|제외)")
+# Speech is often written down as "고수도 배 줘" for "빼 줘". "사과랑 배 줘" asks for a pear.
+MISHEARD_REMOVAL = re.compile(r"((?:(?<=[가-힣])(?:은|는|도)|(?<![가-힣])(?:거|건|것))\s*|(?<=[가-힣])\s+좀\s*)(?:배|베|베어)\s*줘")
+
+
 def corrected_text(text):
+    text = SOFTENER.sub(" ", MISHEARD_REMOVAL.sub(r"\1 빼줘", text))
     # Remove a rejected value only when another value of the same kind follows.
     text = re.sub(
         r"(열|스물|서른|마흔|쉰|예순|일흔|여든|아흔)\s+(?=(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉)\s*(?:명|인|사람))",
@@ -154,7 +161,7 @@ def parse_date(text, today):
 
 TERM = r"[가-힣a-zA-Z]+"
 GROUP = rf"({TERM}(?:(?:\s*[,/]\s*|와\s+|과\s+|랑\s+){TERM})*)"
-ALLERGY = r"알(?:레르기|러기|러지)"
+ALLERGY = r"(?:알(?:레르기|레르지|레지|러기|러지|러쥐)|앨러지)"  # also as speech is written down
 NEGATION = r"(?:는|은|가|이)?\s*(?:전혀\s*)?(?:없|아니)[가-힣]*"
 # Only split fully recognized lists. 과 can also be part of 사과 or 밀과자.
 ALLERGY_NAME = (
@@ -349,10 +356,22 @@ def allergy_items(word):
     return re.findall(ALLERGY_NAME, word) if COMPACT_LIST.fullmatch(word) else [word]
 
 
+# Only right after the allergy, about the same food, and with another allergy instead: "새우 알러지고
+# 나는 새우 괜찮아" is about two people.
+TAKEN_BACK = re.compile(
+    rf"(?<![가-힣])({ALLERGY_NAME})\s*{ALLERGY}[^가-힣]*(?:(?:아니|아차|아|참)[^가-힣]+)*"
+    rf"\1(?:은|는)?\s*(?:괜찮|아니)[가-힣]*[^가-힣]*(?={ALLERGY_NAME}\s*{ALLERGY})"
+)
+
+
 def allergy_mentions(text):
     # Only join adjacent known ingredients, not arbitrary words before an allergy.
     text = re.sub(rf"(?<![가-힣])({ALLERGY_NAME})\s+(?={ALLERGY_NAME}(?![가-힣]))", r"\1/", text)
     positive, denied = [], set()
+    # "새우 알러지, 아 새우는 괜찮고 게 알러지": the speaker takes the first one back.
+    for match in TAKEN_BACK.finditer(text):
+        denied.update(allergy_items(match[1]))
+    text = TAKEN_BACK.sub(" ", text)
     for match in re.finditer(GROUP + rf"\s*{ALLERGY}({NEGATION})?", text):
         words = list(split_terms(match[1]))
         if match[2]:

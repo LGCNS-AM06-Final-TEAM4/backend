@@ -798,3 +798,33 @@ def test_model_answer_keeps_only_unwanted_foods_and_real_dishes(text, answer, ex
 def test_model_does_not_guess_how_many_people(text, guess, count):
     answer = json.dumps({"headcount": guess})
     assert merge_conditions(text, extract_rules(text, TODAY), answer, today=TODAY).headcount == count
+
+
+@pytest.mark.parametrize("text, allergens", [
+    ("한 명이 새우 알러지, 아 새우는 괜찮고 게 알러지랬어", ["게"]),
+    ("친구는 새우 알러지고 나는 새우 괜찮고 게 알러지야", ["새우", "게"]),  # two people
+    ("새우 알러지 있어. 새우는 괜찮은 줄 알았어", ["새우"]),
+    ("넷이서 먹는데 한 명이 땅콩 알레르지가 있대", ["땅콩"]),
+])
+def test_an_allergy_said_aloud_is_read(text, allergens):
+    rules = extract_rules(text, TODAY)
+    assert rules.allergens == allergens
+    # A model that still names the food taken back does not bring it in again.
+    model = json.dumps({"allergens": ["새우", *allergens] if allergens == ["게"] else allergens}, ensure_ascii=False)
+    assert merge_conditions(text, rules, model, today=TODAY).allergens == allergens
+
+
+@pytest.mark.parametrize("text, excludes", [
+    ("오징어 좀 빼줘", ["오징어"]), ("고수는 꼭 빼줘", ["고수"]), ("고수도 배 줘", ["고수"]),
+    ("소스는 매운 거 베어줘", ["매운 음식"]), ("오징어 좀 베줘", ["오징어"]), ("사과랑 배 줘", []),
+])
+def test_an_exclusion_said_aloud_is_read(text, excludes):
+    assert extract_rules(text, TODAY).excludes == excludes
+
+
+@pytest.mark.parametrize("text, situation", [
+    ("서울 숲 갈 건데 아이돌 포함해서 여섯 명이야", "피크닉"), ("아이돌잔치 준비해", "돌·백일상"), ("아이 돌이야", "돌·백일상"),
+    ("퇴근하고 혼자 알리오 올리오 해 먹을래", "일상 식사"), ("퇴근하고 동료랑 한강에서 먹을 거야", "피크닉"),
+])
+def test_an_occasion_said_aloud_is_read(text, situation):
+    assert find_situation(text).label == situation
