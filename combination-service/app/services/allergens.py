@@ -474,7 +474,10 @@ def _product_codes(name) -> frozenset[str]:
     return frozenset(
         code for part, promised in _promises(name) for code, words in PRODUCT_WORDS.items()
         if code not in promised
-        and any(_word_in(word, part, _without_lookalikes(code, compact(part))) for word in words)
+        and any(
+            _word_in(word, _without_lookalikes(code, part), _without_lookalikes(code, compact(part)))
+            for word in words
+        )
     ).union(*(_usual_meat(compact(part)) - promised for part, promised in _promises(name)))
 
 
