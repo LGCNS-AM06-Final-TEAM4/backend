@@ -372,7 +372,7 @@ variable "alarm_email" {
   sensitive   = true
 }
 
-# ---------- 보안 서비스 (사용신청서 v2.11에 없음. WAF는 승인받음. GuardDuty는 운영자 승인을 받은 뒤에만 켠다) ----------
+# ---------- 보안 서비스 (사용신청서 v2.11에 없지만 WAF · GuardDuty · Access Analyzer 모두 승인받음) ----------
 variable "waf_enabled" {
   description = "ALB 앞에 WAF를 둘지 여부 (waf.tf). 켜면 요금이 시작된다. false로 되돌리면 삭제되고 요금이 멈춘다"
   type        = bool
@@ -404,11 +404,11 @@ variable "waf_rate_limit" {
 variable "guardduty_enabled" {
   description = "GuardDuty 기본 탐지를 켤지 여부 (threat_detection.tf). 처음 30일은 무료. false로 되돌리면 탐지 기록도 지워진다"
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "access_analyzer_enabled" {
   description = "IAM Access Analyzer 외부 접근 분석기(무료)를 만들지 여부 (threat_detection.tf)"
   type        = bool
-  default     = false
+  default     = true
 }

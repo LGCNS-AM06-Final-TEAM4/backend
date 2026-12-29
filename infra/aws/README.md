@@ -312,7 +312,7 @@ done
 
 ### 보안 서비스
 
-WAF는 승인받아서 켜 두었어요(기록만). GuardDuty는 사용신청서에 없는 서비스라 **운영자 승인을 받은 뒤에만** 켜요. `base/variables.tf`의 기본값을 바꿔 커밋한 뒤 `plan` · `apply` 해요 (`-var`로만 켜지 않아요).
+WAF(기록만), GuardDuty, Access Analyzer는 승인받아서 켜 두었어요. 스위치를 바꿀 때는 `base/variables.tf`의 기본값을 바꿔 커밋한 뒤 `plan` · `apply` 해요 (`-var`로만 켜지 않아요).
 
 | 스위치 | 만드는 것 | 요금 |
 |---|---|---|
