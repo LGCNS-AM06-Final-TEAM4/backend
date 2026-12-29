@@ -184,6 +184,26 @@ aws logs tail /ecs/yorijori-dev/catalog-load --since 15m --format short
 - 로그는 7일 뒤 지워져요. 대조표와 JSON은 그 전에 따로 저장해요.
 - 데이터가 새 버전으로 바뀌면 새 배치를 S3에 올리고 세 값만 바꿔 실행해요. 그래도 코드를 고쳐야 하는 경우는 `base/catalog_load.tf` 맨 위에 있어요.
 
+### 조합 서비스의 OpenAI 연결
+
+조합 서비스는 사용자가 쓴 글에서 장보기 조건을 뽑을 때 OpenAI를 불러요. `combination_llm_mode`(`base/variables.tf`) 하나로 켜고 꺼요.
+
+| 값 | 태스크에 들어가는 것 | 동작 |
+|---|---|---|
+| `live` (기본값) | `LLM_MODE=live`, 금고의 `OPENAI_API_KEY`, 비용 기록용 단가 2개 | OpenAI를 불러요 |
+| `mock` | 없음 | OpenAI 없이 정해진 규칙으로 뽑아요. 금고에 키가 없어도 떠요 |
+
+켜는 순서를 지켜요.
+
+1. `yorijori/dev/combination-service` 금고에 `OPENAI_API_KEY`를 넣어요. 이미 있는 `DB_PASSWORD`는 그대로 두고 함께 저장해요.
+2. PR을 병합하고 `apply`해요. plan에는 combination 태스크 정의 교체(`1 to add, 1 to destroy`)만 나와요. 켜져 있는 태스크는 그대로예요.
+3. deploy.yml을 `combination-service`로 돌려요. 이때부터 OpenAI를 불러요.
+
+- **금고에 키가 없는데 `apply`하고 배포하면** 새 태스크가 시작하지 못해요. 켜져 있던 태스크는 계속 돌고 ECS가 이전 배포로 되돌리지만, 최신 태스크 정의에 연결이 남아서 키를 넣거나 `mock`으로 바꿔 `apply`할 때까지 다음 배포도 실패해요.
+- **되돌리기**: `combination_llm_mode` 기본값을 `mock`으로 바꿔 `apply`하고 combination을 배포해요. 급하면 `-var="combination_llm_mode=mock"`으로 먼저 `apply`하고 기본값도 바로 바꿔요. 안 바꾸면 다음 `apply` 때 `live`로 돌아가요. 금고의 키는 남겨 둬도 돼요.
+- 금고의 키를 바꾸면 combination을 다시 배포해요. 켜져 있는 태스크는 새 값을 읽지 않아요.
+- OpenAI가 실패하면 조건 추출이 502나 504로 끝나요. 규칙으로 자동으로 바뀌지는 않아요.
+
 ### 생성 이미지 저장
 
 combination-service가 만든 이미지를 앱 버킷의 `images/combination/dev/`에 바로 올릴 수 있게 권한과 환경변수를 준비해요. ③단계에서만 생기고 고정 요금은 없어요 (`base/image_upload.tf`). 저장하는 코드는 아직 없어요.
@@ -253,7 +273,7 @@ aws ecs describe-task-definition --task-definition "$RUNNING" \
 - 빠뜨리면 로컬에서는 되는데 AWS에서만 연결 시간 초과가 나요.
 - Eureka, Config, RDS, Valkey로 가는 길은 이미 모두 열려 있어서 적지 않아요.
 
-예전의 넓은 규칙(서비스끼리 8080~8888 전부)은 `wide_service_rules_enabled`가 `true`인 동안 남아 있어요. **`false`로 바꾸기 전까지는 막히지 않아요.** 모든 태스크가 새 그룹으로 다시 뜬 것을 확인한 뒤 바꿔요. 연결이 안 되면 `true`로 되돌려 `apply`해요.
+예전의 넓은 규칙(서비스끼리 8080~8888 전부)은 `wide_service_rules_enabled = false`로 닫았어요. 목록에 없는 서비스끼리는 연결되지 않아요. 연결이 안 되면 먼저 목록에 빠진 호출이 있는지 봐요. 급하면 `true`로 되돌려 `apply`하면 예전처럼 열려요.
 
 ### 태스크 켜고 끄기
 

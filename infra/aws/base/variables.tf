@@ -207,9 +207,9 @@ variable "run_stage_enabled" {
 }
 
 variable "wide_service_rules_enabled" {
-  description = "서비스끼리 8080~8888을 넓게 여는 예전 규칙을 남겨 둘지. 새 그룹이 모든 태스크에 붙은 것을 확인한 뒤 false로 바꾼다 (README의 서비스끼리 부르는 길)"
+  description = "서비스끼리 8080~8888을 넓게 여는 예전 규칙을 켤지. 서비스 연결이 막혔을 때만 잠시 true로 되돌린다 (README의 서비스끼리 부르는 길)"
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "nat_instance_type" {
@@ -299,6 +299,17 @@ variable "service_extra_env" {
   validation {
     condition     = length(setsubtract(keys(var.service_extra_env), ["identity-service", "catalog-service", "preference-service", "order-service", "community-service"])) == 0
     error_message = "service_extra_env에는 Java 업무 서비스 5개 이름만 쓸 수 있어요."
+  }
+}
+
+variable "combination_llm_mode" {
+  description = "combination의 LLM_MODE. live = OpenAI 호출(금고의 OPENAI_API_KEY 연결), mock = 호출 없이 규칙으로 처리(키 연결도 빠짐). 바꾼 뒤 combination을 배포해야 반영된다"
+  type        = string
+  default     = "live"
+
+  validation {
+    condition     = contains(["live", "mock"], var.combination_llm_mode)
+    error_message = "combination_llm_mode는 live 또는 mock이어야 해요."
   }
 }
 
