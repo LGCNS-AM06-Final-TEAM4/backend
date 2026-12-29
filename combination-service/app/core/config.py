@@ -17,6 +17,12 @@ class Settings(BaseSettings):
 
     stt_timeout_seconds: float = Field(default=30, gt=0, le=120)
     stt_enabled: bool = False
+    stt_backend: Literal["openai", "local"] = "openai"
+    openai_stt_model: str = "gpt-4o-mini-transcribe"
+    stt_postprocess_enabled: bool = True
+    openai_stt_postprocess_model: str = ""
+    stt_postprocess_timeout_seconds: float = Field(default=3.5, gt=0, le=120, allow_inf_nan=False)
+    stt_max_concurrent: int = Field(default=8, ge=1)
     internal_key: str = Field(
         default="", repr=False, validation_alias=AliasChoices("INTERNAL_API_KEY", "internal_key")
     )
@@ -40,6 +46,7 @@ class Settings(BaseSettings):
     eureka_lease_expiration_seconds: int = Field(default=90, ge=30, le=180)
     catalog_service_url: str = "http://catalog-service:8082"
     order_service_url: str = ""
+    order_save_pending_seconds: int = Field(default=30, ge=0)
     # Local only: accept CMB-010 with fictional recipes and products. Keep off when deployed.
     generation_sample_data: bool = False
     # Private recipe file for real generation (docs/generation-data.md). Used before the samples.
@@ -80,6 +87,13 @@ class Settings(BaseSettings):
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
 
+    @field_validator("stt_backend", mode="before")
+    @classmethod
+    def normalize_stt_backend(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
     @field_validator("generation_quantity_policy")
     @classmethod
     def known_quantity_policy(cls, value: str) -> str:
@@ -118,6 +132,16 @@ class Settings(BaseSettings):
     @property
     def resolved_recommendation_model(self) -> str:
         return (self.openai_recommendation_model or "").strip() or self.openai_model
+
+    @property
+    def resolved_stt_postprocess_model(self) -> str:
+        return (self.openai_stt_postprocess_model or "").strip() or self.openai_model
+
+    @property
+    def resolved_stt_model(self) -> str:
+        if self.stt_backend == "openai":
+            return (self.openai_stt_model or "").strip() or "gpt-4o-mini-transcribe"
+        return self.whisper_model_size
 
     @property
     def database_url(self) -> str:

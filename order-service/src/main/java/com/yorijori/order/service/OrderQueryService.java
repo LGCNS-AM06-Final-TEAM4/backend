@@ -1,6 +1,7 @@
 package com.yorijori.order.service;
 
 import com.yorijori.common.exception.BusinessException;
+import com.yorijori.order.domain.ImageFallback;
 import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.dto.OrderDto;
 import com.yorijori.order.repository.OrderRepository;
@@ -113,13 +114,18 @@ public class OrderQueryService {
             }
             long amount = lines.stream().mapToLong(l -> won(l.lineTotal())).sum();
             boolean combination = !it.itemKey().equals(PRODUCT_KEY);
+            // 대표 사진이 깨지거나 없을 때 쓸 사진: 구성 순서(메인 먼저, 그다음 줄 순서)대로 사진이 있는 첫 상품 (ORD-025·ORD-I02와 같은 순서)
+            String fallbackImage = ImageFallback.firstUsable(lines.stream()
+                    .sorted(java.util.Comparator.comparingInt(l -> "MAIN".equals(l.role()) ? 0 : 1))
+                    .map(OrderRepository.HistoryLineRow::productImageUrl).toList());
             String name;
             String thumbnail;
             List<String> pcIds;
             if (combination) {
                 OrderRepository.HistoryLineRow first = lines.get(0);
                 name = first.titleSnapshot() != null ? first.titleSnapshot() : first.productName();
-                thumbnail = first.combinationImageUrl() != null ? first.combinationImageUrl() : first.productImageUrl();
+                // 조합 대표 사진이 없으면 첫 줄이 아니라 메인 먼저 고른 사진 (첫 줄이 사이드일 수 있다, WBS 2.6.10)
+                thumbnail = first.combinationImageUrl() != null ? first.combinationImageUrl() : fallbackImage;
                 String pc = pcByGroup.get(it.itemKey().substring(1));
                 pcIds = pc == null ? List.of() : List.of(pc);
             } else {
@@ -129,7 +135,7 @@ public class OrderQueryService {
                 pcIds = List.of();
             }
             items.add(new OrderDto.OrderHistoryItem(it.orderId(), format(it.paidAt()), "PAID", amount, lines.size(),
-                    name, thumbnail, combination ? "COMBINATION" : "PRODUCTS", pcIds));
+                    name, thumbnail, fallbackImage, combination ? "COMBINATION" : "PRODUCTS", pcIds));
         }
         String nextCursor = null;
         if (hasNext) {

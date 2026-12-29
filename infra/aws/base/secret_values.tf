@@ -87,7 +87,7 @@ resource "aws_secretsmanager_secret_version" "internal_api" {
 
 # 서비스 금고: 자기 DB_PASSWORD (catalog는 + SEARCH_TOKEN_KEY)
 # identity 금고에는 사람이 GOOGLE_CLIENT_ID · GOOGLE_CLIENT_SECRET을 추가한다. 두 키가 없으면 identity 태스크가 시작하지 못한다
-# combination 금고에는 나중에 사람이 OPENAI_API_KEY를 추가한다. secret_generation을 올리면 이 JSON으로 덮어써지니
+# combination 금고에는 사람이 OPENAI_API_KEY를 추가한다 (combination_llm_mode = "live"인데 없으면 태스크가 시작하지 못한다). secret_generation을 올리면 이 JSON으로 덮어써지니
 # 그때는 OPENAI_API_KEY와 GOOGLE_* 값을 다시 넣어야 한다
 resource "aws_secretsmanager_secret_version" "service" {
   for_each  = var.data_stage_enabled ? aws_secretsmanager_secret.service : {}

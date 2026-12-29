@@ -10,7 +10,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
 import java.time.Instant;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -20,8 +19,7 @@ import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 @Entity
-@Table(name = "social_account",
-        uniqueConstraints = @UniqueConstraint(columnNames = {"provider", "provider_subject"}))
+@Table(name = "social_account")
 @EntityListeners(AuditingEntityListener.class)
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -40,13 +38,16 @@ public class SocialAccount {
     @Column(name = "provider", nullable = false, length = 16)
     private OAuthProvider provider;
 
-    // 소셜 서비스가 주는 회원 고유번호 (구글은 sub)
+    // 소셜 서비스가 주는 회원 고유번호 (구글은 sub). 탈퇴하지 않은 행끼리만 중복을 막습니다(V4의 부분 유니크 인덱스).
     @Column(name = "provider_subject", nullable = false)
     private String providerSubject;
 
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
+
+    @Column(name = "withdrawn_at")
+    private Instant withdrawnAt;
 
     public SocialAccount(UserAccount user, OAuthProvider provider, String providerSubject) {
         this.user = user;

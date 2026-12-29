@@ -12,6 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
+from app.models.generation_job import CalculatedCombination
 from app.services import generation_sources
 from app.services.combination_calculator import calculate_combination
 from app.services.combination_catalog import CatalogCandidateProvider, CatalogError
@@ -78,7 +79,8 @@ def test_requested_dish_and_situation_choose_the_recipe():
     assert picked(dishes=["김치 찌개"]) == "R-STEW"
     assert picked(dishes=["없는요리"]) is None
     # The situation list includes a jam, which is never suggested on its own.
-    assert picked(situation="집들이") == "R-SALMON"
+    assert picked(situation="비 오는 날") == "R-SALMON"
+    assert picked(situation="집들이") == "R-PASTA"  # on the menu of situations.py
     assert picked(situation="처음 듣는 상황") == "R-STEW"
     four = [picked(card=card) for card in CARDS]
     assert four == ["R-STEW", "R-SALMON", "R-PASTA", "R-TOFU-STEW"]
@@ -124,7 +126,8 @@ def test_exclusions_and_allergens_never_drop_an_ingredient(conditions, expected)
 
 def test_conditions_for_product_selection_are_frozen():
     avoid = build(dishes=["연어구이"], allergens=["우유"], excludes=["오이", "게"])["avoid"]
-    assert avoid["terms"] == ["오이", "우유"]
+    assert avoid["terms"] == ["게", "오이", "우유"]
+    assert {"MILK", "CRAB"} <= set(avoid["nameCodes"]) and "CRAB" not in avoid["allergenCodes"]
     assert {"MILK", "GOAT_MILK"} <= set(avoid["allergenCodes"])
 
 
@@ -388,15 +391,64 @@ def test_missing_catalog_data_fails_the_job(flow, data_file, monkeypatch, handle
     assert (status["status"], status["errorCode"], status["resultId"]) == ("FAILED", code, None)
 
 
-def test_no_matching_recipe_or_data_file_is_503(flow, data_file, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize(("text", "conditions", "count"), [
+    ("집들이 4명", {}, 4),
+    ("집들이 4명", {"allergens": ["새우"]}, 2),  # no kimchi
+    ("집들이 4명 김치찌개", {"excludes": ["돼지고기"]}, 1),
+    ("집들이 4명 김치찌개", {"allergens": ["새우"]}, 0),
+    ("홈베이킹 4명", {"allergens": ["우유", "계란", "복숭아"]}, 0),
+    ("빵 구울 거야 2명", {}, 0),  # nothing to bake in this data
+])
+def test_every_card_shown_leads_to_a_combination(
+    flow, data_file, monkeypatch, text, conditions, count  # noqa: F811
+):
+    client, _, repo, candidates, _, _ = real_flow(flow, data_file, monkeypatch)
+    path, cards = cards_for(client, text, **conditions)
+    # No card is a finished answer, not "still working" (404) and not a failure to retry.
+    response = client.get(path + "/event-cards")
+    assert (response.status_code, len(response.json()["data"]["cards"])) == (200, count)
+    for card in cards.values():
+        accepted = accept(client, path, card)
+        assert accepted.status_code == 202, accepted.text
+        assert asyncio.run(run_one(repo, candidates))
+        assert status_of(client, accepted)["status"] == "SUCCEEDED"
+
+
+def test_worker_does_not_buy_an_unlabeled_product_that_names_a_shellfish(
+    flow, data_file, monkeypatch  # noqa: F811
+):
+    def renamed(row):
+        return {**row, "name": "시험 새우간장", "allergens": []} if row["productId"] == "0000501" else row
+
+    def handler(request):
+        rows = [renamed(row) for row in catalog_items(request.url.params["ingredient"])]
+        return httpx.Response(200, json={"success": True, "data": {"items": rows}, "error": None})
+
+    data = source()
+    data["products"]["0000501"].update(name="시험 새우간장", allergenCodes=[])
+    data_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    client, sessions, repo, candidates, _, _ = real_flow(flow, data_file, monkeypatch, handler)
+    for allergens, expected in (([], "0000501"), (["갑각류"], "0000502")):
+        path, _ = cards_for(client, "집들이 2명", allergens=allergens)
+        cards = client.get(path + "/event-cards").json()["data"]["cards"]
+        salmon = next(card for card in cards if card["title"].endswith("연어구이"))
+        accepted = accept(client, path, salmon["eventCardId"])
+        assert asyncio.run(run_one(repo, candidates))
+        result = status_of(client, accepted)
+        assert result["status"] == "SUCCEEDED", result
+        with sessions() as db:
+            bought = db.get(CalculatedCombination, result["resultId"]).calculation["items"]
+        assert expected in {row["productId"] for row in bought}
+
+
+def test_missing_data_file_is_503(flow, data_file, monkeypatch):  # noqa: F811
     client, *_ = real_flow(flow, data_file, monkeypatch)
-    path, cards = cards_for(client, "집들이 4명 김치찌개", allergens=["새우"])
+    path, cards = cards_for(client, "집들이 4명 김치찌개")
 
     def code():
-        response = accept(client, path, cards["DEFAULT"])
+        response = accept(client, path, cards["DUDU_PICK"])
         return response.status_code, response.json()["error"]["code"]
 
-    assert code() == (503, "GENERATION_INPUT_NOT_READY")
     client.app.state.settings.generation_data_path = str(data_file.parent / "missing.json")
     assert code() == (503, "GENERATION_INPUT_NOT_READY")
     client.app.state.settings.generation_data_path = ""

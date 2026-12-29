@@ -2,7 +2,7 @@
 
 import logging
 from dataclasses import asdict
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from time import time
 from uuid import UUID, uuid4
 
@@ -13,6 +13,7 @@ from app.core.database import Base
 from app.models.shopping import Shopping
 from app.services.card_jobs import TYPES, Card, Job, Snapshot
 from app.services.job_completion import publish_if_running
+from app.services.situations import campaign_near
 
 
 class CardRun(Base):
@@ -28,9 +29,15 @@ class CardRun(Base):
     cards: Mapped[list] = mapped_column(JSON)
 
 
-def generate_cards(snapshot: Snapshot) -> tuple[Card, ...]:
+def cooking_day(conditions) -> date:
+    if conditions.get("date"):
+        return date.fromisoformat(conditions["date"])
+    return datetime.now(timezone(timedelta(hours=9))).date()
+
+
+def generate_cards(snapshot: Snapshot, campaign: tuple[str, date] | None = None) -> tuple[Card, ...]:
     c = snapshot.conditions
-    day = date.fromisoformat(c["date"]) if c.get("date") else date.today()
+    day = cooking_day(c)
     season, theme = (
         ("겨울", "따뜻한 국물 중심"),
         ("봄", "산뜻한 제철 채소 중심"),
@@ -49,7 +56,10 @@ def generate_cards(snapshot: Snapshot) -> tuple[Card, ...]:
     style = "바로 차리는" if snapshot.cook_mode == "PREPARED" else "함께 만드는"
     concepts = (
         (f"{style} {occasion}", f"{dishes} 중심으로 나눠 먹는 {servings} 한 상"),
-        (f"{season} {occasion}", f"{theme} {servings} 구성"),
+        (
+            (f"{campaign[0]} 기획전", f"{campaign[1].month}월 {campaign[1].day}일 {campaign[0]}에 어울리는 {servings} 구성")
+            if campaign else (f"{season} {occasion}", f"{theme} {servings} 구성")
+        ),
         (f"나에게 맞춘 {dishes}", focus),
         (f"{occasion} 기본 한 상", f"{servings} 메인과 곁들임을 간단하게"),
     )
@@ -61,12 +71,32 @@ def generate_cards(snapshot: Snapshot) -> tuple[Card, ...]:
             description=description,
             imageUrl=None,
             imageStatus="FAILED",
+            campaign=campaign and campaign[0],
         )
         for kind, (title, description) in zip(TYPES, concepts, strict=True)
     )
 
 
+def with_menus(cards, menu_of):
+    """Say which dish a card leads to, with one card for each dish.
+
+    Strict conditions can leave fewer than four dishes, or none. Only as many cards are shown, not
+    the same dish again and never a card that leads nowhere.
+    """
+    dishes = {}
+    for card in cards:
+        if menu := menu_of(card.type):
+            dishes.setdefault(menu, card)
+    return tuple(
+        card.model_copy(update={"title": f"{card.title} · {menu}"})
+        for menu, card in dishes.items()
+    )
+
+
 class EventRuntime:
+    def __init__(self, recipes=lambda: None):
+        self.recipes = recipes  # Read when cards are made, so startup needs no recipe data.
+
     def start_cards(self, db, snapshot, key):
         job_id = uuid4()
         db.add(
@@ -116,7 +146,17 @@ class EventRuntime:
 
     def execute(self, engine, job_id: UUID, snapshot: Snapshot):
         try:
-            cards = generate_cards(snapshot)
+            # Without recipe data, and for ready meals until WBS 3.4.7, the text stays general.
+            menu = getattr(self.recipes(), "menu", None) if snapshot.cook_mode == "COOK" else None
+            asked = (snapshot.conditions, snapshot.cook_mode)
+            campaign = campaign_near(cooking_day(snapshot.conditions)) if menu else None
+            if campaign and not menu("SEASON", *asked, campaign[0]):
+                campaign = None  # No dish of that day fits the conditions or the situation.
+            cards = generate_cards(snapshot, campaign)
+            if menu:
+                cards = with_menus(
+                    cards, lambda kind: menu(kind, *asked, *([campaign[0]] if campaign else []))
+                )
             with Session(engine) as db, db.begin():
                 row = db.get(Shopping, snapshot.request_id, with_for_update=True)
                 if (
@@ -132,7 +172,7 @@ class EventRuntime:
 
                 def save_cards(session):
                     run = session.get(CardRun, str(job_id))
-                    run.cards = [c.model_dump(mode="json") for c in cards]
+                    run.cards = [c.stored() for c in cards]
 
                 publish_if_running(db, self, job_id, snapshot.owner, save_cards)
         except Exception:  # noqa: BLE001

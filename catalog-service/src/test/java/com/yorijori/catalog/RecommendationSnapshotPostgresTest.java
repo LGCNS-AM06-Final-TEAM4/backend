@@ -8,9 +8,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.yorijori.catalog.config.SearchProperties;
 import com.yorijori.catalog.repository.RecommendationReleaseRepository;
 import com.yorijori.catalog.repository.RecommendationSourceRepository;
+import com.yorijori.catalog.service.IngredientImporter;
 import com.yorijori.catalog.service.RecommendationPublisher;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
@@ -35,6 +37,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest(properties = {"INTERNAL_API_KEY=test-only-key", "spring.cloud.config.enabled=false", "eureka.client.enabled=false",
         "spring.data.redis.password=test-only-not-used", "management.health.redis.enabled=false",
@@ -54,6 +57,7 @@ class RecommendationSnapshotPostgresTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @Autowired RecommendationPublisher publisher;
+    @Autowired IngredientImporter importer;
     @Autowired RecommendationSourceRepository source;
     @Autowired RecommendationReleaseRepository releases;
     @Autowired PlatformTransactionManager transactions;
@@ -127,7 +131,7 @@ class RecommendationSnapshotPostgresTest {
                  "departmentId":"34-한우","categoryId":"meat_egg","categoryName":"고기·달걀","homeCategoryId":"meat_egg",
                  "subcategoryId":null,"productTypeId":"10","attributeIds":["11"],
                  "price":{"amount":8900,"currency":"KRW"},"popularityScore":82.5,
-                 "safetyInfoStatus":"COMPLETE","safetyMetadataVersion":"allergen-1","ingredientInfoStatus":"COMPLETE","ingredientIds":[],
+                 "safetyInfoStatus":"COMPLETE","safetyMetadataVersion":"allergen-1","ingredientInfoStatus":"INCOMPLETE","ingredientIds":[],
                  "allergenIds":["MILK","SOY"],
                  "allergens":[{"allergenCode":"MILK","relationType":"CONTAINS","verificationStatus":"VERIFIED"},
                               {"allergenCode":"MILK","relationType":"MAY_CONTAIN","verificationStatus":"VERIFIED"},
@@ -216,6 +220,35 @@ class RecommendationSnapshotPostgresTest {
     }
 
     @Test
+    void revokedKnownReleaseIsDistinguishedFromNoRelease() throws Exception {
+        String hash = "0".repeat(64);
+        error(call("knownVersion", "rec-unknown", "knownManifestHash", hash), 503, "SNAPSHOT_NOT_READY");
+
+        JsonNode first = publish();
+        String old = first.get("catalogVersion").asString();
+        jdbc.execute("UPDATE catalog.product SET price_krw=9000 WHERE product_id='2'");
+        JsonNode second = publish();
+        String[] known = {"knownVersion", second.get("catalogVersion").asString(),
+                "knownManifestHash", second.at("/manifest/manifestHash").asString()};
+        jdbc.update("UPDATE catalog.catalog_release SET status='REVOKED' WHERE catalog_version=?", known[1]);
+        error(call(known), 409, "SNAPSHOT_REVOKED");
+        // 철회되지 않은 이전 판, 모르는 버전, 적재 배치 기록은 철회로 알리지 않는다.
+        jdbc.execute("UPDATE catalog.catalog_release SET status='REVOKED' WHERE catalog_version='batch-1'");
+        for (String version : List.of(old, "rec-unknown", "batch-1", "rec-\0")) {
+            error(call("knownVersion", version, "knownManifestHash", hash), 503, "SNAPSHOT_NOT_READY");
+        }
+
+        // 발행을 다시 시작하려고 현재 판을 비운 동안에도 철회로 알리고, 새 판이 나오면 바로 새 판을 준다.
+        jdbc.execute("DELETE FROM catalog.recommendation_publication");
+        error(call(known), 409, "SNAPSHOT_REVOKED");
+        jdbc.execute("UPDATE catalog.product SET price_krw=8000 WHERE product_id='2'");
+        publisher.publish();
+        JsonNode replaced = data(known);
+        assertThat(replaced.get("status").asString()).isEqualTo("AVAILABLE");
+        assertThat(replaced.get("catalogVersion").asString()).isNotIn(old, known[1]);
+    }
+
+    @Test
     void cursorExpiresAndReleaseIsDeletedAfterItsRetention() throws Exception {
         publisher.publish();
         JsonNode page = data("size", "1");
@@ -265,23 +298,142 @@ class RecommendationSnapshotPostgresTest {
         assertThat(data()).isEqualTo(before);
     }
 
-    @Test
-    void ingredientLinksOfTheSameDictionaryAreIncluded() throws Exception {
-        jdbc.execute("""
-                INSERT INTO catalog.ingredient VALUES ('egg','달걀','달걀','attribute-1',true),
-                    ('old','옛재료','옛재료','attribute-1',false);
-                INSERT INTO catalog.product_ingredient VALUES ('001','egg','{}'),('001','old','{}')
-                """);
-        assertThat(publish().at("/items/0/ingredientIds")).isEqualTo(JSON.readTree("[\"egg\"]"));
+    private static final String EGG = """
+            {"semanticId":"egg","canonicalName":"달걀","approvalStatus":"APPROVED"}""";
+    private static final String MILK = """
+            {"semanticId":"milk","canonicalName":"우유","approvalStatus":"APPROVED"}""";
 
-        // 재료 연결을 검수하기 전이면 연결이 있어도 내보내지 않고, 확인되지 않았다고 알린다.
-        var unreviewed = new RecommendationPublisher(source, releases, new SearchProperties(null, "allergen-1",
+    private static String reviewed(String id, String label, String... semanticIdAndText) {
+        var links = new ArrayList<String>();
+        for (int i = 0; i < semanticIdAndText.length; i += 2) {
+            links.add("{\"semanticId\":\"%s\",\"evidenceText\":\"%s\"}".formatted(semanticIdAndText[i], semanticIdAndText[i + 1]));
+        }
+        return "{\"productId\":\"%s\",\"reviewStatus\":\"VERIFIED\",\"labelText\":\"%s\",\"reviewer\":\"r\",\"reviewedAt\":\"2026-12-29T00:00:00Z\",\"ingredients\":[%s]}"
+                .formatted(id, label, String.join(",", links));
+    }
+
+    /** 001은 재료 둘, 01은 확인된 빈 목록, 2는 재료 하나, 1은 미검수인 파일. */
+    private static String reviewFile() {
+        return reviewFile(reviewed("001", "달걀(국산), 우유", "egg", "달걀(국산)", "milk", "우유"), reviewed("01", "정제수"),
+                reviewed("2", "우유", "milk", "우유"), "{\"productId\":\"1\",\"reviewStatus\":\"UNVERIFIED\"}");
+    }
+
+    private static String reviewFile(String... products) {
+        return "{\"schemaVersion\":\"ingredient-import-1\",\"dictionaryVersion\":\"attribute-1\",\"catalogVersion\":\"batch-1\",\"ingredients\":["
+                + EGG + "," + MILK + "],\"products\":[" + String.join(",", products) + "]}";
+    }
+
+    private String load(String file) throws Exception {
+        byte[] content = file.getBytes(StandardCharsets.UTF_8);
+        return importer.importFile(content, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content))).version();
+    }
+
+    /** 상품 ID별 재료 상태와 재료 ID. */
+    private static List<String> ingredients(JsonNode data) {
+        return data.get("items").valueStream().map(item -> item.get("productId").asString() + " "
+                + item.get("ingredientInfoStatus").asString() + " " + item.get("ingredientIds")).toList();
+    }
+
+    private static final List<String> REVIEWED = List.of("001 COMPLETE [\"egg\",\"milk\"]", "01 COMPLETE []",
+            "1 INCOMPLETE []", "2 COMPLETE [\"milk\"]");
+    private static final List<String> UNKNOWN = List.of("001 INCOMPLETE []", "01 INCOMPLETE []", "1 INCOMPLETE []", "2 INCOMPLETE []");
+
+    @Test
+    void ingredientInfoStatusFollowsEachProductReview() throws Exception {
+        JsonNode before = publish();
+        assertThat(ingredients(before)).as("적재 기록 없음").isEqualTo(UNKNOWN);
+        load(reviewFile());
+        JsonNode after = publish();
+        assertThat(ingredients(after)).isEqualTo(REVIEWED);
+
+        // 재료 두 필드 말고는 바뀌지 않는다.
+        for (JsonNode data : List.of(before, after)) {
+            data.get("items").forEach(item -> ((ObjectNode) item).remove(List.of("ingredientInfoStatus", "ingredientIds")));
+        }
+        assertThat(after.get("items")).isEqualTo(before.get("items"));
+
+        // 설정이 꺼져 있으면 검수 기록이 있어도 내보내지 않는다.
+        var disabled = new RecommendationPublisher(source, releases, new SearchProperties(null, "allergen-1",
                 Set.of("MILK", "SOY"), false, null, null), JSON);
-        new TransactionTemplate(transactions).executeWithoutResult(status -> unreviewed.publish());
-        JsonNode item = data().at("/items/0");
-        assertThat(item.get("ingredientIds")).isEmpty();
-        assertThat(item.get("ingredientInfoStatus").asString()).isEqualTo("INCOMPLETE");
-        assertThat(item.get("safetyInfoStatus").asString()).isEqualTo("COMPLETE");
+        new TransactionTemplate(transactions).executeWithoutResult(status -> disabled.publish());
+        assertThat(ingredients(data())).isEqualTo(UNKNOWN);
+        assertThat(data().at("/items/0/safetyInfoStatus").asString()).isEqualTo("COMPLETE");
+    }
+
+    @Test
+    void productMissingFromTheReviewIsIncomplete() throws Exception {
+        load(reviewFile(reviewed("001", "정제수")));
+        assertThat(ingredients(publish())).containsExactly("001 COMPLETE []", "01 INCOMPLETE []", "1 INCOMPLETE []", "2 INCOMPLETE []");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "UPDATE catalog.ingredient SET active=false WHERE semantic_id='egg'",
+            "UPDATE catalog.product_ingredient SET evidence='{}' WHERE semantic_id='egg'",
+            "UPDATE catalog.product_ingredient SET evidence=evidence||'{\"text\":\"새우\"}' WHERE semantic_id='egg'",
+            "UPDATE catalog.product_ingredient SET evidence=evidence||'{\"type\":\"PRODUCT_NAME\"}' WHERE semantic_id='egg'",
+            "UPDATE catalog.product_ingredient SET evidence=evidence||'{\"reviewer\":\"other\"}' WHERE semantic_id='egg'"})
+    void invalidLinkMakesOnlyThatProductIncomplete(String change) throws Exception {
+        load(reviewFile());
+        publisher.publish();
+        jdbc.execute(change);
+        assertThat(ingredients(publish())).containsExactly("001 INCOMPLETE []", "01 COMPLETE []", "1 INCOMPLETE []",
+                "2 COMPLETE [\"milk\"]");
+    }
+
+    @Test
+    void movedOrReplacedLinkWithTheSameTotalIsDetected() throws Exception {
+        load(reviewFile());
+        jdbc.execute("UPDATE catalog.product_ingredient SET product_id='01' WHERE product_id='001' AND semantic_id='milk'");
+        assertThat(ingredients(publish())).containsExactly("001 INCOMPLETE []", "01 INCOMPLETE []", "1 INCOMPLETE []",
+                "2 COMPLETE [\"milk\"]");
+        load(reviewFile());
+        assertThat(ingredients(publish())).isEqualTo(REVIEWED);
+        // 근거는 그대로 두고 같은 상품에서 재료만 바꾼다.
+        jdbc.execute("UPDATE catalog.product_ingredient SET semantic_id='egg' WHERE product_id='2'");
+        assertThat(ingredients(publish())).containsExactly("001 COMPLETE [\"egg\",\"milk\"]", "01 COMPLETE []",
+                "1 INCOMPLETE []", "2 INCOMPLETE []");
+    }
+
+    @Test
+    void releaseWithoutIngredientIdsIsIncompleteUntilTheSameFileIsReloaded() throws Exception {
+        String version = load(reviewFile());
+        jdbc.update("UPDATE catalog.catalog_release_item SET payload=payload-'ingredientIds' WHERE catalog_version=?", version);
+        assertThat(ingredients(publish())).isEqualTo(UNKNOWN);
+        assertThat(load(reviewFile())).isEqualTo(version);
+        assertThat(ingredients(publish())).isEqualTo(REVIEWED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "DELETE FROM catalog.product_ingredient WHERE product_id='2'",
+            "INSERT INTO catalog.product_ingredient VALUES ('1','egg','{}')",
+            "UPDATE catalog.catalog_release SET manifest=manifest-'links' WHERE starts_with(catalog_version,'ingredient-')",
+            "UPDATE catalog.catalog_release SET manifest=manifest||'{\"dictionaryVersion\":\"old\"}' WHERE starts_with(catalog_version,'ingredient-')",
+            "UPDATE catalog.product SET catalog_version='batch-2'",
+            "UPDATE catalog.catalog_release SET status='REVOKED' WHERE starts_with(catalog_version,'ingredient-')"})
+    void unverifiableReviewMakesEveryProductIncomplete(String change) throws Exception {
+        load(reviewFile());
+        assertThat(ingredients(publish())).isEqualTo(REVIEWED);
+        jdbc.execute(change);
+        assertThat(ingredients(publish())).isEqualTo(UNKNOWN);
+    }
+
+    @Test
+    void revokedReviewDoesNotFallBackAndReloadingRecovers() throws Exception {
+        String good = load(reviewFile());
+        String release = publish().get("catalogVersion").asString();
+        // 연결 수가 같아도, 이전 기록으로 대신하면 우유가 빠진 001이 확인된 목록으로 나간다.
+        String bad = load(reviewFile(reviewed("001", "달걀(국산)", "egg", "달걀(국산)"), reviewed("01", "달걀", "egg", "달걀"),
+                reviewed("2", "우유", "milk", "우유")));
+        assertThat(ingredients(publish())).contains("001 COMPLETE [\"egg\"]", "01 COMPLETE [\"egg\"]");
+        jdbc.update("UPDATE catalog.catalog_release SET status='REVOKED' WHERE catalog_version=?", bad);
+        assertThat(ingredients(publish())).isEqualTo(UNKNOWN);
+
+        assertThat(load(reviewFile())).isEqualTo(good);
+        JsonNode recovered = publish();
+        assertThat(ingredients(recovered)).isEqualTo(REVIEWED);
+        assertThat(recovered.get("catalogVersion").asString()).isEqualTo(release);
     }
 
     @Test

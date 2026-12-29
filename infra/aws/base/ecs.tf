@@ -32,7 +32,7 @@ locals {
 
   # 컨테이너 공통값 (업무 Java 서비스 · gateway가 Config Server · Eureka를 쓴다)
   java_platform_env = {
-    SPRING_PROFILES_ACTIVE        = "prod" # CLAUDE.md 5절: AWS = prod. TODO(team): config 레포에 application-prod.yml 없음
+    SPRING_PROFILES_ACTIVE        = "prod" # 로컬은 dev, AWS는 prod 프로필을 쓴다. TODO(team): config 레포에 application-prod.yml 없음
     CONFIG_SERVER_URI             = "http://${local.platform_host}:${var.services["config-server"]}"
     SPRING_CLOUD_CONFIG_FAIL_FAST = "true"
     EUREKA_URI                    = "http://${local.platform_host}:${var.services["eureka-server"]}/eureka/"
@@ -60,11 +60,25 @@ locals {
   # 금고 키 → ECS secrets. 키가 금고 JSON에 없으면 태스크가 시작하지 못하므로 Terraform이 넣는 키만 쓴다
   # (DB_PASSWORD · REDIS_PASSWORD · JWT_SECRET · INTERNAL_API_KEY · SEARCH_TOKEN_KEY).
   # 예외는 identity의 GOOGLE_CLIENT_ID · GOOGLE_CLIENT_SECRET이다. 없으면 어차피 기동하지 못해서 연결해 두고 사람이 금고에 넣는다.
-  # OPENAI_API_KEY · CLOUDFLARE_*는 없어도 combination이 뜨므로(LLM_MODE=mock) 아직 연결하지 않는다
+  # OPENAI_API_KEY도 사람이 넣는다. combination_llm_mode = "live"일 때만 연결한다 (아래 combination_llm).
+  # CLOUDFLARE_*는 부르는 코드가 아직 없어 연결하지 않는다
   secret_ref = {
     redis        = { name = "REDIS_PASSWORD", arn = aws_secretsmanager_secret.common.arn }
     jwt          = { name = "JWT_SECRET", arn = aws_secretsmanager_secret.jwt.arn }
     internal_api = { name = "INTERNAL_API_KEY", arn = aws_secretsmanager_secret.internal_api.arn }
+  }
+
+  # combination의 OpenAI 연결. mock이면 아무것도 넣지 않는다 (코드 기본값이 mock이고, 금고에 키가 없어도 뜬다)
+  combination_llm = {
+    env = { for k, v in {
+      LLM_MODE = "live"
+      # ai_call_log의 비용 계산용. gpt-5.4-mini 100만 토큰당 달러. 모델을 바꾸면 같이 고친다
+      EXTRACT_INPUT_USD_PER_MILLION  = "0.75"
+      EXTRACT_OUTPUT_USD_PER_MILLION = "4.5"
+    } : k => v if var.combination_llm_mode == "live" }
+    secrets = [for s in [
+      { name = "OPENAI_API_KEY", arn = aws_secretsmanager_secret.service["combination-service"].arn },
+    ] : s if var.combination_llm_mode == "live"]
   }
 
   # 서비스 하나만 쓰는 비밀값. 자기 금고(yorijori/dev/<서비스>)에서 읽는다
@@ -118,13 +132,13 @@ locals {
           TRUST_GATEWAY       = "true"
           CATALOG_SERVICE_URL = local.catalog_uri
           ORDER_SERVICE_URL   = local.order_uri
-          # LLM_MODE는 넣지 않아 기본값 mock. TODO(team): live로 바꿀 때 OPENAI_API_KEY 금고 키를 먼저 넣고 연결
-        })
-        secrets = [
+          # HOUSEHOLD_READ_URL · HOUSEHOLD_WRITE_URL(preference)을 넣을 때는 service_callers에도 combination을 더한다 (security_groups.tf)
+        }, local.combination_llm.env, local.image_upload_env)
+        secrets = concat([
           { name = "DB_PASSWORD", arn = aws_secretsmanager_secret.service["combination-service"].arn },
           local.secret_ref.redis,
           local.secret_ref.internal_api,
-        ]
+        ], local.combination_llm.secrets)
         health = "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${var.services["combination-service"]}/actuator/health', timeout=2)\" || exit 1"
       }
     },
@@ -138,6 +152,8 @@ locals {
           # order-service는 이 값이 없으면 기동하지 않는다
           svc == "order-service" ? { COMBINATION_SERVICE_URI = local.combination_uri } : {},
           svc == "catalog-service" ? local.catalog_search_env : {},
+          svc == "community-service" ? local.photo_env : {},
+          svc == "identity-service" ? local.profile_image_env : {},
           lookup(var.service_extra_env, svc, {}), # 값이 정해지면 variables.tf에 적는다
         )
         secrets = concat(
@@ -181,13 +197,12 @@ locals {
     memory_gb  = (sum([for s in local.ecs_services : s.memory]) + sum([for r in local.ecs_reserved : r.memory])) / 1024
   }
 
-  # combination은 전용 그룹만 쓰고, 부를 수 있는 gateway · order에는 "부르는 쪽" 그룹을 하나 더 붙인다 (security_groups.tf)
+  # 모든 서비스에 자기 그룹이 있다. 공용 그룹은 combination에만 붙이지 않는다 (이유는 security_groups.tf의 combination 절).
+  # 누가 누구를 부르는지는 security_groups.tf의 service_callers
   ecs_security_groups = {
-    for svc in keys(local.ecs_services) : svc => (
-      svc == "combination-service" ? aws_security_group.combination[*].id : concat(
-        [aws_security_group.ecs.id],
-        contains(["gateway", "order-service"], svc) ? aws_security_group.combination_client[*].id : [],
-      )
+    for svc in keys(local.ecs_services) : svc => concat(
+      svc == "combination-service" ? [] : [aws_security_group.ecs.id],
+      [for name, id in local.service_sg_ids : id if name == svc],
     )
   }
 
@@ -233,7 +248,7 @@ resource "aws_cloudwatch_log_group" "ecs" {
 # ---------- 실행 역할 (서비스마다 따로) ----------
 # ECS가 태스크를 띄울 때 쓰는 역할: 자기 ECR 저장소에서 이미지 받기, 자기 로그 그룹에 쓰기, 자기 금고 읽기.
 # 서비스마다 나눠서 JWT 금고는 identity-service · gateway만, DB 비밀번호 금고는 그 서비스만 열 수 있게 한다.
-# 앱 코드가 AWS API를 부르는 태스크 역할(task role)은 아직 만들지 않는다 (S3 presigned 등은 별도 PR).
+# 앱 코드가 AWS API를 부르는 태스크 역할(task role)은 ECS 서비스 중 combination-service(image_upload.tf) · community-service(photo_upload.tf) · identity-service(profile_image.tf)만 있다.
 data "aws_iam_policy_document" "ecs_task_execution_trust" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -309,6 +324,11 @@ resource "aws_ecs_task_definition" "service" {
   cpu                      = each.value.cpu
   memory                   = each.value.memory
   execution_role_arn       = aws_iam_role.ecs_execution[each.key].arn
+  task_role_arn = lookup({
+    "combination-service" = one(aws_iam_role.combination_task[*].arn)
+    "community-service"   = one(aws_iam_role.community_task[*].arn)
+    "identity-service"    = one(aws_iam_role.identity_task[*].arn)
+  }, each.key, null)
 
   # 이미지를 GitHub의 x86 러너에서 만들고, 사용신청서 금액도 x86 Fargate 단가 기준
   runtime_platform {
@@ -362,7 +382,7 @@ resource "aws_ecs_service" "service" {
   name            = each.key
   cluster         = aws_ecs_cluster.main[0].id
   task_definition = aws_ecs_task_definition.service[each.key].arn
-  desired_count   = 0 # 처음에는 0개. 아침에 늘리고 저녁에 0으로 줄이는 건 GitHub Actions
+  desired_count   = 0 # 처음에는 0개. 아침 · 저녁 켜고 끄기는 scheduler.tf와 GitHub Actions
   launch_type     = "FARGATE"
 
   network_configuration {
@@ -407,8 +427,14 @@ resource "aws_ecs_service" "service" {
     ignore_changes = [desired_count, task_definition]
   }
 
-  # 태스크가 밖(ECR API · Secrets Manager · 로그)으로 나갈 경로가 먼저 있어야 한다
-  depends_on = [aws_route.app_nat, aws_lb_listener.http, aws_iam_role_policy.ecs_execution]
+  # 태스크가 밖(ECR API · Secrets Manager · 로그)으로 나갈 경로와 서로 부를 규칙이 먼저 있어야 한다
+  depends_on = [
+    aws_route.app_nat, aws_lb_listener.http, aws_iam_role_policy.ecs_execution,
+    aws_vpc_security_group_ingress_rule.service_call,
+    aws_vpc_security_group_ingress_rule.gateway_from_alb,
+    aws_vpc_security_group_ingress_rule.platform_from_ecs,
+    aws_vpc_security_group_ingress_rule.platform_from_combination,
+  ]
 
   tags = { Service = each.key }
 }

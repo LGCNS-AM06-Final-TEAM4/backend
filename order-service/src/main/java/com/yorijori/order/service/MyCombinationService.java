@@ -2,6 +2,7 @@ package com.yorijori.order.service;
 
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.order.domain.Ids;
+import com.yorijori.order.domain.ImageFallback;
 import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.dto.MyCombinationDto;
 import com.yorijori.order.repository.PurchasedCombinationRepository;
@@ -104,9 +105,11 @@ public class MyCombinationService {
         ProductLookup.Result shown = products.lookup(productIds, payloads);
         Map<String, int[]> lineCount = new LinkedHashMap<>(); // id → {구성 줄 수}
         Map<String, Long> amount = new HashMap<>();
+        Map<String, List<String>> productImages = new HashMap<>(); // id → 구성 순서(메인 먼저)대로 상품 사진
         for (SavedCombinationRepository.ItemRow i : items) {
             lineCount.computeIfAbsent(i.savedCombinationId(), k -> new int[1])[0]++;
             ProductLookup.Shown p = shown.get(i.productId());
+            productImages.computeIfAbsent(i.savedCombinationId(), k -> new ArrayList<>()).add(p.imageUrl());
             if (!p.soldOut()) {
                 amount.merge(i.savedCombinationId(), p.amount(i.quantity()), Long::sum);
             }
@@ -122,13 +125,14 @@ public class MyCombinationService {
             String id = r.savedCombinationId();
             int itemCount = lineCount.getOrDefault(id, new int[1])[0];
             long totalAmount = amount.getOrDefault(id, 0L);
+            String fallbackImage = ImageFallback.firstUsable(productImages.get(id));
             if (isSaved) {
                 SavedCombinationRepository.PurchaseLink l = link.get(id);
-                out.add(new MyCombinationDto.SavedItem(id, r.title(), r.imageUrl(), itemCount, totalAmount,
-                        format(r.savedAt()), l != null, l != null && l.sharedPostId() != null));
+                out.add(new MyCombinationDto.SavedItem(id, r.title(), r.imageUrl(), fallbackImage, itemCount,
+                        totalAmount, format(r.savedAt()), l != null, l != null && l.sharedPostId() != null));
             } else {
                 String combinationId = fromPurchase.contains(r.sourceCombinationId()) ? null : r.sourceCombinationId();
-                out.add(new MyCombinationDto.DraftItem(id, combinationId, r.title(), r.imageUrl(),
+                out.add(new MyCombinationDto.DraftItem(id, combinationId, r.title(), r.imageUrl(), fallbackImage,
                         itemCount, totalAmount, format(r.updatedAt()), format(r.savedAt().plusDays(DRAFT_KEEP_DAYS))));
             }
         }
@@ -248,6 +252,7 @@ public class MyCombinationService {
                 throw new BusinessException(OrderErrorCode.FORBIDDEN);
             }
             int changed = saved.markDeleted(ids);
+            saved.recordSavedState(ids, Times.now()); // 삭제 뒤 늦게 온 EVT-005 SAVE가 되살리지 않게 (#258)
             int remaining = saved.countTab(userId, true, Times.now());
             return new MyCombinationDto.BatchUnsaveResponse(changed, remaining);
         });
@@ -284,6 +289,7 @@ public class MyCombinationService {
                 } else {
                     saved.markDeleted(List.of(myCombinationId));
                 }
+                saved.recordSavedState(List.of(myCombinationId), Times.now()); // EVT-005 순서 기준 (#258)
                 return new MyCombinationDto.SavedResponse(myCombinationId, SAVED, myCombinationId, save,
                         save ? "SAVED" : "DELETED");
             }
@@ -303,6 +309,11 @@ public class MyCombinationService {
                 savedId = createFromPurchase(userId, p);
             } else {
                 savedId = null;
+            }
+            // 저장 여부를 실제로 정한 경우만 시각을 남긴다 (EVT-005 순서 기준, #258).
+            // 이어진 것이 임시 저장인데 삭제를 누른 경우는 아무것도 안 바뀌었으니 남기지 않는다
+            if (savedId != null && (save || linked.get().saved())) {
+                saved.recordSavedState(List.of(savedId), Times.now());
             }
             return new MyCombinationDto.SavedResponse(myCombinationId, PURCHASED, savedId, save, PURCHASED);
         });

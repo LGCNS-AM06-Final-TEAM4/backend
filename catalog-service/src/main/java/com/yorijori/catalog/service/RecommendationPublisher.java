@@ -102,9 +102,7 @@ public class RecommendationPublisher {
     private List<RecommendationItem> items(List<Product> products, String dictionaryVersion, String allergenVersion) {
         var definitions = source.attributeDefinitions(dictionaryVersion);
         var attributes = source.attributeIds(dictionaryVersion);
-        // 재료 연결이 검수되기 전에는 내보내지 않는다. 조합용 후보 조회(API-CAT-I02)와 같은 설정을 쓴다.
-        boolean ingredientsReady = properties.ingredientDataReady();
-        var ingredients = ingredientsReady ? source.ingredientIds(dictionaryVersion) : Map.<String, List<String>>of();
+        var ingredients = ingredients(dictionaryVersion, products.get(0).catalogVersion());
         var allergens = source.allergens();
         return products.stream().map(p -> {
             var own = attributes.getOrDefault(p.productId(), List.of());
@@ -122,10 +120,22 @@ public class RecommendationPublisher {
                     SaleStatus.from(p.soldOut()), p.department(), p.categoryId(), p.categoryName(), p.categoryId(),
                     null, productTypeId.orElse(null), attributeIds, new Price(ProductPrice.won(p.priceKrw()), "KRW"),
                     popularity, reviewed(found) ? "COMPLETE" : "INCOMPLETE", allergenVersion,
-                    ingredientsReady ? "COMPLETE" : "INCOMPLETE",
+                    ingredients.containsKey(p.productId()) ? "COMPLETE" : "INCOMPLETE",
                     ingredients.getOrDefault(p.productId(), List.of()),
                     found.stream().map(Allergen::allergenCode).distinct().toList(), found);
         }).toList();
+    }
+
+    /** 재료를 확인한 상품만 준다. 설정이 꺼져 있으면 내보내지 않는다. 조합용 후보 조회(API-CAT-I02)와 같은 설정을 쓴다. */
+    private Map<String, List<String>> ingredients(String dictionaryVersion, String catalogVersion) {
+        if (!properties.ingredientDataReady()) {
+            return Map.of();
+        }
+        var reviewed = source.reviewedIngredients(dictionaryVersion, catalogVersion);
+        if (reviewed.problem() != null) {
+            log.warn("재료를 확인할 수 없는 상품은 INCOMPLETE로 발행합니다. {}", reviewed.problem());
+        }
+        return reviewed.byProduct();
     }
 
     /**

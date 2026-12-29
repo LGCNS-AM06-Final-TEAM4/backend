@@ -274,7 +274,7 @@ class GatewayApplicationTests extends TestJwtProperties {
                 .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin)
                 .returnResult(Void.class).getResponseHeaders();
         assertThat(responseHeaders.getAccessControlExposeHeaders())
-                .contains(HttpHeaders.ETAG, "Preference-Profile-Version", "Preference-Epoch");
+                .contains(HttpHeaders.ETAG, "Preference-Profile-Version", "Preference-Epoch", "Applied-Pantry-Revision");
     }
 
     private WebTestClient client() {

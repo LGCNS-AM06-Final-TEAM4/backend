@@ -42,4 +42,18 @@ public class UserAccount extends BaseTimeEntity {
         this.nickname = nickname;
         this.status = UserStatus.ACTIVE;
     }
+
+    /** null인 항목은 그대로 둡니다. */
+    public void changeProfile(String nickname, String profileImageUrl) {
+        if (nickname != null) {
+            this.nickname = nickname;
+        }
+        if (profileImageUrl != null) {
+            this.profileImageUrl = profileImageUrl;
+        }
+    }
+
+    public void withdraw() {
+        this.status = UserStatus.WITHDRAWN;
+    }
 }

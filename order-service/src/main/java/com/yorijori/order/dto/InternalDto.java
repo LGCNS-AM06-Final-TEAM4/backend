@@ -1,5 +1,6 @@
 package com.yorijori.order.dto;
 
+import com.yorijori.order.domain.ImageFallback;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import jakarta.validation.constraints.NotBlank;
@@ -29,6 +30,7 @@ public final class InternalDto {
             @Schema(example = "2026-12-18T06:27:42Z") String purchasedAt,
             String title,
             String imageUrl,
+            @Schema(description = ImageFallback.DESCRIPTION) String fallbackImageUrl,
             @Schema(description = "인원 (없으면 null)", example = "4") Integer servings,
             @Schema(description = "상황 코드 (없으면 null)", example = "CAMPING") String situationCode,
             @Schema(description = "이 조합의 결제 금액 (품절로 빠진 상품 제외)", example = "89740") long paidAmount,
@@ -79,7 +81,12 @@ public final class InternalDto {
     public record MyCombinationState(
             @Schema(example = "0193f2a4-5b6c-7d8e-9f01-23456789abcd") String savedCombinationId,
             boolean saved,
-            @Schema(description = "DRAFT | SAVED (is_saved 기준, 잠정 코드)", example = "SAVED") String status,
-            @Schema(description = "마지막으로 반영한 EVT-005 버전 (saved_combination.source_version)", example = "3") long version
+            @Schema(description = "DRAFT | SAVED | DELETED (DELETED = 사용자가 나만의 조합에서 지움, saved=false)",
+                    example = "SAVED") String status,
+            @Schema(description = "마지막으로 반영한 EVT-005 버전 (saved_combination.source_version)", example = "3") long version,
+            @Schema(description = "저장 여부(저장·삭제)를 마지막으로 반영한 시각, ISO-8601 UTC. EVT-005 SAVE는 그 이벤트의 occurredAt, "
+                    + "삭제(ORD-021·024)는 처리한 시각. 저장 여부를 바꾼 적 없으면 null (#258: combination은 자기 저장 요청 시각이 "
+                    + "이보다 나중이거나 null이면 아직 반영 전으로 본다)", example = "2026-12-28T04:00:00Z", nullable = true)
+            String savedStateAt
     ) {}
 }

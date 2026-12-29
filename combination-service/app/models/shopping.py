@@ -25,6 +25,17 @@ class Command(Base):
     response: Mapped[dict] = mapped_column(JSON)
 
 
+class CommandClaim(Base):
+    __tablename__ = "ai_shopping_command_claim"
+    owner: Mapped[str] = mapped_column(String(128), primary_key=True)
+    key: Mapped[str] = mapped_column(String(36), primary_key=True)
+    request_id: Mapped[str] = mapped_column(
+        ForeignKey("ai_shopping_request.id", ondelete="CASCADE"), index=True
+    )
+    body: Mapped[dict] = mapped_column(JSON)
+    fingerprint: Mapped[dict] = mapped_column(JSON)
+
+
 class AiCallLog(Base):
     __tablename__ = "ai_call_log"
     request_id: Mapped[str] = mapped_column(String(36), primary_key=True)

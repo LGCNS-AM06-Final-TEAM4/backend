@@ -139,6 +139,100 @@ class CombinationSavedHandlerTest {
         verify(saved, never()).markDraftsDeleted(any());
     }
 
+    // ---------------------------------------------------------------- #258 저장 여부 순서 기준 (occurredAt)
+
+    private static final OffsetDateTime EVENT_AT = OffsetDateTime.parse("2026-12-22T01:00:00Z"); // event()의 occurredAt
+
+    private static CombinationSavedEvent eventAt(String id, String action, long version, String occurredAt) {
+        return new CombinationSavedEvent(id, USER, COMBO, action, version, "camping", "COOK", 2, "캠핑", null,
+                List.of(new CombinationSavedEvent.Item("p1", "p1", 1, "MAIN")), occurredAt);
+    }
+
+    @Test
+    void 삭제_뒤에_늦게_온_예전_SAVE는_조합을_되살리지_않는다() {
+        existingRow(1);
+        // 01:00에 누른 SAVE가 늦게 오는 사이 02:00에 나만의 조합에서 지움
+        when(saved.savedStateAt(ROW)).thenReturn(Optional.of(EVENT_AT.plusHours(1)));
+
+        handler.handle(event("e-late-save", "SAVE", 1, true));
+
+        verify(saved, never()).setSaved(any(), anyBoolean());
+        verify(saved, never()).recordSavedState(any(), any());
+    }
+
+    @Test
+    void 늦게_온_예전_SAVE라도_더_새_version의_구성은_반영하고_저장_여부만_무시한다() {
+        existingRow(1);
+        when(saved.savedStateAt(ROW)).thenReturn(Optional.of(EVENT_AT.plusHours(1)));
+
+        handler.handle(event("e-late-save-v2", "SAVE", 2, true));
+
+        verify(saved).replaceComposition(eq(ROW), eq("camping"), eq("캠핑"), eq("COOK"), eq(2), any(), eq(2L));
+        verify(saved, never()).setSaved(any(), anyBoolean());
+    }
+
+    @Test
+    void 삭제한_뒤에_다시_누른_SAVE는_저장하고_그_시각을_남긴다() {
+        existingRow(1);
+        when(saved.savedStateAt(ROW)).thenReturn(Optional.of(EVENT_AT.minusHours(1))); // 00:00에 지움
+
+        handler.handle(event("e-resave", "SAVE", 1, true)); // 01:00에 다시 저장
+
+        verify(saved).setSaved(List.of(ROW), true);
+        verify(saved).recordSavedState(List.of(ROW), EVENT_AT);
+    }
+
+    @Test
+    void 마지막_반영_시각과_같은_시각의_SAVE는_반영한다() {
+        existingRow(1);
+        when(saved.savedStateAt(ROW)).thenReturn(Optional.of(EVENT_AT));
+
+        handler.handle(event("e-same", "SAVE", 1, true));
+
+        verify(saved).setSaved(List.of(ROW), true);
+    }
+
+    @Test
+    void 삭제_뒤에_늦게_온_예전_UNSAVE도_무시한다() {
+        existingRow(1);
+        when(saved.savedStateAt(ROW)).thenReturn(Optional.of(EVENT_AT.plusHours(1)));
+
+        handler.handle(event("e-late-unsave", "UNSAVE", 1, false));
+
+        verify(saved, never()).markDeleted(any());
+    }
+
+    @Test
+    void DRAFT는_저장_여부_시각을_보지도_남기지도_않는다() {
+        existingRow(1);
+
+        handler.handle(event("e-draft-time", "DRAFT", 2, true));
+
+        verify(saved, never()).savedStateAt(anyString());
+        verify(saved, never()).recordSavedState(any(), any());
+    }
+
+    @Test
+    void SAVE로_새로_만든_조합은_그_시각을_남기고_DRAFT로_만든_조합은_남기지_않는다() {
+        handler.handle(event("e-new-save", "SAVE", 1, true));
+        verify(saved).recordSavedState(any(), eq(EVENT_AT));
+
+        handler.handle(event("e-new-draft", "DRAFT", 1, true));
+        verify(saved, org.mockito.Mockito.times(1)).recordSavedState(any(), any());
+    }
+
+    @Test
+    void 미래_시각의_SAVE는_지금으로_줄여_남긴다() {
+        existingRow(1);
+        OffsetDateTime before = OffsetDateTime.now();
+
+        handler.handle(eventAt("e-future", "SAVE", 1, "2099-01-01T00:00:00Z"));
+
+        verify(saved).recordSavedState(eq(List.of(ROW)),
+                org.mockito.ArgumentMatchers.argThat(t -> !t.isBefore(before.minusSeconds(1))
+                        && t.isBefore(OffsetDateTime.parse("2099-01-01T00:00:00Z"))));
+    }
+
     @Test
     void 이미_처리한_eventId는_무시한다() {
         when(inbox.markProcessed(anyString(), eq("e-dup"), anyString(), anyString(), anyLong())).thenReturn(false);

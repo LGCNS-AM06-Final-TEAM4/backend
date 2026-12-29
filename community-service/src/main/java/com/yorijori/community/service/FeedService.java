@@ -3,11 +3,17 @@ package com.yorijori.community.service;
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.community.client.IdentityClient;
 import com.yorijori.community.dto.FeedComposition;
+import com.yorijori.community.dto.FeedCursor;
 import com.yorijori.community.dto.FeedDetail;
 import com.yorijori.community.dto.FeedDetailResponse;
+import com.yorijori.community.dto.FeedListResponse;
+import com.yorijori.community.dto.FeedSort;
+import com.yorijori.community.dto.PopularCombinationsResponse;
 import com.yorijori.community.exception.CommunityErrorCode;
 import com.yorijori.community.repository.PostBookmarkRepository;
 import com.yorijori.community.repository.PostRepository;
+import com.yorijori.community.repository.PostRepository.FeedRow;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -18,6 +24,22 @@ public class FeedService {
     private final PostRepository posts;
     private final PostBookmarkRepository bookmarks;
     private final IdentityClient identityClient;
+
+    public FeedListResponse getFeeds(FeedSort sort, String cursor, int size) {
+        FeedCursor after = cursor == null || cursor.isBlank() ? null : FeedCursor.decode(cursor, sort);
+        // 하나 더 읽어서 다음 묶음이 있는지 확인한다
+        List<FeedRow> rows = posts.findPublishedPage(sort, after, size + 1);
+        boolean hasNext = rows.size() > size;
+        return new FeedListResponse(
+                rows.stream().limit(size).map(FeedRow::feed).toList(),
+                hasNext ? rows.get(size - 1).cursor().encode() : null,
+                hasNext);
+    }
+
+    public PopularCombinationsResponse getPopularCombinations(int size) {
+        return new PopularCombinationsResponse(posts.findPublishedPage(FeedSort.POPULAR, null, size).stream()
+                .map(row -> PopularCombinationsResponse.Item.of(row.feed())).toList());
+    }
 
     // identity 응답을 기다리는 동안 DB 연결을 잡고 있지 않도록 여기에는 트랜잭션을 걸지 않는다
     public FeedDetailResponse getDetail(String feedId, String userId) {

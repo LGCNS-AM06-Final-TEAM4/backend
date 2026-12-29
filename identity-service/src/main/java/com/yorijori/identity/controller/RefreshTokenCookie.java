@@ -2,6 +2,7 @@ package com.yorijori.identity.controller;
 
 import com.yorijori.identity.config.ApiPaths;
 import com.yorijori.identity.config.AuthProperties;
+import java.time.Duration;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Component;
@@ -16,12 +17,21 @@ class RefreshTokenCookie {
     private final AuthProperties properties;
 
     ResponseCookie create(String refreshToken) {
-        return ResponseCookie.from(NAME, refreshToken)
+        return build(refreshToken, properties.jwt().refreshTtl());
+    }
+
+    /** 이름과 경로가 발급할 때와 같아야 브라우저가 쿠키를 지웁니다. */
+    ResponseCookie expire() {
+        return build("", Duration.ZERO);
+    }
+
+    private ResponseCookie build(String value, Duration maxAge) {
+        return ResponseCookie.from(NAME, value)
                 .httpOnly(true)
                 .secure(true)
                 .sameSite("Strict")
                 .path(ApiPaths.AUTH)
-                .maxAge(properties.jwt().refreshTtl())
+                .maxAge(maxAge)
                 .build();
     }
 }

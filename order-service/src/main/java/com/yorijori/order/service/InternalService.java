@@ -2,6 +2,7 @@ package com.yorijori.order.service;
 
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.order.domain.Ids;
+import com.yorijori.order.domain.ImageFallback;
 import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.dto.InternalDto;
 import com.yorijori.order.repository.CartRepository;
@@ -85,7 +86,9 @@ public class InternalService {
             List<InternalRepository.LineRow> lines = linesByGroup.getOrDefault(r.orderGroupId(), List.of());
             long paid = lines.stream().mapToLong(l -> won(l.lineTotal())).sum();
             out.add(new InternalDto.PurchasedCombination(r.purchaseCombinationId(), r.orderId(), format(r.purchasedAt()),
-                    r.title(), r.imageUrl(), r.servings(), r.situationCode(), paid,
+                    r.title(), r.imageUrl(),
+                    ImageFallback.firstUsable(lines.stream().map(InternalRepository.LineRow::imageUrl).toList()),
+                    r.servings(), r.situationCode(), paid,
                     lines.stream().map(l -> new InternalDto.PurchasedLine(l.productId(), l.skuId(), l.quantity(),
                             l.role(), l.productName(), won(l.unitPrice()))).toList()));
         }
@@ -139,7 +142,10 @@ public class InternalService {
                 repository.findSharedPostId(purchaseCombinationId).orElse(feedId));
     }
 
-    /** API-ORD-I05 AI 조합의 내 조합 상태. 없으면(또는 7일 지난 임시 저장) 404 MY_COMBINATION_NOT_FOUND. */
+    /**
+     * API-ORD-I05 AI 조합의 내 조합 상태. 없으면(또는 7일 지난 임시 저장) 404 MY_COMBINATION_NOT_FOUND.
+     * 사용자가 지운 조합은 saved=false, status=DELETED로 준다. savedStateAt = 저장 여부를 마지막으로 반영한 시각 (#258).
+     */
     public InternalDto.MyCombinationState myCombinationState(String userId, String combinationId) {
         if (withdrawal.isWithdrawn(userId)) {
             throw new BusinessException(OrderErrorCode.MY_COMBINATION_NOT_FOUND);
@@ -147,8 +153,10 @@ public class InternalService {
         OffsetDateTime draftSince = Times.now().minusDays(MyCombinationService.DRAFT_KEEP_DAYS);
         InternalRepository.SavedState s = repository.findByCombination(userId, combinationId, draftSince)
                 .orElseThrow(() -> new BusinessException(OrderErrorCode.MY_COMBINATION_NOT_FOUND));
-        return new InternalDto.MyCombinationState(s.savedCombinationId(), s.saved(), s.saved() ? "SAVED" : "DRAFT",
-                s.sourceVersion());
+        boolean saved = s.saved() && !s.deleted();
+        String status = s.deleted() ? "DELETED" : saved ? "SAVED" : "DRAFT";
+        return new InternalDto.MyCombinationState(s.savedCombinationId(), saved, status, s.sourceVersion(),
+                s.savedStateAt() == null ? null : format(s.savedStateAt()));
     }
 
     private static OffsetDateTime parseTime(String field, String value) {

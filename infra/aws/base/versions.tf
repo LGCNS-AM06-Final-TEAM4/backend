@@ -23,7 +23,7 @@ terraform {
 provider "aws" {
   region = var.region
 
-  # 모든 리소스에 기본 태그 (CLAUDE.md 7절). Service는 리소스마다 덮어쓴다
+  # 모든 리소스에 기본 태그 Project · Env · Service를 붙인다. Service는 리소스마다 덮어쓴다
   default_tags {
     tags = {
       Project = "yorijori"

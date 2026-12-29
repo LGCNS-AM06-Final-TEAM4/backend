@@ -1,7 +1,7 @@
-# 비밀값은 변수로 받지 않는다. 비밀값은 Secrets Manager에만 둔다 (CLAUDE.md 6절).
+# 비밀값은 변수로 받지 않는다. 비밀값은 Secrets Manager에만 둔다. 코드와 tfstate에 값이 남지 않게 하려는 것이다.
 
 variable "region" {
-  description = "AWS 리전. 서울만 쓴다 (CLAUDE.md 7절)"
+  description = "AWS 리전. 서울(ap-northeast-2)만 쓴다"
   type        = string
   default     = "ap-northeast-2"
 
@@ -51,7 +51,7 @@ variable "data_subnet_cidrs" {
 }
 
 variable "services" {
-  description = "ECS에 올릴 서비스 = ECR 저장소. 포트는 CLAUDE.md 4절 표"
+  description = "ECS에 올릴 서비스 = ECR 저장소. 값은 컨테이너 포트이고, 각 서비스 설정의 server.port 기본값과 같아야 한다"
   type        = map(number)
   default = {
     "config-server"       = 8888
@@ -88,6 +88,18 @@ variable "github_repo_id" {
   default     = "1456606004"
 }
 
+variable "github_frontend_repo" {
+  description = "앱 화면을 배포하는 레포 (github_oidc_frontend.tf)"
+  type        = string
+  default     = "frontend"
+}
+
+variable "github_frontend_repo_id" {
+  description = "frontend 레포 ID (OIDC 토큰의 sub에 들어감. 공개된 값)"
+  type        = string
+  default     = "1456720367"
+}
+
 variable "deploy_branches" {
   description = "GitHub Actions가 AWS 역할을 받을 수 있는 브랜치 (협업규칙: main = 배포 기준)"
   type        = list(string)
@@ -101,7 +113,7 @@ variable "data_stage_enabled" {
     켠 뒤에 false로 되돌리면 RDS · Valkey가 삭제 대상이 되니 되돌리지 않는다.
   EOT
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "db_instance_class" {
@@ -145,7 +157,7 @@ variable "secret_generation" {
 
 variable "operation_periods" {
   description = <<-EOT
-    RDS(③단계부터 NAT 인스턴스도)를 평일 아침에 켜고 저녁에 끄는 기간 (한국시간, 양 끝 포함).
+    RDS(③단계부터 NAT 인스턴스도)를 평일 아침에 켜고 저녁에 끄는 기간 (한국시간, 양 끝 포함). ECS 아침 켜기도 이 기간에만 돈다.
     사용신청서 v2.11: 2026.12.18~2027.01.27, 휴강 · 공휴일 12/21 · 12/25 · 12/31 · 1/1 · 1/18 제외.
     ②단계는 12/28(월) 주부터 켜서 12/26 기간부터 둔다. 주말은 cron(MON-FRI)이 거른다.
     이미 시작한 기간은 시작일 없이 만들어진다 (scheduler.tf). 이미 끝난 기간은 목록에서 뺀다.
@@ -186,12 +198,18 @@ variable "run_stage_enabled" {
     켠 뒤에 false로 되돌리면 ③단계 리소스가 모두 삭제 대상이 되니 되돌리지 않는다.
   EOT
   type        = bool
-  default     = false
+  default     = true
 
   validation {
     condition     = !var.run_stage_enabled || var.data_stage_enabled
     error_message = "run_stage_enabled는 data_stage_enabled = true일 때만 켤 수 있어요. 태스크가 RDS · Valkey와 금고 값을 써요."
   }
+}
+
+variable "wide_service_rules_enabled" {
+  description = "서비스끼리 8080~8888을 넓게 여는 예전 규칙을 켤지. 서비스 연결이 막혔을 때만 잠시 true로 되돌린다 (README의 서비스끼리 부르는 길)"
+  type        = bool
+  default     = false
 }
 
 variable "nat_instance_type" {
@@ -210,6 +228,22 @@ variable "nat_stop_cron" {
   description = "NAT 인스턴스 끄기 (한국시간). 18:00에 ECS를 0개로 줄인 뒤, RDS와 같은 시각"
   type        = string
   default     = "cron(10 18 ? * MON-FRI *)"
+}
+
+variable "ecs_start_crons" {
+  description = <<-EOT
+    ECS 태스크를 1개로 늘리는 예약 (한국시간). 09:00 수업 전에 모두 준비되게 한다.
+      platform  08:45  Eureka · Config Server. RDS는 필요 없고 NAT(08:40, 1~2분)만 켜져 있으면 된다
+      business  08:50  platform · gateway가 아닌 서비스. RDS(08:40, 5~10분)가 준비될 무렵
+      gateway   08:55  마지막
+    12월 28~29일 측정: 늘린 뒤 준비되기까지 platform 1분 28초~1분 46초, 업무 서비스 약 2분, gateway 1분 30초~1분 46초.
+  EOT
+  type        = object({ platform = string, business = string, gateway = string })
+  default = {
+    platform = "cron(45 8 ? * MON-FRI *)"
+    business = "cron(50 8 ? * MON-FRI *)"
+    gateway  = "cron(55 8 ? * MON-FRI *)"
+  }
 }
 
 variable "ecs_stop_cron" {
@@ -268,6 +302,37 @@ variable "service_extra_env" {
   }
 }
 
+variable "combination_llm_mode" {
+  description = "combination의 LLM_MODE. live = OpenAI 호출(금고의 OPENAI_API_KEY 연결), mock = 호출 없이 규칙으로 처리(키 연결도 빠짐). 바꾼 뒤 combination을 배포해야 반영된다"
+  type        = string
+  default     = "live"
+
+  validation {
+    condition     = contains(["live", "mock"], var.combination_llm_mode)
+    error_message = "combination_llm_mode는 live 또는 mock이어야 해요."
+  }
+}
+
+# 앱 S3 버킷 안의 경로. CloudFront로 공개하는 경로만 적는다 (적재 CSV 경로는 공개하지 않는다)
+# TODO(team): 프론트 빌드를 올릴 경로와 공개 이미지 경로 이름은 FE · BE와 확인 전 임시값
+variable "cdn_web_prefix" {
+  description = "앱 화면(프론트 빌드)을 올리는 경로. CloudFront 기본 동작이 이 경로를 사이트 맨 위로 보여 준다. frontend 레포 deploy.yml의 경로와 같아야 한다"
+  type        = string
+  default     = "web"
+}
+
+variable "cdn_public_prefixes" {
+  description = "CloudFront로 공개하는 이미지 경로. /<경로>/* 요청을 같은 경로의 S3 객체로 보낸다"
+  type        = list(string)
+  default     = ["images", "community"]
+}
+
+variable "cdn_blocked_prefixes" {
+  description = "공개 경로 안이지만 열지 않는 경로 (presigned 업로드 임시 폴더)"
+  type        = list(string)
+  default     = ["community/tmp"]
+}
+
 # ---------- 모니터링 (1월 3.10.3) ----------
 variable "monitoring_enabled" {
   description = <<-EOT
@@ -307,31 +372,11 @@ variable "alarm_email" {
   sensitive   = true
 }
 
-# 앱 S3 버킷 안의 경로. CloudFront로 공개하는 경로만 적는다 (적재 CSV 경로는 공개하지 않는다)
-# TODO(team): 프론트 빌드를 올릴 경로와 공개 이미지 경로 이름은 FE · BE와 확인 전 임시값
-variable "cdn_web_prefix" {
-  description = "앱 화면(프론트 빌드)을 올리는 경로. CloudFront 기본 동작이 이 경로를 사이트 맨 위로 보여 준다"
-  type        = string
-  default     = "web"
-}
-
-variable "cdn_public_prefixes" {
-  description = "CloudFront로 공개하는 이미지 경로. /<경로>/* 요청을 같은 경로의 S3 객체로 보낸다"
-  type        = list(string)
-  default     = ["images", "community"]
-}
-
-variable "cdn_blocked_prefixes" {
-  description = "공개 경로 안이지만 열지 않는 경로 (presigned 업로드 임시 폴더)"
-  type        = list(string)
-  default     = ["community/tmp"]
-}
-
-# ---------- 보안 서비스 (사용신청서 v2.11에 없음. 운영자 승인을 받은 뒤에만 켠다) ----------
+# ---------- 보안 서비스 (사용신청서 v2.11에 없지만 WAF · GuardDuty · Access Analyzer 모두 승인받음) ----------
 variable "waf_enabled" {
   description = "ALB 앞에 WAF를 둘지 여부 (waf.tf). 켜면 요금이 시작된다. false로 되돌리면 삭제되고 요금이 멈춘다"
   type        = bool
-  default     = false
+  default     = true
 
   validation {
     condition     = !var.waf_enabled || var.run_stage_enabled
@@ -359,11 +404,11 @@ variable "waf_rate_limit" {
 variable "guardduty_enabled" {
   description = "GuardDuty 기본 탐지를 켤지 여부 (threat_detection.tf). 처음 30일은 무료. false로 되돌리면 탐지 기록도 지워진다"
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "access_analyzer_enabled" {
   description = "IAM Access Analyzer 외부 접근 분석기(무료)를 만들지 여부 (threat_detection.tf)"
   type        = bool
-  default     = false
+  default     = true
 }

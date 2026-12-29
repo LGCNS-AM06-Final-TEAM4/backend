@@ -26,6 +26,7 @@ public class CombinationContextService {
     private final ProfileService profileService;
     private final OnboardingCatalog catalog;
     private final ContextPantryProperties pantry;
+    private final CatalogIndex catalogIndex;
     private final JsonMapper json;
 
     @Value("${preference.home.approved-dictionary:}")
@@ -37,6 +38,7 @@ public class CombinationContextService {
         if (profile.isEmpty()) return Optional.empty();
         var p = profile.get();
         var s = repository.state(user);
+        require(catalogIndex.allows(s.catalog()), Failure.DICTIONARY);
         require(s.completed() != null && OnboardingCatalog.VERSION.equals(s.questionnaire()), Failure.ONBOARDING);
         require(!approvedDictionary.isBlank() && approvedDictionary.equals(s.dictionary()), Failure.DICTIONARY);
         // event_ord는 현재 epoch 내에서 유일하다. 중간 유실이나 불일치가 있으면 최신 판을 붙이지 않는다.
@@ -119,7 +121,6 @@ public class CombinationContextService {
     private List<Seasoning> seasonings(String user, Set<String> dictionaries) {
         var result = new TreeMap<String, Seasoning>();
         for (var item : repository.owned(user)) {
-            require(item.active(), Failure.PANTRY);
             var matches = pantry.seasonings().stream().filter(m -> item.dictionary().equals(m.dictionaryVersion())
                     && item.id().equals(m.pantryItemId())).toList();
             require(matches.size() == 1, Failure.PANTRY);

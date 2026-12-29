@@ -143,6 +143,49 @@ class CheckoutServiceTest {
                 eq("https://img/feed.jpg"), any(), any());
     }
 
+    /** 사진이 있는 상품. salePrice=판매가. */
+    private static ProductInfo productWithImage(String id, int salePrice, String imageUrl) {
+        return new ProductInfo(id, null, null, "상품 " + id, null, imageUrl == null ? List.of() : List.of(imageUrl),
+                salePrice + 500, salePrice, null, false, 1L, "v1");
+    }
+
+    /** 조합 사진이 없을 때 결제한 조합의 대표 사진을 고른다 (WBS 2.6.10). 구성 줄 순서는 [사이드1, 메인3]. */
+    private void checkoutFeedWithoutPhoto(String sideImage, String mainImage) {
+        CommunityClient community = mock(CommunityClient.class);
+        CheckoutService feedService = new CheckoutService(carts, selection, orders,
+                mock(SavedCombinationRepository.class), receipts, outbox, catalog, mock(CombinationClient.class),
+                community, tx, JsonMapper.builder().build(), Optional.empty());
+        CartRepository.EntryRow feedEntry = new CartRepository.EntryRow("e2", "FEED", null, "feed_1", "캠핑 피드", true);
+        CartRepository.ItemRow side = new CartRepository.ItemRow("ci3", "e2", "FEED", "pS", "pS", 1, "SIDE", null);
+        CartRepository.ItemRow main = new CartRepository.ItemRow("ci4", "e2", "FEED", "pM", "pM", 1, "MAIN", null);
+        when(selection.resolve(eq(CART), any(), any()))
+                .thenReturn(new CartSelection.Selected(List.of("e2"), List.of(side, main), List.of(feedEntry)));
+        when(carts.findItems(CART)).thenReturn(List.of(side, main));
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pS", productWithImage("pS", 1000, sideImage),
+                "pM", productWithImage("pM", 2000, mainImage)));
+        when(community.getFeedComposition("feed_1")).thenReturn(new com.yorijori.order.client.Composition(
+                "캠핑 피드", null, "작성자", 0, null, null, null, 4, List.of()));
+
+        feedService.checkoutCart(USER, KEY, new CartDto.SelectionRequest(List.of("ci3", "ci4"), List.of()));
+    }
+
+    @Test
+    void 조합_사진이_없으면_첫_줄이_사이드여도_메인_상품_사진을_대표로_남긴다() {
+        checkoutFeedWithoutPhoto("https://img/side1.jpg", "https://img/main3.jpg");
+
+        verify(orders).insertPurchasedCombination(anyString(), anyString(), eq(USER), eq("캠핑 피드"), eq(4),
+                eq("https://img/main3.jpg"), any(), any());
+    }
+
+    @Test
+    void 메인_상품_사진이_없으면_사이드_사진을_대표로_남긴다() {
+        checkoutFeedWithoutPhoto("https://img/side1.jpg", null);
+
+        verify(orders).insertPurchasedCombination(anyString(), anyString(), eq(USER), eq("캠핑 피드"), eq(4),
+                eq("https://img/side1.jpg"), any(), any());
+    }
+
     @Test
     void 판매가를_모르면_503_CHECKOUT_NOT_READY이고_주문을_만들지_않는다() {
         when(catalog.findMany(anyCollection())).thenReturn(Map.of(

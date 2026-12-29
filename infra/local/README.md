@@ -93,6 +93,18 @@ scripts/init-env.sh
 
 레포 맨 위에서 실행하고 싶으면 `-f`로 파일을 지정해요: `docker compose -f infra/local/docker-compose.yml --profile all up -d --build`
 
+### 이미 만든 DB에 `pg_bigm` 넣기 (한 번)
+
+피드 검색에 쓰는 확장이에요. DB를 처음 만들 때는 자동으로 설치되지만, 그 전에 만든 DB에는 없어요. **데이터를 지우지 않고** 아래를 한 번 실행해요. 처음에는 이미지를 만드느라 몇 분 걸릴 수 있어요.
+
+```bash
+docker compose up -d --build --wait postgres
+docker compose exec postgres psql -U postgres -d yorijori -c "CREATE EXTENSION IF NOT EXISTS pg_bigm WITH SCHEMA community"
+docker compose exec postgres psql -U community_svc -d yorijori -c "SELECT show_bigm('김밥')"
+```
+
+마지막 결과에 `김밥`이 있으면 됐어요. `down -v`는 데이터를 지우니 쓰지 않아요.
+
 ## 3-1. IntelliJ로 서비스를 개발할 때
 
 한 서비스를 고치면서 디버거를 쓰고 싶을 때는 DB · 캐시만 Docker로 띄우고, 그 서비스는 IntelliJ에서 실행해요.
@@ -220,13 +232,14 @@ docker compose --profile all --profile monitoring up -d --build
 | `versions.env` | 이미지 버전 숫자는 여기 한 곳 (Java · Python · PostgreSQL · Valkey · Prometheus · Grafana). 배포(`deploy.yml`)도 이 파일을 읽어요 |
 | `.env.example` → `.env` | 비밀값 이름 (값은 각자, 커밋 금지) |
 | `scripts/init-env.sh` | `.env.example`로 `.env`를 만들고 DB · Valkey 비밀번호와 JWT 서명 키, 내부 API 공유 키, 검색 서명 키를 랜덤으로 채움 (이미 있으면 멈춤) |
-| `db/init/01-schemas.sh` | DB를 **처음** 만들 때 스키마 6개 + 서비스 계정 생성 |
+| `db/init/01-schemas.sh` | DB를 **처음** 만들 때 스키마 6개 + 서비스 계정 생성, `pg_bigm` 설치 |
 
-이미지를 만드는 Dockerfile은 배포에도 쓰여서 이 폴더 밖 `docker/`에 있어요.
+이미지를 만드는 Dockerfile은 배포와 테스트에도 쓰여서 이 폴더 밖 `docker/`에 있어요.
 
 | 파일 (레포 맨 위 기준) | 역할 |
 |---|---|
 | `docker/java/Dockerfile` (+ `Dockerfile.dockerignore`) | Java 서비스 공통 이미지 (Gradle로 빌드 → JRE에서 실행) |
+| `docker/postgres/Dockerfile` | 로컬 DB 이미지 (공식 postgres + `pg_bigm`). 배포에는 쓰지 않아요. AWS는 RDS가 확장을 제공해요 |
 | `docker/python/Dockerfile` (+ `Dockerfile.dockerignore`) | combination 이미지 (빌드할 때 pytest도 돌림) |
 
 Spring Boot · Spring Cloud 버전은 `gradle/libs.versions.toml`, Gradle 버전은 `gradle/wrapper/gradle-wrapper.properties`에 있어요.

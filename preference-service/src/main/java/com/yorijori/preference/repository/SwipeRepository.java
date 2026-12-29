@@ -75,9 +75,10 @@ public class SwipeRepository {
                        n.catalog_version,r.dictionary_version,p.source_payload->'recommendationV2',
                        EXISTS (SELECT 1 FROM preference.wishlist w WHERE w.user_id=h.user_id
                                AND w.product_id=l.product_id),
-                       p.catalog_version=r.catalog_version AND p.deleted_at IS NULL
+                       p.source_payload->'recommendationV2'->>'catalogVersion'=r.catalog_version AND p.deleted_at IS NULL
+                       AND p.source_payload->'recommendationV2'->>'productVersion'=p.source_revision::text
                        AND p.is_sold_out IS NOT TRUE AND p.recommendable IS NOT FALSE,
-                       p.catalog_version<>n.catalog_version
+                       p.source_payload->'recommendationV2'->>'catalogVersion' IS DISTINCT FROM n.catalog_version
                   FROM preference.swipe_slot l JOIN preference.swipe_session h USING(session_id)
                   JOIN preference.recommendation_snapshot n ON n.snapshot_id=l.snapshot_id
                    AND n.session_id=h.session_id AND n.user_id=h.user_id AND n.session_generation=h.generation
@@ -95,16 +96,18 @@ public class SwipeRepository {
     public Optional<JsonNode> exposureEvidence(String product, String catalog) {
         return jdbc.query("""
                 SELECT jsonb_build_object(
-                    'catalogVersion',p.catalog_version,'dictionaryVersion',r.dictionary_version,
+                    'catalogVersion',r.catalog_version,'dictionaryVersion',r.dictionary_version,
                     'priceKrw',p.price_krw,'departmentId',p.department,'productTypeId',item->>'productTypeId',
                     'ingredientIds',item->'ingredientIds','safetyMetadataVersion',item->>'safetyMetadataVersion',
                     'attributeIds',COALESCE((SELECT jsonb_agg(attribute_id ORDER BY attribute_id)
                        FROM preference.product_attribute_snapshot a WHERE a.product_id=p.product_id
                        AND a.dictionary_version=r.dictionary_version),'[]'::jsonb))
                   FROM preference.product_snapshot p
-                  JOIN preference.catalog_replica_state r ON r.catalog_version=p.catalog_version
+                  JOIN preference.catalog_replica_state r
+                    ON r.catalog_version=p.source_payload->'recommendationV2'->>'catalogVersion'
                   CROSS JOIN LATERAL (SELECT p.source_payload->'recommendationV2' AS item) v
-                 WHERE p.product_id=? AND p.catalog_version=? AND p.deleted_at IS NULL
+                 WHERE p.product_id=? AND r.catalog_version=? AND p.deleted_at IS NULL
+                   AND item->>'productVersion'=p.source_revision::text
                    AND item->>'productId'=p.product_id AND item->>'safetyInfoStatus'='COMPLETE'
                 """, (rs, i) -> json.readTree(rs.getString(1)), product, catalog).stream().findFirst();
     }

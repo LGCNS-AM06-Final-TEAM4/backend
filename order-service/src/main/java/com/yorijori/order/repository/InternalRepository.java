@@ -41,7 +41,7 @@ public class InternalRepository {
                         String imageUrl, Integer servings, String situationCode, String orderGroupId) {}
 
     public record LineRow(String orderGroupId, String productId, String skuId, int quantity, String role,
-                          String productName, BigDecimal unitPrice, BigDecimal lineTotal) {}
+                          String productName, String imageUrl, BigDecimal unitPrice, BigDecimal lineTotal) {}
 
     /** 이 사용자의 결제 완료 구매 조합. ids가 있으면 그것만, shared가 있으면 공유한 것/안 한 것만. 결제 최신순. */
     public List<PcRow> findPurchased(String userId, Collection<String> ids, Boolean shared) {
@@ -76,7 +76,7 @@ public class InternalRepository {
         }
         return jdbc.sql("""
                         SELECT order_group_id, product_id, sku_id, quantity, role, product_name_snapshot,
-                               unit_price_krw, paid_line_total_krw
+                               image_url_snapshot, unit_price_krw, paid_line_total_krw
                           FROM order_line
                          WHERE order_group_id IN (:ids)
                          ORDER BY order_group_id, CASE role WHEN 'MAIN' THEN 0 ELSE 1 END, order_line_id
@@ -84,7 +84,8 @@ public class InternalRepository {
                 .param("ids", groupIds)
                 .query((rs, i) -> new LineRow(rs.getString("order_group_id"), rs.getString("product_id"),
                         rs.getString("sku_id"), rs.getInt("quantity"), rs.getString("role"),
-                        rs.getString("product_name_snapshot"), rs.getBigDecimal("unit_price_krw"),
+                        rs.getString("product_name_snapshot"), rs.getString("image_url_snapshot"),
+                        rs.getBigDecimal("unit_price_krw"),
                         rs.getBigDecimal("paid_line_total_krw")))
                 .list();
     }
@@ -151,25 +152,30 @@ public class InternalRepository {
 
     // ------------------------------------------------------------------ I05
 
-    public record SavedState(String savedCombinationId, boolean saved, long sourceVersion) {}
+    public record SavedState(String savedCombinationId, boolean saved, boolean deleted, long sourceVersion,
+                             OffsetDateTime savedStateAt) {}
 
     /**
      * 이 AI 조합으로 만든 사용자의 저장 조합. 7일 지난·삭제 상태인 임시 저장은 없는 것으로 본다(ORD-023과 같은 기준).
-     * 유일 제약이 없어(DB-30) 여러 행이면 가장 최근 수정한 것 [가정].
+     * 단 저장 여부를 바꾼 기록(saved_state_at)이 있는 삭제 행은 돌려준다: 사용자가 지운 조합이다 (#258).
+     * combination이 "삭제 뒤에 누른 저장이 아직 반영 전인지"를 savedStateAt과 비교해 판단할 수 있게.
+     * 살아 있는 행을 먼저, 유일 제약이 없어(DB-30) 여러 행이면 가장 최근 수정한 것 [가정].
      */
     public Optional<SavedState> findByCombination(String userId, String combinationId, OffsetDateTime draftSince) {
         return jdbc.sql("""
-                        SELECT saved_combination_id, is_saved, source_version
+                        SELECT saved_combination_id, is_saved, deleted_at IS NOT NULL AS deleted, source_version,
+                               saved_state_at
                           FROM saved_combination
                          WHERE user_id = :userId AND source_combination_id = :combinationId
-                           AND (is_saved OR saved_at >= :draftSince)
-                           AND deleted_at IS NULL
-                         ORDER BY updated_at DESC, saved_combination_id DESC
+                           AND ((deleted_at IS NULL AND (is_saved OR saved_at >= :draftSince))
+                                OR (deleted_at IS NOT NULL AND saved_state_at IS NOT NULL))
+                         ORDER BY (deleted_at IS NULL) DESC, updated_at DESC, saved_combination_id DESC
                          LIMIT 1
                         """)
                 .param("userId", userId).param("combinationId", combinationId).param("draftSince", draftSince)
                 .query((rs, i) -> new SavedState(rs.getString("saved_combination_id"), rs.getBoolean("is_saved"),
-                        rs.getLong("source_version")))
+                        rs.getBoolean("deleted"), rs.getLong("source_version"),
+                        rs.getObject("saved_state_at", OffsetDateTime.class)))
                 .optional();
     }
 }

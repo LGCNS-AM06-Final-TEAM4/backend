@@ -2,9 +2,15 @@ package com.yorijori.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.yorijori.common.security.TestJwtProperties;
+import com.yorijori.identity.client.GoogleOAuthClient;
+import com.yorijori.identity.client.OAuthUserInfo;
+import com.yorijori.identity.client.OnboardingStatusClient;
 import com.yorijori.identity.domain.AuthSession;
 import com.yorijori.identity.domain.OAuthProvider;
 import com.yorijori.identity.domain.SocialAccount;
@@ -18,6 +24,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -37,8 +44,10 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -62,6 +71,10 @@ class IdentityPostgresTest extends TestJwtProperties {
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
             .withUrlParam("currentSchema", "identity");
 
+    @MockitoBean
+    private GoogleOAuthClient google;
+    @MockitoBean
+    private OnboardingStatusClient onboardingStatusClient;
     @Autowired
     private Flyway flyway;
     @Autowired
@@ -82,6 +95,7 @@ class IdentityPostgresTest extends TestJwtProperties {
         sessions.deleteAll();
         socialAccounts.deleteAll();
         users.deleteAll();
+        given(google.provider()).willReturn(OAuthProvider.GOOGLE);
     }
 
     @Test
@@ -91,7 +105,25 @@ class IdentityPostgresTest extends TestJwtProperties {
                 .filter(Objects::nonNull)
                 .map(Object::toString)
                 .toList();
-        assertThat(versions).containsExactly("1", "2", "3");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5");
+    }
+
+    /** V5 전에는 사진 삭제가 실패해도 기록이 없었으므로, 사진이 있던 탈퇴 회원은 한 번 더 지우게 한다. */
+    @Test
+    void v5SchedulesImageDeleteForExistingWithdrawals() {
+        var config = Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                .schemas("v5check").defaultSchema("v5check");
+        config.target("4").load().migrate();
+        jdbc.execute("INSERT INTO v5check.user_account (user_id, nickname, profile_image_url, status) VALUES "
+                + "('photo', '사진있음', 'https://img/a.png', 'WITHDRAWN'), ('none', '사진없음', NULL, 'WITHDRAWN')");
+        jdbc.execute("INSERT INTO v5check.withdrawal_task (request_id, user_id) VALUES ('r1', 'photo'), ('r2', 'none')");
+
+        config.target("5").load().migrate();
+
+        assertThat(jdbc.queryForList("SELECT request_id, service_name, status, retry_count, "
+                + "next_retry_at <= now() AS due FROM v5check.withdrawal_ack")).containsExactly(Map.of(
+                "request_id", "r1", "service_name", "identity-service", "status", "PENDING", "retry_count", 0,
+                "due", true));
     }
 
     @Test
@@ -120,6 +152,30 @@ class IdentityPostgresTest extends TestJwtProperties {
                 .message().doesNotContain(hash);
 
         assertThat(output.getAll()).contains("duplicate key value").doesNotContain(subject, hash);
+    }
+
+    @Test
+    void concurrentFirstLoginsCreateOneUser() throws Exception {
+        int threads = 4;
+        CyclicBarrier barrier = new CyclicBarrier(threads);
+        given(google.fetchUser(anyString(), any())).willAnswer(invocation -> {
+            barrier.await();
+            return new OAuthUserInfo(OAuthProvider.GOOGLE, "sub-1", "홍길동");
+        });
+        Callable<Integer> task = () -> mockMvc.perform(post("/api/v1/auth/oauth/GOOGLE/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"authorizationCode\":\"code\",\"redirectUri\":\"http://localhost:5173/cb\"}"))
+                .andReturn().getResponse().getStatus();
+        var executor = Executors.newFixedThreadPool(threads);
+        try {
+            for (var future : executor.invokeAll(IntStream.range(0, threads).mapToObj(i -> task).toList())) {
+                assertThat(future.get()).isEqualTo(200);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        assertThat(users.count()).isEqualTo(1);
+        assertThat(sessions.count()).isEqualTo(threads);
     }
 
     @Test

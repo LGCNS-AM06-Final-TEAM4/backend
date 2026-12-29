@@ -39,10 +39,6 @@ import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
-import java.util.stream.IntStream;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -170,39 +166,6 @@ class AuthControllerTest extends TestJwtProperties {
                 .andExpect(jsonPath("$.data.user.nickname").value(matchesPattern("홍길동\\d{4}")));
     }
 
-    @Test
-    void concurrentFirstLoginsCreateOneUser() throws Exception {
-        int threads = 4;
-        CyclicBarrier barrier = new CyclicBarrier(threads);
-        given(google.fetchUser(anyString(), any())).willAnswer(invocation -> {
-            barrier.await();
-            return new OAuthUserInfo(OAuthProvider.GOOGLE, "sub-1", "홍길동");
-        });
-        Callable<Integer> task = () -> login("GOOGLE", BODY).andReturn().getResponse().getStatus();
-        var executor = Executors.newFixedThreadPool(threads);
-        try {
-            var futures = executor.invokeAll(IntStream.range(0, threads).mapToObj(i -> task).toList());
-            for (var future : futures) {
-                assertThat(future.get()).isEqualTo(200);
-            }
-        } finally {
-            executor.shutdownNow();
-        }
-        assertThat(users.count()).isEqualTo(1);
-        assertThat(sessions.count()).isEqualTo(threads);
-    }
-
-    @Test
-    void withdrawnUserCannotLogin() throws Exception {
-        login("GOOGLE", BODY).andExpect(status().isOk());
-        var user = users.findAll().get(0);
-        ReflectionTestUtils.setField(user, "status", UserStatus.WITHDRAWN);
-        users.save(user);
-
-        login("GOOGLE", BODY).andExpect(status().isUnauthorized());
-        assertThat(sessions.count()).isEqualTo(1);
-    }
-
     // 사용자가 구글 화면에서 취소하면 프론트는 이 API를 부르지 않는다. 인가 코드 없이 불려도 구글로 요청하지 않아야 한다
     @ParameterizedTest
     @ValueSource(strings = {
@@ -315,6 +278,63 @@ class AuthControllerTest extends TestJwtProperties {
     }
 
     @Test
+    void logoutRevokesSessionAndExpiresCookie() throws Exception {
+        String token = loginAndGetRefreshToken();
+
+        expectLoggedOut(logout(token));
+
+        assertThat(sessions.findAll()).singleElement()
+                .satisfies(s -> assertThat(s.getRevokedAt()).isCloseTo(Instant.now(), within(1, ChronoUnit.MINUTES)));
+        expectInvalidRefreshToken(refresh(token));
+    }
+
+    @Test
+    void logoutKeepsOtherSessionsOfSameUser() throws Exception {
+        String otherDevice = loginAndGetRefreshToken();
+        String thisDevice = loginAndGetRefreshToken();
+
+        expectLoggedOut(logout(thisDevice));
+
+        expectInvalidRefreshToken(refresh(thisDevice));
+        refresh(otherDevice).andExpect(status().isOk());
+    }
+
+    @Test
+    void logoutSucceedsWithoutUsableRefreshToken() throws Exception {
+        expectLoggedOut(mockMvc.perform(post("/api/v1/auth/logout").header("X-User-Id", "user-1")));
+        expectLoggedOut(logout(""));
+        expectLoggedOut(logout("forged-token"));
+
+        String token = loginAndGetRefreshToken();
+        updateOnlySession("expiresAt", Instant.now().minusSeconds(1));
+        expectLoggedOut(logout(token));
+    }
+
+    @Test
+    void repeatedLogoutKeepsFirstRevokedTime() throws Exception {
+        String token = loginAndGetRefreshToken();
+        Instant revokedAt = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.MILLIS);
+        updateOnlySession("revokedAt", revokedAt);
+
+        expectLoggedOut(logout(token));
+
+        assertThat(sessions.findAll()).singleElement()
+                .satisfies(s -> assertThat(s.getRevokedAt()).isEqualTo(revokedAt));
+    }
+
+    @Test
+    void logoutNeedsLogin() throws Exception {
+        String token = loginAndGetRefreshToken();
+
+        mockMvc.perform(post("/api/v1/auth/logout").cookie(new Cookie("refresh_token", token)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+
+        refresh(token).andExpect(status().isOk());
+    }
+
+    @Test
     void errorsFollowSpec() throws Exception {
         login("NAVER", BODY).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
@@ -343,8 +363,8 @@ class AuthControllerTest extends TestJwtProperties {
         mockMvc.perform(get("/api/v1/users/me").header("X-User-Id", " "))
                 .andExpect(status().isUnauthorized());
 
-        // 아직 컨트롤러가 없어 404
-        mockMvc.perform(get("/api/v1/users/me").header("X-User-Id", "user-1"))
+        // 헤더가 있으면 보안 설정을 통과한다. 없는 주소라 404
+        mockMvc.perform(get("/api/v1/users/unknown").header("X-User-Id", "user-1"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.error.code").value("ENDPOINT_NOT_FOUND"));
@@ -393,6 +413,20 @@ class AuthControllerTest extends TestJwtProperties {
 
     private ResultActions refresh(String refreshToken) throws Exception {
         return mockMvc.perform(post("/api/v1/auth/token/refresh").cookie(new Cookie("refresh_token", refreshToken)));
+    }
+
+    private ResultActions logout(String refreshToken) throws Exception {
+        return mockMvc.perform(post("/api/v1/auth/logout").header("X-User-Id", "user-1")
+                .cookie(new Cookie("refresh_token", refreshToken)));
+    }
+
+    private void expectLoggedOut(ResultActions result) throws Exception {
+        MockHttpServletResponse response = result.andExpect(status().isOk())
+                .andExpect(content().json("{\"success\":true,\"data\":null,\"error\":null}", JsonCompareMode.STRICT))
+                .andReturn().getResponse();
+        // 이름과 경로가 로그인 때와 같아야 브라우저가 쿠키를 지운다
+        assertThat(response.getHeader(HttpHeaders.SET_COOKIE)).startsWith("refresh_token=;")
+                .contains("HttpOnly", "Secure", "SameSite=Strict", "Path=/api/v1/auth", "Max-Age=0");
     }
 
     private void expectInvalidRefreshToken(ResultActions result) throws Exception {
