@@ -17,6 +17,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.api.common import Problem, ok
 from app.api.shopping import Config, User
+from app.schemas.openapi import error_response
 from app.services.stt_postprocess import postprocess_transcript
 from app.services.stt_service import (
     AudioTooLong,
@@ -32,7 +33,7 @@ from app.services.stt_service import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/ai-shopping", tags=["AI shopping"])
+router = APIRouter(prefix="/api/v1/ai-shopping", tags=["AI Shopping"])
 MAX_BYTES = 8 * 1024 * 1024
 AUDIO = ("audio/wav", "audio/x-wav", "audio/webm", "audio/mpeg", "audio/mp4", "audio/ogg")
 FORM = "multipart/form-data"
@@ -74,8 +75,25 @@ class VoiceResponse(BaseModel):
 
 
 BINARY = {"type": "string", "format": "binary"}
-CONTENT = {mime: {"schema": BINARY} for mime in AUDIO}
-CONTENT[FORM] = {"schema": {"type": "object", "required": ["file"], "properties": {"file": BINARY}}}
+CONTENT = {
+    FORM: {
+        "schema": {
+            "type": "object",
+            "required": ["file"],
+            "properties": {
+                "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": (
+                        "전사할 음성 파일 (audio/wav, audio/webm, audio/mpeg, audio/mp4, "
+                        "audio/ogg 지원, 최대 8 MiB / 60초)"
+                    ),
+                }
+            },
+        }
+    },
+    **{mime: {"schema": BINARY} for mime in AUDIO},
+}
 
 
 @lru_cache(maxsize=1)
@@ -249,15 +267,36 @@ async def _run_pipeline_with_slot(audio: bytes, cfg, release_slot) -> str:
 @router.post(
     "/transcriptions",
     response_model=VoiceResponse,
+    summary="STT 음성 파일 텍스트 전사",
+    description=(
+        "음성 파일(`multipart/form-data` `file` 필드 또는 raw `audio/*` 바이너리)을 받아 "
+        "CMB-001 입력용 한국어 발화 원문(`utterance`)으로 전사합니다. 최대 8 MiB / 60초까지 지원합니다."
+    ),
     openapi_extra={"requestBody": {"required": True, "content": CONTENT}},
     responses={
-        400: {"description": "Invalid or empty recording"},
-        401: {"description": "Login required"},
-        413: {"description": "Recording exceeds 8 MiB or 60 seconds"},
-        415: {"description": "Unsupported audio type"},
-        502: {"description": "Transcription failed"},
-        503: {"description": "Model disabled, unavailable, or busy"},
-        504: {"description": "Transcription timeout"},
+        400: error_response(
+            "빈 녹음, 손상된 오디오 또는 음성이 감지되지 않음",
+            "INVALID_AUDIO",
+            "invalid audio",
+        ),
+        401: error_response("인증 필요", "UNAUTHORIZED", "로그인이 필요합니다."),
+        413: error_response(
+            "파일 크기(8 MiB), 길이(60초) 또는 전사 결과(2,000자) 초과",
+            "AUDIO_TOO_LARGE",
+            "audio too large",
+        ),
+        415: error_response(
+            "지원하지 않는 오디오 MIME 타입",
+            "UNSUPPORTED_MEDIA_TYPE",
+            "unsupported media type",
+        ),
+        502: error_response("음성 전사 처리 실패", "STT_FAILED", "stt failed"),
+        503: error_response(
+            "STT 비활성화, 모델 미준비 또는 동시 요청 한도 초과",
+            "SERVICE_UNAVAILABLE",
+            "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+        ),
+        504: error_response("음성 전사 시간 초과", "STT_TIMEOUT", "stt timeout"),
     },
 )
 async def voice(request: Request, user: User, cfg: Config):

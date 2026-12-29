@@ -19,6 +19,7 @@ from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
+from app.schemas.openapi import OPENAPI_DESCRIPTION, OPENAPI_TAGS, install_openapi
 from app.services.combination_detail import DetailAssemblyError
 from app.services.combination_editor import CombinationError
 from app.services.event_publisher import publish_combination_outbox
@@ -60,6 +61,8 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="Yorijori Combination Service",
         version=app_settings.app_version if app_settings is not None else APP_VERSION,
+        description=OPENAPI_DESCRIPTION,
+        openapi_tags=OPENAPI_TAGS,
         lifespan=lifespan,
     )
     app.state.settings = app_settings
@@ -87,12 +90,22 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         record_http_request(request.method, path, response.status_code, duration)
         return response
 
-    @app.get("/health", response_model=HealthResponse, tags=["health"])
+    @app.get(
+        "/health",
+        response_model=HealthResponse,
+        tags=["Health"],
+        summary="서비스 기본 헬스 체크",
+    )
     async def health() -> HealthResponse:
         current_settings = app_settings or get_settings()
         return HealthResponse(status="UP", service=current_settings.app_name)
 
-    @app.get("/actuator/health", response_model=HealthResponse, tags=["health"])
+    @app.get(
+        "/actuator/health",
+        response_model=HealthResponse,
+        tags=["Health"],
+        summary="Actuator 호환 헬스 체크",
+    )
     async def actuator_health() -> HealthResponse:
         current_settings = app_settings or get_settings()
         return HealthResponse(status="UP", service=current_settings.app_name)
@@ -112,6 +125,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app.include_router(combination_internal_save_router)
     app.include_router(combination_generation_router)
     install_generation_jobs(app)
+    install_openapi(app)
     return app
 
 
