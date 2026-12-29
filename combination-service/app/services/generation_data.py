@@ -25,16 +25,18 @@ from app.services.allergens import (
     dish_allergen_codes,
     exclusion_codes,
     is_unnamed_cut,
+    label_codes,
     name_allergen_codes,
     names_animal,
     normalize_allergy_codes,
     product_has,
     term_in,
+    with_covered_foods,
 )
 from app.services.card_jobs import TYPES
 from app.services.combination_catalog import CatalogCandidateProvider
 from app.services.quantity_policy import CONTAINER, DEFAULT_POLICY, one_unit_allowed
-from app.services.situations import DISH_ENDING, DISH_KINDS, MADE_OF, find_situation
+from app.services.situations import DISH_ENDING, DISH_GROUPS, DISH_KINDS, MADE_OF, find_situation
 
 ID = Field(min_length=1, pattern=r"^\S(?:.*\S)?$")
 AMOUNT = r"^[0-9]+(?:\.[0-9]+)?$"
@@ -184,7 +186,8 @@ class GenerationData:
 
     def _blocked(self, excludes, allergens):
         """Ingredients that cannot be used under the conditions, and the products ruled out."""
-        terms, allergy_codes = excludes | allergens, normalize_allergy_codes(allergens)
+        excludes = with_covered_foods(excludes)
+        terms, allergy_codes = excludes | allergens, label_codes(excludes, allergens)
         excluded = exclusion_codes(excludes)
         codes = allergy_codes | excluded - NAME_ONLY_EXCLUSIONS
         said, name_codes = self._in_names(excludes, allergens)
@@ -206,7 +209,7 @@ class GenerationData:
     @staticmethod
     def _in_names(excludes, allergens):
         """What to look for in product names: the user's words and the codes they stand for."""
-        said = (excludes | allergens) - DIET_WORDS
+        said = (with_covered_foods(excludes) | allergens) - DIET_WORDS
         return said, normalize_allergy_codes(allergens) | exclusion_codes(excludes)
 
     def _dishes_out(self, excludes):
@@ -217,7 +220,7 @@ class GenerationData:
         }
 
     def _candidates(self, excludes, allergens, blocked, units):
-        terms = (excludes | allergens) - DIET_WORDS
+        terms = (with_covered_foods(excludes) | allergens) - DIET_WORDS
         codes = normalize_allergy_codes(allergens) | exclusion_codes(excludes)
         return [
             recipe for recipe in self.recipes
@@ -233,6 +236,11 @@ class GenerationData:
         ]
 
     def _for_dish(self, dish, recipes, turn):
+        if dish in DISH_GROUPS:
+            rows = self._from_menus(DISH_GROUPS[dish], recipes)
+            return self._turn(rows, turn) if rows else None
+        if len(dish) > 3 and dish.endswith("요리"):  # "전복 요리" is any dish named after 전복.
+            dish = dish.removesuffix("요리")
         named = [r for r in recipes if dish in compact(r.name)]
         ending = [r for r in named if compact(r.name).endswith(dish)]
         # "짜장면" means the plain one, and one without noodles only when nothing else is left.
@@ -257,12 +265,7 @@ class GenerationData:
         """Recipes that fit the situation, best first."""
         known = find_situation(situation)
         # A cake is never suggested on its own (autoPick), but a birthday asks for one.
-        options = [
-            [row for word in menu for row in self._for_menu(word, recipes)]
-            for menu in (known.menus if known else ())
-        ]
-        # One dish per entry first, then the next best of the same entries.
-        chosen = [row for place in zip_longest(*options) for row in place if row is not None]
+        chosen = self._from_menus(known.menus if known else (), recipes)
         if known and known.baking:  # A meal is no answer to "I want to bake".
             return chosen
         automatic = [
@@ -276,6 +279,11 @@ class GenerationData:
         }
         chosen += self._ranked(recipe for recipe in automatic if recipe.recipeId in pool)
         return chosen + self._ranked(automatic)
+
+    def _from_menus(self, menus, recipes):
+        """One dish per entry first, then the next best of the same entries."""
+        options = [[row for word in menu for row in self._for_menu(word, recipes)] for menu in menus]
+        return [row for place in zip_longest(*options) for row in place if row is not None]
 
     def _for_menu(self, word, recipes):
         """Recipes for a dish of the situation: the plain one, then the ones fit to be suggested."""
@@ -408,7 +416,7 @@ class GenerationData:
             "lineRoles": {row["lineId"]: "MAIN" for row in ingredients},
             "quantityPolicy": self.policy,
             "avoid": {
-                "allergenCodes": sorted(normalize_allergy_codes(allergens)),
+                "allergenCodes": sorted(label_codes(excludes, allergens)),
                 "terms": sorted(said),
                 "nameCodes": sorted(name_codes),
             },
