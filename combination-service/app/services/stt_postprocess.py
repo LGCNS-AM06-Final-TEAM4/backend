@@ -389,7 +389,9 @@ _POLARITY_SELF_CORRECT_RE = re.compile(
 )
 
 # Exclusion & contrast patterns.
-_EXCLUSION_CUE_RE = re.compile(r"(?<![가-힣])(?:빼(?!빼로|지\s*말)|제외(?!하지\s*말))")
+_EXCLUSION_CUE_RE = re.compile(
+    r"(?<![가-힣])(?:빼(?!빼로|지\s*말)|제외(?!하지\s*말)|피(?:해|하(?!지\s*말)|할))"
+)
 _MALGO_PHRASE_RE = re.compile(r"([가-힣A-Za-z0-9]+)\s*말고")
 
 PostProcessStatus = Literal["APPLIED", "UNCHANGED", "DISABLED", "FALLBACK", "GUARDRAIL_FALLBACK"]
