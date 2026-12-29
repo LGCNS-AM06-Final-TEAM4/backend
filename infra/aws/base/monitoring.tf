@@ -7,7 +7,8 @@
 #   한도는 태스크 정의 전체 64KB다 (지금 설정 파일은 모두 합쳐 약 9KB).
 # 지표는 태스크 안에만 둔다. 태스크를 끄면 사라진다.
 #
-# TODO(team): Grafana 화면을 보는 방법과 로그인을 정하지 않았다. 정할 때까지 밖에서 들어오는 규칙이 없고, 로그인할 수 있는 계정도 만들지 않는다.
+# 화면 보기: ECS Exec로 내 컴퓨터의 포트를 Grafana(3000)에 연결한다 (README "모니터링과 알림"). 들어오는 규칙은 없다.
+#   AWS 권한이 로그인을 대신한다. Grafana는 로그인 없이 보기 전용(Viewer)이고 관리자 계정을 만들지 않는다.
 
 locals {
   monitoring = var.monitoring_enabled
@@ -53,6 +54,9 @@ locals {
 
         GF_PATHS_PROVISIONING                      = "/tmp/provisioning"
         GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION = "true" # 기본 계정 admin/admin을 만들지 않는다
+        GF_AUTH_ANONYMOUS_ENABLED                  = "true" # 로그인 없이 연다. 닿는 길이 ECS Exec뿐이다
+        GF_AUTH_ANONYMOUS_ORG_ROLE                 = "Viewer"
+        GF_AUTH_DISABLE_LOGIN_FORM                 = "true"
         GF_PLUGINS_PREINSTALL_DISABLED             = "true" # 뜰 때 플러그인을 더 받지 않는다
         GF_ANALYTICS_REPORTING_ENABLED             = "false"
         GF_ANALYTICS_CHECK_FOR_UPDATES             = "false"
@@ -104,7 +108,40 @@ resource "aws_iam_role_policy" "monitoring" {
   policy = data.aws_iam_policy_document.monitoring[0].json
 }
 
-# ---------- 보안 그룹: 나가기만 한다. 들어오는 규칙은 화면을 보는 방법을 정한 뒤에 더한다 ----------
+# ---------- 태스크 역할 (ECS Exec가 쓰는 통로만. 다른 AWS 권한은 없다) ----------
+resource "aws_iam_role" "monitoring_task" {
+  count = local.monitoring ? 1 : 0
+
+  name               = "${var.name}-ecs-task-monitoring"
+  description        = "ECS task role for monitoring: ECS Exec channel only"
+  assume_role_policy = data.aws_iam_policy_document.ecs_task_execution_trust.json
+  tags               = { Service = "monitoring" }
+}
+
+data "aws_iam_policy_document" "monitoring_task" {
+  count = local.monitoring ? 1 : 0
+
+  statement {
+    sid = "EcsExecChannel"
+    actions = [
+      "ssmmessages:CreateControlChannel",
+      "ssmmessages:CreateDataChannel",
+      "ssmmessages:OpenControlChannel",
+      "ssmmessages:OpenDataChannel",
+    ]
+    resources = ["*"] # AWS 문서의 ECS Exec 정책과 같다
+  }
+}
+
+resource "aws_iam_role_policy" "monitoring_task" {
+  count = local.monitoring ? 1 : 0
+
+  name   = "ecs-exec"
+  role   = aws_iam_role.monitoring_task[0].id
+  policy = data.aws_iam_policy_document.monitoring_task[0].json
+}
+
+# ---------- 보안 그룹: 나가기만 한다. ECS Exec도 태스크가 밖으로 거는 연결이라 들어오는 규칙이 필요 없다 ----------
 resource "aws_security_group" "monitoring" {
   count = local.monitoring ? 1 : 0
 
@@ -156,6 +193,7 @@ resource "aws_ecs_task_definition" "monitoring" {
   cpu                      = local.ecs_reserved["monitoring"].cpu
   memory                   = local.ecs_reserved["monitoring"].memory
   execution_role_arn       = aws_iam_role.monitoring[0].arn
+  task_role_arn            = aws_iam_role.monitoring_task[0].arn
 
   runtime_platform {
     operating_system_family = "LINUX"
@@ -171,6 +209,8 @@ resource "aws_ecs_task_definition" "monitoring" {
       memory     = local.ecs_reserved["monitoring"].memory / length(local.monitoring_containers)
       entryPoint = ["sh", "-ec"]
       command    = [c.script]
+
+      linuxParameters = { initProcessEnabled = true } # ECS Exec가 남긴 프로세스를 정리한다 (AWS 권장)
 
       portMappings = [{ containerPort = c.port, protocol = "tcp" }]
       environment  = [for k in sort(keys(c.env)) : { name = k, value = c.env[k] }]
@@ -215,6 +255,9 @@ resource "aws_ecs_service" "monitoring" {
   desired_count   = 0
   launch_type     = "FARGATE"
 
+  # 이 서비스에만 켠다. 업무 서비스와 gateway에는 켜지 않는다
+  enable_execute_command = true
+
   network_configuration {
     subnets          = aws_subnet.app[*].id
     security_groups  = [aws_security_group.monitoring[0].id]
@@ -236,7 +279,7 @@ resource "aws_ecs_service" "monitoring" {
     ignore_changes = [desired_count]
   }
 
-  depends_on = [aws_route.app_nat, aws_iam_role_policy.monitoring]
+  depends_on = [aws_route.app_nat, aws_iam_role_policy.monitoring, aws_iam_role_policy.monitoring_task]
 
   tags = { Service = "monitoring" }
 }

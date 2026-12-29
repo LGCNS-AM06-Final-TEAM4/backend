@@ -335,7 +335,14 @@ WAF는 승인받아서 켜 두었어요(기록만). GuardDuty는 사용신청서
 | `monitoring_enabled` | Prometheus + Grafana 태스크(1 vCPU / 2GB, 0개로 시작) · 보안 그룹 · 로그 그룹 · 17:55 끄기 예약 | 태스크를 켠 동안 시간당 약 0.057달러 |
 | `alarms_enabled` | CloudWatch 알림 8개 · SNS 주제 · 이메일 구독 | 월 최대 약 0.7달러 (지표 10개까지 무료) |
 
-- **아직 정하지 않은 것**: AWS에서 Grafana 화면을 보는 방법과 로그인이에요. 정하기 전에는 들어오는 길도 계정도 없어서 켜도 화면을 볼 수 없어요.
+- **화면 보기**: ECS Exec로 내 컴퓨터의 포트를 Grafana에 연결해요. 밖에서 들어오는 길은 열지 않았고, AWS 권한이 있는 사람만 볼 수 있어요. 컴퓨터에 `session-manager-plugin`이 있어야 해요. 아래를 한 줄씩 실행하고 `http://localhost:3001/d/yorijori-services`를 열어요. 창을 닫거나 20분 동안 쓰지 않으면 끊겨요.
+
+  ```bash
+  TASK=$(aws ecs list-tasks --cluster yorijori-dev --service-name monitoring --query 'taskArns[0]' --output text)
+  RID=$(aws ecs describe-tasks --cluster yorijori-dev --tasks "$TASK" --query "tasks[0].containers[?name=='grafana'].runtimeId | [0]" --output text)
+  aws ssm start-session --target "ecs:yorijori-dev_${TASK##*/}_${RID}" --document-name AWS-StartPortForwardingSession --parameters '{"portNumber":["3000"],"localPortNumber":["3001"]}'
+  ```
+- **화면을 볼 수 있는 권한은 컨테이너 안에 root로 들어갈 수도 있어요.** 필요한 사람에게만 줘요. ECS Exec는 `monitoring` 서비스에만 켜져 있고, 이 태스크에는 비밀값이 없어요.
 - `monitoring_enabled`를 켜면 Java 서비스의 태스크 정의 7개가 새로 등록돼서 plan에 `7 to destroy`가 나와요. 옛 태스크 정의를 새것으로 바꾸는 것이라 정상이에요. 다른 것이 지워지면 멈춰요. `apply` 뒤에 deploy.yml을 `all`로 돌려야 지표 주소가 열려요.
 - 모니터링 태스크는 `morning-up`이 켜지 않아요. 필요한 날 인프라 담당이 ECS 콘솔에서 `monitoring` 서비스를 1로 바꾸고, 17:55에 EventBridge가 꺼요. 켜 둔 채로 `night-down`을 손으로 돌리면 남은 태스크가 있다고 실패하니 먼저 0으로 바꿔요.
 - 알림 이메일은 저장소에 적지 않아요. `base/alarm.auto.tfvars`(git이 무시함)에 `alarm_email = "주소"`를 적어요. 이 파일이 없는 컴퓨터에서 `apply`하면 구독이 지워지니, `apply`하는 사람 모두가 가지고 있어야 해요. 처음 온 확인 메일의 링크를 눌러야 알림을 받아요.
