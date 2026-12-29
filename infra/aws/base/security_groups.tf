@@ -16,7 +16,7 @@ locals {
     "catalog-service"     = ["gateway", "order-service", "preference-service", "combination-service"]
     "preference-service"  = ["gateway", "identity-service", "catalog-service"] # combination은 HOUSEHOLD_*_URL을 넣을 때 더한다
     "combination-service" = ["gateway", "order-service"]
-    "order-service"       = ["gateway", "combination-service"]
+    "order-service"       = ["gateway", "combination-service", "community-service"] # community는 피드 게시(3.6.7, 3.6.9)에서 ORD-I02 · I04를 부른다
     "community-service"   = ["gateway", "order-service"]
   }
 
