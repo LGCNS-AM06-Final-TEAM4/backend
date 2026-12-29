@@ -364,8 +364,9 @@ def allergy_items(word):
 # Only right after the allergy, about the same food, and with another allergy instead: "새우 알러지고
 # 나는 새우 괜찮아" is about two people.
 TAKEN_BACK = re.compile(
-    rf"(?<![가-힣])({ALLERGY_NAME})\s*{ALLERGY}[^가-힣]*(?:(?:아니|아차|아|참)[^가-힣]+)*"
-    rf"\1(?:은|는)?\s*(?:괜찮|아니)[가-힣]*[^가-힣]*(?={ALLERGY_NAME}\s*{ALLERGY})"
+    rf"(?<![가-힣])({ALLERGY_NAME})\s*{ALLERGY}(?:인데|이?야|이?에요|예요|이?요)?(?![가-힣])[^가-힣]*"
+    r"(?:(?:아니|아차|아|참)[^가-힣]+)*"
+    rf"\1(?:은|는)?\s*(?:괜찮|아니)[가-힣]*[^가-힣]*(?:대신[^가-힣]+)?(?={ALLERGY_NAME}\s*{ALLERGY}(?!도))"
 )
 
 
