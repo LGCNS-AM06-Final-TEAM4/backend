@@ -926,7 +926,8 @@ def test_postgres_confirm_412_conflict_preserves_dirty_count_and_blocks_hijack(
             assert claim is not None
             assert claim.request_id == req_a
             assert claim.fingerprint["headcount"] == 5
-            assert claim.fingerprint["version"] == "v2"
+            assert claim.fingerprint["version"] == "v1"
+            assert claim.fingerprint["conflicted"] is True
             assert claim.fingerprint["save_default"] is True
             assert claim.fingerprint["base_state_hash"]
 
@@ -939,21 +940,39 @@ def test_postgres_confirm_412_conflict_preserves_dirty_count_and_blocks_hijack(
         assert hijack.json()["error"]["code"] == "COMMAND_PAYLOAD_MISMATCH"
         assert len(patch_calls) == 1
 
-        retried = client.patch(path_a + "/conditions", json=body, headers={"Idempotency-Key": key})
-        assert retried.status_code == 200
-        assert retried.json()["data"]["status"] == "CONFIRMED"
-        assert retried.json()["data"]["defaultHeadcount"] == 5
+        retried_same_key = client.patch(
+            path_a + "/conditions", json=body, headers={"Idempotency-Key": key}
+        )
+        assert retried_same_key.status_code == 409
+        assert retried_same_key.json()["error"]["code"] == "VERSION_CONFLICT"
+        assert len(patch_calls) == 1
+        with pg_repo.sessions() as db:
+            assert db.get(Command, ("test-user", key)) is None
+            claim = db.get(CommandClaim, ("test-user", key))
+            assert claim is not None
+            assert claim.fingerprint["version"] == "v1"
+            assert claim.fingerprint["conflicted"] is True
+
+        new_key = str(uuid4())
+        reconfirmed = client.patch(
+            path_a + "/conditions", json=body, headers={"Idempotency-Key": new_key}
+        )
+        assert reconfirmed.status_code == 200
+        assert reconfirmed.json()["data"]["status"] == "CONFIRMED"
+        assert reconfirmed.json()["data"]["defaultHeadcount"] == 5
         assert patch_calls == [
             (key, "v1", {"headcount": 5}),
-            (key, "v2", {"headcount": 5}),
+            (new_key, "v2", {"headcount": 5}),
         ]
         with pg_repo.sessions() as db:
-            assert db.get(CommandClaim, ("test-user", key)) is None
-            assert db.get(Command, ("test-user", key)) is not None
+            assert db.get(CommandClaim, ("test-user", new_key)) is None
+            assert db.get(Command, ("test-user", new_key)) is not None
 
-        replayed = client.patch(path_a + "/conditions", json=body, headers={"Idempotency-Key": key})
+        replayed = client.patch(
+            path_a + "/conditions", json=body, headers={"Idempotency-Key": new_key}
+        )
         assert replayed.status_code == 200
-        assert replayed.json() == retried.json()
+        assert replayed.json() == reconfirmed.json()
         assert len(patch_calls) == 2
 
         conflict_c = client.patch(
@@ -1400,7 +1419,7 @@ def test_postgres_confirm_retry_does_not_overwrite_newer_confirmed_headcount(
 def test_postgres_confirm_409_refresh_failure_persists_version_before_next_patch(
     pg_repo, monkeypatch
 ):
-    """P1-1 on PostgreSQL: after 409 refresh fails (version=None), retry persists v2 before PATCH."""
+    """On PostgreSQL: after 409 refresh fails, same key stays 409 and new key persists v2 before PATCH."""
     import httpx
 
     from app.services import household
@@ -1452,33 +1471,44 @@ def test_postgres_confirm_409_refresh_failure_persists_version_before_next_patch
 
     with TestClient(app, headers={"X-User-Id": "test-user"}) as client:
         path = create(client, "집들이 2명")
-        key = str(uuid4())
+        req_id = path.rsplit("/", 1)[1]
+        key1 = str(uuid4())
+        key2 = str(uuid4())
         body = {"confirm": True, "saveHeadcountAsDefault": True}
 
-        r1 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key})
+        r1 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key1})
         assert r1.status_code == 409
         with pg_repo.sessions() as db:
-            claim = db.get(CommandClaim, ("test-user", key))
-            assert claim is not None and claim.fingerprint["version"] is None
+            assert db.get(Shopping, req_id).payload["_version"] is None
+            claim1 = db.get(CommandClaim, ("test-user", key1))
+            assert claim1 is not None
+            assert claim1.fingerprint["version"] == "v1"
+            assert claim1.fingerprint["conflicted"] is True
 
-        r2 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key})
+        r1_retry = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key1})
+        assert r1_retry.status_code == 409
+        assert r1_retry.json()["error"]["code"] == "VERSION_CONFLICT"
+        assert state["get_calls"] == 2
+        assert len(patch_calls) == 1
+
+        r2 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key2})
         assert r2.status_code == 503
         with pg_repo.sessions() as db:
-            claim = db.get(CommandClaim, ("test-user", key))
-            assert claim is not None and claim.fingerprint["version"] == "v2"
+            claim2 = db.get(CommandClaim, ("test-user", key2))
+            assert claim2 is not None and claim2.fingerprint["version"] == "v2"
 
-        r3 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key})
+        r3 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key2})
         assert r3.status_code == 200
         assert state["get_calls"] == 3
         assert patch_calls == [
-            (key, "v1", {"headcount": 2}),
-            (key, "v2", {"headcount": 2}),
-            (key, "v2", {"headcount": 2}),
+            (key1, "v1", {"headcount": 2}),
+            (key2, "v2", {"headcount": 2}),
+            (key2, "v2", {"headcount": 2}),
         ]
 
     with pg_repo.sessions() as db:
-        assert db.get(CommandClaim, ("test-user", key)) is None
-        assert db.get(Command, ("test-user", key)) is not None
+        assert db.get(CommandClaim, ("test-user", key2)) is None
+        assert db.get(Command, ("test-user", key2)) is not None
 
 
 def test_postgres_confirm_retry_blocks_aba_overwrite_via_base_revision(pg_repo, monkeypatch):
@@ -1576,3 +1606,177 @@ def test_postgres_confirm_opaque_version_token_updates_when_sent_version_matches
         row = db.get(Shopping, req_id)
         assert row.payload["_version"] == "a-new"
         assert row.payload["defaultHeadcount"] == 2
+
+
+def test_postgres_confirm_conflicted_claim_retry_cannot_overwrite_newer_preference_headcount(
+    pg_repo, monkeypatch
+):
+    """PR #311 review on PostgreSQL: A(503, 2, v1) -> B(200, 5, v2) -> A retries stay 409."""
+    import httpx
+
+    from app.services import household
+
+    app = _pg_shopping_app(pg_repo)
+    app.state.settings.internal_key = "test-internal"
+    app.state.settings.household_read_url = "https://pref/{userId}"
+    app.state.settings.household_write_url = "https://pref/{userId}/household-size"
+
+    pref_state = {"headcount": 3, "version": "v1"}
+    size_map = {1: "ONE", 2: "TWO", 3: "THREE_FOUR", 5: "FIVE_PLUS"}
+    patch_calls = []
+
+    def fake_get(url, headers, timeout):
+        return httpx.Response(
+            200,
+            json={"onboarding": {"answers": {"householdSize": size_map[pref_state["headcount"]]}}},
+            headers={"Preference-Profile-Version": pref_state["version"]},
+            request=httpx.Request("GET", url),
+        )
+
+    def fake_patch(url, headers, json, timeout):
+        key = headers["Idempotency-Key"]
+        if_ver = headers["If-Preference-Profile-Version"]
+        patch_calls.append((key, if_ver, json))
+        if len(patch_calls) == 1:
+            raise httpx.ReadTimeout("request A timed out before Preference mutation")
+        if if_ver != pref_state["version"]:
+            return httpx.Response(412, request=httpx.Request("PATCH", url))
+        pref_state["headcount"] = json["headcount"]
+        pref_state["version"] = f"v{int(pref_state['version'][1:]) + 1}"
+        return httpx.Response(
+            204,
+            headers={"Preference-Profile-Version": pref_state["version"]},
+            request=httpx.Request("PATCH", url),
+        )
+
+    monkeypatch.setattr(household.httpx, "get", fake_get)
+    monkeypatch.setattr(household.httpx, "patch", fake_patch)
+
+    with TestClient(app, headers={"X-User-Id": "test-user"}) as client:
+        path = create(client, "집들이 3명")
+        req_id = path.rsplit("/", 1)[1]
+        key_a = str(uuid4())
+        key_b = str(uuid4())
+        key_c = str(uuid4())
+        body_a = {"headcount": 2, "confirm": True, "saveHeadcountAsDefault": True}
+        body_b = {"headcount": 5, "confirm": True, "saveHeadcountAsDefault": True}
+
+        # 1) Request A (2, v1) times out before Preference updates.
+        res_a1 = client.patch(path + "/conditions", json=body_a, headers={"Idempotency-Key": key_a})
+        assert res_a1.status_code == 503
+        assert pref_state == {"headcount": 3, "version": "v1"}
+
+        # 2) Request B (5, v1) succeeds -> local 5, Preference 5 (v2).
+        res_b = client.patch(path + "/conditions", json=body_b, headers={"Idempotency-Key": key_b})
+        assert res_b.status_code == 200
+        assert res_b.json()["data"]["conditions"]["headcount"] == 5
+        assert res_b.json()["data"]["defaultHeadcount"] == 5
+        assert pref_state == {"headcount": 5, "version": "v2"}
+
+        # 3) Request A 1st retry sends v1 -> 412 -> 409 VERSION_CONFLICT.
+        res_a2 = client.patch(path + "/conditions", json=body_a, headers={"Idempotency-Key": key_a})
+        assert res_a2.status_code == 409
+        assert res_a2.json()["error"]["code"] == "VERSION_CONFLICT"
+        assert pref_state == {"headcount": 5, "version": "v2"}
+        with pg_repo.sessions() as db:
+            claim_a = db.get(CommandClaim, ("test-user", key_a))
+            assert claim_a is not None
+            assert claim_a.fingerprint["version"] == "v1"
+            assert claim_a.fingerprint["conflicted"] is True
+            row = db.get(Shopping, req_id)
+            assert row.payload["conditions"]["headcount"] == 5
+            assert row.payload["defaultHeadcount"] == 5
+            assert row.payload["_version"] == "v2"
+
+        # 4) Request A 2nd retry immediately returns 409 with zero extra Preference calls.
+        res_a3 = client.patch(path + "/conditions", json=body_a, headers={"Idempotency-Key": key_a})
+        assert res_a3.status_code == 409
+        assert res_a3.json()["error"]["code"] == "VERSION_CONFLICT"
+        assert len(patch_calls) == 3
+        assert pref_state == {"headcount": 5, "version": "v2"}
+        current = client.get(path).json()["data"]
+        assert current["status"] == "CONFIRMED"
+        assert current["conditions"]["headcount"] == 5
+        assert current["defaultHeadcount"] == 5
+
+        hijack = client.patch(path + "/conditions", json=body_b, headers={"Idempotency-Key": key_a})
+        assert hijack.status_code == 422
+        assert hijack.json()["error"]["code"] == "COMMAND_PAYLOAD_MISMATCH"
+        assert len(patch_calls) == 3
+
+        # 5) User confirms with a fresh key_c against latest v2 -> v3.
+        res_c = client.patch(path + "/conditions", json=body_a, headers={"Idempotency-Key": key_c})
+        assert res_c.status_code == 200
+        assert res_c.json()["data"]["status"] == "CONFIRMED"
+        assert res_c.json()["data"]["conditions"]["headcount"] == 2
+        assert res_c.json()["data"]["defaultHeadcount"] == 2
+        assert pref_state == {"headcount": 2, "version": "v3"}
+        assert patch_calls == [
+            (key_a, "v1", {"headcount": 2}),
+            (key_b, "v1", {"headcount": 5}),
+            (key_a, "v1", {"headcount": 2}),
+            (key_c, "v2", {"headcount": 2}),
+        ]
+
+
+def test_postgres_command_lock_scopes_57014_to_lock_acquisition_only(pg_repo):
+    """57014 inside command_lock body propagates as OperationalError, while lock waits map to 503."""
+    from sqlalchemy.exc import OperationalError
+
+    from app.api.shopping import command_lock, owned
+
+    bind = pg_repo.sessions.kw["bind"]
+    with bind.connect() as conn:
+        schema = conn.scalar(text("SELECT current_schema()"))
+
+    timeout_engine = create_engine(
+        bind.url,
+        connect_args={"options": f"-csearch_path={schema} -cstatement_timeout=100ms"},
+    )
+    timeout_sessions = sessionmaker(bind=timeout_engine, expire_on_commit=False)
+
+    req_id = str(uuid4())
+    with pg_repo.sessions.begin() as db:
+        db.add(
+            Shopping(
+                id=req_id,
+                owner="test-user",
+                payload={"status": "EXTRACTED", "conditions": {"situation": "집들이", "headcount": 2}},
+                expires=time() + 600,
+            )
+        )
+
+    try:
+        # 1) Slow query inside command_lock body must NOT be converted to 503.
+        with (
+            timeout_sessions() as db,
+            pytest.raises(OperationalError) as exc_info,
+            command_lock(db, "test-user", str(uuid4())),
+        ):
+            db.execute(text("SELECT pg_sleep(0.3)"))
+        cause = getattr(exc_info.value, "orig", None)
+        sqlstate = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+        assert sqlstate == "57014"
+
+        # 2) Row-lock wait in owned(..., lock=True) DOES map 57014 to 503 SERVICE_UNAVAILABLE.
+        locked, release = Event(), Event()
+
+        def hold_row():
+            with pg_repo.sessions.begin() as holder_db:
+                holder_db.get(Shopping, req_id, with_for_update=True)
+                locked.set()
+                assert release.wait(10)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            holder = pool.submit(hold_row)
+            assert locked.wait(10)
+            try:
+                with timeout_sessions() as waiter_db, pytest.raises(Problem) as problem_info:
+                    owned(waiter_db, req_id, "test-user", lock=True)
+                assert problem_info.value.status == 503
+                assert problem_info.value.code == "SERVICE_UNAVAILABLE"
+            finally:
+                release.set()
+                holder.result(10)
+    finally:
+        timeout_engine.dispose()

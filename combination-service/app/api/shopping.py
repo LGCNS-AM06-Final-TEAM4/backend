@@ -76,17 +76,18 @@ def command_lock(db: Session, user: str, key: str | None):
     if bind.dialect.name == "postgresql":
         k1, k2 = command_lock_keys(user, key)
         try:
-            db.execute(
-                text("SELECT pg_advisory_xact_lock(CAST(:k1 AS integer), CAST(:k2 AS integer))"),
-                {"k1": k1, "k2": k2},
-            )
+            try:
+                db.execute(
+                    text("SELECT pg_advisory_xact_lock(CAST(:k1 AS integer), CAST(:k2 AS integer))"),
+                    {"k1": k1, "k2": k2},
+                )
+            except OperationalError as exc:
+                if db.in_transaction():
+                    db.rollback()
+                if _is_lock_timeout(exc):
+                    raise Problem(503, "SERVICE_UNAVAILABLE") from None
+                raise
             yield
-        except OperationalError as exc:
-            if db.in_transaction():
-                db.rollback()
-            if _is_lock_timeout(exc):
-                raise Problem(503, "SERVICE_UNAVAILABLE") from None
-            raise
         finally:
             if db.in_transaction():
                 db.rollback()
@@ -117,12 +118,19 @@ def command_lock(db: Session, user: str, key: str | None):
 
 
 def owned(db, rid, user, lock=False):
-    row = db.get(
-        Shopping,
-        str(rid),
-        with_for_update=lock,
-        populate_existing=lock,
-    )
+    try:
+        row = db.get(
+            Shopping,
+            str(rid),
+            with_for_update=lock,
+            populate_existing=lock,
+        )
+    except OperationalError as exc:
+        if lock and _is_lock_timeout(exc):
+            if db.in_transaction():
+                db.rollback()
+            raise Problem(503, "SERVICE_UNAVAILABLE") from None
+        raise
     if not row or row.expires <= time():
         raise Problem(404, "REQUEST_NOT_FOUND")
     if row.owner != user:
@@ -149,6 +157,8 @@ def check_claim(db, user, key, rid, body):
     claim = db.get(CommandClaim, (user, key), populate_existing=True)
     if claim and (claim.request_id != str(rid) or claim.body != body):
         raise Problem(422, "COMMAND_PAYLOAD_MISMATCH")
+    if claim and claim.fingerprint.get("conflicted") is True:
+        raise Problem(409, "VERSION_CONFLICT")
     return claim
 
 
@@ -174,6 +184,8 @@ def persist_claim(db: Session, user: str, key: str, rid: str, body: dict, finger
         if existing is not None:
             if existing.request_id != rid or existing.body != body:
                 raise Problem(422, "COMMAND_PAYLOAD_MISMATCH") from None
+            if existing.fingerprint.get("conflicted") is True:
+                raise Problem(409, "VERSION_CONFLICT") from None
             return
         if replay(db, user, key, rid, body) is not None:
             return
@@ -348,7 +360,7 @@ def patch(requestId: UUID, body: Change, request: Request, user: User, db: DB, c
                         row.payload = p
                         claim.fingerprint = {
                             **claim.fingerprint,
-                            "version": p["_version"],
+                            "conflicted": True,
                         }
                         commit(db)
                     raise

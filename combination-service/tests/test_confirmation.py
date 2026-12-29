@@ -399,7 +399,8 @@ def test_sqlite_preference_412_preserves_dirty_count_and_claim(threaded_shopping
         assert claim is not None
         assert claim.request_id == req_a
         assert claim.fingerprint["headcount"] == 5
-        assert claim.fingerprint["version"] == "v2"
+        assert claim.fingerprint["version"] == "v1"
+        assert claim.fingerprint["conflicted"] is True
         assert claim.fingerprint["save_default"] is True
         assert claim.fingerprint["base_state_hash"]
 
@@ -413,23 +414,40 @@ def test_sqlite_preference_412_preserves_dirty_count_and_claim(threaded_shopping
     assert hijack.json()["error"]["code"] == "COMMAND_PAYLOAD_MISMATCH"
     assert len(patch_calls) == 1
 
-    # Retrying the exact same request succeeds with refreshed version v2 and cleans up claim.
-    retried = client.patch(path_a + "/conditions", json=body, headers={"Idempotency-Key": key})
-    assert retried.status_code == 200
-    assert retried.json()["data"]["status"] == "CONFIRMED"
-    assert retried.json()["data"]["defaultHeadcount"] == 5
+    # Retrying the conflicted key must keep returning 409 without calling Preference again.
+    retried_same_key = client.patch(
+        path_a + "/conditions", json=body, headers={"Idempotency-Key": key}
+    )
+    assert retried_same_key.status_code == 409
+    assert retried_same_key.json()["error"]["code"] == "VERSION_CONFLICT"
+    assert len(patch_calls) == 1
+    with sessions() as db:
+        assert db.get(Command, ("user-a", key)) is None
+        claim = db.get(CommandClaim, ("user-a", key))
+        assert claim is not None
+        assert claim.fingerprint["version"] == "v1"
+        assert claim.fingerprint["conflicted"] is True
+
+    # Confirming with a fresh Idempotency-Key succeeds with refreshed version v2.
+    new_key = str(uuid4())
+    reconfirmed = client.patch(
+        path_a + "/conditions", json=body, headers={"Idempotency-Key": new_key}
+    )
+    assert reconfirmed.status_code == 200
+    assert reconfirmed.json()["data"]["status"] == "CONFIRMED"
+    assert reconfirmed.json()["data"]["defaultHeadcount"] == 5
     assert patch_calls == [
         (key, "v1", {"headcount": 5}),
-        (key, "v2", {"headcount": 5}),
+        (new_key, "v2", {"headcount": 5}),
     ]
     with sessions() as db:
-        assert db.get(CommandClaim, ("user-a", key)) is None
-        assert db.get(Command, ("user-a", key)) is not None
+        assert db.get(CommandClaim, ("user-a", new_key)) is None
+        assert db.get(Command, ("user-a", new_key)) is not None
 
-    # Replaying after success returns cached response with no extra Preference call.
-    replayed = client.patch(path_a + "/conditions", json=body, headers={"Idempotency-Key": key})
+    # Replaying the new key after success returns cached response with no extra Preference call.
+    replayed = client.patch(path_a + "/conditions", json=body, headers={"Idempotency-Key": new_key})
     assert replayed.status_code == 200
-    assert replayed.json() == retried.json()
+    assert replayed.json() == reconfirmed.json()
     assert len(patch_calls) == 2
 
     # On req_c, a failed 409 headcount confirm must not dirty_count=True blocking an unkeyed confirm.
@@ -810,7 +828,7 @@ def test_sqlite_retry_does_not_overwrite_newer_confirmed_headcount(
 def test_sqlite_409_refresh_failure_persists_version_before_next_patch(
     threaded_shopping, monkeypatch
 ):
-    """P1-1: after 409 refresh fails (claim version=None), retry persists v2 before PATCH."""
+    """After 409 refresh fails (payload _version=None), same key stays 409 and new key persists v2."""
     client, sessions = threaded_shopping
     cfg = client.app.state.settings
     cfg.internal_key = "test-internal"
@@ -830,7 +848,7 @@ def test_sqlite_409_refresh_failure_persists_version_before_next_patch(
                 request=httpx.Request("GET", url),
             )
         if state["get_calls"] == 2:
-            # Refresh during 409 recovery fails -> claim.fingerprint["version"] becomes None.
+            # Refresh during 409 recovery fails -> row.payload["_version"] becomes None.
             raise httpx.ReadTimeout("refresh failed during 409")
         return httpx.Response(
             200,
@@ -860,35 +878,47 @@ def test_sqlite_409_refresh_failure_persists_version_before_next_patch(
     monkeypatch.setattr(household.httpx, "patch", fake_patch)
 
     path = create(client, "집들이 2명")
-    key = str(uuid4())
+    req_id = path.rsplit("/", 1)[1]
+    key1 = str(uuid4())
+    key2 = str(uuid4())
     body = {"confirm": True, "saveHeadcountAsDefault": True}
 
-    # 1st attempt: 412->409, refresh GET fails so claim version becomes None.
-    r1 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key})
+    # 1st attempt: 412->409, refresh GET fails -> payload _version=None, claim1 keeps v1 + conflicted.
+    r1 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key1})
     assert r1.status_code == 409
     with sessions() as db:
-        claim = db.get(CommandClaim, ("user-a", key))
-        assert claim is not None and claim.fingerprint["version"] is None
+        assert db.get(Shopping, req_id).payload["_version"] is None
+        claim1 = db.get(CommandClaim, ("user-a", key1))
+        assert claim1 is not None
+        assert claim1.fingerprint["version"] == "v1"
+        assert claim1.fingerprint["conflicted"] is True
 
-    # 2nd attempt: resolves v2 via GET, persists v2 into claim, then PATCH(v2) times out (503).
-    r2 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key})
+    # Retrying conflicted key1 stays 409 with zero extra Preference GET/PATCH calls.
+    r1_retry = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key1})
+    assert r1_retry.status_code == 409
+    assert r1_retry.json()["error"]["code"] == "VERSION_CONFLICT"
+    assert state["get_calls"] == 2
+    assert len(patch_calls) == 1
+
+    # Fresh key2 resolves v2 via GET, persists v2 into claim2, then PATCH(v2) times out (503).
+    r2 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key2})
     assert r2.status_code == 503
     with sessions() as db:
-        claim = db.get(CommandClaim, ("user-a", key))
-        assert claim is not None and claim.fingerprint["version"] == "v2"
+        claim2 = db.get(CommandClaim, ("user-a", key2))
+        assert claim2 is not None and claim2.fingerprint["version"] == "v2"
 
-    # 3rd attempt: must resend persisted v2 without another GET (even though server is now v3).
-    r3 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key})
+    # Retrying key2 must resend persisted v2 without another GET (even though server is now v3).
+    r3 = client.patch(path + "/conditions", json=body, headers={"Idempotency-Key": key2})
     assert r3.status_code == 200
     assert state["get_calls"] == 3
     assert patch_calls == [
-        (key, "v1", {"headcount": 2}),
-        (key, "v2", {"headcount": 2}),
-        (key, "v2", {"headcount": 2}),
+        (key1, "v1", {"headcount": 2}),
+        (key2, "v2", {"headcount": 2}),
+        (key2, "v2", {"headcount": 2}),
     ]
     with sessions() as db:
-        assert db.get(CommandClaim, ("user-a", key)) is None
-        assert db.get(Command, ("user-a", key)) is not None
+        assert db.get(CommandClaim, ("user-a", key2)) is None
+        assert db.get(Command, ("user-a", key2)) is not None
     assert not _local_locks
 
 
@@ -975,4 +1005,114 @@ def test_sqlite_opaque_version_token_updates_when_sent_version_matches(
         row = db.get(Shopping, req_id)
         assert row.payload["_version"] == "a-new"
         assert row.payload["defaultHeadcount"] == 2
+    assert not _local_locks
+
+
+def test_sqlite_conflicted_claim_retry_cannot_overwrite_newer_preference_headcount(
+    threaded_shopping, monkeypatch
+):
+    """PR #311 review: A(503, 2, v1) -> B(200, 5, v2) -> A retry(409) -> A 2nd retry(409, no PATCH)."""
+    client, sessions = threaded_shopping
+    cfg = client.app.state.settings
+    cfg.internal_key = "test-internal"
+    cfg.household_read_url = "https://pref/{userId}"
+    cfg.household_write_url = "https://pref/{userId}/household-size"
+
+    pref_state = {"headcount": 3, "version": "v1"}
+    size_map = {1: "ONE", 2: "TWO", 3: "THREE_FOUR", 5: "FIVE_PLUS"}
+    patch_calls = []
+
+    def fake_get(url, headers, timeout):
+        return httpx.Response(
+            200,
+            json={"onboarding": {"answers": {"householdSize": size_map[pref_state["headcount"]]}}},
+            headers={"Preference-Profile-Version": pref_state["version"]},
+            request=httpx.Request("GET", url),
+        )
+
+    def fake_patch(url, headers, json, timeout):
+        key = headers["Idempotency-Key"]
+        if_ver = headers["If-Preference-Profile-Version"]
+        patch_calls.append((key, if_ver, json))
+        if len(patch_calls) == 1:
+            # Request A times out before Preference applies it.
+            raise httpx.ReadTimeout("request A timed out before Preference mutation")
+        if if_ver != pref_state["version"]:
+            return httpx.Response(412, request=httpx.Request("PATCH", url))
+        pref_state["headcount"] = json["headcount"]
+        pref_state["version"] = f"v{int(pref_state['version'][1:]) + 1}"
+        return httpx.Response(
+            204,
+            headers={"Preference-Profile-Version": pref_state["version"]},
+            request=httpx.Request("PATCH", url),
+        )
+
+    monkeypatch.setattr(household.httpx, "get", fake_get)
+    monkeypatch.setattr(household.httpx, "patch", fake_patch)
+
+    path = create(client, "집들이 3명")
+    req_id = path.rsplit("/", 1)[1]
+    key_a = str(uuid4())
+    key_b = str(uuid4())
+    key_c = str(uuid4())
+    body_a = {"headcount": 2, "confirm": True, "saveHeadcountAsDefault": True}
+    body_b = {"headcount": 5, "confirm": True, "saveHeadcountAsDefault": True}
+
+    # 1) Request A (2, v1) times out without updating Preference.
+    res_a1 = client.patch(path + "/conditions", json=body_a, headers={"Idempotency-Key": key_a})
+    assert res_a1.status_code == 503
+    assert pref_state == {"headcount": 3, "version": "v1"}
+
+    # 2) Request B (5, v1) succeeds -> local 5, Preference 5 (v2).
+    res_b = client.patch(path + "/conditions", json=body_b, headers={"Idempotency-Key": key_b})
+    assert res_b.status_code == 200
+    assert res_b.json()["data"]["conditions"]["headcount"] == 5
+    assert res_b.json()["data"]["defaultHeadcount"] == 5
+    assert pref_state == {"headcount": 5, "version": "v2"}
+
+    # 3) Request A 1st retry sends v1 -> 412 -> 409 VERSION_CONFLICT; keeps local 5 & Preference 5.
+    res_a2 = client.patch(path + "/conditions", json=body_a, headers={"Idempotency-Key": key_a})
+    assert res_a2.status_code == 409
+    assert res_a2.json()["error"]["code"] == "VERSION_CONFLICT"
+    assert pref_state == {"headcount": 5, "version": "v2"}
+    with sessions() as db:
+        claim_a = db.get(CommandClaim, ("user-a", key_a))
+        assert claim_a is not None
+        assert claim_a.fingerprint["version"] == "v1"
+        assert claim_a.fingerprint["conflicted"] is True
+        row = db.get(Shopping, req_id)
+        assert row.payload["conditions"]["headcount"] == 5
+        assert row.payload["defaultHeadcount"] == 5
+        assert row.payload["_version"] == "v2"
+
+    # 4) Request A 2nd retry immediately returns 409 without calling Preference again.
+    res_a3 = client.patch(path + "/conditions", json=body_a, headers={"Idempotency-Key": key_a})
+    assert res_a3.status_code == 409
+    assert res_a3.json()["error"]["code"] == "VERSION_CONFLICT"
+    assert len(patch_calls) == 3
+    assert pref_state == {"headcount": 5, "version": "v2"}
+    current = client.get(path).json()["data"]
+    assert current["status"] == "CONFIRMED"
+    assert current["conditions"]["headcount"] == 5
+    assert current["defaultHeadcount"] == 5
+
+    # Mismatched body with conflicted key_a still returns 422 without calling Preference.
+    hijack = client.patch(path + "/conditions", json=body_b, headers={"Idempotency-Key": key_a})
+    assert hijack.status_code == 422
+    assert hijack.json()["error"]["code"] == "COMMAND_PAYLOAD_MISMATCH"
+    assert len(patch_calls) == 3
+
+    # 5) Re-confirming with a new Idempotency-Key (key_c) saves cleanly against latest v2 -> v3.
+    res_c = client.patch(path + "/conditions", json=body_a, headers={"Idempotency-Key": key_c})
+    assert res_c.status_code == 200
+    assert res_c.json()["data"]["status"] == "CONFIRMED"
+    assert res_c.json()["data"]["conditions"]["headcount"] == 2
+    assert res_c.json()["data"]["defaultHeadcount"] == 2
+    assert pref_state == {"headcount": 2, "version": "v3"}
+    assert patch_calls == [
+        (key_a, "v1", {"headcount": 2}),
+        (key_b, "v1", {"headcount": 5}),
+        (key_a, "v1", {"headcount": 2}),
+        (key_c, "v2", {"headcount": 2}),
+    ]
     assert not _local_locks
