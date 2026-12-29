@@ -69,6 +69,10 @@ identity:
     bucket: ${PROFILE_IMAGE_BUCKET:}
     prefix: ${PROFILE_IMAGE_PREFIX:images/profile}
     public-base-url: ${PROFILE_IMAGE_PUBLIC_BASE_URL:}
+  withdrawal:
+    # 간격의 개수가 재시도 횟수입니다(5번)
+    retry-delays: 1m, 5m, 30m, 2h, 12h
+    check-delay: 1m
   auth:
     google:
       # 값은 환경변수로만 넣습니다. 코드에 적지 않습니다.
@@ -88,10 +92,14 @@ identity:
 
 # 스트림·이벤트 이름은 common-event/README.md 6절에서 정한 값입니다
 events:
+  group: identity-service
   outbox:
     streams:
       ProfileChanged: identity-events # EVT-004
       UserWithdrawn: identity-events # EVT-001
+  withdrawal-processed: # EVT-007
+    stream: withdrawal-results
+    event-type: WithdrawalProcessed
 
 eureka:
   instance:

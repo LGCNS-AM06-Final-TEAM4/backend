@@ -286,6 +286,16 @@ services:
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
       STT_ENABLED: ${STT_ENABLED:-false}
+      STT_BACKEND: ${STT_BACKEND:-openai}
+      OPENAI_STT_MODEL: ${OPENAI_STT_MODEL:-gpt-4o-mini-transcribe}
+      STT_POSTPROCESS_ENABLED: ${STT_POSTPROCESS_ENABLED:-true}
+      OPENAI_STT_POSTPROCESS_MODEL: ${OPENAI_STT_POSTPROCESS_MODEL:-}
+      STT_POSTPROCESS_TIMEOUT_SECONDS: ${STT_POSTPROCESS_TIMEOUT_SECONDS:-3.5}
+      STT_MAX_CONCURRENT: ${STT_MAX_CONCURRENT:-8}
+      STT_TIMEOUT_SECONDS: ${STT_TIMEOUT_SECONDS:-30}
+      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-medium}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
       HOUSEHOLD_READ_URL: ${HOUSEHOLD_READ_URL:-}
       HOUSEHOLD_WRITE_URL: ${HOUSEHOLD_WRITE_URL:-}
       # 기본은 가상 레시피와 상품으로 조합을 만든다. false이고 아래 실제 데이터도 없으면 조합 생성 접수가 503이다
@@ -314,7 +324,14 @@ services:
     volumes: *combination-volumes
 
   postgres:
-    image: postgres:${POSTGRES_VERSION:?versions.env에 POSTGRES_VERSION 필요}
+    # 공식 postgres 이미지에 피드 검색용 확장 pg_bigm을 더한 것
+    build:
+      context: ../../docker/postgres
+      args:
+        POSTGRES_VERSION: ${POSTGRES_VERSION:?versions.env에 POSTGRES_VERSION 필요}
+        PG_BIGM_VERSION: ${PG_BIGM_VERSION:?versions.env에 PG_BIGM_VERSION 필요}
+        PG_BIGM_SHA256: ${PG_BIGM_SHA256:?versions.env에 PG_BIGM_SHA256 필요}
+    command: ["postgres", "-c", "shared_preload_libraries=pg_bigm"]
     environment:
       POSTGRES_DB: yorijori
       POSTGRES_USER: postgres

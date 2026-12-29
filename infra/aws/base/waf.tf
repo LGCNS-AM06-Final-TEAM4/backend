@@ -1,4 +1,4 @@
-# WAF: 비공개 ALB 앞에서 /api/* 요청을 검사한다. waf_enabled = true일 때만 만든다 (기본 꺼짐)
+# WAF: 비공개 ALB 앞에서 /api/* 요청을 검사한다. waf_enabled = true일 때만 만든다
 #
 #   CloudFront용 WAF는 미국 리전에 만들어야 해서 쓰지 않는다 (서울 리전만 쓴다).
 #   처음에는 모든 규칙이 기록만 한다(Count). waf_block_enabled = true로 바꾸면 차단한다.
@@ -153,7 +153,7 @@ resource "aws_wafv2_web_acl" "alb" {
   data_protection_config {
     dynamic "data_protection" {
       for_each = {
-        SINGLE_HEADER = ["authorization", "cookie"]
+        SINGLE_HEADER = ["authorization", "cookie", "referer"] # referer: 화면 주소의 쿼리가 붙어 올 수 있다
         QUERY_STRING  = null
         BODY          = null
       }

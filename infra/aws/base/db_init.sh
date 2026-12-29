@@ -1,5 +1,6 @@
 # RDS 안에 서비스별 스키마 6개와 DB 계정 <스키마>_svc를 만든다. ECS 1회성 작업(db_init.tf)이 bash -c로 실행한다.
-# 결과는 로컬(infra/local/db/init/01-schemas.sh)과 같다. 스키마 목록 · 권한을 바꾸면 두 파일을 함께 고친다.
+# 피드 검색 색인용 확장 pg_bigm도 community 스키마에 설치한다.
+# 결과는 로컬(infra/local/db/init/01-schemas.sh)과 같다. 스키마 목록 · 권한 · 확장을 바꾸면 두 파일을 함께 고친다.
 #
 # 로컬과 다른 점
 # - 다시 실행해도 된다. 이미 있으면 비밀번호만 금고 값으로 맞춘다.
@@ -74,3 +75,44 @@ SQL
 done
 
 echo "완료: 스키마 ${#SCHEMAS[@]}개와 서비스 계정이 준비됐어요"
+
+# 5) 피드 검색용 pg_bigm. 위와 트랜잭션을 나눠서, 여기서 실패해도 계정과 권한은 그대로 쓸 수 있다
+bigm_failed() {
+  echo "실패: pg_bigm을 준비하지 못했어요. $1 스키마와 서비스 계정은 준비됐어요." >&2
+  exit 1
+}
+
+preload=$(run_psql -At -c "SHOW shared_preload_libraries") || bigm_failed "shared_preload_libraries를 읽지 못했어요."
+if [[ ",${preload// /}," != *,pg_bigm,* ]]; then
+  bigm_failed "RDS가 pg_bigm을 아직 불러오지 않았어요(지금 값: ${preload}). 파라미터 그룹을 붙였는지 보고 RDS를 재시작한 뒤 다시 실행하세요."
+fi
+
+# 서비스 계정은 확장을 설치할 수 없어 관리자가 설치한다.
+# search_path가 자기 스키마뿐이라 community 스키마에 두어야 community_svc가 gin_bigm_ops를 바로 쓴다
+run_psql -c "SET client_min_messages = warning" -c "CREATE EXTENSION IF NOT EXISTS pg_bigm WITH SCHEMA community" \
+  || bigm_failed "설치 중 오류가 났어요. 위의 오류를 확인하세요."
+
+# community_svc가 색인을 만들 수 있고 두 글자 검색이 그 색인을 쓰는지 본다. 시험 테이블은 ROLLBACK으로 남지 않는다
+PGPASSWORD="${COMMUNITY_DB_PASSWORD}" PGUSER=community_svc run_psql <<'SQL' || bigm_failed "설치는 됐지만 확인에서 실패했어요. 위의 오류를 확인하세요."
+BEGIN;
+CREATE TABLE pg_bigm_check (v text);
+CREATE INDEX ON pg_bigm_check USING gin (v gin_bigm_ops);
+INSERT INTO pg_bigm_check VALUES ('참치김밥 도시락'), ('라면');
+SET LOCAL enable_seqscan = off;
+DO $$
+DECLARE
+  line text;
+  plan text := '';
+BEGIN
+  FOR line IN EXECUTE $q$EXPLAIN SELECT * FROM pg_bigm_check WHERE v LIKE '%김밥%'$q$ LOOP
+    plan := plan || line || E'\n';
+  END LOOP;
+  IF plan NOT LIKE '%Index Cond%' OR (SELECT count(*) FROM pg_bigm_check WHERE v LIKE '%김밥%') <> 1 THEN
+    RAISE EXCEPTION '두 글자 검색이 pg_bigm 색인을 쓰지 못해요: %', plan;
+  END IF;
+END
+$$;
+ROLLBACK;
+SQL
+
+echo "완료: pg_bigm이 준비됐어요 (community_svc로 두 글자 검색 확인)"

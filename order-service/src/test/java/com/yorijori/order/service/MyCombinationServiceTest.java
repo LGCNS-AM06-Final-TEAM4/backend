@@ -316,4 +316,50 @@ class MyCombinationServiceTest {
         assertThat(second.purchased()).isFalse();
         assertThat(second.shared()).isFalse();
     }
+
+    // ---------------------------------------------------------------- WBS 2.6.9 대표 사진 대신 쓸 상품 사진
+
+    @Test
+    void 저장한_조합_목록은_대표_사진과_함께_구성_순서대로_첫_상품_사진을_준다() {
+        when(saved.countTab(eq(USER), eq(true), any())).thenReturn(2);
+        when(saved.findTab(eq(USER), eq(true), any(), any(), any(), eq(21))).thenReturn(List.of(
+                new SavedCombinationRepository.ListRow("sc1", "c1", "가", "https://s3/feed/deleted.jpg", T2, T2, T2),
+                new SavedCombinationRepository.ListRow("sc2", "c2", "나", "https://s3/feed/deleted2.jpg", T1, T1, T1)));
+        // sc1: 1번 상품 사진 있음. sc2: 1번 상품 사진 없음 → 2번
+        when(saved.findItemsOf(List.of("sc1", "sc2"))).thenReturn(List.of(
+                new SavedCombinationRepository.ItemRow("sc1", "p1", 1, null),
+                new SavedCombinationRepository.ItemRow("sc1", "p2", 1, null),
+                new SavedCombinationRepository.ItemRow("sc2", "p3", 1, null),
+                new SavedCombinationRepository.ItemRow("sc2", "p2", 1, null)));
+        when(saved.findPurchaseLinks(USER, List.of("sc1", "sc2"))).thenReturn(List.of());
+        when(products.lookup(any(), anyMap())).thenReturn(new ProductLookup.Result(Map.of(
+                "p1", new ProductLookup.Shown("상품1", "https://img/p1.jpg", 1000, null, false),
+                "p2", new ProductLookup.Shown("상품2", "https://img/p2.jpg", 2000, null, false),
+                "p3", new ProductLookup.Shown("상품3", null, 3000, null, false)), false));
+
+        List<?> items = service.list(USER, "SAVED", null, null).items();
+
+        MyCombinationDto.SavedItem first = (MyCombinationDto.SavedItem) items.get(0);
+        MyCombinationDto.SavedItem second = (MyCombinationDto.SavedItem) items.get(1);
+        assertThat(first.imageUrl()).isEqualTo("https://s3/feed/deleted.jpg");
+        assertThat(first.fallbackImageUrl()).isEqualTo("https://img/p1.jpg");
+        assertThat(second.imageUrl()).isEqualTo("https://s3/feed/deleted2.jpg");
+        assertThat(second.fallbackImageUrl()).isEqualTo("https://img/p2.jpg");
+    }
+
+    @Test
+    void 구성_상품_사진이_모두_없으면_대신_쓸_사진은_null() {
+        when(saved.countTab(eq(USER), eq(false), any())).thenReturn(1);
+        when(saved.findTab(eq(USER), eq(false), any(), any(), any(), eq(21))).thenReturn(List.of(
+                new SavedCombinationRepository.ListRow("sc1", "c1", "가", null, T2, T2, T2)));
+        when(saved.findItemsOf(List.of("sc1"))).thenReturn(List.of(
+                new SavedCombinationRepository.ItemRow("sc1", "p1", 1, null)));
+        when(products.lookup(any(), anyMap())).thenReturn(new ProductLookup.Result(Map.of(
+                "p1", new ProductLookup.Shown("상품1", null, 1000, null, false)), false));
+
+        MyCombinationDto.DraftItem item =
+                (MyCombinationDto.DraftItem) service.list(USER, "DRAFT", null, null).items().get(0);
+
+        assertThat(item.fallbackImageUrl()).isNull();
+    }
 }

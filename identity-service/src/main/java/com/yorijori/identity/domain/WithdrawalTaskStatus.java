@@ -1,6 +1,8 @@
 package com.yorijori.identity.domain;
 
-// TODO(3.1.6) 완료·실패 상태는 처리 결과(EVT-007)를 받을 때 추가합니다.
 public enum WithdrawalTaskStatus {
-    PENDING
+    PENDING,
+    COMPLETED,
+    /** 재시도를 다 썼는데도 끝나지 않은 서비스가 있음. 나중에라도 결과가 오면 다시 계산합니다. */
+    FAILED
 }

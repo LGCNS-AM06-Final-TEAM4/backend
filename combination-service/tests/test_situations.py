@@ -124,16 +124,17 @@ def test_repeated_name_does_not_move_a_popular_dish_back():
 MEATS = {"베이컨", "소시지", "사골육수", "닭육수", "부챗살", "훈제오리", "라면", "젤라틴"}
 SEA = {"새우", "멸치육수", "액젓", "어묵"}
 DAIRY_EGG = {"달걀", "우유", "치즈", "버터", "마요네즈"}
-PLANTS = {"두부", "미역", "꿀", "현미", "아몬드", "돼지호박"}
-DIET = pantry(*((food, [], f"시험 {food}") for food in (*MEATS, *SEA, *DAIRY_EGG, *PLANTS)))
+PLANTS = {"두부", "미역", "꿀고구마", "현미", "아몬드", "돼지호박"}
+HONEY = {"꿀", "아카시아꿀"}
+DIET = pantry(*((food, [], f"시험 {food}") for food in (*MEATS, *SEA, *DAIRY_EGG, *PLANTS, *HONEY)))
 
 
 @pytest.mark.parametrize(("term", "blocked"), [
     ("고기", MEATS), ("육류", MEATS),
-    ("채식", MEATS | SEA), ("비건", MEATS | SEA | DAIRY_EGG),
+    ("채식", MEATS | SEA), ("비건", MEATS | SEA | DAIRY_EGG | HONEY),
 ])
 def test_way_of_eating_excludes_every_food_it_covers(term, blocked):
-    everything = MEATS | SEA | DAIRY_EGG | PLANTS
+    everything = MEATS | SEA | DAIRY_EGG | PLANTS | HONEY
     assert everything - left(DIET, excludes=[term]) == blocked
 
 
@@ -145,6 +146,44 @@ def test_factory_label_makes_nothing_meat_but_still_counts_for_an_allergy():
     assert left(data, allergens=["돼지고기"]) == {"모닝빵"}
     # Milk in bread shows only on the label, so a vegan needs it.
     assert left(data, excludes=["비건"]) == {"현미가루"}
+
+
+@pytest.mark.parametrize("text", [
+    "고수는 많이 넣으면 싫어", "고수는 많이 먹으면 싫어", "고수 들어가면 싫어", "고수가 너무 많으면 싫어", "고수는 싫어",
+])
+def test_too_much_of_a_food_turns_that_food_down(text):
+    assert extract_rules(text, TODAY).excludes == ["고수"]
+
+
+def test_too_much_without_a_food_turns_nothing_down():
+    assert extract_rules("많이 먹으면 싫어", TODAY).excludes == []
+
+
+@pytest.mark.parametrize(("term", "blocked"), [
+    ("젓갈", {"새우젓", "명란젓"}), ("햄", {"스팸마일드"}), ("초콜릿", {"코코아가루", "초코크림"}),
+    ("멸치육수", {"국물용멸치"}), ("새우젓", {"새우젓"}),
+])
+def test_an_exclusion_covers_foods_with_another_name(term, blocked):
+    foods = ("새우젓", "명란젓", "스팸마일드", "코코아가루", "초코크림", "국물용멸치", "두부")
+    data = pantry(*((food, [], f"시험 {food}") for food in foods))
+    assert set(foods) - left(data, excludes=[term]) == blocked
+
+
+def test_a_wide_request_gets_different_dishes_of_that_kind():
+    data = pantry(
+        *((food, [], f"시험 {food}") for food in ("삼겹살", "목살", "닭", "새우", "전복")),
+        dishes={"삼겹살": "삼겹살", "목살": "목살구이", "닭": "닭꼬치", "새우": "마늘새우구이", "전복": "전복죽"},
+    )
+    kitchen = GenerationData(Source.model_validate(data))
+    assert cards("캠핑", dishes=["바베큐"], kitchen=kitchen) == ["삼겹살", "목살구이", "닭꼬치", "마늘새우구이"]
+    assert set(cards("어버이날", dishes=["전복 요리"], kitchen=kitchen)) == {"전복죽"}
+    assert cards("캠핑", dishes=["국물 요리"], kitchen=kitchen) == [None] * 4
+
+
+def test_gluten_free_reads_the_wheat_label():
+    data = pantry(("후추", [], "시험 후추"), ("소금", [], "시험 소금"))
+    next(iter(data["products"].values()))["allergenCodes"] = ["WHEAT"]
+    assert left(data, excludes=["글루텐"]) == {"소금"}
 
 
 def test_vegan_product_is_not_excluded_by_its_own_name():
@@ -752,6 +791,7 @@ def test_leaving_an_ingredient_out_keeps_the_dish():
     ("버터랑 파스타 면은 있어", {"dishes": ["파스타"]}, [], []),
     ("바로 먹을 수 있는 걸로", {"dishes": ["바로 먹을 수 있는 음식", "집들이"]}, [], []),
     ("친구 케이크를 만들 거야. 설탕은 집에 있고", {"dishes": ["케이크"], "excludes": ["설탕"]}, [], ["케이크"]),
+    ("집에서 파티", {"dishes": ["홈파티", "홈 파티", "술안주", "기본 식재료", "크리스마스 이브"]}, [], []),
     ("보드게임 하면서 먹을 거", {"dishes": ["보드게임", "브라이덜 샤워", "글램핑"]}, [], []),
     ("속이 쓰려", {"dishes": ["자극 없는 음식", "간단하게 먹을 음식", "한식 상", "따뜻한 먹을 거"]}, [], []),
     ("맛있는 거", {"dishes": ["국물 요리", "호박 디저트", "전 요리", "냉이된장국", "마라샹궈", "붕어빵", "해장국"]}, [],
@@ -789,3 +829,35 @@ def test_model_answer_keeps_only_unwanted_foods_and_real_dishes(text, answer, ex
 def test_model_does_not_guess_how_many_people(text, guess, count):
     answer = json.dumps({"headcount": guess})
     assert merge_conditions(text, extract_rules(text, TODAY), answer, today=TODAY).headcount == count
+
+
+@pytest.mark.parametrize("text, allergens", [
+    ("한 명이 새우 알러지, 아 새우는 괜찮고 게 알러지랬어", ["게"]),
+    ("친구는 새우 알러지고 나는 새우 괜찮고 게 알러지야", ["새우", "게"]),  # two people
+    ("새우 알러지 있어. 새우는 괜찮은 줄 알았어", ["새우"]),
+    ("넷이서 먹는데 한 명이 땅콩 알레르지가 있대", ["땅콩"]),
+    ("넷이서 먹는데 한 명이 땅콩알로지가 있대", ["땅콩"]),
+    ("땅콩 알로지는 없어", []),
+])
+def test_an_allergy_said_aloud_is_read(text, allergens):
+    rules = extract_rules(text, TODAY)
+    assert rules.allergens == allergens
+    # A model that still names the food taken back does not bring it in again.
+    model = json.dumps({"allergens": ["새우", *allergens] if allergens == ["게"] else allergens}, ensure_ascii=False)
+    assert merge_conditions(text, rules, model, today=TODAY).allergens == allergens
+
+
+@pytest.mark.parametrize("text, excludes", [
+    ("오징어 좀 빼줘", ["오징어"]), ("고수는 꼭 빼줘", ["고수"]), ("고수도 배 줘", ["고수"]),
+    ("소스는 매운 거 베어줘", ["매운 음식"]), ("오징어 좀 베줘", ["오징어"]), ("사과랑 배 줘", []),
+])
+def test_an_exclusion_said_aloud_is_read(text, excludes):
+    assert extract_rules(text, TODAY).excludes == excludes
+
+
+@pytest.mark.parametrize("text, situation", [
+    ("서울 숲 갈 건데 아이돌 포함해서 여섯 명이야", "피크닉"), ("아이돌잔치 준비해", "돌·백일상"), ("아이 돌이야", "돌·백일상"),
+    ("퇴근하고 혼자 알리오 올리오 해 먹을래", "일상 식사"), ("퇴근하고 동료랑 한강에서 먹을 거야", "피크닉"),
+])
+def test_an_occasion_said_aloud_is_read(text, situation):
+    assert find_situation(text).label == situation

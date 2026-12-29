@@ -56,4 +56,9 @@ SELECT NOT EXISTS (
 \ir 010_combination_last_save_occurred_at.sql
 \endif
 
+SELECT to_regclass('combination.ai_shopping_command_claim') IS NULL AS needs_shopping_command_claim \gset
+\if :needs_shopping_command_claim
+\ir 011_shopping_command_claim.sql
+\endif
+
 SELECT pg_advisory_unlock(hashtext('combination.migrations'));

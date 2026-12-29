@@ -2,6 +2,7 @@
 
 import json
 import re
+from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from time import monotonic
@@ -81,7 +82,19 @@ COUNT = re.compile(rf"{COUNT_NUMBER}{COUNT_UNIT}")
 
 
 CORRECTION = r"(?:이|가|은|는)?\s*[,，]?\s*(?:말고|아니라|아니고|아니)\s*[,，]?\s*"
-DATE_TOKEN = r"(?:(?:다음|이번)\s*주\s*)?[월화수목금토일]요일|오늘|내일|모레|(?:\d{4}년\s*)?\d{1,2}월\s*\d{1,2}일"
+# "한 달 뒤", "2주 후", "열흘 뒤". "3일 치" and "한 시간 뒤" are no dates, "5월 3일 뒤" is after one.
+DAYS_LATER = {"하루": 1, "이틀": 2, "사흘": 3, "나흘": 4, "일주일": 7, "열흘": 10, "보름": 15}
+LATER = (
+    rf"(?<![\d가-힣])(?<!월\s)(?:(?:한|두|세|네|\d{{1,2}})\s*(?:달|개월|주일?|일)|{'|'.join(DAYS_LATER)})"
+    r"\s*(?:뒤(?!풀|집|척)|후(?!기|추|식|라|루))"
+)
+NEXT_MONTH = r"다음\s*달\s*\d{1,2}\s*일"
+# "수술하고 3일 뒤" counts from a day we do not know.
+PAST_EVENT = re.compile(r"(?:수술|시술|출산|퇴원|발치|뽑|낳|이식)[가-힣]*(?:\s*(?:나서|지))?\s*$")
+DATE_TOKEN = (
+    rf"{LATER}|{NEXT_MONTH}|(?:(?:다음|이번)\s*주\s*)?[월화수목금토일]요일|오늘|내일|모레"
+    r"|(?:\d{4}년\s*)?\d{1,2}월\s*\d{1,2}일"
+)
 COUNT_TOKEN = rf"{RANGE.pattern}|{COUNT.pattern}"
 # "여덟 명이서 하려다가 다섯 명이서 하기로 했어": only the last number is the plan.
 COUNT_CHANGE = re.compile(
@@ -110,7 +123,14 @@ def money_in_digits(match):
     return f"{(man or 1) * 10000 + (DIGITS[thousands or ''] or 1) * 1000 * bool(thousand)}원"
 
 
+# "오징어 좀 빼줘": the word between is no food.
+SOFTENER = re.compile(r"(?<=[가-힣])\s+(?:좀|꼭|제발|그냥)\s+(?=빼(?!빼로)|제외)")
+# Speech is often written down as "고수도 배 줘" for "빼 줘". "사과랑 배 줘" asks for a pear.
+MISHEARD_REMOVAL = re.compile(r"((?:(?<=[가-힣])(?:은|는|도)|(?<![가-힣])(?:거|건|것))\s*|(?<=[가-힣])\s+좀\s*)(?:배|베|베어)\s*줘")
+
+
 def corrected_text(text):
+    text = SOFTENER.sub(" ", MISHEARD_REMOVAL.sub(r"\1 빼줘", text))
     # Remove a rejected value only when another value of the same kind follows.
     text = re.sub(
         r"(열|스물|서른|마흔|쉰|예순|일흔|여든|아흔)\s+(?=(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉)\s*(?:명|인|사람))",
@@ -133,7 +153,32 @@ def amount_krw(text):
         )
 
 
+def add_months(day, count):
+    year, month = divmod(day.year * 12 + day.month - 1 + count, 12)
+    return date(year, month + 1, min(day.day, monthrange(year, month + 1)[1]))
+
+
+def later_date(text, today):
+    if m := re.search(NEXT_MONTH, text):
+        first = add_months(today.replace(day=1), 1)
+        day = int(re.findall(r"\d+", m[0])[0])
+        return first.replace(day=day) if 1 <= day <= monthrange(first.year, first.month)[1] else None
+    for m in re.finditer(LATER, text):
+        if PAST_EVENT.search(text[:m.start()]):
+            continue
+        if word := next((word for word in DAYS_LATER if m[0].startswith(word)), None):
+            return today + timedelta(days=DAYS_LATER[word])
+        count, unit = re.match(r"(한|두|세|네|\d+)\s*(달|개월|주|일)", m[0]).groups()
+        count = {"한": 1, "두": 2, "세": 3, "네": 4}.get(count) or int(count)
+        if unit in ("달", "개월"):
+            return add_months(today, count)
+        return today + timedelta(days=count * (7 if unit == "주" else 1))
+    return None
+
+
 def parse_date(text, today):
+    if day := later_date(text, today):
+        return day
     for word, offset in [("모레", 2), ("내일", 1), ("오늘", 0)]:
         if word in text:
             return today + timedelta(days=offset)
@@ -156,7 +201,7 @@ def parse_date(text, today):
 
 TERM = r"[가-힣a-zA-Z]+"
 GROUP = rf"({TERM}(?:(?:\s*[,/]\s*|와\s+|과\s+|랑\s+){TERM})*)"
-ALLERGY = r"알(?:레르기|러기|러지)"
+ALLERGY = r"(?:알(?:레르기|레르지|레지|러기|러지|러쥐|로지)|앨러지)"  # also as speech is written down
 NEGATION = r"(?:는|은|가|이)?\s*(?:전혀\s*)?(?:없|아니)[가-힣]*"
 # Only split fully recognized lists. 과 can also be part of 사과 or 밀과자.
 ALLERGY_NAME = (
@@ -203,7 +248,11 @@ MADE_WITH_INGREDIENT = r"(?:만든|만드는)[^.!?,]{0,20}?"
 NON_TERMS = {"원", "만원", "천원", "건", "거", "거라", "것", "것은", "거는"}
 # Looser ways to turn a food down. They are also said about people, places and times, so
 # is_food() or NOT_FOOD decides what the word before them is.
-REJECTION = re.compile(GROUP + r"\s*(말고|싫|안\s*(?:돼|되|됩)|(?:먹으면|들어가면|넣으면)\s*안|대신|아니라|없이)")
+REJECTION = re.compile(
+    GROUP
+    # "고수는 많이 넣으면 싫어"
+    + r"\s*(?:(?:(?:많이|너무|조금만?)\s*)*(?:먹으면|들어가면|들어\s*있으면|넣으면|많으면)\s*(?=싫))?(말고|싫|안\s*(?:돼|되|됩)|(?:먹으면|들어가면|넣으면)\s*안|대신|아니라|없이)"
+)
 # "설탕은 안 넣을래", "소금 안 들어간 식단". "안 넣어도 돼" leaves it open.
 NOT_PUT_IN = re.compile(
     GROUP + r"\s*(?:(?:절대|전혀|아예|되도록|가능하면|웬만하면)\s*)?"
@@ -317,6 +366,8 @@ def rejected_foods(text):
             if ("안" in cue or cue == "싫") and not word.endswith(PARTICLE_LIKE):
                 word = re.sub(r"도$", "", word)  # "저도 안 돼" is no food either
             word = without_particle(word)
+            if NOT_AN_INGREDIENT.fullmatch(word):  # "많이 먹으면 싫어"
+                continue
             instead = cue in ("대신", "아니라", "없이")
             strict = instead or cue.startswith("안") and not marked
             # "전 대신" is a dish, but "전 안 돼요" can be a short "저는".
@@ -348,10 +399,22 @@ def allergy_items(word):
     return re.findall(ALLERGY_NAME, word) if COMPACT_LIST.fullmatch(word) else [word]
 
 
+# Only right after the allergy, about the same food, and with another allergy instead: "새우 알러지고
+# 나는 새우 괜찮아" is about two people.
+TAKEN_BACK = re.compile(
+    rf"(?<![가-힣])({ALLERGY_NAME})\s*{ALLERGY}[^가-힣]*(?:(?:아니|아차|아|참)[^가-힣]+)*"
+    rf"\1(?:은|는)?\s*(?:괜찮|아니)[가-힣]*[^가-힣]*(?={ALLERGY_NAME}\s*{ALLERGY})"
+)
+
+
 def allergy_mentions(text):
     # Only join adjacent known ingredients, not arbitrary words before an allergy.
     text = re.sub(rf"(?<![가-힣])({ALLERGY_NAME})\s+(?={ALLERGY_NAME}(?![가-힣]))", r"\1/", text)
     positive, denied = [], set()
+    # "새우 알러지, 아 새우는 괜찮고 게 알러지": the speaker takes the first one back.
+    for match in TAKEN_BACK.finditer(text):
+        denied.update(allergy_items(match[1]))
+    text = TAKEN_BACK.sub(" ", text)
     for match in re.finditer(GROUP + rf"\s*{ALLERGY}({NEGATION})?", text):
         words = list(split_terms(match[1]))
         if match[2]:
@@ -538,7 +601,7 @@ def extract_headcount(text):
 def extract_rules(text, today):
     text = corrected_text(text)
     c = Conditions()
-    situation = find_situation(text)
+    situation = find_situation(text, today)
     c.situation = situation.label if situation else None
     c.place = next((v for k, v in PLACES.items() if k in text), None)
     c.date = parse_date(text, today)
@@ -649,6 +712,8 @@ KIND_OF_FOOD = re.compile(
 )
 # "국물 요리" and "호박 디저트" say what the dish is made of, though no allergen or dish has that name.
 MADE_FROM = frozenset({"국물", "채소", "야채", "과일", "버섯", "호박", "단호박", "감자", "고구마", "전"})
+# "술안주", "기본 식재료", "홈파티", "크리스마스 이브"
+NO_DISH_ENDING = re.compile(r"(?:안주|재료|파티|모임|이브|연휴|캠핑장)$")
 KITCHEN = re.compile(r"불|오븐|전자레인지|에어프라이어|버너|설거지")
 
 
@@ -682,7 +747,7 @@ def is_wanted(word, text):
 def names_a_dish(word):
     """"명절 음식", "가벼운 간식" and "보드게임" are no dishes, "전복 요리" is one."""
     *before, last = word.split() or [""]
-    if KIND_OF_FOOD.fullmatch(word):
+    if KIND_OF_FOOD.fullmatch(word) or NO_DISH_ENDING.search(word):
         return False
     if KIND_OF_FOOD.fullmatch(last):
         return any(
@@ -774,7 +839,7 @@ def merge_conditions(text, rules, content, *, today=None):
     # "우리 부부랑 부모님이랑 친구 네 명": four is only a part of them.
     if rules.headcount is None and headcount_of_couples(ageless) == (True, None):
         parsed.headcount = None
-    parsed.situation = choose_situation(text, parsed.situation)
+    parsed.situation = choose_situation(text, parsed.situation, today)
     for key in rules.model_fields_set - {"situation"}:
         value = getattr(rules, key)
         if key in ("excludes", "allergens", "dishes"):

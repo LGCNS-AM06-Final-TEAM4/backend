@@ -7,6 +7,7 @@ import com.yorijori.community.dto.BookmarkResponse;
 import com.yorijori.community.dto.FeedDetailResponse;
 import com.yorijori.community.dto.FeedListResponse;
 import com.yorijori.community.dto.FeedSort;
+import com.yorijori.community.dto.PopularCombinationsResponse;
 import com.yorijori.community.service.FeedService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -49,6 +50,18 @@ public class FeedController {
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size) {
         return ApiResponse.ok(feedService.getFeeds(sort, cursor, size));
+    }
+
+    @Operation(summary = "API-COM-017 AI 장보기 인기 조합 조회",
+            description = "순서와 itemCount·totalAmount는 API-COM-001의 POPULAR와 같습니다. 피드가 size보다 적으면 있는 만큼, "
+                    + "없으면 빈 배열을 줍니다. 사진이 없으면 imageUrl은 null입니다.")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400",
+            description = "VALIDATION_ERROR (size 값 오류)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @GetMapping("/popular-combinations")
+    public ApiResponse<PopularCombinationsResponse> getPopularCombinations(
+            @RequestParam(defaultValue = "10") @Min(1) @Max(50) int size) {
+        return ApiResponse.ok(feedService.getPopularCombinations(size));
     }
 
     @Operation(summary = "API-COM-002 피드 상세 조회",

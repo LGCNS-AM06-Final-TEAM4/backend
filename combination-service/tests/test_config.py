@@ -138,3 +138,60 @@ def test_order_save_pending_seconds_defaults_override_and_validation(
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None, db_password="pw", order_save_pending_seconds=-1)
+
+
+def test_stt_settings_defaults_normalization_and_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in (
+        "STT_ENABLED",
+        "STT_BACKEND",
+        "OPENAI_STT_MODEL",
+        "STT_POSTPROCESS_ENABLED",
+        "OPENAI_STT_POSTPROCESS_MODEL",
+        "STT_POSTPROCESS_TIMEOUT_SECONDS",
+        "STT_MAX_CONCURRENT",
+        "OPENAI_API_KEY",
+        "OPENAI_MODEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    defaults = Settings(_env_file=None, db_password="pw")
+    assert defaults.stt_enabled is False
+    assert defaults.stt_backend == "openai"
+    assert defaults.openai_stt_model == "gpt-4o-mini-transcribe"
+    assert defaults.stt_postprocess_enabled is True
+    assert defaults.openai_stt_postprocess_model == ""
+    assert defaults.resolved_stt_postprocess_model == "gpt-5.4-mini"
+    assert defaults.resolved_stt_model == "gpt-4o-mini-transcribe"
+    assert defaults.stt_postprocess_timeout_seconds == 3.5
+    assert defaults.stt_max_concurrent == 8
+    assert defaults.stt_timeout_seconds == 30
+    assert defaults.whisper_model_size == "medium"
+    assert defaults.whisper_device == "cpu"
+    assert defaults.whisper_compute_type == "int8"
+
+    normalized_openai = Settings(_env_file=None, db_password="pw", stt_backend="  OPENAI  ")
+    assert normalized_openai.stt_backend == "openai"
+
+    normalized_local = Settings(
+        _env_file=None,
+        db_password="pw",
+        stt_backend=" Local ",
+        openai_stt_postprocess_model="gpt-4o-mini",
+    )
+    assert normalized_local.stt_backend == "local"
+    assert normalized_local.resolved_stt_model == "medium"
+    assert normalized_local.resolved_stt_postprocess_model == "gpt-4o-mini"
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, db_password="pw", stt_backend="whisper")
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, db_password="pw", stt_postprocess_timeout_seconds=0)
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, db_password="pw", stt_postprocess_timeout_seconds=-1.5)
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, db_password="pw", stt_max_concurrent=0)

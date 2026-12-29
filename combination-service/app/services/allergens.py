@@ -109,8 +109,8 @@ GROUP_TERM_TO_CODES: dict[str, tuple[str, ...]] = {
     "글루텐": ("WHEAT", "BARLEY"),
     "고기": MEAT,
     "육류": MEAT,
-    # Product decision (goldenset S061): vegans may have honey but no anchovy stock or fish sauce.
-    "비건": (*MEAT, *SEAFOOD, "EGG", "MILK"),
+    # Product decision (goldenset S061): no honey, anchovy stock or fish sauce for vegans.
+    "비건": (*MEAT, *SEAFOOD, "EGG", "MILK", "HONEY"),
     "채식": (*MEAT, *SEAFOOD),
 }
 # Ways of eating, not foods. Names that have these words ("비건 빵") are the ones to keep.
@@ -118,6 +118,20 @@ DIET_WORDS = frozenset({"글루텐", "비건", "채식"})
 # Product decision (goldenset S061-B): someone who does not eat fish gets no shrimp or shellfish
 # either. A fish allergy stays a fish allergy.
 EXCLUDED_AS = {"생선": "해산물", "생선류": "해산물"}
+
+# Foods an exclusion covers although their names do not have its word.
+COVERED_FOODS = {
+    "젓갈": ("새우젓", "명란", "창난", "오징어젓", "낙지젓", "어리굴젓"),
+    "햄": ("스팸", "리챔", "런천미트"),
+    "초콜릿": ("초코", "코코아"),
+    "초콜렛": ("초콜릿", "초코", "코코아"),
+    "멸치육수": ("멸치", "다시팩"),
+}
+
+
+def with_covered_foods(excludes) -> set[str]:
+    return {compact(term) for term in excludes}.union(*(COVERED_FOODS.get(compact(term), ()) for term in excludes))
+
 
 # Catalog may label a product with only the group ("CRUSTACEAN") or only a member ("SHRIMP").
 ALLERGEN_GROUPS: dict[str, frozenset[str]] = {
@@ -164,6 +178,12 @@ def normalize_allergy_codes(terms) -> set[str]:
     return with_allergen_groups(codes)
 
 
+def label_codes(excludes, allergens) -> set[str]:
+    """Codes that rule out a product by its label alone: every allergy, and gluten for "글루텐 프리"."""
+    gluten = {"글루텐"} & {compact(term) for term in excludes if isinstance(term, str)}
+    return normalize_allergy_codes([*allergens, *gluten])
+
+
 def exclusion_codes(terms) -> set[str]:
     """Codes for foods the user does not eat, which can be wider than the same word as an allergy."""
     return normalize_allergy_codes(
@@ -198,6 +218,8 @@ NAME_ALLERGENS = {
     "SESAME": ("참기름", "깨", "흑임자"),
     # Shops sell 냉면 noodles made of wheat, most with buckwheat too.
     "BUCKWHEAT": ("냉면",),
+    # Only the word "비건" asks for it. "꿀고구마" and "꿀밤" are sweet, not made with honey.
+    "HONEY": ("꿀", "벌꿀", "아카시아꿀", "야생화꿀", "마누카꿀", "허니"),
     "WHEAT": (
         "냉면", "간장", "고추장", "쌈장", "춘장", "쯔유", "파스타", "스파게티", "국수", "소면", "중면",
         "우동", "라면", "만두", "수제비", "빵", "바게트", "또띠아", "부침가루", "튀김가루", "어묵",
@@ -251,8 +273,11 @@ NAME_ALLERGENS = {
 # Other foods in which a word above turns up. Names are searched without spaces, so "베이비 프로틴" has
 # "비프" in it. "돈까스소스" is a sauce for pork, but "돈까스 소스포함" is pork sold with a sauce.
 LOOKALIKES = {
+    "HONEY": re.compile("꿀밤?고구마|꿀밤|꿀맛|허니팟|허니블루베리|허니버터"),
     "EGG": re.compile("에그레히오|에그플랜트|(?:품절|가격|구매|주문)대란"),
     "MILK": re.compile("성분유"),
+    # A shrimp, a brand, young leaves without gluten, and meat of animals fed barley.
+    "BARLEY": re.compile("보리새우|우치보리|새싹보리|보리먹"),
     "BEEF": re.compile("베이비프|돼지갈비탕"),
     "PORK": re.compile(
         r"만두피|햄프|돈(?:까스|가스|카츠)소스(?!\W*(?:포함|동봉|증정|세트))"
@@ -292,10 +317,10 @@ FREE_FROM = {
     "비건": frozenset(with_allergen_groups(set(GROUP_TERM_TO_CODES["비건"]))),
     "글루텐프리": frozenset(GROUP_TERM_TO_CODES["글루텐"]),
 }
-# In a product name these mean something else: "곱창김" is seaweed, "보리새우" a shrimp and
-# "파스타소스" goes with pasta.
+# In a product name these mean something else: "곱창김" is seaweed and "파스타소스" goes with
+# pasta.
 UNCLEAR_IN_PRODUCT_NAMES = frozenset(
-    {"곱창", "대구", "돼지", "맛살", "보리", "스파게티", "조기", "파스타"}
+    {"곱창", "대구", "돼지", "맛살", "스파게티", "조기", "파스타"}
 )
 
 

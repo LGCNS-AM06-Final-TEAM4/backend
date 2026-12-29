@@ -5,7 +5,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services.allergens import compact, in_product_name, name_allergen_codes
+from app.services.allergens import (
+    compact,
+    in_product_name,
+    label_codes,
+    name_allergen_codes,
+    product_has,
+)
 from app.services.combination_calculator import avoid_exclusions
 from app.services.edit_catalog import Candidate, normalize_allergy_codes
 from app.services.generation_data import GenerationData, Source
@@ -356,6 +362,15 @@ def warnings(name, ingredient=None, allergies=(), exclusions=()):
     return candidate.review((set(allergies), set(exclusions)))["warnings"]
 
 
+def test_item_editing_reads_the_wheat_label_for_gluten_free_only():
+    pepper = Candidate(
+        productId="1", name="시험 후추", saleStatus="ON_SALE", soldOut=False,
+        ingredients=[{"name": "후추"}], allergens=[{"allergenCode": "WHEAT", "relationType": "MAY_CONTAIN"}],
+    )
+    assert pepper.review((set(), {"글루텐"}))["warnings"] == ["CANNOT_EAT"]
+    assert pepper.review((set(), {"밀가루"}))["warnings"] == []
+
+
 def test_item_editing_warns_about_the_same_foods():
     # Neither product has a label or the user's word in its name.
     assert warnings("노르웨이 연어 200g", allergies=["생선"]) == ["ALLERGY"]
@@ -495,3 +510,13 @@ def test_cold_noodles_hold_wheat_and_buckwheat():
     assert {"WHEAT", "BUCKWHEAT"} <= name_allergen_codes(["냉면사리"])
     assert "BEEF" in name_allergen_codes(["냉면육수"])
     assert "BEEF" not in name_allergen_codes(["냉면사리"])
+
+
+@pytest.mark.parametrize(("product", "sold"), [
+    ("국산보리 장수 된장", False), ("유기농 찰보리 1kg", False), ("재래 된장", True), ("국산 보리새우", True),
+    ("새싹보리 유정란", True), ("보리먹은 삼겹살", True),
+])
+def test_gluten_free_leaves_out_products_named_after_barley(product, sold):
+    codes = label_codes(["글루텐"], [])
+    assert product_has(product, (), {"글루텐"}, codes) is not sold
+    assert not product_has(product, (), {"밀"}, normalize_allergy_codes(["밀"]))  # barley is no wheat
