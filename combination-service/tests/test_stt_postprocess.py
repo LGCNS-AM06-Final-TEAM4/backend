@@ -146,6 +146,23 @@ def test_guardrail_rejects_exclusion_and_contrast_deletion_or_mutation() -> None
     assert validate_postprocessed_text("땅콩 제외해줘", "땅콩 해줘") == (False, "exclusion_changed")
 
 
+@pytest.mark.parametrize(
+    ("raw", "candidate"),
+    [
+        ("견과류 피해주세요", "견과류 주세요"),
+        ("견과류 주세요", "견과류 피해주세요"),
+        ("오이는 피할래", "오이는 할래"),
+        ("오이 피해주고 양파 주세요", "오이 주고 양파 주세요"),
+    ],
+)
+def test_guardrail_keeps_avoid_requests(raw: str, candidate: str) -> None:
+    assert validate_postprocessed_text(raw, candidate) == (False, "exclusion_changed")
+
+
+def test_guardrail_allows_spacing_of_avoid_request() -> None:
+    assert validate_postprocessed_text("견과류 피해주세요", "견과류 피해 주세요") == (True, None)
+
+
 def test_guardrail_rejects_headcount_budget_and_polarity_changes() -> None:
     assert validate_postprocessed_text("집들이 4명 장볼게", "집들이 2명 장볼게") == (
         False,

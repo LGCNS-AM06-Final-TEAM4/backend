@@ -130,6 +130,8 @@ def test_gluten_free_products_are_kept():
     ("비건 치즈소스", {"allergens": ["우유"]}, True),
     ("비건 치즈소스", {"allergens": ["치즈"]}, False),  # the user's own word always counts
     ("비건 새우소스", {"excludes": ["비건"]}, True),
+    ("꿀맛 소스", {"excludes": ["비건"]}, True),  # "delicious", not honey
+    ("꿀 맛있는 소스", {"excludes": ["비건"]}, False),
     ("비건 치즈소스", {"excludes": ["치즈"]}, False),
     ("글루텐프리 어묵소스", {"allergens": ["생선"]}, False),  # it promises no wheat, not no fish
     ("글루텐프리 간장소스", {"allergens": ["대두"]}, False),
