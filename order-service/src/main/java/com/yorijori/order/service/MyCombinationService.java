@@ -2,6 +2,7 @@ package com.yorijori.order.service;
 
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.order.domain.Ids;
+import com.yorijori.order.domain.ImageFallback;
 import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.dto.MyCombinationDto;
 import com.yorijori.order.repository.PurchasedCombinationRepository;
@@ -104,9 +105,11 @@ public class MyCombinationService {
         ProductLookup.Result shown = products.lookup(productIds, payloads);
         Map<String, int[]> lineCount = new LinkedHashMap<>(); // id → {구성 줄 수}
         Map<String, Long> amount = new HashMap<>();
+        Map<String, List<String>> productImages = new HashMap<>(); // id → 구성 순서(메인 먼저)대로 상품 사진
         for (SavedCombinationRepository.ItemRow i : items) {
             lineCount.computeIfAbsent(i.savedCombinationId(), k -> new int[1])[0]++;
             ProductLookup.Shown p = shown.get(i.productId());
+            productImages.computeIfAbsent(i.savedCombinationId(), k -> new ArrayList<>()).add(p.imageUrl());
             if (!p.soldOut()) {
                 amount.merge(i.savedCombinationId(), p.amount(i.quantity()), Long::sum);
             }
@@ -122,13 +125,14 @@ public class MyCombinationService {
             String id = r.savedCombinationId();
             int itemCount = lineCount.getOrDefault(id, new int[1])[0];
             long totalAmount = amount.getOrDefault(id, 0L);
+            String fallbackImage = ImageFallback.firstUsable(productImages.get(id));
             if (isSaved) {
                 SavedCombinationRepository.PurchaseLink l = link.get(id);
-                out.add(new MyCombinationDto.SavedItem(id, r.title(), r.imageUrl(), itemCount, totalAmount,
-                        format(r.savedAt()), l != null, l != null && l.sharedPostId() != null));
+                out.add(new MyCombinationDto.SavedItem(id, r.title(), r.imageUrl(), fallbackImage, itemCount,
+                        totalAmount, format(r.savedAt()), l != null, l != null && l.sharedPostId() != null));
             } else {
                 String combinationId = fromPurchase.contains(r.sourceCombinationId()) ? null : r.sourceCombinationId();
-                out.add(new MyCombinationDto.DraftItem(id, combinationId, r.title(), r.imageUrl(),
+                out.add(new MyCombinationDto.DraftItem(id, combinationId, r.title(), r.imageUrl(), fallbackImage,
                         itemCount, totalAmount, format(r.updatedAt()), format(r.savedAt().plusDays(DRAFT_KEEP_DAYS))));
             }
         }

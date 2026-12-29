@@ -1,6 +1,7 @@
 package com.yorijori.order.service;
 
 import com.yorijori.common.exception.BusinessException;
+import com.yorijori.order.domain.ImageFallback;
 import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.dto.OrderDto;
 import com.yorijori.order.repository.OrderRepository;
@@ -128,8 +129,12 @@ public class OrderQueryService {
                 thumbnail = first.productImageUrl();
                 pcIds = List.of();
             }
+            // 대표 사진이 깨졌을 때 쓸 사진: 구성 순서(메인 먼저, 그다음 줄 순서)대로 사진이 있는 첫 상품 (ORD-025·ORD-I02와 같은 순서)
+            String fallbackImage = ImageFallback.firstUsable(lines.stream()
+                    .sorted(java.util.Comparator.comparingInt(l -> "MAIN".equals(l.role()) ? 0 : 1))
+                    .map(OrderRepository.HistoryLineRow::productImageUrl).toList());
             items.add(new OrderDto.OrderHistoryItem(it.orderId(), format(it.paidAt()), "PAID", amount, lines.size(),
-                    name, thumbnail, combination ? "COMBINATION" : "PRODUCTS", pcIds));
+                    name, thumbnail, fallbackImage, combination ? "COMBINATION" : "PRODUCTS", pcIds));
         }
         String nextCursor = null;
         if (hasNext) {

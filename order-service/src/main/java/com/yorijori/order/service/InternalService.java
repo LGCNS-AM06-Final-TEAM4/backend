@@ -2,6 +2,7 @@ package com.yorijori.order.service;
 
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.order.domain.Ids;
+import com.yorijori.order.domain.ImageFallback;
 import com.yorijori.order.domain.OrderErrorCode;
 import com.yorijori.order.dto.InternalDto;
 import com.yorijori.order.repository.CartRepository;
@@ -85,7 +86,9 @@ public class InternalService {
             List<InternalRepository.LineRow> lines = linesByGroup.getOrDefault(r.orderGroupId(), List.of());
             long paid = lines.stream().mapToLong(l -> won(l.lineTotal())).sum();
             out.add(new InternalDto.PurchasedCombination(r.purchaseCombinationId(), r.orderId(), format(r.purchasedAt()),
-                    r.title(), r.imageUrl(), r.servings(), r.situationCode(), paid,
+                    r.title(), r.imageUrl(),
+                    ImageFallback.firstUsable(lines.stream().map(InternalRepository.LineRow::imageUrl).toList()),
+                    r.servings(), r.situationCode(), paid,
                     lines.stream().map(l -> new InternalDto.PurchasedLine(l.productId(), l.skuId(), l.quantity(),
                             l.role(), l.productName(), won(l.unitPrice()))).toList()));
         }
