@@ -20,6 +20,12 @@ class Card(BaseModel):
     description: str
     imageUrl: HttpUrl | None
     imageStatus: Literal["PENDING", "READY", "FAILED"]
+    # The occasion of the 기획전 card, on all cards of the run because it moves their dishes. Kept
+    # for the combination and never sent to the screen.
+    campaign: str | None = Field(default=None, exclude=True)
+
+    def stored(self):
+        return self.model_dump(mode="json") | ({"campaign": self.campaign} if self.campaign else {})
 
     @model_validator(mode="after")
     def check_image(self):

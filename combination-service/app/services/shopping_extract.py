@@ -601,7 +601,7 @@ def extract_headcount(text):
 def extract_rules(text, today):
     text = corrected_text(text)
     c = Conditions()
-    situation = find_situation(text)
+    situation = find_situation(text, today)
     c.situation = situation.label if situation else None
     c.place = next((v for k, v in PLACES.items() if k in text), None)
     c.date = parse_date(text, today)
@@ -839,7 +839,7 @@ def merge_conditions(text, rules, content, *, today=None):
     # "우리 부부랑 부모님이랑 친구 네 명": four is only a part of them.
     if rules.headcount is None and headcount_of_couples(ageless) == (True, None):
         parsed.headcount = None
-    parsed.situation = choose_situation(text, parsed.situation)
+    parsed.situation = choose_situation(text, parsed.situation, today)
     for key in rules.model_fields_set - {"situation"}:
         value = getattr(rules, key)
         if key in ("excludes", "allergens", "dishes"):
