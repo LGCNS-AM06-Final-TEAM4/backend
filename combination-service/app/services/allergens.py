@@ -276,6 +276,8 @@ LOOKALIKES = {
     "HONEY": re.compile("꿀밤?고구마|꿀밤|꿀맛|허니팟|허니블루베리|허니버터"),
     "EGG": re.compile("에그레히오|에그플랜트|(?:품절|가격|구매|주문)대란"),
     "MILK": re.compile("성분유"),
+    # A shrimp, a brand, young leaves without gluten, and meat of animals fed barley.
+    "BARLEY": re.compile("보리새우|우치보리|새싹보리|보리먹"),
     "BEEF": re.compile("베이비프|돼지갈비탕"),
     "PORK": re.compile(
         r"만두피|햄프|돈(?:까스|가스|카츠)소스(?!\W*(?:포함|동봉|증정|세트))"
@@ -315,10 +317,10 @@ FREE_FROM = {
     "비건": frozenset(with_allergen_groups(set(GROUP_TERM_TO_CODES["비건"]))),
     "글루텐프리": frozenset(GROUP_TERM_TO_CODES["글루텐"]),
 }
-# In a product name these mean something else: "곱창김" is seaweed, "보리새우" a shrimp and
-# "파스타소스" goes with pasta.
+# In a product name these mean something else: "곱창김" is seaweed and "파스타소스" goes with
+# pasta.
 UNCLEAR_IN_PRODUCT_NAMES = frozenset(
-    {"곱창", "대구", "돼지", "맛살", "보리", "스파게티", "조기", "파스타"}
+    {"곱창", "대구", "돼지", "맛살", "스파게티", "조기", "파스타"}
 )
 
 
