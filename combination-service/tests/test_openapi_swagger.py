@@ -623,3 +623,16 @@ def test_combination_item_endpoints_match_openapi_envelopes(
         excluded = ItemEditEnvelope.model_validate(r017.json())
         assert excluded.data.version == 4
 
+
+
+def test_error_schema_allows_flattened_error_metadata():
+    from app.api.common import failure
+    from app.schemas.openapi import ErrorResponse
+
+    error_schema = ErrorResponse.model_json_schema()["$defs"]["ErrorDetail"]
+    assert "details" not in error_schema["properties"]
+    assert error_schema["additionalProperties"] is True
+
+    response = failure(502, "LLM_UPSTREAM_ERROR", requestId="test-request")
+    error = ErrorResponse.model_validate_json(response.body).error
+    assert error.requestId == "test-request"

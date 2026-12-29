@@ -833,7 +833,15 @@ def test_model_does_not_guess_how_many_people(text, guess, count):
 
 @pytest.mark.parametrize("text, allergens", [
     ("한 명이 새우 알러지, 아 새우는 괜찮고 게 알러지랬어", ["게"]),
+    ("새우 알러지인데, 아 새우는 괜찮고 게 알러지", ["게"]),
+    ("새우 알러지야 아 새우는 괜찮고 게 알러지야", ["게"]),
+    ("새우 알러지예요, 아 새우는 괜찮고 게 알러지예요", ["게"]),
+    ("새우 알러지, 아 새우는 괜찮고 대신 게 알러지", ["게"]),
+    ("새우 알러지인데 새우는 괜찮고 대신 게 알러지야", ["게"]),
+    ("새우 알러지인데 새우는 괜찮고 게 알러지도 있어", ["새우", "게"]),  # "too": not taken back
+    ("새우 알러지인데 익힌 새우는 괜찮고 게 알러지야", ["새우", "게"]),  # only when cooked
     ("친구는 새우 알러지고 나는 새우 괜찮고 게 알러지야", ["새우", "게"]),  # two people
+    ("친구는 새우 알러지인데 나는 새우 괜찮고 게 알러지야", ["새우", "게"]),
     ("새우 알러지 있어. 새우는 괜찮은 줄 알았어", ["새우"]),
     ("넷이서 먹는데 한 명이 땅콩 알레르지가 있대", ["땅콩"]),
     ("넷이서 먹는데 한 명이 땅콩알로지가 있대", ["땅콩"]),
@@ -845,6 +853,35 @@ def test_an_allergy_said_aloud_is_read(text, allergens):
     # A model that still names the food taken back does not bring it in again.
     model = json.dumps({"allergens": ["새우", *allergens] if allergens == ["게"] else allergens}, ensure_ascii=False)
     assert merge_conditions(text, rules, model, today=TODAY).allergens == allergens
+
+
+@pytest.mark.parametrize("text, allergens", [
+    ("새우 알러지인데 새우는 괜찮을까요? 게 알러지는 없어요", ["새우"]),
+    ("새우 알러지인데 새우는 괜찮겠죠? 게 알러지는 없어요.", ["새우"]),
+    ("새우 알러지인데 새우는 괜찮아요. 게 알러지는 없어요", ["새우"]),  # nothing instead
+    ("새우 알러지예요. 새우 아니면 게 알러지예요", ["새우", "게"]),
+    ("새우 알러지 아니면 게 알러지예요", ["새우", "게"]),
+    ("새우 알러지인데 새우는 괜찮나요? 게 알러지예요", ["새우", "게"]),
+    ("새우 알러지인데 새우는 괜찮아요? 게 알러지예요", ["새우", "게"]),
+    ("새우 알러지인데 새우는 괜찮으면 게 알러지야", ["새우", "게"]),
+    ("새우 알러지인데 새우는 괜찮다면 게 알러지야", ["새우", "게"]),
+    ("새우 알러지인데 새우는 괜찮고 게 알러지일까요?", ["새우", "게"]),
+])
+def test_a_question_or_condition_never_takes_an_allergy_back(text, allergens):
+    rules = extract_rules(text, TODAY)
+    assert rules.allergens == allergens
+    # Nor does a model that leaves it out.
+    model = json.dumps({"allergens": []})
+    assert merge_conditions(text, rules, model, today=TODAY).allergens == allergens
+
+
+@pytest.mark.parametrize("text", [
+    "새우 알러지, 새우 아니고 게 알러지야", "새우 알러지, 아 새우 아니야 게 알러지야",
+    "새우 알러지, 아 새우는 괜찮아요. 게 알러지예요", "새우 알러지, 새우는 괜찮은데 게 알러지야",
+    "새우 알러지, 아니 새우는 괜찮대 게 알러지래",
+])
+def test_a_clear_correction_takes_an_allergy_back(text):
+    assert extract_rules(text, TODAY).allergens == ["게"]
 
 
 @pytest.mark.parametrize("text, excludes", [

@@ -20,6 +20,7 @@ from app.core.metrics import metrics_response, record_http_request
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
 from app.schemas.openapi import OPENAPI_DESCRIPTION, OPENAPI_TAGS, install_openapi
+from app.services.card_images import CardImages
 from app.services.combination_detail import DetailAssemblyError
 from app.services.combination_editor import CombinationError
 from app.services.event_publisher import publish_combination_outbox
@@ -67,7 +68,10 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = app_settings
     app.state.combination_settings = app_settings
-    app.state.shopping_jobs = EventRuntime(lambda: recipe_inputs(app_settings or get_settings()))
+    app.state.shopping_jobs = EventRuntime(
+        lambda: recipe_inputs(app_settings or get_settings()),
+        lambda: CardImages(app.state.settings or get_settings()),
+    )
 
     @app.exception_handler(CombinationError)
     async def combination_error(_: Request, exc: CombinationError):

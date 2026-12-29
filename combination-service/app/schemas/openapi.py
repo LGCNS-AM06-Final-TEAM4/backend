@@ -102,10 +102,6 @@ class ErrorDetail(BaseModel):
 
     code: str = Field(description="오류 코드 (예: VALIDATION_ERROR, PRECONDITION_REQUIRED)")
     message: str = Field(description="사용자 안내 오류 메시지")
-    details: dict[str, Any] | None = Field(
-        default=None,
-        description="추가 오류 상세 정보 (존재 시 포함)",
-    )
     requestId: str | None = Field(
         default=None,
         description="AI 추출 실패·타임아웃(502/504) 시 생성된 요청 ID",
