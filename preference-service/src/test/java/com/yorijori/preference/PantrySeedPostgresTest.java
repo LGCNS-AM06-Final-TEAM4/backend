@@ -28,13 +28,25 @@ class PantrySeedPostgresTest {
     private final DriverManagerDataSource source = database();
     private final JdbcTemplate db = new JdbcTemplate(source);
 
-    /** 시드가 스키마 전체에 적용되므로 테스트마다 DB를 따로 만든다. */
+    /**
+     * 시드가 스키마 전체에 적용되므로 테스트마다 DB를 따로 만든다.
+     * 관리자로 돌리면 권한 오류를 놓치므로 AWS(db_init.sh)·로컬(01-schemas.sh)과 같은 권한의 서비스 계정으로 접속한다.
+     */
     private static DriverManagerDataSource database() {
         String name = "seed_" + UUID.randomUUID().toString().replace("-", "");
-        new JdbcTemplate(new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(),
-                postgres.getPassword())).execute("CREATE DATABASE " + name);
-        return new DriverManagerDataSource("jdbc:postgresql://" + postgres.getHost() + ":"
-                + postgres.getMappedPort(5432) + "/" + name, postgres.getUsername(), postgres.getPassword());
+        String url = "jdbc:postgresql://" + postgres.getHost() + ":" + postgres.getMappedPort(5432) + "/" + name;
+        var server = new JdbcTemplate(new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(),
+                postgres.getPassword()));
+        server.execute("CREATE DATABASE " + name);
+        if (server.queryForObject("SELECT count(*) FROM pg_roles WHERE rolname='preference_svc'", Integer.class) == 0) {
+            server.execute("CREATE ROLE preference_svc LOGIN PASSWORD 'test-only'");
+        }
+        var admin = new JdbcTemplate(new DriverManagerDataSource(url, postgres.getUsername(), postgres.getPassword()));
+        admin.execute("REVOKE ALL ON DATABASE " + name + " FROM PUBLIC");
+        admin.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC");
+        admin.execute("CREATE SCHEMA preference AUTHORIZATION preference_svc");
+        admin.execute("GRANT CONNECT ON DATABASE " + name + " TO preference_svc");
+        return new DriverManagerDataSource(url, "preference_svc", "test-only");
     }
 
     private void migrate(String target) {
@@ -46,8 +58,13 @@ class PantrySeedPostgresTest {
         return db.queryForObject("SELECT count(*) FROM preference.pantry_item WHERE " + where, Integer.class);
     }
 
+    private boolean workTableRemains() {
+        return db.queryForObject("SELECT to_regclass('preference.pantry_seed') IS NOT NULL", Boolean.class);
+    }
+
     @Test
     void emptyDatabaseGetsReviewedList() {
+        assertThat(db.queryForObject("SELECT has_database_privilege(current_database(), 'TEMP')", Boolean.class)).isFalse();
         migrate("4");
         migrate("4");
 
@@ -56,6 +73,7 @@ class PantrySeedPostgresTest {
         assertThat(count("category='BASIC'")).isEqualTo(12);
         assertThat(count("category='PASTE'")).isEqualTo(4);
         assertThat(count("category='POWDER_SAUCE'")).isEqualTo(9);
+        assertThat(workTableRemains()).isFalse();
     }
 
     @Test
@@ -79,5 +97,6 @@ class PantrySeedPostgresTest {
 
         assertThat(count("true")).isEqualTo(1);
         assertThat(count("name='천일염'")).isEqualTo(1);
+        assertThat(workTableRemains()).isFalse();
     }
 }

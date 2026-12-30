@@ -2,13 +2,14 @@
 -- 레시피 재료 ID가 확인되지 않은 양조간장·초고추장·볶음 들깨는 넣지 않는다.
 -- 배포 환경에 preference.context.seasonings 대응표가 먼저 있어야 한다. 없으면 PREF-I01이 503을 준다.
 -- 뜻이 바뀌면 이 행을 고치지 않고 새 ID를 만든다. 재료사전 대응이 확정되지 않아 semantic_id는 비워 둔다.
-CREATE TEMPORARY TABLE pantry_seed (
+-- 서비스 계정에는 TEMP 권한이 없어 임시 테이블 대신 일반 테이블을 쓰고 끝에서 지운다. 실패하면 트랜잭션과 함께 사라진다.
+CREATE TABLE preference.pantry_seed (
     pantry_item_id VARCHAR(64) PRIMARY KEY,
     name           VARCHAR(255) NOT NULL UNIQUE,
     category       VARCHAR(100) NOT NULL
-) ON COMMIT DROP;
+);
 
-INSERT INTO pantry_seed (pantry_item_id, name, category) VALUES
+INSERT INTO preference.pantry_seed (pantry_item_id, name, category) VALUES
     ('salt', '소금', 'BASIC'),
     ('sugar', '설탕', 'BASIC'),
     ('soy-sauce', '간장', 'BASIC'),
@@ -40,7 +41,7 @@ DO $$
 DECLARE conflicts TEXT;
 BEGIN
     SELECT string_agg(p.pantry_item_id, ', ' ORDER BY p.pantry_item_id) INTO conflicts
-    FROM preference.pantry_item p JOIN pantry_seed s USING (pantry_item_id)
+    FROM preference.pantry_item p JOIN preference.pantry_seed s USING (pantry_item_id)
     WHERE (p.name, p.category, p.dictionary_version, p.active, p.semantic_id)
           IS DISTINCT FROM (s.name, s.category, 'pantry-v1', true, NULL);
     IF conflicts IS NOT NULL THEN
@@ -49,5 +50,7 @@ BEGIN
 END $$;
 
 INSERT INTO preference.pantry_item (pantry_item_id, name, category, dictionary_version, active)
-SELECT pantry_item_id, name, category, 'pantry-v1', true FROM pantry_seed
+SELECT pantry_item_id, name, category, 'pantry-v1', true FROM preference.pantry_seed
 ON CONFLICT (pantry_item_id) DO NOTHING;
+
+DROP TABLE preference.pantry_seed;
