@@ -379,7 +379,9 @@ class ReadyMeals:
                 raise CatalogError("CATALOG_VERSION_MISMATCH")  # The combination would fail too.
             # The checks of the worker, so a card does not lead to a combination it refuses.
             sellable = set(candidate_exclusions(row, None)) <= {"SEMANTIC_ID_MISMATCH"}
-            if sellable and not avoid_exclusions(row, avoid):
+            # An exclusion is not about traces, so what the factory also handles does not count.
+            contained = not row.contained_codes.isdisjoint(by_name)
+            if sellable and not contained and not avoid_exclusions(row, avoid):
                 facts[row.product_id] = row
         budget = conditions["budget"]["amountKrw"] if conditions.get("budget") else None
         prices = {key: row.selling_price_krw for key, row in facts.items()}

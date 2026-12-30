@@ -16,6 +16,7 @@ from app.services.combination_catalog import (
     CatalogCandidateProvider,
     CatalogError,
     CombinationCandidate,
+    parse_product_batch,
 )
 from app.services.combination_models import parse_calculation_input
 from app.services.event_runtime import CardRun
@@ -334,6 +335,25 @@ def test_the_budget_is_for_all_products_of_a_card():
     assert cards == [["9044", "9046"], ["9043", "9046"]]
     # Over budget is still better than no answer.
     assert picked(meals, prices, **ask, budget={"type": "CUSTOM", "amountKrw": 20000})
+
+
+def test_the_label_of_catalog_counts_for_an_exclusion_too():
+    soups = [
+        meal(47, "[시험] 맑은 국", "SOUP", contains=["SOY"]),
+        meal(48, "[시험] 진한 국", "SOUP", contains=["SOY"]),
+    ]
+    prices = {"9047": 5000, "9048": 5000}
+    facts = {"9047": {"contained_codes": frozenset({"SHRIMP"})}}
+    assert picked(soups, prices, facts, dishes=["국"], excludes=["새우"]) == [["9048"]]
+
+
+@pytest.mark.parametrize(("relation", "contained"), [("CONTAINS", {"SHRIMP"}), ("MAY_CONTAIN", set())])
+def test_what_the_factory_also_handles_is_not_in_the_food(relation, contained):
+    label = [{"allergenCode": "SHRIMP", "relationType": relation}]
+    body = rows(["9001"], **{"9001": {"allergens": label}})
+    row, = parse_product_batch(httpx.Response(200, json={"success": True, "data": body, "error": None}), ["9001"])
+    assert row.allergen_codes == {"SHRIMP"}
+    assert row.contained_codes == contained
 
 
 def test_what_catalog_says_now_decides():

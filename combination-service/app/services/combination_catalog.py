@@ -26,6 +26,7 @@ class CombinationCandidate:
     category_id: str | None = None
     name: str = ''
     allergen_codes: frozenset[str] | None = None  # None: the response had no allergen field
+    contained_codes: frozenset[str] = frozenset()  # of those, without what the factory also handles
     ingredient_names: tuple[str, ...] = ()
     attribute_values: frozenset[str] = frozenset()
     image_url: str | None = None
@@ -41,13 +42,16 @@ def _identifier(value):
     return value
 
 
-def _allergen_codes(rows):
+def _allergen_codes(rows, leave_out=None):
     if rows is None:
         return None
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise CatalogError('CATALOG_RESPONSE_INVALID')
     # An unknown relation is treated as a conflict instead of being ignored.
-    return frozenset(_identifier(row.get('allergenCode')).upper() for row in rows)
+    return frozenset(
+        _identifier(row.get('allergenCode')).upper() for row in rows
+        if leave_out is None or row.get('relationType') != leave_out
+    )
 
 
 def _first_image(urls):
@@ -113,6 +117,7 @@ def parse_cat_i02_response(http_status, body):
             price, _identifier(row['catalogVersion']), revision, category_id=category_id,
             name=row['name'] if isinstance(row.get('name'), str) else '',
             allergen_codes=_allergen_codes(row.get('allergens')),
+            contained_codes=_allergen_codes(row.get('allergens'), leave_out='MAY_CONTAIN') or frozenset(),
             ingredient_names=tuple(
                 i['name'] for i in row['ingredients'] if isinstance(i.get('name'), str)
             ),
