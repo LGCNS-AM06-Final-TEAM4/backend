@@ -192,6 +192,7 @@ docker compose --profile all --profile monitoring up -d --build
 - 서비스가 Eureka에 등록된 뒤 1분쯤 지나야 그래프가 나와요. 요청이 없는 서비스는 비어 있어요.
 - identity-service는 보안 설정이 `/actuator/health`만 열어 두어서 지금은 `401`로 나와요.
 - combination-worker는 포트와 지표 주소가 없어서 화면에 나오지 않아요. 로그로 봐요.
+- 실제 데이터로 취향 기반 간식·음료까지 보려면 preference-service가 상품 추천판을 받아야 해요. `.env`에 `PREFERENCE_HOME_APPROVED_DICTIONARY`(추천판의 `dictionaryVersion`), `PREFERENCE_DICTIONARY_DIR`(검수한 `attribute-dictionary.json`이 있는 레포 밖 폴더), `PREFERENCE_SNAPSHOT_DICTIONARY_SHA256`(그 파일의 해시), `PREFERENCE_SNAPSHOT_ENABLED=true`를 적어요. `PREFERENCE_HOME_APPROVED_SAFETY_METADATA`는 기본값이 catalog와 같아서 사전판이 바뀔 때만 고쳐요. 사전 버전이 비거나 다르면 취향 조회가 503이 되고, 메인 조합만 저장돼요.
 - 모니터링만 끄기: `docker compose --profile monitoring rm -sf prometheus grafana`
 - 전부 내릴 때는 `docker compose --profile all --profile monitoring down`이에요. `--profile monitoring`을 빼면 두 컨테이너가 남아요.
 - 메모리는 Prometheus 256MB, Grafana 384MB까지만 써요. 설정과 대시보드 파일은 `infra/monitoring/`에 있고 AWS도 같은 파일을 써요.

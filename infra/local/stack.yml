@@ -203,6 +203,17 @@ services:
     environment:
       <<: *service-env
       DB_PASSWORD: ${PREFERENCE_DB_PASSWORD:?.env에 PREFERENCE_DB_PASSWORD 필요}
+      # 승인한 상품 사전. 비어 있으면 취향 조회가 503이라 간식·음료 추천 없이 메인 조합만 만들어진다.
+      # 상품 추천판의 dictionaryVersion과 같아야 하고, 알레르기 사전은 catalog의 SEARCH_DICTIONARY_VERSION과 같아야 한다
+      PREFERENCE_HOME_APPROVED_DICTIONARY: ${PREFERENCE_HOME_APPROVED_DICTIONARY:-}
+      PREFERENCE_HOME_APPROVED_SAFETY_METADATA: ${PREFERENCE_HOME_APPROVED_SAFETY_METADATA:-ADR-0001-2026-12-18-FINAL}
+      # 상품 추천판을 받아 오는 작업. 사전 파일과 해시까지 맞아야 추천판을 받아들인다
+      PREFERENCE_SNAPSHOT_ENABLED: ${PREFERENCE_SNAPSHOT_ENABLED:-false}
+      PREFERENCE_SNAPSHOT_DICTIONARY_FILE: ${PREFERENCE_DICTIONARY_DIR:+/preference-dictionary/attribute-dictionary.json}
+      PREFERENCE_SNAPSHOT_DICTIONARY_SHA256: ${PREFERENCE_SNAPSHOT_DICTIONARY_SHA256:-}
+    volumes:
+      # 폴더를 안 정하면 빈 볼륨이 붙는다
+      - ${PREFERENCE_DICTIONARY_DIR:-preference-dictionary}:/preference-dictionary:ro
     healthcheck:
       <<: *service-health
       test: ["CMD", "curl", "-fsS", "http://localhost:8084/actuator/health"]
@@ -426,6 +437,7 @@ services:
 
 volumes:
   generation-data:
+  preference-dictionary:
   pgdata:
   valkeydata:
   promdata:
