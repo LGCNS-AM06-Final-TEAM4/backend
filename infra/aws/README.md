@@ -204,6 +204,32 @@ aws logs tail /ecs/yorijori-dev/catalog-load --since 15m --format short
 - 금고의 키를 바꾸면 combination을 다시 배포해요. 켜져 있는 태스크는 새 값을 읽지 않아요.
 - OpenAI가 실패하면 조건 추출이 502나 504로 끝나요. 규칙으로 자동으로 바뀌지는 않아요.
 
+### 조합 생성 켜기 (기본 꺼짐)
+
+조합 생성은 비공개 레시피 파일과 작업을 처리하는 worker가 있어야 돌아요. 두 스위치(`base/variables.tf`)로 따로 켜고, 둘 다 꺼져 있으면 AWS에서 바뀌는 것이 없어요 (`base/generation_worker.tf`).
+
+| 스위치 | 켜면 | 끄면 |
+|---|---|---|
+| `combination_generation_data` | combination이 켜질 때 S3에서 파일을 받아요. 조합 생성을 접수할 수 있어요 | 접수가 503이에요 |
+| `combination_worker_enabled` | combination 태스크에 `combination-worker` 컨테이너가 하나 늘어요. vCPU, 메모리, 요금은 그대로예요 | 접수한 작업이 처리되지 않아요 |
+
+**컨테이너가 11개에서 12개가 돼요. 아직 승인 전이라 승인받기 전에는 `combination_worker_enabled`를 켜지 않아요.** 켜면 plan에 신청서 한도 경고가 나와요. 승인받으면 `ecs.tf`의 한도도 12로 바꿔요.
+
+켜는 순서를 지켜요.
+
+1. 이 코드가 `main`에 배포된 뒤에 시작해요. 예전 `deploy.yml`은 worker의 이미지를 찾지 못해 배포가 실패해요.
+2. 레시피 파일을 앱 버킷의 `private/combination/` 아래에 올려요. 이름에 상품 배치를 넣으면 구분하기 쉬워요. 파일과 내용은 GitHub, 이슈, Discord에 올리지 않아요.
+3. `shasum -a 256 <파일>`로 해시를 구해 `combination_generation_data`에 경로와 함께 적어요. 승인받았으면 `combination_worker_enabled`도 `true`로 바꿔요.
+4. PR을 병합하고 `apply`해요. plan에는 combination 태스크 정의 교체와 읽기 권한 추가(`2 to add, 1 to destroy`)만 나와요.
+5. deploy.yml을 `combination-service`로 돌려요.
+6. `/ecs/yorijori-dev/combination-service` 로그에서 `Generation data is ready`와 `Generation worker started`를 확인해요. **worker가 꺼져 있어도 배포는 성공으로 끝나니** 로그를 꼭 봐요.
+
+- **파일을 받지 못하면** API는 켜지고 조합 생성 접수만 503이에요. `Generation data download failed`에 이유가 나와요. `AccessDenied`는 경로가 틀렸거나 파일이 없을 때도 나와요. 파일을 고쳐 올리면 5분 안에 다시 받아요. 해시나 경로를 바꿨으면 `apply`와 배포를 다시 해요.
+- **worker가 꺼지면** ECS가 다시 켜요. 켜지고 60초 안에 꺼지면 다시 켜지 않아서 combination을 다시 배포해야 해요.
+- 상품에 재료가 연결되기 전에는 작업이 `CATALOG_DATA_NOT_READY`로 실패해요. 여기까지 나오면 연결은 된 거예요.
+- 파일의 `catalogVersion`은 DB에 넣은 상품 배치와 같아야 해요. 상품을 새 배치로 바꾸면 파일도 바꿔요.
+- **되돌리기**: 두 스위치를 `false`와 `null`로 바꿔 `apply`하고 combination을 배포해요.
+
 ### 생성 이미지 저장
 
 combination-service가 만든 이미지를 앱 버킷의 `images/combination/dev/`에 바로 올릴 수 있게 권한과 환경변수를 준비해요. ③단계에서만 생기고 고정 요금은 없어요 (`base/image_upload.tf`). 저장하는 코드는 아직 없어요.

@@ -188,12 +188,13 @@ jobs:
               --task-definition "${current_arn}" \
               --query "taskDefinition" \
               --output json)
-            # 컨테이너 이름 = ECR 저장소 이름
+            # 컨테이너 이름 = ECR 저장소 이름. combination-worker만 combination-service 이미지를 같이 쓴다 (ecs.tf의 container_image)
             new_def=$(jq \
               --arg REPO "${ECR_REGISTRY}/yorijori" --arg TAG "${IMAGE_TAG}" --arg TARGET "${TARGET_SERVICE}" --argjson CURRENT "${current_def}" \
-              '($CURRENT.containerDefinitions | map({(.name): .image}) | add) as $images
+              'def repo: if .name == "combination-worker" then "combination-service" else .name end;
+               ($CURRENT.containerDefinitions | map({(.name): .image}) | add) as $images
                | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)
-               | .containerDefinitions |= map(.image = if $TARGET == "all" or .name == $TARGET then "\($REPO)/\(.name):\($TAG)" else $images[.name] end)' \
+               | .containerDefinitions |= map(.image = if $TARGET == "all" or repo == $TARGET then "\($REPO)/\(repo):\($TAG)" else $images[.name] end)' \
               <<<"${latest_def}")
             # bootstrap은 Terraform이 처음 넣는 자리 표시 태그라 실제 이미지가 없다 (platform을 한쪽만 먼저 배포한 경우)
             if jq -e 'any(.containerDefinitions[]; .image == null or (.image | endswith(":bootstrap")))' <<<"${new_def}" >/dev/null; then
@@ -201,7 +202,7 @@ jobs:
               exit 1
             fi
             # 이전 배포가 끝나지 않았거나 실패한 채면 지금 리비전의 이미지도 믿을 수 없다
-            if jq -e --arg TARGET "${TARGET_SERVICE}" 'any(.containerDefinitions[]; $TARGET != "all" and .name != $TARGET)' <<<"${new_def}" >/dev/null \
+            if jq -e --arg TARGET "${TARGET_SERVICE}" 'any(.containerDefinitions[]; $TARGET != "all" and .name != $TARGET and (.name == "combination-worker" and $TARGET == "combination-service" | not))' <<<"${new_def}" >/dev/null \
               && jq -e '.desiredCount as $n | .deployments[] | select(.status == "PRIMARY") | .rolloutState == "FAILED" or ($n > 0 and .rolloutState == "IN_PROGRESS")' <<<"${service}" >/dev/null; then
               echo "::error::${svc}의 이전 배포가 끝나지 않았거나 실패했습니다. 끝난 뒤 다시 실행하거나 service=all로 배포하세요."
               exit 1

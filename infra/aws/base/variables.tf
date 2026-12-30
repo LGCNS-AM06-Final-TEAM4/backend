@@ -313,6 +313,46 @@ variable "combination_llm_mode" {
   }
 }
 
+variable "combination_generation_data" {
+  description = <<-EOT
+    조합 생성에 쓰는 비공개 레시피 파일 (generation_worker.tf). null이면 꺼짐: 조합 생성 접수가 503이다.
+    key는 앱 버킷 안의 경로, sha256은 그 파일의 해시(소문자)다. 파일을 S3에 올린 뒤에 적는다. 파일 내용은 이 저장소에 적지 않는다.
+    상품 배치가 바뀌면 파일도 새로 만들어 두 값을 함께 바꾼다. 바꾼 뒤 combination을 배포해야 반영된다
+  EOT
+  type        = object({ key = string, sha256 = string })
+  default     = null
+
+  validation {
+    condition     = var.combination_generation_data == null || can(regex("^private/combination/[A-Za-z0-9._-]+\\.json$", var.combination_generation_data.key))
+    error_message = "key는 private/combination/ 바로 아래의 .json 파일이어야 해요."
+  }
+
+  validation {
+    condition     = var.combination_generation_data == null || can(regex("^[0-9a-f]{64}$", var.combination_generation_data.sha256))
+    error_message = "sha256은 소문자 16진수 64자리여야 해요."
+  }
+
+  validation {
+    condition     = var.combination_generation_data == null || length([for p in concat([var.cdn_web_prefix], var.cdn_public_prefixes) : p if p == "private" || startswith(p, "private/")]) == 0
+    error_message = "private 경로는 CloudFront로 공개하면 안 돼요 (cdn_web_prefix, cdn_public_prefixes)."
+  }
+}
+
+variable "combination_worker_enabled" {
+  description = <<-EOT
+    조합 생성 작업을 처리하는 컨테이너(combination-worker)를 combination 태스크에 더할지 여부 (generation_worker.tf).
+    vCPU · 메모리 · 요금은 그대로지만 컨테이너가 11개에서 12개가 된다.
+    TODO(team): 컨테이너 12개는 아직 승인 전이다. 승인받기 전에는 켜지 않는다
+  EOT
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.combination_worker_enabled || var.combination_generation_data != null
+    error_message = "combination_worker_enabled는 combination_generation_data를 정한 뒤에 켤 수 있어요. 레시피 파일이 없으면 worker가 처리할 작업이 접수되지 않아요."
+  }
+}
+
 # 앱 S3 버킷 안의 경로. CloudFront로 공개하는 경로만 적는다 (적재 CSV 경로는 공개하지 않는다)
 # TODO(team): 프론트 빌드를 올릴 경로와 공개 이미지 경로 이름은 FE · BE와 확인 전 임시값
 variable "cdn_web_prefix" {

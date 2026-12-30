@@ -87,7 +87,10 @@ locals {
     "catalog-service"  = ["SEARCH_TOKEN_KEY"]
   }
 
-  # 컨테이너 정의 재료. 컨테이너 이름 = ECR 저장소 이름(var.services 키)
+  # 이미지를 같이 쓰는 컨테이너 { 컨테이너 = ECR 저장소 }. deploy.yml에도 같은 짝이 있다
+  container_image = { "combination-worker" = "combination-service" }
+
+  # 컨테이너 정의 재료. 컨테이너 이름 = ECR 저장소 이름(var.services 키). 예외는 위의 container_image
   containers = merge(
     {
       "gateway" = {
@@ -133,7 +136,7 @@ locals {
           CATALOG_SERVICE_URL    = local.catalog_uri
           ORDER_SERVICE_URL      = local.order_uri
           PREFERENCE_SERVICE_URL = local.preference_uri
-        }, local.combination_llm.env, local.image_upload_env)
+        }, local.combination_llm.env, local.image_upload_env, local.generation_data_env)
         secrets = concat([
           { name = "DB_PASSWORD", arn = aws_secretsmanager_secret.service["combination-service"].arn },
           local.secret_ref.redis,
@@ -141,6 +144,8 @@ locals {
         ], local.combination_llm.secrets)
         health = "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${var.services["combination-service"]}/actuator/health', timeout=2)\" || exit 1"
       }
+      # 포트와 상태 확인이 없다. 켜졌을 때만 태스크에 들어간다 (generation_worker.tf)
+      "combination-worker" = merge(local.generation_worker_container, { health = null })
     },
     {
       for svc in local.java_business : svc => {
@@ -176,14 +181,20 @@ locals {
     {
       "gateway"             = { cpu = 512, memory = 1024, containers = ["gateway"] }
       "platform"            = { cpu = 1024, memory = 2048, containers = ["eureka-server", "config-server"] }
-      "combination-service" = { cpu = 512, memory = 1024, containers = ["combination-service"] }
+      "combination-service" = { cpu = 512, memory = 1024, containers = concat(["combination-service"], local.generation_worker ? ["combination-worker"] : []) }
     },
     { for svc in local.java_business : svc => { cpu = 1024, memory = 2048, containers = [svc] } },
   )
 
-  # 컨테이너가 둘인 태스크(platform)는 컨테이너마다 몫을 나눈다
-  container_cpu    = { "eureka-server" = 512, "config-server" = 512 }
-  container_memory = { "eureka-server" = 1024, "config-server" = 1024 }
+  # 컨테이너가 둘인 태스크(platform, worker를 켠 combination)는 컨테이너마다 몫을 나눈다
+  container_cpu = merge(
+    { "eureka-server" = 512, "config-server" = 512 },
+    local.generation_worker ? { "combination-service" = 384, "combination-worker" = 128 } : {},
+  )
+  container_memory = merge(
+    { "eureka-server" = 1024, "config-server" = 1024 },
+    local.generation_worker ? { "combination-service" = 640, "combination-worker" = 384 } : {},
+  )
 
   # 끄더라도 합계에 넣는 몫 (monitoring.tf)
   ecs_reserved = {
@@ -215,6 +226,7 @@ locals {
 }
 
 # 사용신청서 합계(서비스 9 · 컨테이너 11 · 8 vCPU · 16GB)를 넘지 않는지 plan 때 확인한다
+# TODO(team): combination-worker를 켜면 컨테이너가 12개다. 아직 승인 전이라 11을 그대로 두고, 켜면 plan에 경고가 나온다. 승인받으면 12로 바꾼다
 check "ecs_capacity_within_application" {
   assert {
     condition     = local.ecs_total.services <= 9 && local.ecs_total.containers <= 11 && local.ecs_total.vcpu <= 8 && local.ecs_total.memory_gb <= 16
@@ -285,7 +297,7 @@ data "aws_iam_policy_document" "ecs_execution" {
   statement {
     sid       = "EcrPullOwnImage"
     actions   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
-    resources = [for c in each.value.containers : aws_ecr_repository.service[c].arn]
+    resources = distinct([for c in each.value.containers : aws_ecr_repository.service[lookup(local.container_image, c, c)].arn])
   }
 
   statement {
@@ -340,21 +352,11 @@ resource "aws_ecs_task_definition" "service" {
     for name in each.value.containers : merge(
       {
         name      = name
-        image     = "${aws_ecr_repository.service[name].repository_url}:${var.ecs_bootstrap_image_tag}"
-        essential = true
-
-        portMappings = [{ containerPort = var.services[name], protocol = "tcp" }]
+        image     = "${aws_ecr_repository.service[lookup(local.container_image, name, name)].repository_url}:${var.ecs_bootstrap_image_tag}"
+        essential = name != "combination-worker" # worker가 꺼져도 API는 계속 돈다
 
         environment = [for k in sort(keys(local.containers[name].env)) : { name = k, value = local.containers[name].env[k] }]
         secrets     = [for s in local.containers[name].secrets : { name = s.name, valueFrom = "${s.arn}:${s.name}::" }]
-
-        healthCheck = {
-          command     = ["CMD-SHELL", local.containers[name].health]
-          interval    = 15
-          timeout     = 5
-          retries     = 5
-          startPeriod = 120 # 로컬 측정(0.5 vCPU): Java 26~53초, config-server는 레포 받기까지 39초
-        }
 
         logConfiguration = {
           logDriver = "awslogs"
@@ -367,7 +369,23 @@ resource "aws_ecs_task_definition" "service" {
 
         stopTimeout = 30
       },
-      # 컨테이너가 둘인 태스크(platform)만 컨테이너별 cpu · memory를 적는다
+      name == "combination-worker" ? null : {
+        portMappings = [{ containerPort = var.services[name], protocol = "tcp" }]
+        healthCheck = {
+          command     = ["CMD-SHELL", local.containers[name].health]
+          interval    = 15
+          timeout     = 5
+          retries     = 5
+          startPeriod = 120 # 로컬 측정(0.5 vCPU): Java 26~53초, config-server는 레포 받기까지 39초
+        }
+      },
+      # 포트가 없는 worker. 꺼지면 ECS가 이 컨테이너만 다시 켠다 (켜지고 60초 안에 꺼지면 다시 켜지 않는다)
+      name != "combination-worker" ? null : {
+        command         = local.containers[name].command
+        restartPolicy   = { enabled = true, restartAttemptPeriod = 60 }
+        linuxParameters = { initProcessEnabled = true } # 종료 신호를 python에 전달한다. 없으면 30초를 기다렸다 강제로 꺼진다
+      },
+      # 컨테이너가 둘인 태스크만 컨테이너별 cpu · memory를 적는다
       { for k, v in { cpu = lookup(local.container_cpu, name, null), memory = lookup(local.container_memory, name, null) } : k => v if v != null },
     )
   ])
