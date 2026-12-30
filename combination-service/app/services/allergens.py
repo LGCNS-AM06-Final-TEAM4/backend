@@ -191,6 +191,21 @@ def label_codes(excludes, allergens) -> set[str]:
     return normalize_allergy_codes([*allergens, *gluten])
 
 
+# What Korean labels must declare. Sesame, almonds and any fish but mackerel need not be.
+DECLARED_CODES = frozenset({
+    "EGG", "MILK", "BUCKWHEAT", "PEANUT", "SOY", "SOYBEAN", "WHEAT", "PINE_NUT", "WALNUT", "CRAB",
+    "SHRIMP", "SQUID", "MACKEREL", "SHELLFISH", "OYSTER", "ABALONE", "MUSSEL", "PEACH", "TOMATO",
+    "CHICKEN", "PORK", "BEEF", "SULFITE",
+})
+
+
+def labels_tell(term) -> bool:
+    """Whether a label that does not name this food means that it is not in the product."""
+    key = compact(term).casefold()
+    codes = ALLERGEN_TERM_TO_CODES.get(key) or GROUP_TERM_TO_CODES.get(key) or (key.upper(),)
+    return DECLARED_CODES.issuperset(codes)
+
+
 def exclusion_codes(terms) -> set[str]:
     """Codes for foods the user does not eat, which can be wider than the same word as an allergy."""
     return normalize_allergy_codes(
@@ -493,13 +508,15 @@ PRODUCT_WORDS = _product_words()
 @lru_cache(maxsize=10_000)
 def _product_codes(name) -> frozenset[str]:
     """Allergens a product name gives away, without what it promises to leave out."""
+    def names(code, words, part, joined):
+        # Once for all words of the code: a server reads thousands of names for its first request.
+        part, joined = _without_lookalikes(code, part), _without_lookalikes(code, joined)
+        return any(_word_in(word, part, joined) for word in words)
+
     return frozenset(
-        code for part, promised in _promises(name) for code, words in PRODUCT_WORDS.items()
-        if code not in promised
-        and any(
-            _word_in(word, _without_lookalikes(code, part), _without_lookalikes(code, compact(part)))
-            for word in words
-        )
+        code for part, promised in _promises(name) for joined in (compact(part),)
+        for code, words in PRODUCT_WORDS.items()
+        if code not in promised and names(code, words, part, joined)
     ).union(*(_usual_meat(compact(part)) - promised for part, promised in _promises(name)))
 
 
@@ -511,8 +528,8 @@ def in_product_name(name, terms, codes) -> bool:
     always count, so "치즈" also rules out "비건 치즈".
     """
     joined = compact(name)
-    return any(_word_in(compact(term), name, joined) for term in terms) or not (
-        _product_codes(name).isdisjoint(codes)
+    return any(_word_in(compact(term), name, joined) for term in terms) or bool(
+        codes and not _product_codes(name).isdisjoint(codes)
     )
 
 

@@ -29,6 +29,19 @@ class Situation(NamedTuple):
     def baking(self) -> bool:
         return self.sweets or "베이킹" in self.label
 
+    def menus_for(self, mode, said=""):
+        """`said`: the user's own words, which tell 글램핑 from any other 캠핑."""
+        if mode != "PREPARED":
+            return self.menus
+        first = next(
+            (menus for label, pattern, menus in READY_SAID
+             if label == self.label and re.search(rf"(?:{pattern})(?!\s*말고)", said)),
+            READY_FIRST.get(self.label, ()),
+        )
+        named = {word for menu in first for word in menu}
+        rest = (tuple(word for word in menu if word not in named) for menu in self.menus)
+        return (*first, *filter(None, rest))
+
 
 def both(first, second):
     return rf"(?s)(?=.*(?:{first}))(?=.*(?:{second}))"
@@ -122,6 +135,85 @@ TEACHERS_DAY = r"스승의\s*날"
 VALENTINE = "[발밸][렌런]타인"
 WHITE_DAY = r"화이트\s*데이"
 SWEET_GIFT = (("쿠키",), CAKE, ("타르트",), ("스콘", "머핀"), *(menu for menu in NO_OVEN if "빵" not in menu))
+
+# Ready meals that go before the dishes above them in the table, as endings of product names. From the
+# expected ready meals of the situation review (prepared_menu_hints), where a product is on sale.
+RIBS = ("바베큐폭립", "바베큐백립", "폭립")
+# For a special day: a cut of beef before 함박스테이크, which ends the same.
+STEAK = ("큐브스테이크", "살치살스테이크", "스테이크")
+BEEF_BULGOGI = ("뚝배기불고기", "소불고기", "한우불고기", "양념불고기", "불고기")
+MARINATED_RIBS = ("양념갈비", "양념LA갈비", "LA갈비", "양념돼지갈비", "쪽갈비", *RIBS)
+SAUSAGE = ("모듬소시지", "비엔나소시지", "소시지", "프랑크")
+SKEWERS = ("모듬꼬치", "닭꼬치", "파꼬치")
+READY_BARBECUE = (
+    MARINATED_RIBS, SAUSAGE, ("새우소금구이", "양념장어구이"), SKEWERS, ("삼겹살", "통삼겹"), ("구워먹는치즈",),
+)
+READY_GRILLED_MEAT = (MARINATED_RIBS, ("삼겹살", "통삼겹"), SAUSAGE, SKEWERS, ("구워먹는치즈",))
+# DISH_GROUPS for ready meals: what is sold seasoned, to be put on a grill as it is.
+READY_GROUPS = {
+    "바베큐": READY_BARBECUE, "바비큐": READY_BARBECUE, "고기구이": READY_GRILLED_MEAT,
+}
+READY_FIRST = {
+    "생일상": (("미역국",), BEEF_BULGOGI, ("갈비찜",), ("잡채",)),
+    "부모님 집들이": (BEEF_BULGOGI, ("갈비찜",), ("잡채",), ("전골",)),
+    "삼겹살데이": (("삼겹살",), ("통삼겹",), ("통삼겹보쌈",)),
+    # The power may be out: food that is mostly sold to be kept at room temperature.
+    "태풍 대비": (("죽",), ("약과",), ("호두과자",), ("누룽지",)),
+    "크리스마스": (STEAK, ("감바스",)),
+    "데이트": (STEAK,),
+    "생일 홈베이킹": (CAKE, ("크로플",)),
+    "빼빼로데이 홈베이킹": (("초코스틱만들기",), ("가래떡",)),
+    "어린이날": (("돈까스",), ("유부초밥",)),
+    "어버이날": (("갈비찜",), ("삼계탕",)),
+    "가정의 달": (("갈비찜",), RIBS, ("삼계탕",)),
+    "수능": (("전복죽",), ("장조림",)),
+    "신학기": (("돈까스",), ("핫도그",)),
+    "추석": (("송편",),),
+    "설날": (("떡국",), ("떡만두국",), ("왕만두",)),
+    "연말 모임": (("감바스",), RIBS),
+    "집들이": (RIBS, ("밀푀유나베", "밀푀유나베&칼국수")),
+    "캠핑": (RIBS, ("삼겹살",), ("모듬꼬치",), ("부대찌개",)),
+    "백패킹": (("비빔밥",),),
+    "등산": (("김밥",), ("주먹밥",), ("약과",)),
+    "자전거 라이딩": (("주먹밥",), ("약과",), ("찰떡",)),
+    "귀성길": (("김밥",), ("호두과자",), ("약과",)),
+    "피크닉": (("유부초밥",), ("샌드위치",), ("샐러드",)),
+    "하산 후 술상": (("파전",), ("두부김치",), ("김치전",), ("초무침",)),
+    "주말농장": (("삼겹살",), ("비빔국수",), ("쌈밥",)),
+    "제철 해산물": (("새우소금구이",), ("조개찜",), ("해물칼국수",), ("파전",), ("칠리새우",)),
+    "무더위": (("냉면",), ("막국수",), ("메밀소바",)),
+    "야식": (("떡볶이",), ("닭발",), ("족발", "보쌈")),
+    "별 보기": (("호빵", "찐빵"),),
+    "계곡 물놀이": (("삼계탕",),),
+    "스키장": (("어묵탕",), ("돈까스",)),
+    "서핑": (("스테이크",),),
+    "복날": (("삼계탕",), ("장어구이", "양념장어", "민물장어"), ("추어탕",), ("갈비탕",)),
+    "감기": (("전복죽",), ("야채죽",)),
+    "장염 회복": (("야채죽",),),
+    "아이 도시락": (("유부초밥",), ("돈까스",)),
+    "시험기간": (("핫도그",),),
+    "영화 보기": (("핫도그",),),
+    "보드게임 모임": (("닭강정", "치킨"), ("떡볶이",), ("핫도그",), ("붕어빵",)),
+    "경기 응원": (("닭강정", "치킨"),),
+    "독서모임": (("마들렌",),),
+    "겨울 간식": (("붕어빵",), ("호빵", "찐빵"), ("어묵탕",)),
+    "저염식": (("샐러드",),),
+    "가족모임": (("동태전",),),
+}
+
+# Kinds of an occasion that want other ready meals: (label, what the user says, menus). They are read from
+# the user's own words, so 요리모드 and the name of the situation stay as they are.
+READY_SAID = (
+    ("캠핑", "글램핑", (STEAK, PASTA, ("감바스",), RIBS)),
+    ("캠핑", r"차박|원\s*팬", (("볶음밥",), ("부대찌개",), ("떡볶이",), ("삼겹살",))),
+    ("피크닉", r"바다|바닷가|해수욕|해변", (("핫도그",), ("유부초밥",), ("샌드위치",), ("치킨", "닭강정"))),
+    ("집들이", r"자취|원룸|가성비|간편", (("떡볶이",), ("어묵탕",), ("닭강정", "치킨"), ("피자",))),
+    ("손님맞이", r"안주|술|맥주|소주|와인|막걸리", (("어묵탕",), ("모듬꼬치",), ("두부김치",), ("감자튀김",))),
+    ("데이트", "프로포즈|프러포즈", (STEAK, PASTA, ("랍스터볶음밥",), ("샐러드",))),
+    ("보드게임 모임", r"한입|손에|안\s*묻", (("꼬마김밥",), ("모듬꼬치",), ("핫도그",), ("붕어빵",))),
+    ("연말 모임", r"(?s:^(?!.*날(?:생선|음식|것|회)).*)(?:안주|해넘이|카운트다운)", (("감바스",), RIBS, ("과메기초무침",))),
+    ("콘서트", "야식|열대야", (("떡볶이",), ("닭발",), ("족발", "보쌈"), ("치킨",))),
+)
 
 # The first match wins. "생일" comes before "홈파티", and a drink "at a birthday yesterday" is a hangover.
 SITUATIONS = (
@@ -425,7 +517,7 @@ SITUATIONS = (
         "이사", r"(?<![가-힣])이사(?:한|하|했|온|왔|갔|를|날|\s*(?:후|끝|첫|가[는서면]|간|갔|온|왔|와서|오[는면]|짐|기념)|$)",
         (("김치찌개",), ("짜장면",), ("계란말이", "달걀말이"), ("볶음밥",)),
     ),
-    # Nobody bakes 붕어빵 at home without the mould. It belongs to ready meals (WBS 3.4.7).
+    # Nobody bakes 붕어빵 at home without the mould, so only ready meals have it.
     Situation(
         "겨울 간식", r"겨울\s*간식|붕어빵|호빵|군고구마",
         (("어묵탕",), ("호떡",), ("고구마맛탕",), ("팥죽",)),
