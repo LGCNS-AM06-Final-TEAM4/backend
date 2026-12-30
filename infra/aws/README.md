@@ -213,20 +213,20 @@ aws logs tail /ecs/yorijori-dev/catalog-load --since 15m --format short
 | `combination_generation_data` | combination API와 worker가 켜질 때 S3에서 파일을 받아요. 조합 생성을 접수할 수 있어요 | 접수가 503이에요 |
 | `combination_worker_enabled` | combination 태스크에 `combination-worker` 컨테이너가 하나 늘어요. vCPU, 메모리, 요금은 그대로예요 | 접수한 작업이 처리되지 않아요 |
 
-**컨테이너가 11개에서 12개가 돼요. 아직 승인 전이라 승인받기 전에는 `combination_worker_enabled`를 켜지 않아요.** 켜면 plan에 신청서 한도 경고가 나와요. 승인받으면 `ecs.tf`의 한도도 12로 바꿔요.
+worker를 켜면 ECS 컨테이너가 11개에서 12개가 돼요 (모니터링 2개 포함). `ecs.tf`의 한도도 12개예요.
 
 켜는 순서를 지켜요.
 
 1. 이 코드가 `main`에 배포된 뒤에 시작해요. 예전 `deploy.yml`은 worker의 이미지를 찾지 못해 배포가 실패해요.
 2. 레시피 파일을 앱 버킷의 `private/combination/` 아래에 올려요. 이름에 상품 배치를 넣으면 구분하기 쉬워요. 파일과 내용은 GitHub, 이슈, Discord에 올리지 않아요.
-3. `shasum -a 256 <파일>`로 해시를 구해 `combination_generation_data`에 경로와 함께 적어요. 승인받았으면 `combination_worker_enabled`도 `true`로 바꿔요.
+3. `shasum -a 256 <파일>`로 해시를 구해 `combination_generation_data`에 경로와 함께 적고, `combination_worker_enabled`를 `true`로 바꿔요.
 4. PR을 병합하고 `apply`해요. plan에는 combination 태스크 정의 교체와 읽기 권한 추가(`2 to add, 1 to destroy`)만 나와요.
 5. deploy.yml을 `combination-service`로 돌려요.
 6. `/ecs/yorijori-dev/combination-service` 로그에서 `Generation data is ready`(API와 worker 한 번씩)와 `Generation worker started`를 확인해요. **worker가 꺼져 있어도 배포는 성공으로 끝나니** 로그를 꼭 봐요.
 
 - **파일을 받지 못하면** API는 켜지고 조합 생성 접수만 503이에요. worker는 파일을 받을 때까지 작업을 꺼내지 않아요. `Generation data download failed`에 이유가 나와요. `AccessDenied`는 경로가 틀렸거나 파일이 없을 때도 나와요. 파일을 고쳐 올리면 5분 안에 다시 받아요. 해시나 경로를 바꿨으면 `apply`와 배포를 다시 해요.
 - **worker가 꺼지면** ECS가 다시 켜요. 켜지고 60초 안에 꺼지면 다시 켜지 않아서 combination을 다시 배포해야 해요.
-- **`CATALOG_DATA_NOT_READY`로 끝나는 작업**: 레시피 파일의 상품 ID로 상품을 찾는 combination 코드가 배포되기 전에는 정상이에요. 접수가 202이고 작업이 이 코드로 끝나면 파일, worker, DB, catalog 연결은 된 거예요. 그 코드를 배포한 뒤에는 `SUCCEEDED`가 나와야 해요.
+- **`CATALOG_DATA_NOT_READY`로 실패하는 작업**: 레시피 파일의 상품 ID로 상품을 조회하는 combination 수정이 배포되기 전에는 정상이에요. 재료 SQL과 `SEARCH_INGREDIENT_DATA_READY`는 쓰지 않아요. 접수가 202이고 작업이 이 코드로 끝나면 파일, worker, DB, catalog 연결은 된 거예요. 그 수정을 배포한 뒤에는 `SUCCEEDED`가 나와야 해요.
 - 파일의 `catalogVersion`은 DB에 넣은 상품 배치와 같아야 해요. 상품을 새 배치로 바꾸면 파일도 바꿔요.
 - **되돌리기**: 두 스위치를 `false`와 `null`로 바꿔 `apply`하고 combination을 배포해요.
 

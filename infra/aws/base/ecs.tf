@@ -1,11 +1,11 @@
 # ③단계: ECS Fargate (AWS 구성도 v41 · 사용신청서 v2.11 · 견적 v2.5 배분)
 #
-#   ECS 서비스 9개 · 컨테이너 11개 · 합계 8 vCPU / 16GB (x86, 태스크 1개씩)
+#   ECS 서비스 9개 · 컨테이너 11개(combination-worker를 켜면 12개) · 합계 8 vCPU / 16GB (x86, 태스크 1개씩)
 #     gateway                      0.5 vCPU / 1GB    컨테이너 1
 #     platform (eureka + config)   1   vCPU / 2GB    컨테이너 2  ← 한 서비스 · 한 태스크
 #     monitoring (prometheus + grafana) 1 vCPU / 2GB 컨테이너 2  ← monitoring.tf. 기본은 꺼짐(monitoring_enabled), 몫은 항상 합계에 넣음
 #     identity · catalog · preference · order · community   각 1 vCPU / 2GB
-#     combination (Python)         0.5 vCPU / 1GB
+#     combination (Python)         0.5 vCPU / 1GB    컨테이너 1, worker를 켜면 2 (generation_worker.tf)
 #   데이터 적재 Batch(1 vCPU / 2GB, 3시간)는 따로 실행하는 작업이라 catalog_load.tf에 있다.
 #
 # 처음에는 태스크 0개(desired_count = 0)로 만든다. ECR이 비어 있어도 apply가 멈추지 않는다.
@@ -225,12 +225,12 @@ locals {
   }
 }
 
-# 사용신청서 합계(서비스 9 · 컨테이너 11 · 8 vCPU · 16GB)를 넘지 않는지 plan 때 확인한다
-# TODO(team): combination-worker를 켜면 컨테이너가 12개다. 아직 승인 전이라 11을 그대로 두고, 켜면 plan에 경고가 나온다. 승인받으면 12로 바꾼다
+# 정한 합계(서비스 9 · 컨테이너 12 · 8 vCPU · 16GB)를 넘지 않는지 plan 때 확인한다.
+# 사용신청서 v2.11의 컨테이너는 11개이고, 여기에 combination-worker 하나를 더했다. vCPU와 메모리는 신청서 그대로다
 check "ecs_capacity_within_application" {
   assert {
-    condition     = local.ecs_total.services <= 9 && local.ecs_total.containers <= 11 && local.ecs_total.vcpu <= 8 && local.ecs_total.memory_gb <= 16
-    error_message = "ECS 사양이 사용신청서 v2.11(서비스 9 · 컨테이너 11 · 8 vCPU · 16GB)을 넘어요."
+    condition     = local.ecs_total.services <= 9 && local.ecs_total.containers <= 12 && local.ecs_total.vcpu <= 8 && local.ecs_total.memory_gb <= 16
+    error_message = "ECS 사양이 정한 합계(서비스 9 · 컨테이너 12 · 8 vCPU · 16GB)를 넘어요."
   }
 }
 

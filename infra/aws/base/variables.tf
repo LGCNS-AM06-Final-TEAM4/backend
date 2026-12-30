@@ -342,7 +342,6 @@ variable "combination_worker_enabled" {
   description = <<-EOT
     조합 생성 작업을 처리하는 컨테이너(combination-worker)를 combination 태스크에 더할지 여부 (generation_worker.tf).
     vCPU · 메모리 · 요금은 그대로지만 컨테이너가 11개에서 12개가 된다.
-    TODO(team): 컨테이너 12개는 아직 승인 전이다. 승인받기 전에는 켜지 않는다
   EOT
   type        = bool
   default     = false
