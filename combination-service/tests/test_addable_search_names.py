@@ -1,16 +1,18 @@
-"""CMB-015 finds a product by any name its ingredient has in the reviewed dictionary."""
+"""CMB-015 finds a product whichever way its food is written."""
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.services.edit_catalog import _encode_cursor, search_terms
+from app.services.edit_catalog import _encode_cursor
+from app.services.search_words import _WORDS, MAX_TERMS, search_terms, search_text
 from tests.test_combination_items import make_shop, product
 
 NOT_READY = {"success": False, "data": None, "error": {"code": "INGREDIENT_DATA_NOT_READY", "message": "x"}}
 NAMES = {
-    "w1": "[시험] 탄산수 500ml", "w2": "[시험] 레몬 탄산수", "w3": "[시험] 스파클링 워터 탄산수",
-    "w4": "[시험] 스파클링 워터 라임", "w5": "[시험] 소다워터", "e1": "[시험] 달걀 10구", "e2": "[시험] 계란 20구",
+    "m1": "[시험] 모짜렐라 치즈", "m2": "[시험] 모짜렐라치즈 1kg", "m3": "[시험] 미니 모짜렐라 치즈",
+    "d1": "[시험] 등심 돈까스", "d2": "[시험] 치즈돈카츠", "d3": "[시험] 돈가스와 돈까스 세트", "d4": "[시험] 안심 돈가스",
+    "w1": "[시험] 탄산수 500ml", "g1": "[시험] 와인", "g2": "[시험] 포도주스", "r1": "[시험] 리코타 치즈",
 }
 
 
@@ -48,56 +50,80 @@ def ids(response):
 
 
 @pytest.mark.parametrize(("keyword", "expected"), [
-    ("스파클링워터", ["w1", "w2", "w3", "w4", "w5"]),  # no product is written this way
-    ("스파클링 워터", ["w3", "w4", "w1", "w2", "w5"]),  # what was typed comes first
-    ("Sparkling  Water", ["w1", "w2", "w3", "w4", "w5"]),
-    ("탄산수", ["w1", "w2", "w3", "w4", "w5"]),
-    ("계란", ["e2", "e1"]),
-    ("레몬", ["w2"]),
+    ("모차렐라", ["m1", "m2", "m3"]),  # the standard spelling, which no product uses
+    ("모차렐라치즈", ["m2", "m1", "m3"]),
+    ("돈가스", ["d3", "d4", "d1", "d2"]),  # what was typed comes first
+    ("스파클링 워터", ["w1"]),
+    ("리코타치즈", ["r1"]),
+    ("포도주", ["g2", "g1"]),
+    ("와인", ["g1"]),  # does not bring the grape juice
+    ("등심", ["d1"]),
 ])
-def test_other_names_of_the_ingredient_are_searched_too(shop, keyword, expected):
+def test_other_ways_to_write_the_food_are_searched_too(shop, keyword, expected):
     get, _ = shop
     assert ids(get(keyword=keyword)) == expected
 
 
-@pytest.mark.parametrize("size", [1, 2, 3, 4])
+@pytest.mark.parametrize("size", [1, 2, 3])
 @pytest.mark.parametrize("section", [None, "SIDE"])
 def test_pages_have_every_product_once(shop, size, section):
     get, _ = shop
-    found, params = [], {"keyword": "스파클링 워터", "size": size} | ({"section": section} if section else {})
+    found, params = [], {"keyword": "돈가스", "size": size} | ({"section": section} if section else {})
     for _ in range(10):
         data = get(**params).json()["data"]
         found += [item["productId"] for item in data["items"]]
         if not data["hasNext"]:
             break
         params["cursor"] = data["nextCursor"]
-    assert found == ["w3", "w4", "w1", "w2", "w5"]
+    assert found == ["d3", "d4", "d1", "d2"]
 
 
-def test_other_names_are_not_searched_before_they_are_needed(shop):
+def test_other_words_are_not_searched_before_they_are_needed(shop):
     get, searched = shop
-    assert ids(get(keyword="탄산수", size=2)) == ["w1", "w2"]
-    assert searched == ["탄산수"]
+    assert ids(get(keyword="돈가스", size=1)) == ["d3"]
+    assert searched == ["돈가스"]
     searched.clear()
-    ids(get(keyword="레몬"))
-    assert searched == ["레몬"]
+    ids(get(keyword="등심"))
+    assert searched == ["등심"]
 
 
 def test_cursor_from_before_the_change_continues_the_typed_keyword(shop):
     get, _ = shop
     old = _encode_cursor({"p": "src", "c": None, "o": 1, "f": 3, "i": False})
-    assert ids(get(keyword="탄산수", size=2, cursor=old)) == ["w2", "w3"]
+    assert ids(get(keyword="돈가스", size=2, cursor=old)) == ["d4", "d1"]
 
 
 @pytest.mark.parametrize("term", [-1, 99, "1", True])
 def test_wrong_term_in_the_cursor_is_refused(shop, term):
     get, _ = shop
     cursor = _encode_cursor({"p": "src", "c": None, "o": 0, "f": 3, "i": False, "k": term})
-    response = get(keyword="탄산수", cursor=cursor)
+    response = get(keyword="돈가스", cursor=cursor)
     assert (response.status_code, response.json()["error"]["code"]) == (400, "VALIDATION_ERROR")
 
 
-def test_names_that_find_nothing_new_are_left_out():
-    assert search_terms("마늘") == ["마늘"]
-    assert search_terms("다진마늘") == ["다진마늘", "마늘"]
-    assert search_terms("사전에 없는 말") == ["사전에 없는 말"]
+@pytest.mark.parametrize(("keyword", "expected"), [
+    ("고추냉이", ["고추냉이", "와사비"]),
+    ("딸기쨈", ["딸기쨈", "딸기잼"]),  # a word at the end of a longer one
+    ("카페라테", ["카페라테", "카페라떼", "카페 라떼"]),
+    ("리코타 치즈", ["리코타 치즈", "리코타치즈"]),
+    ("닭가슴살", ["닭가슴살", "닭 가슴살"]),
+    ("Sparkling", ["Sparkling"]),
+    ("흰밥", ["흰밥", "쌀밥"]),  # not "밥", which is in "김밥"
+    ("비빔면", ["비빔면"]), ("멜라테닌", ["멜라테닌"]), ("아구르", ["아구르", "아귀르"]), ("파스타", ["파스타"]),
+])
+def test_terms_of_a_keyword(keyword, expected):
+    assert search_terms(keyword) == expected
+
+
+def test_the_most_common_spelling_is_tried_before_the_limit():
+    terms = search_terms("초콜렛 케익")
+    assert terms[:2] == ["초콜렛 케익", "초콜릿 케이크"] and len(terms) == MAX_TERMS
+
+
+def test_every_word_is_in_one_group_and_finds_the_words_we_sell():
+    words = [word.replace("~", " ") for group in _WORDS for text in group for word in text.split()]
+    assert len(words) == len(set(words))
+    assert words == [search_text(word) for word in words]
+    for named, typed in _WORDS:
+        for word in typed.split():
+            assert named.split()[0].replace("~", " ") in search_terms(word.replace("~", " "))

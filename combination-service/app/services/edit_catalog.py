@@ -2,14 +2,11 @@
 
 import base64
 import json
-import re
-import unicodedata
 from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.data_pipeline.ingredient_aliases import entry_for
 from app.models.combination import CombinationGenerationCommand
 from app.models.shopping import Shopping
 from app.services.allergens import (
@@ -17,27 +14,9 @@ from app.services.allergens import (
     normalize_allergy_codes,  # noqa: F401 - re-exported for callers/tests
 )
 from app.services.combination_editor import CombinationError, owned_combination_snapshot
+from app.services.search_words import search_terms, search_text
 
 MAX_SEARCH_PAGES = 200
-
-
-def _search_text(value: str | None) -> str:
-    """Written as Catalog compares names (its SearchText.normalize)."""
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value or "")).strip().lower()
-
-
-def search_terms(keyword: str) -> list[str]:
-    """The keyword, then the other names of the same ingredient in the reviewed dictionary.
-
-    Catalog finds products by the letters of their name, so "스파클링워터" needs a second search for
-    "탄산수". A name that holds an earlier one ("다진마늘" after "마늘") would find nothing new.
-    """
-    entry = entry_for(keyword)
-    terms = [keyword]
-    for name in (entry["canonical_name"], *entry["aliases"]) if entry else ():
-        if not any(_search_text(term) in _search_text(name) for term in terms):
-            terms.append(name)
-    return terms
 
 
 def stored_category_id(row, product_id: str) -> str | None:
@@ -432,7 +411,7 @@ class EditCatalog:
         for number in range(first_term, len(terms)) if phase == "src" else ():
             if len(collected) > size:
                 break
-            earlier = [_search_text(term) for term in terms[:number]]
+            earlier = [search_text(term) for term in terms[:number]]
             visited_cursors: set[str | None] = set()
             for _ in range(MAX_SEARCH_PAGES):
                 if cat_cursor in visited_cursors:
@@ -465,7 +444,7 @@ class EditCatalog:
                     and (section is None or p.section == section)
                     # Already listed by the search for an earlier name, perhaps on an earlier page.
                     and not any(
-                        term in _search_text(text) for term in earlier for text in (p.name, p.brand)
+                        term in search_text(text) for term in earlier for text in (p.name, p.brand)
                     )
                 ]
                 for idx in range(skip, len(page_matches)):
