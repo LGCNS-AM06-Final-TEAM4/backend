@@ -16,6 +16,7 @@ NAMES = {
     "m1": "[시험] 모짜렐라 치즈", "m2": "[시험] 모짜렐라치즈 1kg", "m3": "[시험] 미니 모짜렐라 치즈",
     "d1": "[시험] 등심 돈까스", "d2": "[시험] 치즈돈카츠", "d3": "[시험] 돈가스와 돈까스 세트", "d4": "[시험] 안심 돈가스",
     "w1": "[시험] 탄산수 500ml", "g1": "[시험] 와인", "g2": "[시험] 포도주스", "r1": "[시험] 리코타 치즈",
+    "s1": "[시험] 사탕수수 원당", "s2": "[시험] 딸기 사탕", "s3": "[시험] 목캔디", "y1": "[시험] 드링킹 요구르트 딸기",
 }
 
 
@@ -61,6 +62,10 @@ def ids(response):
     ("포도주", ["g2", "g1"]),
     ("와인", ["g1"]),  # does not bring the grape juice
     ("등심", ["d1"]),
+    ("캔디", ["s3", "s2"]),  # does not bring the sugar cane
+    ("사탕", ["s1", "s2", "s3"]),  # what was typed brings all that Catalog finds
+    ("마시는 요거트", ["y1"]),
+    ("마시는요거트", ["y1"]),
 ])
 def test_other_ways_to_write_the_food_are_searched_too(shop, keyword, expected):
     get, _ = shop
@@ -133,6 +138,30 @@ def test_a_typed_only_word_is_not_recognised_inside_another_word():
     assert not any("와인" in term for term in search_terms("포도주스"))
     assert "와인" in search_terms("포도주")
     assert "모짜렐라치즈" in search_terms("모차렐라치즈")
+
+
+@pytest.mark.parametrize(("keyword", "found"), [
+    ("아구찜", "아귀찜"), ("아구포", "아귀포"), ("모밀국수", "메밀국수"), ("떡복이떡", "떡볶이떡"), ("초코렛칩", "초콜릿칩"),
+])
+def test_a_typed_only_word_may_have_an_ending(keyword, found):
+    assert found in search_terms(keyword)
+
+
+def test_a_word_is_known_with_and_without_its_space():
+    for named, typed in _WORDS:
+        for word in f"{named} {typed}".split():
+            others = {name.replace("~", " ") for name in named.split()} - {word.replace("~", " ")}
+            assert not others or len(search_terms(word.replace("~", ""))) > 1, word
+
+
+def test_the_first_word_of_a_long_keyword_is_changed_too():
+    text = " ".join(["돈까스"] * 5)
+    assert "돈카츠 돈까스 돈까스 돈까스 돈까스" in search_words._spellings(text)
+
+
+def test_a_term_that_catalog_refuses_is_left_out():
+    assert "가" * 250 + " 돼지고기" in search_terms("가" * 250 + " 돈육")  # 255 letters
+    assert "가" * 251 + " 돼지고기" not in search_terms("가" * 251 + " 돈육")
 
 
 def test_a_keyword_with_many_known_words_stays_cheap(monkeypatch):

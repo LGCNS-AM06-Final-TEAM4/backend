@@ -7,9 +7,10 @@ ingredients (ingredient_synonyms.json) is not used: there "흰밥" is "밥", whi
 
 import re
 import unicodedata
-from itertools import islice, product
+from itertools import chain, islice, product
 
 MAX_TERMS = 6  # searches of Catalog for one keyword
+_MAX_LENGTH = 255  # Catalog refuses a longer one
 _MAX_MIXES = 50  # mixes looked at for one keyword; every known word in it multiplies them
 
 # (words in product names, words only understood when typed).
@@ -39,11 +40,11 @@ _WORDS = (
     ("사탕 캔디", ""), ("샤베트", "셔벗 셔베트"), ("잼", "쨈"), ("시리얼 씨리얼", ""), ("그래놀라", "그라놀라"),
     ("뮤즐리", "뮤슬리"), ("콘푸레이크 콘후레이크", "콘플레이크 콘프레이크"),
     # Dairy and drinks
-    ("그릭요거트 그릭~요거트 그릭~요구르트", "그릭요구르트"),
-    ("드링킹~요구르트 드링킹~요거트 드링크~요거트 마시는~요거트", "마시는~요구르트 드링크~요구르트 드링킹요구르트 마시는요구르트"),
-    ("치즈~슬라이스 슬라이스~치즈", "슬라이스치즈"), ("모짜렐라", "모차렐라"), ("체다", "체더"), ("까망베르", "카망베르"),
+    ("그릭요거트 그릭~요거트 그릭~요구르트", ""),
+    ("드링킹~요구르트 드링킹~요거트 드링크~요거트 마시는~요거트", "마시는~요구르트 드링크~요구르트"),
+    ("치즈~슬라이스 슬라이스~치즈", ""), ("모짜렐라", "모차렐라"), ("체다", "체더"), ("까망베르", "카망베르"),
     ("파르미지아노 파마산", "파르메산"), ("마스카포네", "마스카르포네"), ("쉐이크", "셰이크"), ("라떼", "라테"),
-    ("주스 쥬스", ""), ("탄산수", "스파클링워터 스파클링~워터 소다워터 소다~워터 셀처워터 셀처~워터"), ("레몬에이드", "레모네이드"),
+    ("주스 쥬스", ""), ("탄산수", "스파클링~워터 소다~워터 셀처~워터"), ("레몬에이드", "레모네이드"),
     ("콤부차", "콤부챠 꼼부차"), ("커피믹스 믹스커피", ""), ("콜드브루 더치커피", "콜드브류"), ("와인", "포도주"),
     # Sauces and seasonings
     ("케첩", "케찹 케챱"), ("머스타드 머스터드", ""), ("마요네즈", "마요네스"), ("쯔유", "츠유"), ("비니거 비네거 비네가", ""),
@@ -74,6 +75,10 @@ _LAST_WORDS = (
     "콜라 콩가루 콩물 쿠키 크래커 크림 타르트 토마토 트러플 파스타 페스토 프로틴 피자"
 )
 _SHORT_LAST_WORDS = "면 햄 홀"  # only after three letters or more
+# May also follow a typed-only word ("아구찜", "모밀국수"). No space is put before these.
+_ENDINGS = "국밥 국수 떡 라면 맛 바 빵 소바 찜 채 칩 탕 포"
+# Names in our products that hold one of the words above but are other food.
+_OTHER_FOODS = ("사탕수수", "고수례", "맛의고수", "주스티")
 
 
 def search_text(value: str | None) -> str:
@@ -83,15 +88,18 @@ def search_text(value: str | None) -> str:
 
 _NAMES = {}  # word -> the words to search instead of it
 _USUAL = {}  # word -> the first of its group, the most common one
+_TYPED = set()  # words that are only understood when typed
 for _named, _typed in _WORDS:
     _found = [word.replace("~", " ") for word in _named.split()]
-    for _word in [*_found, *(word.replace("~", " ") for word in _typed.split())]:
+    _all = [*_found, *(word.replace("~", " ") for word in _typed.split())]
+    _all += [word.replace(" ", "") for word in _all if word.replace(" ", "") not in _all]  # "마시는요거트"
+    _TYPED.update(_all[len(_found):])
+    for _word in _all:
         _NAMES[_word] = tuple(name for name in _found if name != _word)
         _USUAL[_word] = _found[0]
 # A word is recognised at the start or the end of a written word: "딸기쨈", not "복숭아구미". After a
-# typed-only word only a last word may follow: "모차렐라치즈", not "포도주" in "포도주스".
-_TYPED = {word.replace("~", " ") for _, typed in _WORDS for word in typed.split()}
-_REST = rf"(?=(?:{'|'.join([*_LAST_WORDS.split(), *_SHORT_LAST_WORDS.split()])})?(?!\S))"
+# typed-only word only a last word or an ending may follow: "모차렐라치즈", not "포도주" in "포도주스".
+_REST = rf"(?=(?:{'|'.join(f'{_LAST_WORDS} {_SHORT_LAST_WORDS} {_ENDINGS}'.split())})?(?!\S))"
 _ANY = "|".join(
     re.escape(word) + (_REST if word in _TYPED else "") for word in sorted(_NAMES, key=len, reverse=True)
 )
@@ -108,7 +116,10 @@ def _spellings(text: str) -> list[str]:
         end = match.end()
     parts.append((text[end:],))
     usual = [_USUAL.get(words[0], words[0]) for words in parts]
-    mixes = ("".join(choice) for choice in islice(product(*parts), _MAX_MIXES))
+    typed = [words[0] for words in parts]
+    # One word changed first, so that the limit does not leave out the first words of a long keyword.
+    one = ([*typed[:i], word, *typed[i + 1:]] for i, words in enumerate(parts) for word in words[1:])
+    mixes = ("".join(choice) for choice in islice(chain(one, product(*parts)), _MAX_MIXES))
     return list(dict.fromkeys([text, "".join(usual), *mixes]))
 
 
@@ -128,8 +139,20 @@ def search_terms(keyword: str) -> list[str]:
     spellings = _spellings(search_text(keyword))
     terms = [keyword]
     for term in [*spellings, *(spaced for text in spellings for spaced in _spacings(text))]:
-        if not any(search_text(earlier) in term for earlier in terms):
+        if len(term) <= _MAX_LENGTH and not any(search_text(earlier) in term for earlier in terms):
             terms.append(term)
         if len(terms) == MAX_TERMS:
             break
     return terms
+
+
+def finds_food(term: str, *texts: str) -> bool:
+    """Whether the texts hold the term as the food it means: not "사탕" only inside "사탕수수"."""
+    word = search_text(term)
+    for text in map(search_text, texts):
+        for other in _OTHER_FOODS:
+            if other not in word:
+                text = text.replace(other, " ")
+        if word in text:
+            return True
+    return False

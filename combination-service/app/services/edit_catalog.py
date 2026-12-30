@@ -14,7 +14,7 @@ from app.services.allergens import (
     normalize_allergy_codes,  # noqa: F401 - re-exported for callers/tests
 )
 from app.services.combination_editor import CombinationError, owned_combination_snapshot
-from app.services.search_words import search_terms, search_text
+from app.services.search_words import finds_food, search_terms, search_text
 
 MAX_SEARCH_PAGES = 200
 
@@ -365,7 +365,7 @@ class EditCatalog:
         return matched, True
 
     async def search(self, owner, keyword, section, cursor, size, safety):
-        terms, first_term = search_terms(keyword), 0
+        terms, first_term, typed = search_terms(keyword), 0, search_text(keyword)
         if cursor is None:
             phase, cat_cursor, skip = "ing", None, 0
             fetch_size = min(100, max(size * 2, 20)) if section is not None else min(100, size + 1)
@@ -411,7 +411,6 @@ class EditCatalog:
         for number in range(first_term, len(terms)) if phase == "src" else ():
             if len(collected) > size:
                 break
-            earlier = [search_text(term) for term in terms[:number]]
             visited_cursors: set[str | None] = set()
             for _ in range(MAX_SEARCH_PAGES):
                 if cat_cursor in visited_cursors:
@@ -442,10 +441,13 @@ class EditCatalog:
                     for p in rows
                     if p.productId not in ing_ids
                     and (section is None or p.section == section)
-                    # Already listed by the search for an earlier name, perhaps on an earlier page.
-                    and not any(
-                        term in search_text(text) for term in earlier for text in (p.name, p.brand)
-                    )
+                    # What was typed brings all that Catalog finds. Another name brings only its own food,
+                    # and not what an earlier name has listed already, perhaps on an earlier page.
+                    and (number == 0 or (
+                        finds_food(terms[number], p.name, p.brand)
+                        and not any(typed in search_text(text) for text in (p.name, p.brand))
+                        and not any(finds_food(term, p.name, p.brand) for term in terms[1:number])
+                    ))
                 ]
                 for idx in range(skip, len(page_matches)):
                     candidate = page_matches[idx]
