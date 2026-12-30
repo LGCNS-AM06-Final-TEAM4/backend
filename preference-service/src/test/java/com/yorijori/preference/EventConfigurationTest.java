@@ -39,6 +39,19 @@ class EventConfigurationTest {
     }
 
     @Test
+    void productChangedStaysOffUntilRevisionsAreUnified() throws Exception {
+        // 이벤트의 상품 판이 추천판과 다르면 모든 상품이 추천에서 빠지므로 운영 기본값은 꺼짐이다.
+        var main = new YamlPropertySourceLoader().load("main", new FileSystemResource("src/main/resources/application.yml"))
+                .get(0);
+        assertThat(main.getProperty("events.product-changed.enabled")).hasToString("${PRODUCT_CHANGED_SUBSCRIBE_ENABLED:false}");
+        assertThat(environment.getProperty("events.product-changed.enabled")).isEqualTo("false");
+        assertThat(environment.getProperty("events.product-changed.stream")).isEqualTo("catalog-events");
+        assertThat(environment.getProperty("events.product-changed.event-type")).isEqualTo("ProductChanged");
+        assertThat(context.containsBean("productChangedSubscription")).isFalse();
+        assertThat(context.containsBean("catalogIndexRestorer")).isFalse();
+    }
+
+    @Test
     void productionPublishesOnlyWithdrawalResult() throws Exception {
         var main = new YamlPropertySourceLoader().load("main", new FileSystemResource("src/main/resources/application.yml"))
                 .get(0);

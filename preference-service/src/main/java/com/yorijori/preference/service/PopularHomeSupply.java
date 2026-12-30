@@ -19,6 +19,7 @@ import tools.jackson.databind.node.ObjectNode;
 @ConditionalOnProperty(name="preference.snapshot.enabled",havingValue="true")
 @RequiredArgsConstructor
 class PopularHomeSupply implements HomeSupply {
+    private static final int SELECT_ATTEMPTS=3;
     private final CatalogIndex index;
     private final CatalogReplicaRepository replicas;
     private final ProfileRepository profiles;
@@ -51,11 +52,30 @@ class PopularHomeSupply implements HomeSupply {
         if (q.version()!=null && version!=q.version()) {
             throw new BusinessException(q.cursor()!=null ? CURSOR_INVALID : ANCHOR_UNAVAILABLE);
         }
+        // 추천판을 적용한 뒤 바뀐 상품은 드물다. 먼저 고르고, 바뀐 상품이 섞였을 때만 전체를 찾아 빼고 다시 고른다.
+        Map<String,Boolean> blocked=Map.of();
+        for (int attempt=0;attempt<SELECT_ATTEMPTS;attempt++) {
+            var found=select(q,view,version,safety,user.foods(),blocked);
+            if (found.isEmpty()) return Optional.empty();
+            var chosen=found.get();
+            if (home.products(List.copyOf(chosen.items().keySet()),view.state().version()).size()==chosen.items().size()) {
+                return display(view,version,chosen.items(),chosen.next(),chosen.plan());
+            }
+            blocked=home.blocked(view.personal());
+        }
+        return Optional.empty();
+    }
+
+    private record Selected(Map<String,JsonNode> items, String next, Map<String,ObjectNode> plan) {}
+
+    // 빈 Optional은 준비 대기, 빈 선택은 실제 소진이다.
+    private Optional<Selected> select(Query q, CatalogIndex.View view, long version, ProfileService.Safety safety,
+                                      List<String> favorites, Map<String,Boolean> blocked) {
         if ("PERSONAL".equals(q.mode())) {
-            return planner.plan(q,view,safety,user.foods()).flatMap(plan -> {
+            return planner.plan(q,view,safety,favorites,blocked).map(plan -> {
                 Map<String,JsonNode> items = new LinkedHashMap<>();
                 plan.keySet().forEach(id -> items.put(id,view.personal().get(id)));
-                return display(view,version,items,null,plan);
+                return new Selected(items,null,plan);
             });
         }
         if (!"POPULAR".equals(q.mode())) return Optional.empty();
@@ -78,7 +98,12 @@ class PopularHomeSupply implements HomeSupply {
         for (int i=start;i<candidates.size();i++) {
             var item=candidates.get(i);
             String id=item.get("productId").asString();
-            if (excluded.contains(id)) continue;
+            if (excluded.contains(id) || safety.products().contains(id)) continue;
+            var recheck=blocked.get(id);
+            if (recheck!=null) {
+                incomplete|=recheck;
+                continue;
+            }
             if (!safety.verified(item)) {
                 incomplete=true;
                 continue;
@@ -94,7 +119,7 @@ class PopularHomeSupply implements HomeSupply {
         }
         if (!anchored) throw new BusinessException(ANCHOR_UNAVAILABLE);
         if (selected.isEmpty() && incomplete) return Optional.empty();
-        return display(view,version,selected,next,Map.of());
+        return Optional.of(new Selected(selected,next,Map.of()));
     }
 
     private Optional<Batch> display(CatalogIndex.View view, long version, Map<String,JsonNode> selected,

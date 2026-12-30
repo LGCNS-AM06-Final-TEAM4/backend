@@ -31,6 +31,12 @@ class PersonalPlanner {
     // 빈 Optional은 준비 대기, 빈 계획은 실제 소진이다.
     Optional<Map<String,ObjectNode>> plan(Query q, CatalogIndex.View view, ProfileService.Safety safety,
                                           List<String> favorites) {
+        return plan(q,view,safety,favorites,Map.of());
+    }
+
+    // blocked는 추천판 적용 뒤 바뀐 상품이다. 재확인을 기다리는 상품이 남아 있으면 소진으로 확정하지 않는다.
+    Optional<Map<String,ObjectNode>> plan(Query q, CatalogIndex.View view, ProfileService.Safety safety,
+                                          List<String> favorites, Map<String,Boolean> blocked) {
         if (q.list() || q.category()!=null || q.anchor()!=null || q.cursor()!=null || q.limit()<1) return Optional.empty();
         var state = home.state(q.user());
         if (!state.unlocked() || state.revision()!=q.revision() || state.epoch()!=q.epoch()
@@ -70,6 +76,11 @@ class PersonalPlanner {
             var id = entry.getKey();
             var item = entry.getValue();
             if (seen.contains(id) || safety.products().contains(id)) continue;
+            var recheck = blocked.get(id);
+            if (recheck != null) {
+                incomplete |= recheck;
+                continue;
+            }
             if (!safety.verified(item)) {
                 incomplete = true;
                 continue;
