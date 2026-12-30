@@ -35,7 +35,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
         "spring.datasource.password=test-only", "spring.data.redis.password=test-only",
         "management.health.redis.enabled=false",
         "preference.onboarding.ingredients[0].semantic-id=TEST-CUCUMBER",
-        "preference.onboarding.ingredients[0].name=오이"
+        "preference.onboarding.ingredients[0].name=오이",
+        "preference.onboarding.ingredient-release-version=ingredient-1111111111111111111111111111111111111111111111111111111111111111"
 })
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)
@@ -180,8 +181,8 @@ class ProfilePostgresTest {
         jdbc.update("INSERT INTO preference.user_preference(user_id) VALUES (?)", other);
         cards(other);
         jdbc.update("""
-                INSERT INTO preference.catalog_replica_state(catalog_version,dictionary_version,manifest_hash)
-                VALUES ('c1','d1',repeat('a',64))
+                INSERT INTO preference.catalog_replica_state(catalog_version,dictionary_version,manifest_hash,
+                    ingredient_release_version) VALUES ('c1','d1',repeat('a',64),'ingredient-'||repeat('1',64))
                 """);
         jdbc.update("""
                 INSERT INTO preference.product_snapshot(product_id,name,catalog_version,source_revision,source_payload)

@@ -334,6 +334,18 @@ class RecommendationSnapshotPostgresTest {
                 + item.get("ingredientInfoStatus").asString() + " " + item.get("ingredientIds")).toList();
     }
 
+    /** 발행판에 실린 재료사전 적재 버전. 필드가 없으면 null이고, 값이 null인 필드는 허용하지 않는다. */
+    private static String ingredientVersion(JsonNode data) {
+        JsonNode version = data.get("manifest").get("ingredientReleaseVersion");
+        return version == null ? null : version.stringValue();
+    }
+
+    private static List<String> manifestFields(JsonNode data) {
+        return List.copyOf(data.get("manifest").propertyNames());
+    }
+
+    private static final String[] MANIFEST = {"dictionaryVersion", "dictionaryContentSha256", "popularityVersion", "mappingVersion",
+            "itemCount", "manifestHash"};
     private static final List<String> REVIEWED = List.of("001 COMPLETE [\"egg\",\"milk\"]", "01 COMPLETE []",
             "1 INCOMPLETE []", "2 COMPLETE [\"milk\"]");
     private static final List<String> UNKNOWN = List.of("001 INCOMPLETE []", "01 INCOMPLETE []", "1 INCOMPLETE []", "2 INCOMPLETE []");
@@ -342,9 +354,14 @@ class RecommendationSnapshotPostgresTest {
     void ingredientInfoStatusFollowsEachProductReview() throws Exception {
         JsonNode before = publish();
         assertThat(ingredients(before)).as("적재 기록 없음").isEqualTo(UNKNOWN);
-        load(reviewFile());
+        assertThat(manifestFields(before)).containsExactlyInAnyOrder(MANIFEST);
+        String original = before.toString();
+        String version = load(reviewFile());
         JsonNode after = publish();
         assertThat(ingredients(after)).isEqualTo(REVIEWED);
+        assertThat(version).matches("ingredient-[0-9a-f]{64}");
+        assertThat(ingredientVersion(after)).isEqualTo(version);
+        assertThat(manifestFields(after)).contains(MANIFEST).hasSize(MANIFEST.length + 1);
 
         // 재료 두 필드 말고는 바뀌지 않는다.
         for (JsonNode data : List.of(before, after)) {
@@ -357,6 +374,7 @@ class RecommendationSnapshotPostgresTest {
                 Set.of("MILK", "SOY"), false, null, null), JSON);
         new TransactionTemplate(transactions).executeWithoutResult(status -> disabled.publish());
         assertThat(ingredients(data())).isEqualTo(UNKNOWN);
+        assertThat(data().toString()).as("재료를 적재하기 전과 같은 발행판").isEqualTo(original);
         assertThat(data().at("/items/0/safetyInfoStatus").asString()).isEqualTo("COMPLETE");
     }
 
@@ -377,8 +395,10 @@ class RecommendationSnapshotPostgresTest {
         load(reviewFile());
         publisher.publish();
         jdbc.execute(change);
-        assertThat(ingredients(publish())).containsExactly("001 INCOMPLETE []", "01 COMPLETE []", "1 INCOMPLETE []",
+        JsonNode data = publish();
+        assertThat(ingredients(data)).containsExactly("001 INCOMPLETE []", "01 COMPLETE []", "1 INCOMPLETE []",
                 "2 COMPLETE [\"milk\"]");
+        assertThat(manifestFields(data)).containsExactlyInAnyOrder(MANIFEST);
     }
 
     @Test
@@ -416,7 +436,71 @@ class RecommendationSnapshotPostgresTest {
         load(reviewFile());
         assertThat(ingredients(publish())).isEqualTo(REVIEWED);
         jdbc.execute(change);
-        assertThat(ingredients(publish())).isEqualTo(UNKNOWN);
+        JsonNode data = publish();
+        assertThat(ingredients(data)).isEqualTo(UNKNOWN);
+        assertThat(manifestFields(data)).containsExactlyInAnyOrder(MANIFEST);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "UPDATE catalog.ingredient SET canonical_name='새우', normalized_name='새우' WHERE semantic_id='egg'",
+            "INSERT INTO catalog.ingredient VALUES ('soy','대두','대두','attribute-1',true)",
+            "INSERT INTO catalog.ingredient_alias VALUES ('a1','egg','계란','계란')",
+            "UPDATE catalog.catalog_release_item SET payload=payload||'{\"labelText\":\"새우\"}' WHERE product_id='01' AND starts_with(catalog_version,'ingredient-')",
+            "UPDATE catalog.catalog_release SET manifest=manifest||'{\"contentSha256\":\"0\"}' WHERE starts_with(catalog_version,'ingredient-')",
+            "UPDATE catalog.catalog_release SET manifest=manifest-'appliedContentSha256' WHERE starts_with(catalog_version,'ingredient-')"})
+    void changedDictionaryOrRecordHidesOnlyTheReleaseVersion(String change) throws Exception {
+        load(reviewFile());
+        JsonNode before = publish();
+        jdbc.execute(change);
+        JsonNode data = publish();
+        assertThat(manifestFields(data)).containsExactlyInAnyOrder(MANIFEST);
+        assertThat(data.get("items")).isEqualTo(before.get("items"));
+        assertThat(data.get("catalogVersion")).isNotEqualTo(before.get("catalogVersion"));
+    }
+
+    @Test
+    void recordWithoutAppliedHashIsFilledByReloadingTheSameFile() throws Exception {
+        String version = load(reviewFile());
+        jdbc.update("UPDATE catalog.catalog_release SET manifest=manifest-'appliedContentSha256' WHERE catalog_version=?", version);
+        assertThat(ingredientVersion(publish())).isNull();
+        assertThat(load(reviewFile())).isEqualTo(version);
+        assertThat(ingredientVersion(publish())).isEqualTo(version);
+    }
+
+    @Test
+    void ingredientIdChangeUnderTheSameDictionaryIsANewRelease() throws Exception {
+        String oldVersion = load(reviewFile());
+        JsonNode before = publish();
+        String newVersion = load(reviewFile().replace("\"egg\"", "\"egg-2\""));
+        // 적재만 하고 발행하지 않은 동안에는 이전 판이 그대로 나간다.
+        assertThat(data()).isEqualTo(before);
+        JsonNode after = publish();
+        assertThat(ingredients(after)).contains("001 COMPLETE [\"egg-2\",\"milk\"]");
+        assertThat(newVersion).isNotEqualTo(oldVersion);
+        assertThat(ingredientVersion(after)).isEqualTo(newVersion);
+        for (String field : List.of("dictionaryVersion", "dictionaryContentSha256", "popularityVersion", "mappingVersion", "itemCount")) {
+            assertThat(after.get("manifest").get(field)).as(field).isEqualTo(before.get("manifest").get(field));
+        }
+        assertThat(after.at("/manifest/manifestHash")).isNotEqualTo(before.at("/manifest/manifestHash"));
+        // 이미 발행한 판의 내용은 바뀌지 않는다.
+        assertThat(releases.find(before.get("catalogVersion").asString()).orElseThrow().manifest())
+                .isEqualTo(before.get("manifest"));
+    }
+
+    @Test
+    void fileThatChangesNoItemStillChangesTheRelease() throws Exception {
+        load(reviewFile());
+        JsonNode before = publish();
+        String version = load(reviewFile().replace("\"canonicalName\":\"달걀\"", "\"canonicalName\":\"달걀\",\"aliases\":[\"계란\"]"));
+        publisher.publish();
+        String hash = before.at("/manifest/manifestHash").asString();
+        JsonNode after = data("knownVersion", before.get("catalogVersion").asString(), "knownManifestHash", hash);
+        assertThat(after.get("status").asString()).isEqualTo("AVAILABLE");
+        assertThat(after.at("/manifest/manifestHash").asString()).as("상품 목록만의 해시는 같다").isEqualTo(hash);
+        assertThat(ingredientVersion(after)).isEqualTo(version);
+        assertThat(data("knownVersion", after.get("catalogVersion").asString(), "knownManifestHash", hash).get("status").asString())
+                .isEqualTo("UNCHANGED");
     }
 
     @Test
@@ -428,11 +512,14 @@ class RecommendationSnapshotPostgresTest {
                 reviewed("2", "우유", "milk", "우유")));
         assertThat(ingredients(publish())).contains("001 COMPLETE [\"egg\"]", "01 COMPLETE [\"egg\"]");
         jdbc.update("UPDATE catalog.catalog_release SET status='REVOKED' WHERE catalog_version=?", bad);
-        assertThat(ingredients(publish())).isEqualTo(UNKNOWN);
+        JsonNode revoked = publish();
+        assertThat(ingredients(revoked)).isEqualTo(UNKNOWN);
+        assertThat(ingredientVersion(revoked)).isNull();
 
         assertThat(load(reviewFile())).isEqualTo(good);
         JsonNode recovered = publish();
         assertThat(ingredients(recovered)).isEqualTo(REVIEWED);
+        assertThat(ingredientVersion(recovered)).isEqualTo(good);
         assertThat(recovered.get("catalogVersion").asString()).isEqualTo(release);
     }
 

@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.erdtman.jcs.JsonCanonicalizer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -17,6 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Component
 public class CatalogVerifier {
+    private static final Pattern INGREDIENT_RELEASE=Pattern.compile(CatalogRelease.INGREDIENT_RELEASE);
     private final JsonMapper json;
     private final String dictionary;
     private final String safety;
@@ -99,7 +101,15 @@ public class CatalogVerifier {
             }
             verifySafety(item);
         }
-        return new CatalogRelease(version,hash,dictionary,definitions,List.copyOf(items));
+        return new CatalogRelease(version,hash,dictionary,ingredientRelease(manifest),definitions,List.copyOf(items));
+    }
+
+    // 유효한 재료판이 없으면 상품서비스가 필드를 생략한다. 값이 있으면 형식까지 맞아야 한다.
+    private static String ingredientRelease(JsonNode manifest) {
+        if (!manifest.hasNonNull("ingredientReleaseVersion")) return null;
+        String release=required(manifest,"ingredientReleaseVersion");
+        check(INGREDIENT_RELEASE.matcher(release).matches(),"ingredient release");
+        return release;
     }
 
     private void verifySafety(JsonNode item) {

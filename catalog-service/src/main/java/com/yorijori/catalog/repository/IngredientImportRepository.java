@@ -154,6 +154,32 @@ public class IngredientImportRepository {
                 """).param("v", version).param("rows", json.writeValueAsString(reviews)).update();
     }
 
+    /**
+     * 현재 재료·별칭·연결과 이 버전의 검수 기록 전체의 해시. 같은 파일을 적재한 직후에는 항상 같다.
+     * 비활성 재료는 이전에 적재한 파일에 따라 달라지므로 넣지 않는다.
+     */
+    public String appliedContentSha256(String version) {
+        return jdbc.sql("""
+                SELECT encode(sha256(convert_to(jsonb_build_object(
+                    'ingredients', (SELECT jsonb_agg(jsonb_build_array(semantic_id, canonical_name, normalized_name, dictionary_version)
+                                                     ORDER BY semantic_id COLLATE "C") FROM catalog.ingredient WHERE active),
+                    'aliases', (SELECT jsonb_agg(jsonb_build_array(alias_id, semantic_id, alias_name, normalized_alias)
+                                                 ORDER BY alias_id COLLATE "C") FROM catalog.ingredient_alias),
+                    'links', (SELECT jsonb_agg(jsonb_build_array(product_id, semantic_id, evidence)
+                                               ORDER BY product_id COLLATE "C", semantic_id COLLATE "C") FROM catalog.product_ingredient),
+                    'reviews', (SELECT jsonb_agg(jsonb_build_array(product_id, payload) ORDER BY product_id COLLATE "C")
+                                  FROM catalog.catalog_release_item WHERE catalog_version = :v))::text, 'UTF8')), 'hex')
+                """).param("v", version).query(String.class).single();
+    }
+
+    /** 적재를 마친 내용의 해시를 남긴다. 한 번 남긴 값은 바꾸지 않고, 해시를 남기지 않던 이전 기록만 다시 적재할 때 채운다. */
+    public void recordAppliedContent(String version) {
+        jdbc.sql("""
+                UPDATE catalog.catalog_release SET manifest = manifest || jsonb_build_object('appliedContentSha256', :hash::text)
+                 WHERE catalog_version = :v AND manifest->>'appliedContentSha256' IS NULL
+                """).param("v", version).param("hash", appliedContentSha256(version)).update();
+    }
+
     /** 이전 파일로 되돌린 경우 그 기록을 다시 현재 기록으로 쓴다. */
     public void touchRelease(String version) {
         jdbc.sql("UPDATE catalog.catalog_release SET published_at = clock_timestamp() WHERE catalog_version = :v")

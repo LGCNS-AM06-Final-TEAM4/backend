@@ -8,6 +8,7 @@ import com.yorijori.preference.dto.OnboardingRequest;
 import com.yorijori.preference.dto.ProfilePatch;
 import com.yorijori.preference.dto.ProfileResponse;
 import com.yorijori.preference.exception.OnboardingErrorCode;
+import com.yorijori.preference.repository.CatalogReplicaRepository;
 import com.yorijori.preference.repository.OnboardingRepository;
 import com.yorijori.preference.repository.ProfileRepository;
 import com.yorijori.preference.repository.ProfileRepository.Profile;
@@ -33,8 +34,16 @@ public class ProfileService {
     private final OnboardingCatalog catalog;
     private final OnboardingValidator validator;
 
+    private final CatalogReplicaRepository replicas;
+    private final IngredientMappings mappings;
+    private final IngredientSettlement settlement;
+
     ProfileService(ProfileRepository profiles, OnboardingRepository users, OnboardingService onboarding,
-                   OnboardingCatalog catalog, OnboardingValidator validator, RecommendationQueue recommendations) {
+                   OnboardingCatalog catalog, OnboardingValidator validator, RecommendationQueue recommendations,
+                   CatalogReplicaRepository replicas, IngredientMappings mappings, IngredientSettlement settlement) {
+        this.replicas = replicas;
+        this.mappings = mappings;
+        this.settlement = settlement;
         this.recommendations = recommendations;
         this.profiles = profiles;
         this.users = users;
@@ -58,7 +67,8 @@ public class ProfileService {
     public ProfileResponse.Search search(String user) {
         var profile = find(user);
         var safety = safety(profile, profiles.constraints(user, profile.epoch()));
-        if (!safety.ready()) throw new BusinessException(OnboardingErrorCode.SAFETY_CONTEXT_NOT_READY);
+        // 상품 검색은 알레르기만 쓴다. 재료 재매핑 상태로 막지 않는다.
+        if (!safety.allergyReady()) throw new BusinessException(OnboardingErrorCode.SAFETY_CONTEXT_NOT_READY);
         return new ProfileResponse.Search(List.copyOf(safety.codes()), List.of(), OnboardingCatalog.ALLERGEN_VERSION,
                 Long.toString(profile.constraintVersion()));
     }
@@ -75,16 +85,19 @@ public class ProfileService {
                 return get(user);
             }
             if (profile.version() != version) throw new BusinessException(CommonErrorCode.VERSION_CONFLICT);
+            replicas.holdCurrent();
             var rows = profiles.constraints(user, profile.epoch());
             var before = safety(profile, rows);
             var next = apply(user, profile, rows, patch);
+            settlement.settle(user, profile.epoch());
             var current = profiles.constraints(user, profile.epoch());
             var after = safety(next, current);
             boolean changed = !before.equals(after);
             profiles.save(user, key, hash, next, changed);
             recommendations.changed(user,changed);
             if (changed) {
-                profiles.invalidate(user, after.ready(), after.codes(), after.ingredients(), after.products());
+                profiles.invalidateSlots(user, after.ready(), after.codes(), after.ingredients(), after.products());
+                profiles.publishSafety(user, after.codes(), after.retainedIngredients());
             }
             return response(find(user), current);
         });
@@ -106,11 +119,11 @@ public class ProfileService {
                 allergy == null ? new OnboardingRequest.Allergy(true, List.of(), List.of()) : allergy,
                 patch.cannotEatSemanticIds() == null ? List.of() : patch.cannotEatSemanticIds()));
         boolean modified = !next.equals(old);
+        if (patch.cannotEatSemanticIds() != null) modified |= retainIngredients(user, rows, additions);
         for (var row : rows) {
             if (!row.source().equals("DIRECT")) continue;
             var c = row.value();
-            if (!(c.type().equals("ALLERGEN") && allergy != null
-                    || c.type().equals("INGREDIENT") && patch.cannotEatSemanticIds() != null)) continue;
+            if (!c.type().equals("ALLERGEN") || allergy == null) continue;
             // 유지한 직접 입력은 검수된 매핑과 항목 ID를 보존한다.
             if (additions.remove(c)) continue;
             if (c.raw() != null) {
@@ -132,12 +145,107 @@ public class ProfileService {
         return next;
     }
 
-    record Safety(boolean ready, Set<String> codes, Set<String> ingredients, Set<String> products) {}
+    /**
+     * 화면은 적용판의 유효 ID를 보여 주므로 재매핑된 원본은 그 ID로 대조한다.
+     * 미해결 원본과 같은 ID를 다시 고르면 이름까지 같을 때만 재확인으로 보고, 이름이 다르면 원본을 남겨 둔다.
+     */
+    private boolean retainIngredients(String user, List<Row> rows, List<OnboardingConstraint> additions) {
+        boolean modified = false;
+        String release = rows.isEmpty() ? null : rows.get(0).release();
+        var kept = new ArrayList<OnboardingConstraint>();
+        for (var row : rows) {
+            var c = row.value();
+            if (!row.source().equals("DIRECT") || !row.ingredient()) continue;
+            String effective = row.effective();
+            var same = additions.stream().filter(a -> a.type().equals("INGREDIENT") && (
+                    a.id().equals(c.id()) && Objects.equals(a.dictionary(), c.dictionary())
+                    || effective != null && effective.equals(effective(a, release)))).findFirst();
+            if (same.isPresent()) {
+                kept.add(same.get());
+                continue;
+            }
+            if (effective == null && additions.stream().anyMatch(a -> a.type().equals("INGREDIENT")
+                    && a.id().equals(c.id()) && !a.name().equals(c.name()))) continue;
+            profiles.removeDirect(user, row.key());
+            modified = true;
+        }
+        additions.removeAll(kept);
+        return modified;
+    }
+
+    /** 재확인할 제약. 원본 ID와 이름, 자동으로 바꾸지 못한 이유를 담는다. */
+    public record Unresolved(String constraintId, String source, String semanticId, String name, String reason) {}
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<Unresolved> unresolved(String user) {
+        var rows = profiles.constraints(user, find(user).epoch()).stream().filter(Row::ingredient).toList();
+        var verdicts = mappings.judge(rows, rows.isEmpty() ? null : rows.get(0).release());
+        return rows.stream().filter(row -> row.effective() == null).map(row -> new Unresolved(row.key(), row.source(),
+                row.value().id(), row.value().name(), verdicts.get(row.key()).reason())).toList();
+    }
+
+    /**
+     * 미해결 제약을 사용자가 다시 고른 재료에 연결한다. 공개 API는 승인 전이라 내부에서만 호출한다.
+     *
+     * @return 이미 해결됐거나 없는 제약이면 아무것도 바꾸지 않고 false
+     */
+    public boolean reconfirm(String user, String constraintId, String semanticId) {
+        return onboarding.write(() -> {
+            users.lockUser(user);
+            var profile = find(user);
+            replicas.holdCurrent();
+            var rows = profiles.constraints(user, profile.epoch());
+            var target = rows.stream().filter(row -> row.key().equals(constraintId) && row.ingredient()
+                    && row.linked() && row.effective() == null).findFirst();
+            if (target.isEmpty()) return false;
+            var chosen = catalog.ingredient(semanticId);
+            var value = new OnboardingConstraint("INGREDIENT", chosen.semanticId(), chosen.name(), null, null,
+                    catalog.ingredientRelease());
+            // 지금 적용한 재료판에서 확인되지 않는 선택지는 또 다른 미해결 제약이 된다.
+            if (effective(value, target.get().release()) == null) {
+                throw new BusinessException(OnboardingErrorCode.SAFETY_CONTEXT_NOT_READY);
+            }
+            profiles.reconfirm(user, constraintId, value);
+            settlement.settle(user, profile.epoch());
+            var after = safety(profile, profiles.constraints(user, profile.epoch()));
+            profiles.advanceSafety(user);
+            recommendations.changed(user, true);
+            profiles.invalidateSlots(user, after.ready(), after.codes(), after.ingredients(), after.products());
+            profiles.publishSafety(user, after.codes(), after.retainedIngredients());
+            return true;
+        });
+    }
+
+    /** 아직 저장하지 않은 직접 등록이 적용 재료판에서 갖는 유효 ID. */
+    private String effective(OnboardingConstraint addition, String release) {
+        return mappings.judge(List.of(new Row("new", "DIRECT", addition, null, null, null, release)), release)
+                .get("new").semanticId();
+    }
+
+    /** ingredients는 적용 재료판의 유효 ID다. unresolved에는 자동으로 바꾸지 못한 원본 ID가 남는다. */
+    record Safety(boolean allergyReady, Set<String> codes, Set<String> ingredients, Set<String> products,
+                  Set<String> unresolved) {
+        Safety(boolean allergyReady, Set<String> codes, Set<String> ingredients, Set<String> products) {
+            this(allergyReady, codes, ingredients, products, Set.of());
+        }
+
+        boolean ingredientReady() { return unresolved.isEmpty(); }
+
+        boolean ready() { return allergyReady && ingredientReady(); }
+
+        // 이벤트에는 준비 여부 필드가 없다. 미해결 원본을 빼면 소비자가 제약이 풀린 것으로 볼 수 있다.
+        Set<String> retainedIngredients() {
+            var all = new TreeSet<>(ingredients);
+            all.addAll(unresolved);
+            return all;
+        }
+    }
 
     Safety safety(Profile profile, List<Row> rows) {
         var codes = new TreeSet<String>();
-        var ingredients = new TreeSet<String>();
+        var effectiveIds = new TreeSet<String>();
         var products = new TreeSet<String>();
+        var unresolved = new TreeSet<String>();
         boolean verified = true;
         boolean hasAllergy = false;
         for (var row : rows) {
@@ -152,12 +260,16 @@ public class ProfileService {
                         verified = false;
                     }
                 }
-                case "INGREDIENT" -> ingredients.add(c.id());
+                case "INGREDIENT" -> {
+                    String effective = row.effective();
+                    if (effective != null) effectiveIds.add(effective);
+                    else unresolved.add(c.id());
+                }
                 case "PRODUCT" -> products.add(c.id());
             }
         }
         boolean answered = hasAllergy ? "SELECTED".equals(profile.selection()) : "NONE".equals(profile.selection());
-        return new Safety(verified && answered, codes, ingredients, products);
+        return new Safety(verified && answered, codes, effectiveIds, products, unresolved);
     }
 
     private ProfileResponse.Versioned response(Profile p, List<Row> rows) {
@@ -168,8 +280,15 @@ public class ProfileService {
         for (var row : rows) {
             var c = row.value();
             if (c.type().equals("INGREDIENT")) {
-                if (row.source().equals("DIRECT")) direct.add(new Ingredient(c.id(), c.name()));
-                entries.computeIfAbsent(c.id(), id -> new ProfileResponse.Entry(id, c.name(), new LinkedHashSet<>()))
+                String effective = row.effective();
+                String shown = effective == null ? c.id() : effective;
+                // 합쳐진 재료는 한 번만 보여 주고, 미해결 제약은 등록 당시 ID와 이름을 유지한다.
+                String name = shown.equals(c.id()) ? c.name() : catalog.options().cannotEatIngredients().stream()
+                        .filter(i -> i.semanticId().equals(shown)).map(Ingredient::name).findFirst().orElse(c.name());
+                if (row.source().equals("DIRECT") && direct.stream().noneMatch(i -> i.semanticId().equals(shown))) {
+                    direct.add(new Ingredient(shown, name));
+                }
+                entries.computeIfAbsent(shown, id -> new ProfileResponse.Entry(id, name, new LinkedHashSet<>()))
                         .sources().add(row.source());
             } else if (c.type().equals("ALLERGEN")) {
                 if (c.raw() == null) allergens.add(new ProfileResponse.Allergen(c.id(), c.name()));

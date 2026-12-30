@@ -26,7 +26,6 @@ public class CombinationContextService {
     private final CombinationContextRepository repository;
     private final ProfileRepository profiles;
     private final ProfileService profileService;
-    private final OnboardingCatalog catalog;
     private final ContextPantryProperties pantry;
     private final CatalogIndex catalogIndex;
     private final JsonMapper json;
@@ -97,7 +96,11 @@ public class CombinationContextService {
         var rows = profiles.constraints(user, p.epoch());
         for (var row : rows) id(row.value().id());
         var checked = profileService.safety(p, rows);
-        require(checked.ready(), Failure.SAFETY);
+        require(checked.allergyReady(), Failure.SAFETY);
+        // 등록판의 ID를 다른 재료판에서 같은 의미로 해석하지 않는다. 승인된 대응으로 확인한 ID만 제공한다.
+        require(checked.ingredientReady(), Failure.INGREDIENT_DICTIONARY_MISMATCH);
+        var effective = new HashMap<String, String>();
+        for (var row : rows) if (row.ingredient()) effective.put(row.key(), row.effective());
         var allergens = checked.codes().stream().map(code -> new Allergen(code, OnboardingCatalog.ALLERGEN_VERSION)).toList();
         if (!allergens.isEmpty()) dictionaries.add(OnboardingCatalog.ALLERGEN_VERSION);
         var confirmed = new LinkedHashSet<Exclusion>();
@@ -108,20 +111,18 @@ public class CombinationContextService {
             require(ingredient || "PRODUCT".equals(row.kind()));
             require(direct || ("SWIPE".equals(row.source()) && row.status() != null
                     && Set.of("CONFIRMED", "PENDING", "STAGED_SAFETY").contains(row.status())));
-            String target = id(row.target());
-            if (direct) {
-                require(ingredient && catalog.options().cannotEatIngredients().stream()
-                        .anyMatch(i -> target.equals(i.semanticId())));
-            }
-            // 원장에 동결된 재료 ID는 다른 사전에서 같은 의미임을 보장할 수 없다.
-            if (ingredient && !direct) {
-                require(approvedDictionary.equals(row.dictionary()), Failure.INGREDIENT_DICTIONARY_MISMATCH);
-            }
+            require(!direct || ingredient);
+            String target = id(ingredient ? effective.get(row.key()) : row.target());
             var item = new Exclusion(row.kind(), target, ingredient ? approvedDictionary : null);
             if (direct || "CONFIRMED".equals(row.status())) confirmed.add(item);
             else pending.add(item);
         }
-        return new Safety("READY", allergens, List.copyOf(confirmed), List.copyOf(pending));
+        return new Safety("READY", allergens, sorted(confirmed), sorted(pending));
+    }
+
+    // 재매핑으로 ID가 바뀌어도 응답 순서는 종류와 ID로 정한다.
+    private static List<Exclusion> sorted(Set<Exclusion> items) {
+        return items.stream().sorted(Comparator.comparing(Exclusion::targetKind).thenComparing(Exclusion::targetId)).toList();
     }
 
     private List<Seasoning> seasonings(String user, Set<String> dictionaries) {

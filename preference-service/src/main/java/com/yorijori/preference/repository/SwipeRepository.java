@@ -24,7 +24,8 @@ public class SwipeRepository {
     public record Session(String user, String id, long epoch, long generation, long revision, long snapshot,
                           String scope, String mode, ObjectNode nav, long likes, boolean unlocked, boolean guideEligible) {}
     public record Slot(int no, String product, String snapshot, String state, boolean exposed, ObjectNode context,
-                       String catalog, String dictionary, JsonNode item, boolean wished, boolean eligible, boolean versionChanged) {
+                       String catalog, String dictionary, JsonNode item, boolean wished, boolean eligible, boolean versionChanged,
+                       String ingredientRelease) {
         public JsonNode exposure() {
             return context.path("firstExposure");
         }
@@ -78,7 +79,8 @@ public class SwipeRepository {
                        p.source_payload->'recommendationV2'->>'catalogVersion'=r.catalog_version AND p.deleted_at IS NULL
                        AND p.source_payload->'recommendationV2'->>'productVersion'=p.source_revision::text
                        AND p.is_sold_out IS NOT TRUE AND p.recommendable IS NOT FALSE,
-                       p.source_payload->'recommendationV2'->>'catalogVersion' IS DISTINCT FROM n.catalog_version
+                       p.source_payload->'recommendationV2'->>'catalogVersion' IS DISTINCT FROM n.catalog_version,
+                       r.ingredient_release_version
                   FROM preference.swipe_slot l JOIN preference.swipe_session h USING(session_id)
                   JOIN preference.recommendation_snapshot n ON n.snapshot_id=l.snapshot_id
                    AND n.session_id=h.session_id AND n.user_id=h.user_id AND n.session_generation=h.generation
@@ -89,7 +91,7 @@ public class SwipeRepository {
                 """, (rs, i) -> new Slot(no, rs.getString(1), rs.getString(2), rs.getString(3), rs.getBoolean(4),
                 json.readValue(rs.getString(5), ObjectNode.class), rs.getString(6), rs.getString(7),
                 rs.getString(8) == null ? json.createObjectNode() : json.readTree(rs.getString(8)),
-                rs.getBoolean(9), rs.getBoolean(10), rs.getBoolean(11)), s.id(), no, s.epoch()).stream().findFirst();
+                rs.getBoolean(9), rs.getBoolean(10), rs.getBoolean(11), rs.getString(12)), s.id(), no, s.epoch()).stream().findFirst();
     }
 
     // PREF-026 최초 노출용 근거다. 재개·복귀 시 기존 근거를 덮어쓰지 않는다.
@@ -97,6 +99,7 @@ public class SwipeRepository {
         return jdbc.query("""
                 SELECT jsonb_build_object(
                     'catalogVersion',r.catalog_version,'dictionaryVersion',r.dictionary_version,
+                    'ingredientReleaseVersion',r.ingredient_release_version,
                     'priceKrw',p.price_krw,'departmentId',p.department,'productTypeId',item->>'productTypeId',
                     'ingredientIds',item->'ingredientIds','safetyMetadataVersion',item->>'safetyMetadataVersion',
                     'attributeIds',COALESCE((SELECT jsonb_agg(attribute_id ORDER BY attribute_id)
@@ -140,12 +143,13 @@ public class SwipeRepository {
                 }, payload.toString());
     }
 
-    public void exclude(Session s, String action, String kind, String target, String name) {
+    public void exclude(Session s, String action, String kind, String target, String name, String release) {
         jdbc.update("""
                 INSERT INTO preference.user_constraint
-                   (constraint_id,user_id,source_type,target_type,target_id,display_name,status,preference_epoch,source_action_id)
-                VALUES (?,?,'SWIPE',?,?,?,'ACTIVE',?,?)
-                """, UUID.randomUUID().toString(), s.user(), kind, target, name, s.epoch(), action);
+                   (constraint_id,user_id,source_type,target_type,target_id,display_name,status,preference_epoch,source_action_id,
+                    mapping_dictionary_version)
+                VALUES (?,?,'SWIPE',?,?,?,'ACTIVE',?,?,?)
+                """, UUID.randomUUID().toString(), s.user(), kind, target, name, s.epoch(), action, release);
     }
 
     public void confirm(Action pending) {

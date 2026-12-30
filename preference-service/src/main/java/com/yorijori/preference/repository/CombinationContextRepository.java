@@ -50,11 +50,11 @@ public class CombinationContextRepository {
                 r.getBoolean(16),r.getLong(17)), user);
     }
 
-    public record Restriction(String kind, String target, String source, String status, String dictionary) {}
+    public record Restriction(String key, String kind, String target, String source, String status) {}
 
     public List<Restriction> exclusions(String user, long epoch) {
         return db.query("""
-                SELECT c.target_type,c.target_id,c.source_type,s.status,s.dictionary_version
+                SELECT c.constraint_id,c.target_type,c.target_id,c.source_type,s.status
                 FROM preference.user_constraint c LEFT JOIN preference.swipe_action s
                   ON s.action_id=c.source_action_id AND s.user_id=c.user_id
                  AND s.preference_epoch=c.preference_epoch AND s.action_type='CANNOT_EAT'

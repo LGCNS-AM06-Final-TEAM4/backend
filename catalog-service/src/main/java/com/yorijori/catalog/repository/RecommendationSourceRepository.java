@@ -98,10 +98,13 @@ public class RecommendationSourceRepository {
             return ReviewedIngredients.unknown("재료 적재 기록이 없음");
         }
         var release = jdbc.sql("""
-                SELECT catalog_version, status, manifest->>'dictionaryVersion', manifest->>'catalogVersion', manifest->>'links'
+                SELECT catalog_version, status, manifest->>'dictionaryVersion', manifest->>'catalogVersion', manifest->>'links',
+                       coalesce(catalog_version = :prefix || (manifest->>'contentSha256')
+                                AND manifest->>'appliedContentSha256' = :applied, false)
                   FROM catalog.catalog_release WHERE catalog_version = :v
-                """).param("v", version.get()).query((rs, row) -> new ReviewedIngredients.Release(rs.getString(1),
-                        rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5))).single();
+                """).param("v", version.get()).param("prefix", IngredientImportRepository.PREFIX)
+                .param("applied", ingredientImports.appliedContentSha256(version.get())).query((rs, row) -> new ReviewedIngredients.Release(rs.getString(1),
+                        rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getBoolean(6))).single();
         String problem = ReviewedIngredients.problem(release, dictionaryVersion, catalogVersion);
         if (problem != null) {
             return ReviewedIngredients.unknown(problem);

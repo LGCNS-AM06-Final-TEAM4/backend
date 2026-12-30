@@ -8,6 +8,7 @@ import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.preference.dto.SwipeCommand;
 import com.yorijori.preference.dto.SwipeCommand.Operation;
 import com.yorijori.preference.dto.SwipeCommand.Reason;
+import com.yorijori.preference.repository.CatalogReplicaRepository;
 import com.yorijori.preference.repository.HomeRepository;
 import com.yorijori.preference.repository.OnboardingRepository;
 import com.yorijori.preference.repository.ProfileRepository;
@@ -38,6 +39,8 @@ public class SwipeService {
     private final ProfileRepository profiles;
     private final ProfileService profileService;
     private final CatalogIndex catalogIndex;
+    private final CatalogReplicaRepository replicas;
+    private final IngredientSettlement ingredients;
     private final JsonMapper json;
 
     @Value("${preference.home.approved-dictionary:}")
@@ -86,14 +89,18 @@ public class SwipeService {
             body.putNull("pendingActionId").put("refetchRequired", true);
         } else {
             if (exclude) {
+                replicas.holdCurrent();
                 // 제약을 먼저 반영해야 다음 슬롯을 같은 트랜잭션에서 다시 심사할 수 있다.
                 repository.insert(s, current, c, id, "STAGED_SAFETY", payload(s, current, c, null));
                 exclude(s, current, c, id);
+                ingredients.settle(s.user(), s.epoch());
                 safety = profileService.safety(profile, profiles.constraints(s.user(), s.epoch()));
                 invalidated = profiles.invalidateSlots(s.user(), safety.ready(), safety.codes(), safety.ingredients(), safety.products());
             }
             Slot next = next(s, current, safety);
             if (next == null && !exclude) {
+                // 재료 제약을 확인하지 못한 상태는 후보 소진이 아니다.
+                if (!safety.ingredientReady()) throw new BusinessException(op == ADVANCE ? CARDS_NOT_READY : CARD_NOT_READY);
                 if (!s.nav().path("refreshTail").asBoolean(false)
                         && (s.nav().path("exhausted").asBoolean(false)
                         || !s.nav().hasNonNull("nextSlotNo") && s.nav().path("tailExhausted").asBoolean(false)
@@ -147,7 +154,7 @@ public class SwipeService {
         } else if (!s.nav().hasNonNull("nextSlotNo") || s.nav().path("refreshTail").asBoolean(false)) {
             recommendations.request(s.user());
         }
-        if (exclude) profiles.publishSafety(s.user(), safety.codes(), safety.ingredients());
+        if (exclude) profiles.publishSafety(s.user(), safety.codes(), safety.retainedIngredients());
         return result;
     }
 
@@ -308,10 +315,13 @@ public class SwipeService {
     private void exclude(Session s, Slot slot, SwipeCommand c, String id) {
         if (c.semanticIds() == null || c.semanticIds().isEmpty()) {
             String name = slot.context().at("/card/name").asString("");
-            repository.exclude(s, id, "PRODUCT", slot.product(), name.isBlank() ? slot.product() : name);
+            repository.exclude(s, id, "PRODUCT", slot.product(), name.isBlank() ? slot.product() : name, null);
             return;
         }
         var evidence = slot.exposure();
+        // 최초 노출에 남긴 재료판이 근거다. 필드가 없는 기존 노출은 그 추천판이 아직 적용 중일 때만 확인할 수 있다.
+        String release = evidence.hasNonNull("ingredientReleaseVersion")
+                ? evidence.get("ingredientReleaseVersion").asString() : slot.ingredientRelease();
         boolean fromCard = "DELIVERED_CARD".equals(evidence.path("source").asString(""));
         if (dictionary.isBlank() || !dictionary.equals(evidence.path("dictionaryVersion").asString(""))
                 || metadata.isBlank() || (!fromCard && !metadata.equals(evidence.path("safetyMetadataVersion").asString("")))) {
@@ -328,7 +338,7 @@ public class SwipeService {
             }
             if (name == null || name.isBlank() || !verified)
                 throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
-            repository.exclude(s, id, "INGREDIENT", target, name);
+            repository.exclude(s, id, "INGREDIENT", target, name, release);
         }
     }
 

@@ -51,7 +51,7 @@ public class CatalogIndex {
             categories.computeIfAbsent(item.get("categoryId").asString(),key->new ArrayList<>()).add(item);
         }
         categories.replaceAll((key,value)->List.copyOf(value));
-        return new View(new Applied(release.version(),release.hash(),release.dictionary()),
+        return new View(new Applied(release.version(),release.hash(),release.dictionary(),release.ingredientRelease()),
                 Map.copyOf(selectedCopies),Map.copyOf(personal),sorted,Map.copyOf(categories));
     }
 }

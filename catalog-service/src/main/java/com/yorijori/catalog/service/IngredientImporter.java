@@ -80,6 +80,7 @@ public class IngredientImporter {
                 repository.touchRelease(version);
             }
         }
+        repository.recordAppliedContent(version);
         // 커밋 시각에 가깝게 마지막에 바꾼다.
         var after = repository.visibleIngredients();
         Set<String> touched = new HashSet<>(before.keySet());

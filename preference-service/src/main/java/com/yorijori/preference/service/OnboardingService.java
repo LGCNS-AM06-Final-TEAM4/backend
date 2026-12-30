@@ -5,6 +5,7 @@ import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.preference.dto.OnboardingRequest;
 import com.yorijori.preference.dto.OnboardingStatusResponse;
 import com.yorijori.preference.exception.OnboardingErrorCode;
+import com.yorijori.preference.repository.CatalogReplicaRepository;
 import com.yorijori.preference.repository.OnboardingRepository;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -27,10 +28,15 @@ public class OnboardingService {
 
     private final OnboardingValidator validator;
     private final OnboardingRepository repository;
+    private final CatalogReplicaRepository replicas;
+    private final IngredientSettlement ingredients;
     private final TransactionTemplate transactions;
 
     OnboardingService(OnboardingValidator validator, OnboardingRepository repository,
+                      CatalogReplicaRepository replicas, IngredientSettlement ingredients,
                       TransactionTemplate transactions) {
+        this.ingredients = ingredients;
+        this.replicas = replicas;
         this.validator = validator;
         this.repository = repository;
         this.transactions = transactions;
@@ -52,7 +58,9 @@ public class OnboardingService {
                 return null;
             }
             var constraints = validator.validate(request);
+            replicas.holdCurrent();
             repository.save(userId, key, hash, epoch, OnboardingCatalog.VERSION, request, constraints);
+            ingredients.settle(userId, epoch);
             return null;
         });
     }

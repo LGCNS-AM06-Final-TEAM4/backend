@@ -5,8 +5,10 @@ import java.util.Map;
 import tools.jackson.databind.JsonNode;
 
 /** I05 원문은 해시 검증 후에도 일반 사본과 분리한다. */
-public record CatalogRelease(String version, String hash, String dictionary,
+public record CatalogRelease(String version, String hash, String dictionary, String ingredientRelease,
                              Map<String,Definition> definitions, List<JsonNode> items) {
+    public static final String INGREDIENT_RELEASE = "ingredient-[0-9a-f]{64}";
+
     public record Definition(String scope, String kind, String value, boolean eligible) {}
 
     public static final class ValidationFailure extends IllegalStateException {
