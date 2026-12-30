@@ -346,6 +346,7 @@ WAF(기록만), GuardDuty, Access Analyzer는 승인받아서 켜 두었어요. 
 - `monitoring_enabled`를 켜면 Java 서비스의 태스크 정의 7개가 새로 등록돼서 plan에 `7 to destroy`가 나와요. 옛 태스크 정의를 새것으로 바꾸는 것이라 정상이에요. 다른 것이 지워지면 멈춰요. `apply` 뒤에 deploy.yml을 `all`로 돌려야 지표 주소가 열려요.
 - 모니터링 태스크는 `morning-up`이 켜지 않아요. 필요한 날 인프라 담당이 ECS 콘솔에서 `monitoring` 서비스를 1로 바꾸고, 17:55에 EventBridge가 꺼요. 켜 둔 채로 `night-down`을 손으로 돌리면 남은 태스크가 있다고 실패하니 먼저 0으로 바꿔요.
 - 알림 이메일은 저장소에 적지 않아요. `base/alarm.auto.tfvars`(git이 무시함)에 `alarm_email = "주소"`를 적어요. 이 파일이 없는 컴퓨터에서 `apply`하면 구독이 지워지니, `apply`하는 사람 모두가 가지고 있어야 해요. 처음 온 확인 메일의 링크를 눌러야 알림을 받아요.
+- `alarms_enabled`와 `guardduty_enabled` 또는 `access_analyzer_enabled`를 함께 켜면 보안 알림도 같은 이메일로 와요 (`base/security_alerts.tf`). GuardDuty는 심각도 4 이상만, Access Analyzer는 새로 찾은 것만 알려요. 알림을 켜기 전에 이미 찾은 것은 메일로 오지 않으니 콘솔에서 한 번 확인해요. GitHub 배포 역할처럼 일부러 연 것은 콘솔에서 보관해요.
 - 밤 알림은 18:20부터 ECS 서비스에 태스크가 남았는지, 18:40부터 RDS와 NAT가 켜져 있는지 봐요. `run-task`로 띄운 1회성 작업은 이 알림에 안 잡혀요.
 
 ## 규칙
