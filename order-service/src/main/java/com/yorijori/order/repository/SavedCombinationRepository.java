@@ -391,10 +391,6 @@ public class SavedCombinationRepository {
     }
 
     /**
-     * 임시 저장을 삭제 상태로 바꾼다. 팀 명세(ORD-023·EVT-005): 7일 지난 임시 조합의 행은 지우지 않는다 (개수 제한은 없음, 팀 결정).
-     * 구성 줄도 그대로 둔다. lockUser를 잡은 트랜잭션 안에서만 부른다.
-     */
-    /**
      * 결제한 AI 조합의 임시 저장을 삭제 상태로 바꾼다 (7일 만료와 같은 처리). 저장한 조합은 그대로 둔다.
      * 임시 저장은 편집하다 화면을 벗어났을 때 이어서 하라고 두는 것이라, 결제한 조합은 주문 내역에서 본다.
      * 행은 지우지 않아 늦게 온 DRAFT로 다시 생기지 않고, SAVE가 오면 되살아나 저장된다. lockUser를 잡은 트랜잭션 안에서만 부른다.
@@ -426,6 +422,10 @@ public class SavedCombinationRepository {
                 .query(Boolean.class).single();
     }
 
+    /**
+     * 임시 저장을 삭제 상태로 바꾼다. 팀 명세(ORD-023·EVT-005): 7일 지난 임시 조합의 행은 지우지 않는다 (개수 제한은 없음, 팀 결정).
+     * 구성 줄도 그대로 둔다. lockUser를 잡은 트랜잭션 안에서만 부른다.
+     */
     public int markDraftsDeleted(Collection<String> ids) {
         if (ids.isEmpty()) {
             return 0;
