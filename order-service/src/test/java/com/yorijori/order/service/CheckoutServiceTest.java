@@ -3,6 +3,7 @@ package com.yorijori.order.service;
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.order.client.CatalogClient;
 import com.yorijori.order.client.CombinationClient;
+import com.yorijori.order.client.Composition;
 import com.yorijori.order.client.CommunityClient;
 import com.yorijori.order.client.InventoryClient;
 import com.yorijori.order.client.ProductInfo;
@@ -17,6 +18,7 @@ import com.yorijori.order.repository.OutboxRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.transaction.TransactionStatus;
@@ -37,6 +39,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -57,6 +60,8 @@ class CheckoutServiceTest {
     private OutboxRepository outbox;
     private CatalogClient catalog;
     private TransactionTemplate tx;
+    private SavedCombinationRepository saved;
+    private CombinationClient combinations;
     private CheckoutService service;
 
     private final CartRepository.EntryRow entry =
@@ -79,8 +84,10 @@ class CheckoutServiceTest {
             TransactionCallback<?> cb = inv.getArgument(0);
             return cb.doInTransaction(mock(TransactionStatus.class));
         });
-        service = new CheckoutService(carts, selection, orders, mock(SavedCombinationRepository.class), receipts,
-                outbox, catalog, mock(CombinationClient.class), mock(CommunityClient.class), tx,
+        saved = mock(SavedCombinationRepository.class);
+        combinations = mock(CombinationClient.class);
+        service = new CheckoutService(carts, selection, orders, saved, receipts,
+                outbox, catalog, combinations, mock(CommunityClient.class), tx,
                 JsonMapper.builder().build(), Optional.empty());
 
         when(receipts.find(USER, KEY)).thenReturn(Optional.empty());
@@ -498,5 +505,51 @@ class CheckoutServiceTest {
         assertThat(again).isEqualTo(first); // SKU 2종이어도 400이 아니라 처음 응답
         verify(stock, never()).send(anyString(), anyString(), any(), anyString(), anyInt());
         verify(orders, times(1)).insertPendingOrder(anyString(), anyString(), anyString(), anyString(), anyString(), any());
+    }
+
+    // ---------------------------------------------------------------- 결제한 AI 조합은 임시 저장에서 뺀다
+
+    @Test
+    void 바로_구매한_AI_조합은_임시_저장에서_뺀다() {
+        when(combinations.getSnapshot("cmb_1", USER)).thenReturn(new Composition("캠핑 삼겹살", null, null, 0, 1,
+                "camping", null, 4, List.of(new Composition.Item("pA", null, 1, "MAIN"))));
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of("pA", product("pA", 1000, false)));
+
+        service.checkoutDirect(USER, KEY, new OrderDto.DirectCheckoutRequest("cmb_1", null));
+
+        // 저장 조합 잠금 → 장바구니 잠금 (탈퇴 처리와 같은 순서) 안에서 정리한다
+        InOrder order = inOrder(saved, carts, orders);
+        order.verify(saved).lockUser(USER);
+        order.verify(carts).lockCart(CART, USER);
+        order.verify(orders).markPaid(anyString(), eq(1000L), any());
+        order.verify(saved).markPurchasedDraftsDeleted(USER, List.of("cmb_1"));
+    }
+
+    @Test
+    void 장바구니로_결제한_AI_조합만_임시_저장에서_빼고_저장한_조합은_건드리지_않는다() {
+        CartRepository.EntryRow ai = new CartRepository.EntryRow("e2", "AI_COMBINATION", "cmb_2", null, "혼밥", true);
+        CartRepository.EntryRow mine = new CartRepository.EntryRow("e3", "SAVED_COMBINATION", "sc_1", null, "저장", true);
+        CartRepository.ItemRow aiItem = new CartRepository.ItemRow("ci3", "e2", "AI_COMBINATION", "pA", "pA", 1, "MAIN", null);
+        CartRepository.ItemRow mineItem = new CartRepository.ItemRow("ci4", "e3", "SAVED_COMBINATION", "pB", "pB", 1, "MAIN", null);
+        when(selection.resolve(eq(CART), any(), any()))
+                .thenReturn(new CartSelection.Selected(List.of("e2", "e3"), List.of(aiItem, mineItem), List.of(ai, mine)));
+        when(carts.findItems(CART)).thenReturn(List.of(aiItem, mineItem));
+        when(combinations.getSnapshot("cmb_2", USER)).thenThrow(new BusinessException(OrderErrorCode.SERVICE_UNAVAILABLE));
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pA", product("pA", 1000, false), "pB", product("pB", 2000, false)));
+
+        service.checkoutCart(USER, KEY, new CartDto.SelectionRequest(List.of(), List.of("e2", "e3")));
+
+        verify(saved).markPurchasedDraftsDeleted(USER, List.of("cmb_2")); // sc_1(저장한 조합)은 넘기지 않는다
+    }
+
+    @Test
+    void 일반_상품만_결제하면_정리할_임시_저장이_없다() {
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of(
+                "pA", product("pA", 1000, false), "pB", product("pB", 5000, false)));
+
+        service.checkoutCart(USER, KEY, request());
+
+        verify(saved).markPurchasedDraftsDeleted(USER, List.of());
     }
 }
