@@ -290,8 +290,7 @@ variable "service_extra_env" {
     Java 업무 서비스에 더 넣을 환경변수 { 서비스 = { 이름 = 값 } }. 비밀값은 적지 않는다 (금고에 둔다).
     아래는 코드가 읽지만 값을 아직 정하지 못해 비워 둔 것이다. 비어 있으면 코드 기본값(기능 닫힘)으로 뜬다. TODO(team)
       catalog-service    SEARCH_INGREDIENT_DICTIONARY_VERSION, SEARCH_INGREDIENT_DATA_READY
-      preference-service PREFERENCE_HOME_APPROVED_DICTIONARY (preference.home.approved-dictionary),
-                         PREFERENCE_HOME_APPROVED_SAFETY_METADATA (preference.home.approved-safety-metadata)
+    preference-service의 PREFERENCE_HOME_*, PREFERENCE_SNAPSHOT_*는 여기에 적지 않는다 (var.preference_home이 한꺼번에 넣는다)
   EOT
   type        = map(map(string))
   default     = {}
@@ -299,6 +298,38 @@ variable "service_extra_env" {
   validation {
     condition     = length(setsubtract(keys(var.service_extra_env), ["identity-service", "catalog-service", "preference-service", "order-service", "community-service"])) == 0
     error_message = "service_extra_env에는 Java 업무 서비스 5개 이름만 쓸 수 있어요."
+  }
+}
+
+variable "preference_home" {
+  description = <<-EOT
+    홈 스와이프를 켜는 값 (preference_home.tf). null이면 꺼짐. 네 값은 catalog에 적재한 배치와 같아야 하고, 하나라도 다르면 홈 카드가 503이다.
+      batch_id           상품을 적재한 배치. S3 catalog/<env>/batches/ 아래 폴더 이름. 이 폴더를 지우면 켜질 때 사전을 받지 못한다
+      dictionary_version 속성 사전 버전 (추천판 manifest의 dictionaryVersion)
+      dictionary_sha256  배치 안 raw/attribute-dictionary.json의 SHA-256
+      safety_metadata    알레르기 사전 버전 (catalog-service의 SEARCH_DICTIONARY_VERSION과 같은 값)
+  EOT
+  type = object({
+    batch_id           = string
+    dictionary_version = string
+    dictionary_sha256  = string
+    safety_metadata    = string
+  })
+  default = null
+
+  validation {
+    condition     = var.preference_home == null || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]*$", var.preference_home.batch_id))
+    error_message = "batch_id에는 폴더 이름만 적어요. 경로(/)는 적지 않아요."
+  }
+
+  validation {
+    condition     = var.preference_home == null || can(regex("^[0-9a-f]{64}$", var.preference_home.dictionary_sha256))
+    error_message = "dictionary_sha256은 소문자 16진수 64자리여야 해요."
+  }
+
+  validation {
+    condition     = var.preference_home == null || try(trimspace(var.preference_home.dictionary_version) != "" && trimspace(var.preference_home.safety_metadata) != "", false)
+    error_message = "dictionary_version과 safety_metadata를 모두 적어 주세요."
   }
 }
 
@@ -310,6 +341,45 @@ variable "combination_llm_mode" {
   validation {
     condition     = contains(["live", "mock"], var.combination_llm_mode)
     error_message = "combination_llm_mode는 live 또는 mock이어야 해요."
+  }
+}
+
+variable "combination_generation_data" {
+  description = <<-EOT
+    조합 생성에 쓰는 비공개 레시피 파일 (generation_worker.tf). null이면 꺼짐: 조합 생성 접수가 503이다.
+    key는 앱 버킷 안의 경로, sha256은 그 파일의 해시(소문자)다. 파일을 S3에 올린 뒤에 적는다. 파일 내용은 이 저장소에 적지 않는다.
+    상품 배치가 바뀌면 파일도 새로 만들어 두 값을 함께 바꾼다. 바꾼 뒤 combination을 배포해야 반영된다
+  EOT
+  type        = object({ key = string, sha256 = string })
+  default     = null
+
+  validation {
+    condition     = var.combination_generation_data == null || can(regex("^private/combination/[A-Za-z0-9._-]+\\.json$", var.combination_generation_data.key))
+    error_message = "key는 private/combination/ 바로 아래의 .json 파일이어야 해요."
+  }
+
+  validation {
+    condition     = var.combination_generation_data == null || can(regex("^[0-9a-f]{64}$", var.combination_generation_data.sha256))
+    error_message = "sha256은 소문자 16진수 64자리여야 해요."
+  }
+
+  validation {
+    condition     = var.combination_generation_data == null || length([for p in concat([var.cdn_web_prefix], var.cdn_public_prefixes) : p if p == "private" || startswith(p, "private/")]) == 0
+    error_message = "private 경로는 CloudFront로 공개하면 안 돼요 (cdn_web_prefix, cdn_public_prefixes)."
+  }
+}
+
+variable "combination_worker_enabled" {
+  description = <<-EOT
+    조합 생성 작업을 처리하는 컨테이너(combination-worker)를 combination 태스크에 더할지 여부 (generation_worker.tf).
+    vCPU · 메모리 · 요금은 그대로지만 컨테이너가 11개에서 12개가 된다.
+  EOT
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.combination_worker_enabled || var.combination_generation_data != null
+    error_message = "combination_worker_enabled는 combination_generation_data를 정한 뒤에 켤 수 있어요. 레시피 파일이 없으면 worker가 처리할 작업이 접수되지 않아요."
   }
 }
 

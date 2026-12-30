@@ -2,7 +2,7 @@
 from collections import defaultdict
 from fractions import Fraction
 
-from app.services.allergens import compact, product_has
+from app.services.allergens import compact, labelled_spicy, product_has
 from app.services.combination_catalog import CandidateProvider, CatalogError
 from app.services.combination_models import CalculationInput
 from app.services.quantity_policy import CONTAINER, ESTIMATED, one_unit_allowed
@@ -46,7 +46,7 @@ def avoid_exclusions(candidate, request):
     if product_has(
         candidate.name, candidate.ingredient_names, terms, request.avoid_name_codes,
         getattr(candidate, 'allergen_codes', None),
-    ):
+    ) or labelled_spicy(getattr(candidate, 'attribute_values', ()), request.avoid_name_codes):
         reasons.append('EXCLUDED_TERM')
     return reasons
 

@@ -1,4 +1,4 @@
-"""Real recipe supplier and CAT-I02 adapter, with fictional data in the private file format."""
+"""Real recipe supplier and Catalog adapter, with fictional data in the private file format."""
 
 import asyncio
 import json
@@ -21,7 +21,7 @@ from app.services.combination_products import CatalogProducts
 from app.services.generation_data import GenerationData, Source, load_generation_data, term_in
 from app.services.job_worker import run_one
 from app.services.quantity_policy import POLICIES
-from tests.generation_data_sample import NAMES, PRODUCTS, catalog_items, line, recipe, source
+from tests.generation_data_sample import PRODUCTS, catalog_batch, line, recipe, source
 from tests.test_generation_input import CARDS, accept, cards_for, flow, snapshot_of  # noqa: F401
 
 KEY = "test-internal-key"
@@ -47,21 +47,36 @@ def data_file(tmp_path):
     load_generation_data.cache_clear()
 
 
+def ok(data):
+    return httpx.Response(200, json={"success": True, "data": data, "error": None})
+
+
+def asked(request):
+    return json.loads(request.content)["productIds"]
+
+
+def batch(change):
+    """Catalog whose product rows are changed. change(row) returns a row, or None to drop it."""
+    def handler(request):
+        data = catalog_batch(asked(request))
+        rows = [(row["productId"], change(row)) for row in data["items"]]
+        return ok({
+            "items": [row for _, row in rows if row],
+            "notFoundIds": data["notFoundIds"] + [key for key, row in rows if not row],
+        })
+    return handler
+
+
 def catalog(handler=None):
-    """Catalog stand-in for CAT-I01 and CAT-I02."""
+    """Catalog stand-in with products only: SEARCH_INGREDIENT_DATA_READY is off, as on AWS."""
     calls = []
 
     def default(request):
         if request.headers.get("X-Internal-Key") != KEY:
             return httpx.Response(401, json={"success": False, "data": None, "error": {}})
-        if request.url.path == "/internal/v1/products/candidates":
-            items = catalog_items(request.url.params["ingredient"])
-            return httpx.Response(200, json={"success": True, "data": {"items": items}, "error": None})
-        ids = json.loads(request.content)["productIds"]
-        rows = {row["productId"]: row for name, _ in NAMES.values() for row in catalog_items(name)}
-        return httpx.Response(200, json={"success": True, "error": None, "data": {
-            "items": [rows[key] for key in ids], "notFoundIds": [],
-        }})
+        if request.url.path != "/internal/v1/products/batch":
+            return httpx.Response(503, json={"error": {"code": "INGREDIENT_DATA_NOT_READY"}})
+        return ok(catalog_batch(asked(request)))
 
     def record(request):
         calls.append(request)
@@ -259,7 +274,7 @@ def test_experiment_policies_only_offer_recipes_they_can_calculate():
         lambda d: d["products"]["0000101"].update(quantity="0"),
         lambda d: d["products"]["0000101"].update(quantity=None),
         lambda d: d["products"]["0000101"].update(unit=None),
-        lambda d: d["ingredients"]["SEM-PORK"].update(productIds=["0000101"] * 101),
+        lambda d: d["ingredients"]["SEM-PORK"].update(productIds=["0000101"] * 201),
         lambda d: d["ingredients"]["SEM-PORK"].update(productIds=[]),
         lambda d: d["situations"][0]["recipeIds"].append("R-NONE"),
     ],
@@ -274,12 +289,13 @@ def test_broken_data_is_refused_without_printing_it(tmp_path, change):
     assert "돼지고기" not in str(error.value) and error.value.__suppress_context__
 
 
-def ask(handler=None, key=KEY):
+def ask(handler=None, key=KEY, semantic_id="SEM-PORK", ingredients=None):
     client, calls = catalog(handler)
+    ingredients = ingredients or Source.model_validate(source()).ingredients
 
     async def run():
         async with client:
-            return await CatalogCandidateProvider(client, key).candidates("SEM-PORK", "돼지고기")
+            return await CatalogCandidateProvider(client, key, ingredients).candidates(semantic_id, "이름")
 
     try:
         return asyncio.run(run()), calls
@@ -287,13 +303,30 @@ def ask(handler=None, key=KEY):
         return error.code, calls
 
 
-def test_candidates_are_read_by_ingredient_name():
+def test_candidates_are_read_by_the_product_ids_in_the_file():
     rows, [request] = ask()
-    assert [row.product_id for row in rows] == ["0000102", "0000101"]
-    assert rows[0].allergen_codes == {"PORK"} and rows[0].semantic_ids == {"SEM-PORK"}
-    assert dict(request.url.params) == {
-        "ingredient": "돼지고기", "excludeSoldOut": "true", "sort": "PRICE_ASC", "size": "100",
-    }
+    assert (request.method, request.url.path) == ("POST", "/internal/v1/products/batch")
+    assert asked(request) == ["0000101", "0000102"]
+    assert [row.product_id for row in rows] == ["0000101", "0000102"]
+    assert rows[0].allergen_codes == {"PORK"} and rows[0].selling_price_krw == 5000
+    assert (rows[0].semantic_ids, rows[0].ingredient_names) == ({"SEM-PORK"}, ("돼지고기",))
+
+
+def test_a_shared_product_keeps_every_link_and_the_names_catalog_adds():
+    label = [{"semanticId": "SEM-PORK", "name": "돼지고기"}]
+    [row], _ = ask(batch(lambda row: {**row, "ingredients": label}), semantic_id="SEM-REDPEPPER")
+    # Bought only for what the file says. A name Catalog knows can still rule the product out.
+    assert row.semantic_ids == {"SEM-REDPEPPER", "SEM-YELLOWPEPPER"}
+    assert row.ingredient_names == ("빨강파프리카", "노랑파프리카", "돼지고기")
+
+
+def test_a_product_catalog_no_longer_has_is_not_a_candidate():
+    rows, _ = ask(batch(lambda row: None if row["productId"] == "0000101" else row))
+    assert [row.product_id for row in rows] == ["0000102"]
+
+
+def test_an_ingredient_missing_from_the_worker_file_does_not_call_catalog():
+    assert ask(semantic_id="SEM-OTHER") == ("CATALOG_DATA_NOT_READY", [])
 
 
 def failing(status, body=None):
@@ -307,10 +340,14 @@ def unreachable(request):
 @pytest.mark.parametrize(
     ("handler", "code", "attempts"),
     [
-        (failing(503, {"error": {"code": "INGREDIENT_DATA_NOT_READY"}}), "CATALOG_DATA_NOT_READY", 1),
+        (failing(503), "CATALOG_UNAVAILABLE", 2),
         (failing(500), "CATALOG_UNAVAILABLE", 2),
         (failing(400), "CATALOG_UNAVAILABLE", 1),
         (lambda request: httpx.Response(200, text="<html>"), "CATALOG_RESPONSE_INVALID", 1),
+        # Every ID must come back once, as a product or as not found.
+        (lambda request: ok({"items": []}), "CATALOG_RESPONSE_INVALID", 1),
+        (lambda request: ok({"items": [], "notFoundIds": ["0000101"]}), "CATALOG_RESPONSE_INVALID", 1),
+        (lambda request: ok(catalog_batch(["0000101", "0000102", "0000201"])), "CATALOG_RESPONSE_INVALID", 1),
         (unreachable, "CATALOG_UNAVAILABLE", 2),
     ],
 )
@@ -342,7 +379,7 @@ def status_of(client, accepted):
 def test_card_to_detail_uses_catalog_products_when_samples_are_off(flow, data_file, monkeypatch):  # noqa: F811
     from app.api.combination_details import current_products
 
-    client, sessions, repo, candidates, http, _ = real_flow(flow, data_file, monkeypatch)
+    client, sessions, repo, candidates, http, calls = real_flow(flow, data_file, monkeypatch)
     client.app.dependency_overrides[current_products] = lambda: CatalogProducts(http, KEY)
     path, cards = cards_for(client, "집들이 4명 김치찌개", allergens=["우유"])
     accepted = accept(client, path, cards["DUDU_PICK"])
@@ -353,6 +390,7 @@ def test_card_to_detail_uses_catalog_products_when_samples_are_off(flow, data_fi
     assert asyncio.run(run_one(repo, candidates))
     status = status_of(client, accepted)
     assert status["status"] == "SUCCEEDED", status
+    assert {request.url.path for request in calls} == {"/internal/v1/products/batch"}
     detail = client.get("/api/v1/combinations/" + status["resultId"])
     assert detail.status_code == 200, detail.text
     items = {row["productId"]: row for row in detail.json()["data"]["mainItems"]}
@@ -369,17 +407,10 @@ def test_card_to_detail_uses_catalog_products_when_samples_are_off(flow, data_fi
 @pytest.mark.parametrize(
     ("handler", "code"),
     [
-        (failing(503, {"error": {"code": "INGREDIENT_DATA_NOT_READY"}}), "CATALOG_DATA_NOT_READY"),
-        (failing(200, {"success": True, "data": {"items": []}, "error": None}), "COMBINATION_INCOMPLETE"),
-        (
-            lambda request: httpx.Response(200, json={"success": True, "error": None, "data": {
-                "items": [
-                    {**row, "catalogVersion": "other"}
-                    for row in catalog_items(request.url.params["ingredient"])
-                ],
-            }}),
-            "CATALOG_VERSION_MISMATCH",
-        ),
+        (failing(503), "CATALOG_UNAVAILABLE"),
+        (batch(lambda row: None), "COMBINATION_INCOMPLETE"),
+        (batch(lambda row: {**row, "saleStatus": "SOLD_OUT", "soldOut": True}), "COMBINATION_INCOMPLETE"),
+        (batch(lambda row: {**row, "catalogVersion": "other"}), "CATALOG_VERSION_MISMATCH"),
     ],
 )
 def test_missing_catalog_data_fails_the_job(flow, data_file, monkeypatch, handler, code):  # noqa: F811
@@ -420,14 +451,10 @@ def test_worker_does_not_buy_an_unlabeled_product_that_names_a_shellfish(
     def renamed(row):
         return {**row, "name": "시험 새우간장", "allergens": []} if row["productId"] == "0000501" else row
 
-    def handler(request):
-        rows = [renamed(row) for row in catalog_items(request.url.params["ingredient"])]
-        return httpx.Response(200, json={"success": True, "data": {"items": rows}, "error": None})
-
     data = source()
     data["products"]["0000501"].update(name="시험 새우간장", allergenCodes=[])
     data_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    client, sessions, repo, candidates, _, _ = real_flow(flow, data_file, monkeypatch, handler)
+    client, sessions, repo, candidates, _, _ = real_flow(flow, data_file, monkeypatch, batch(renamed))
     for allergens, expected in (([], "0000501"), (["갑각류"], "0000502")):
         path, _ = cards_for(client, "집들이 2명", allergens=allergens)
         cards = client.get(path + "/event-cards").json()["data"]["cards"]
@@ -439,6 +466,23 @@ def test_worker_does_not_buy_an_unlabeled_product_that_names_a_shellfish(
         with sessions() as db:
             bought = db.get(CalculatedCombination, result["resultId"]).calculation["items"]
         assert expected in {row["productId"] for row in bought}
+
+
+def test_sold_out_products_are_skipped(flow, data_file, monkeypatch):  # noqa: F811
+    def cheapest_sold_out(row):
+        return {**row, "saleStatus": "SOLD_OUT", "soldOut": True} if row["productId"] == "0000501" else row
+
+    client, sessions, repo, candidates, _, _ = real_flow(
+        flow, data_file, monkeypatch, batch(cheapest_sold_out)
+    )
+    path, cards = cards_for(client, "집들이 4명 김치찌개")
+    accepted = accept(client, path, cards["DUDU_PICK"])
+    assert asyncio.run(run_one(repo, candidates))
+    result = status_of(client, accepted)
+    assert result["status"] == "SUCCEEDED", result
+    with sessions() as db:
+        bought = db.get(CalculatedCombination, result["resultId"]).calculation["items"]
+    assert "0000502" in {row["productId"] for row in bought}
 
 
 def test_missing_data_file_is_503(flow, data_file, monkeypatch):  # noqa: F811
@@ -462,6 +506,8 @@ def settings(**values):
 def test_sources_and_settings():
     with pytest.raises(RuntimeError):
         generation_sources.create_candidates(settings())
+    with pytest.raises(RuntimeError, match="cannot be read"):
+        generation_sources.create_candidates(settings(generation_data_path="missing.json"))
     assert generation_sources.recipe_inputs(settings()) is None
     assert settings().generation_quantity_policy == "ONE_SALES_UNIT"
     with pytest.raises(ValidationError):

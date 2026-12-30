@@ -35,7 +35,12 @@ from app.services.allergens import (
 )
 from app.services.card_jobs import TYPES
 from app.services.combination_catalog import CatalogCandidateProvider
-from app.services.quantity_policy import CONTAINER, DEFAULT_POLICY, one_unit_allowed
+from app.services.quantity_policy import (
+    CONTAINER,
+    DEFAULT_POLICY,
+    one_unit_allowed,
+    pantry_eligible,
+)
 from app.services.situations import (
     CAMPAIGN_FITS,
     DISH_ENDING,
@@ -82,8 +87,8 @@ class Recipe(Strict):
 class Ingredient(Strict):
     name: str = ID
     words: list[str]
-    # CAT-I02 returns at most 100 products and has no next page: more could hide the best package.
-    productIds: list[str] = Field(min_length=1, max_length=CatalogCandidateProvider.PAGE_SIZE)
+    # Catalog is asked for all of them in one request.
+    productIds: list[str] = Field(min_length=1, max_length=CatalogCandidateProvider.BATCH_SIZE)
 
 
 class Product(Strict):
@@ -421,11 +426,11 @@ class GenerationData:
             for line in recipe.lines:
                 ingredients.append({
                     "lineId": f"{recipe.recipeId}:{line.lineId}",
-                    # CAT-I02 looks the ingredient up by its reviewed name.
                     "name": self.source.ingredients[line.semanticId].name,
                     "semanticId": line.semanticId,
                     "quantity": line.quantity and format(Decimal(line.quantity) * scale, "f"),
-                    "unit": line.unit, "pantryEligible": False, "tags": sorted(line.tags),
+                    "unit": line.unit, "pantryEligible": pantry_eligible(line.tags),
+                    "tags": sorted(line.tags),
                 })
                 if line.unit and CONTAINER not in line.tags:
                     for key in self.source.ingredients[line.semanticId].productIds:

@@ -10,16 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.models.combination import CombinationGenerationCommand
 from app.models.shopping import Shopping
 from app.services.allergens import (
-    DIET_WORDS,
-    compact,
-    exclusion_codes,
-    in_product_name,
-    label_codes,
-    normalize_allergy_codes,
-    product_has,
-    with_covered_foods,
+    evaluate_product_warnings,
+    normalize_allergy_codes,  # noqa: F401 - re-exported for callers/tests
 )
 from app.services.combination_editor import CombinationError, owned_combination_snapshot
+from app.services.search_words import finds_food, search_terms, search_text
 
 MAX_SEARCH_PAGES = 200
 
@@ -58,6 +53,9 @@ def _decode_cursor(token: str) -> dict:
     cat_cursor = state.get("c")
     if cat_cursor is not None and (not isinstance(cat_cursor, str) or not cat_cursor.strip()):
         raise CombinationError(400, "VALIDATION_ERROR")
+    term = state.get("k", 0)  # which of search_terms; a cursor from before it had one is the keyword
+    if type(term) is not int or term < 0:
+        raise CombinationError(400, "VALIDATION_ERROR")
     fetch_size = state.get("f")
     if fetch_size is not None and (
         type(fetch_size) is not int or fetch_size < 1 or fetch_size > 100
@@ -83,6 +81,7 @@ class Candidate(BaseModel):
     semanticId: str | None = None
     allergens: list[dict] = Field(default_factory=list)
     ingredients: list[dict] = Field(default_factory=list)
+    attributes: list[dict] = Field(default_factory=list)
     catalogVersion: str | None = None
     sourceRevision: str | None = None
 
@@ -100,25 +99,22 @@ class Candidate(BaseModel):
 
     def review(self, safety):
         allergies, exclusions = safety
-        allergy_codes, exclude_codes = normalize_allergy_codes(allergies), exclusion_codes(exclusions)
         # Fresh food carries no allergen label, but its linked ingredient says what it is.
         linked = [i.get("name") or "" for i in self.ingredients]
-        codes = {
-            a["allergenCode"].strip().upper()
-            for a in self.allergens
-            if isinstance(a.get("allergenCode"), str)
-            and a["allergenCode"].strip()
-            and a.get("relationType") in (None, "CONTAINS", "MAY_CONTAIN")
-        }
-        warnings = []
-        if codes & allergy_codes or self._named(allergies, allergy_codes, linked, codes):
-            warnings.append("ALLERGY")
-        if codes & label_codes(exclusions, ()) or self._named(with_covered_foods(exclusions), exclude_codes, linked, codes):
-            warnings.append("CANNOT_EAT")
+        warnings, allergy_names = evaluate_product_warnings(
+            name=self.name,
+            allergens=self.allergens,
+            linked_ingredients=linked,
+            semantic_id=self.semanticId,
+            allergies=allergies,
+            exclusions=exclusions,
+            attribute_values=[a.get("value") for a in self.attributes],
+        )
         return {
             "productId": self.productId,
             "skuId": None,
             "warnings": warnings,
+            "allergyNames": allergy_names,
             "allergyChecked": False,
             "name": self.name,
             "imageUrl": next(iter(self.imageUrls), None),
@@ -129,17 +125,19 @@ class Candidate(BaseModel):
             "categoryId": self.categoryId,
         }
 
-    def _named(self, terms, codes, linked, labels):
-        said = {compact(term) for term in terms} - DIET_WORDS - {""}
-        return product_has(self.name, linked, said, codes, labels) or in_product_name(
-            self.semanticId or "", said, codes
-        )
-
     def display(self, safety):
         review = self.review(safety)
         return {
             k: review[k]
-            for k in ("productId", "name", "imageUrl", "price", "discountPrice", "warnings")
+            for k in (
+                "productId",
+                "name",
+                "imageUrl",
+                "price",
+                "discountPrice",
+                "warnings",
+                "allergyNames",
+            )
         }
 
 
@@ -367,6 +365,7 @@ class EditCatalog:
         return matched, True
 
     async def search(self, owner, keyword, section, cursor, size, safety):
+        terms, first_term, typed = search_terms(keyword), 0, search_text(keyword)
         if cursor is None:
             phase, cat_cursor, skip = "ing", None, 0
             fetch_size = min(100, max(size * 2, 20)) if section is not None else min(100, size + 1)
@@ -381,6 +380,9 @@ class EditCatalog:
                 state["o"],
                 state["i"],
             )
+            first_term = state.get("k", 0)
+            if first_term >= len(terms):
+                raise CombinationError(400, "VALIDATION_ERROR")
             fetch_size = state.get("f") or (
                 min(100, max(size * 2, 20)) if section is not None else min(100, size + 1)
             )
@@ -406,13 +408,15 @@ class EditCatalog:
             if len(collected) <= size:
                 phase, cat_cursor, skip = "src", None, 0
 
-        if phase == "src" and len(collected) <= size:
+        for number in range(first_term, len(terms)) if phase == "src" else ():
+            if len(collected) > size:
+                break
             visited_cursors: set[str | None] = set()
             for _ in range(MAX_SEARCH_PAGES):
                 if cat_cursor in visited_cursors:
                     raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
                 visited_cursors.add(cat_cursor)
-                params: dict[str, object] = {"keyword": keyword, "size": fetch_size}
+                params: dict[str, object] = {"keyword": terms[number], "size": fetch_size}
                 if cat_cursor:
                     params["cursor"] = cat_cursor
                 page = await request_data(
@@ -435,7 +439,15 @@ class EditCatalog:
                 page_matches = [
                     p
                     for p in rows
-                    if p.productId not in ing_ids and (section is None or p.section == section)
+                    if p.productId not in ing_ids
+                    and (section is None or p.section == section)
+                    # What was typed brings all that Catalog finds. Another name brings only its own food,
+                    # and not what an earlier name has listed already, perhaps on an earlier page.
+                    and (number == 0 or (
+                        finds_food(terms[number], p.name, p.brand)
+                        and not any(typed in search_text(text) for text in (p.name, p.brand))
+                        and not any(finds_food(term, p.name, p.brand) for term in terms[1:number])
+                    ))
                 ]
                 for idx in range(skip, len(page_matches)):
                     candidate = page_matches[idx]
@@ -451,6 +463,7 @@ class EditCatalog:
                                 "o": idx,
                                 "f": fetch_size,
                                 "i": use_ingredient,
+                                "k": number,
                             },
                         )
                     )
@@ -464,6 +477,7 @@ class EditCatalog:
                 skip = 0
             else:
                 raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
+            cat_cursor, skip = None, 0
 
         if cursor is None and not use_ingredient and not collected:
             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")

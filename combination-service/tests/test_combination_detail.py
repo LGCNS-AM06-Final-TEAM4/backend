@@ -72,6 +72,7 @@ def test_actual_calculator_fixture_produces_7500_detail(inputs):
                 "amount": 3000,
                 "soldOut": False,
                 "warnings": [],
+                "allergyNames": [],
             },
             {
                 "itemId": "item-chicken",
@@ -85,6 +86,7 @@ def test_actual_calculator_fixture_produces_7500_detail(inputs):
                 "amount": 4500,
                 "soldOut": False,
                 "warnings": [],
+                "allergyNames": [],
             },
         ],
         "sideItems": [],
@@ -185,13 +187,29 @@ def test_unknown_or_conflicting_sale_status_is_not_inferred(inputs, patch, code)
 
 def test_allergy_review_is_separate_from_price_and_existing_warnings(inputs):
     inputs[2][0]["warnings"] = ["ALLERGY", "CANNOT_EAT", "ALLERGY"]
+    inputs[2][0]["allergyNames"] = ["땅콩", "우유", "땅콩"]
     result = assemble(inputs)
     assert result.response.totalAmount == 7500
     assert result.response.mainItems[0].warnings == ["ALLERGY", "CANNOT_EAT"]
+    assert result.response.mainItems[0].allergyNames == ["땅콩", "우유"]
+    assert result.response.mainItems[1].allergyNames == []
     assert [issue.code for issue in result.review_issues] == ["ALLERGY_NOT_VERIFIED"] * 2
     assert "allergyChecked" not in result.response.mainItems[0].model_dump()
     inputs[2][0]["allergyChecked"] = True
     assert len(assemble(inputs).review_issues) == 1
+
+
+def test_allergy_names_cleared_without_allergy_warning_and_legacy_input_defaults_empty(inputs):
+    # Legacy input omits allergyNames key entirely -> defaults safely to []
+    assert "allergyNames" not in inputs[2][0]
+    assert assemble(inputs).response.mainItems[0].allergyNames == []
+
+    # Non-allergy warning only -> stale allergyNames are never exposed
+    inputs[2][0]["warnings"] = ["CANNOT_EAT"]
+    inputs[2][0]["allergyNames"] = ["땅콩"]
+    result = assemble(inputs).response
+    assert result.mainItems[0].warnings == ["CANNOT_EAT"]
+    assert result.mainItems[0].allergyNames == []
 
 
 def test_missing_duplicate_current_product_and_exact_sku_match(inputs):
@@ -253,6 +271,9 @@ def test_assignment_slider_and_pantry_reference_checks(inputs):
         {"soldOut": "false"},
         {"allergyChecked": None},
         {"warnings": ["SAFE"]},
+        {"allergyNames": "땅콩"},
+        {"allergyNames": [123]},
+        {"allergyNames": ["  "]},
     ],
 )
 def test_current_snapshot_types_are_strict(inputs, patch):
@@ -268,6 +289,7 @@ def test_no_mutation_and_stable_item_ids(inputs):
     assert first == second and inputs == before
     first.response.sliderLevels[0].includedItemIds.clear()
     first.response.mainItems[0].warnings.append("ALLERGY")
+    first.response.mainItems[0].allergyNames.append("땅콩")
     assert inputs == before
 
 

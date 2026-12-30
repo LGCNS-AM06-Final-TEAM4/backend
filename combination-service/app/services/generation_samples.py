@@ -7,10 +7,13 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from app.core.config import Settings, get_settings
 from app.schemas.combination_detail import CurrentProduct
 from app.services.combination_catalog import SampleCandidateProvider
 from app.services.combination_editor import CombinationError
+from app.services.combination_products import extract_review_warning_state
 
 # Shared by unrelated foods ("돼지고기" and "소고기", "생크림" and "아이스크림"): exact match only.
 GENERIC_WORDS = frozenset({"고기", "크림"})
@@ -179,16 +182,29 @@ class SampleProducts:
                 context.model_copy(update={"items": real}), owner, reviews
             )
             found = {(row.productId, row.skuId): row for row in rows}
-        return [
-            found[(item.productId, item.skuId)] if item.productId not in samples
-            else CurrentProduct(
-                productId=item.productId, skuId=item.skuId,
-                name=samples[item.productId]["name"], imageUrl=None,
-                price=samples[item.productId]["price"],
-                discountPrice=samples[item.productId]["price"],
-                saleStatus="ON_SALE", soldOut=False,
-                warnings=reviewed[(item.productId, item.skuId)]["warnings"],
-                allergyChecked=reviewed[(item.productId, item.skuId)]["allergyChecked"],
-            )
-            for item in context.items
-        ]
+        products = []
+        for item in context.items:
+            if item.productId not in samples:
+                products.append(found[(item.productId, item.skuId)])
+                continue
+            review = reviewed[(item.productId, item.skuId)]
+            try:
+                warnings, allergy_names = extract_review_warning_state(review)
+                products.append(
+                    CurrentProduct(
+                        productId=item.productId,
+                        skuId=item.skuId,
+                        name=samples[item.productId]["name"],
+                        imageUrl=None,
+                        price=samples[item.productId]["price"],
+                        discountPrice=samples[item.productId]["price"],
+                        saleStatus="ON_SALE",
+                        soldOut=False,
+                        warnings=warnings,
+                        allergyNames=allergy_names,
+                        allergyChecked=review["allergyChecked"],
+                    )
+                )
+            except (ValidationError, ValueError, TypeError, KeyError):
+                raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
+        return products

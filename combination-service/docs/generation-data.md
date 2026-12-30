@@ -8,11 +8,16 @@
 | 데이터 | 공급 |
 | --- | --- |
 | 레시피, 재료 연결, 포장량, 상황별 추천 목록 | 비공개 파일 `generation-data.json` (`GENERATION_DATA_PATH`) |
-| 상품 후보, 판매가, 판매 상태, 알레르기 표시 | 실행할 때마다 Catalog CAT-I02 |
+| 상품의 판매가, 판매 상태, 알레르기 표시 | 실행할 때마다 Catalog 상품 일괄 조회(`POST /internal/v1/products/batch`) |
 | 상세 화면의 현재 가격 | Catalog CAT-I01 (기존과 같음) |
 
-포장량은 CAT-I02의 필드가 아니고 #172의 S3 실제 확인도 끝나지 않았다. 그래서 상품 배치 버전과 함께 고정한 파일로 공급한다.
-파일의 `catalogVersion`과 CAT-I02가 돌려준 상품의 버전이 다르면 `CATALOG_VERSION_MISMATCH`로 실패한다.
+재료를 살 때 worker는 파일에서 그 재료의 상품 ID를 찾아 Catalog에 한 번에 물어본다. 재료 이름으로 찾는 CAT-I02는 쓰지 않으므로
+Catalog에 재료 사전과 재료 연결이 없어도 되고, `SEARCH_INGREDIENT_DATA_READY`가 꺼져 있어도 된다.
+이 연결은 상품명을 읽고 정한 구매용 초안이라 Catalog에 넣지 않는다. 원재료로 확인한 연결처럼 "못 먹어요" 판단에 쓰이면 안 되기 때문이다.
+Catalog가 상품의 재료를 알려 주면 그 이름은 제외 조건을 검사할 때만 더한다.
+
+포장량은 Catalog 상품 조회의 필드가 아니다. 그래서 상품 배치 버전과 함께 고정한 파일로 공급한다.
+파일의 `catalogVersion`과 Catalog가 돌려준 상품의 버전이 다르면 `CATALOG_VERSION_MISMATCH`로 실패한다.
 상품을 새 배치로 바꾸면 파일도 그 배치로 다시 만들어야 한다.
 포장량은 상품명, 판매 단위, 용량 속성에서 한 가지로 읽히는 값만 규칙으로 뽑았다. 사람이 상품마다 확인한 값은 아니다.
 
@@ -26,12 +31,12 @@
 | `formatVersion`, `catalogVersion` | `generation-data-v1`, 상품 배치 버전 |
 | `recipes[]` | 요리 이름, 기준 인분과 근거, 자동 추천 여부, 재료 줄 |
 | `recipes[].lines[]` | 레시피 재료 이름, `semanticId`, 수량과 단위(g·ml·ea, 모르면 null), 정책 태그 |
-| `ingredients{semanticId}` | CAT-I02로 조회할 재료명, 제외 조건에 쓸 말, 연결된 상품 ID |
+| `ingredients{semanticId}` | 재료명, 제외 조건에 쓸 말, 구매 후보로 조회할 상품 ID |
 | `products{상품 ID}` | 포장량(모르면 null), 알레르기 표시 |
 | `situations[]` | 상황 이름과 어울리는 레시피 ID |
 | `sourceRecipes`, `excludedRecipes` | 원본 수와 제외 사유별 건수 |
 
-`semanticId`는 Catalog `ingredient.semantic_id`와 같아야 한다. 이름만 같고 ID가 다른 상품은 고르지 않는다.
+`semanticId`는 파일 안에서 레시피 재료와 상품을 잇는 값이다. Catalog의 `ingredient.semantic_id`와 비교하지 않는다.
 
 ## 2026-12-25 데이터
 
@@ -70,8 +75,11 @@
      표시와 관계없이 돼지고기, `국거리`는 소고기로 본다(`USUAL_MEAT`). 요리 이름에는 적용하지 않는다. `호박만두`는 재료로 판단한다.
    - `김밥 말고`처럼 요리를 빼 달라고 하면 그 요리만 뺀다(`DISH_ENDING`, `DISH_KINDS`). `불고기 말고`가 불고기용 소고기를
      쓰는 잡채까지 막지는 않는다. `전`은 동그랑땡과 부침개도, `케이크`는 `케익`도 함께 뺀다.
-   - `매운 음식`은 조건으로만 저장되고 아직 레시피를 거르지 않는다. 상품 속성(맛 `매콤`, 맵기 `매운맛`)이 있는 상품이
-     114개뿐이고 고춧가루에는 없어서, 속성과 매운 재료 목록을 함께 쓰는 작업이 따로 필요하다(WBS 3.4.3).
+   - `매운 음식`을 빼 달라고 하면 고추가 조금이라도 든 재료와 요리를 뺀다(`NAME_ALLERGENS`의 `SPICY`). 고추장, 김치, 라면도
+     포함한다. 오이고추, 꽈리고추, 고추냉이, 백김치, 궁중떡볶이와 `제육용` 고기처럼 양념이 없는 상품은 남긴다(`LOOKALIKES`).
+     상품 속성(맛 `매콤`, 맵기 `매운맛`)이 있는 상품은 114개뿐이라 이름 규칙에 더해서만 쓴다. 간식·음료와 상품 편집의
+     주의 안내도 같은 규칙이다. 2026-12-30 비공개 데이터에서 레시피 3,840개 중 2,524개가 남는다.
+     상품 속성은 worker가 Catalog를 조회할 때 처음 보이므로, 한 재료의 상품이 모두 `매콤`이면 작업이 `COMBINATION_INCOMPLETE`로 끝난다.
    - 생선은 고등어 말고는 표시 의무가 없어 상품에 표시가 거의 없다. 김치·젓갈·쯔유·어묵도 생선이 든 것으로 본다.
    - 표시가 비어 있는 상품은 상품명으로 거른다. `갑각류`처럼 묶어서 말해도 `새우소스`, `랍스터`까지 찾는다(`PRODUCT_WORDS`).
      상품명에서 뜻이 달라지는 말(`곱창김`, `보리새우`, `파스타소스`)은 쓰지 않는다(`UNCLEAR_IN_PRODUCT_NAMES`).
@@ -127,7 +135,7 @@
 알 수 없는 상품에서 본다.
 한 글자 제외 재료(`게`, `무`)는 다른 말에 섞이기 쉬워 레시피 단계에서만 거르고 상품명으로는 거르지 않는다.
 
-재료 하나에 연결된 상품은 100개까지다. CAT-I02가 한 번에 100개까지만 주고 다음 쪽이 없어서, 더 많으면 파일을 거부한다.
+재료 하나에 연결된 상품은 200개까지다. 상품 일괄 조회가 한 번에 200개까지만 받아서, 더 많으면 파일을 거부한다.
 
 ### 알레르기 검사의 한계
 
@@ -143,23 +151,23 @@
 | 파일이 없거나 형식이 틀림 | 접수 503 `GENERATION_INPUT_NOT_READY` |
 | 조건에 맞는 레시피가 없음, 요청한 요리가 없음 | 카드 조회 200 `cards: []` (고를 카드가 없어 접수까지 가지 않음) |
 | 완제품으로 차리기(`PREPARED`) | 접수 503 `GENERATION_INPUT_NOT_READY` (완제품 데이터는 아직 없음) |
-| Catalog 재료 연결이 준비되지 않음 | 작업 실패 `CATALOG_DATA_NOT_READY` |
+| worker의 파일에 없는 재료(API와 worker의 파일이 다름) | 작업 실패 `CATALOG_DATA_NOT_READY` |
+| worker가 파일을 읽지 못함 | worker가 시작하지 않고 종료한다. 작업은 실패하지 않고 남는다 |
 | Catalog 오류, 내부 키 불일치 | 작업 실패 `CATALOG_UNAVAILABLE` |
 | 상품 배치 버전이 다름 | 작업 실패 `CATALOG_VERSION_MISMATCH` |
 | 다시 조회해도 같은 상품의 가격이나 revision이 재료마다 다름 | 작업 실패 `CATALOG_PRODUCT_CHANGED` |
-| 상품 후보, 판매가, 포장량이 없음 | 작업 실패 `COMBINATION_INCOMPLETE` |
+| 상품이 없어졌거나 품절, 판매가·포장량이 없음 | 작업 실패 `COMBINATION_INCOMPLETE` |
 
 ## 켜는 순서
 
 1. Catalog에 상품을 적재한다.
-2. Catalog 담당자가 재료 사전(`dictionary_release`, `ingredient`, `ingredient_alias`)과 `product_ingredient`를 적재한다.
-   비공개 데이터를 만들 때 같은 연결로 적재용 SQL도 함께 나온다. combination은 Catalog DB에 쓰지 않는다.
-3. Catalog에 `SEARCH_INGREDIENT_DICTIONARY_VERSION`과 `SEARCH_INGREDIENT_DATA_READY=true`를 넣는다.
-4. combination의 API와 워커에 같은 `GENERATION_DATA_PATH`를 넣고, 워커를 이렇게 실행한다.
+2. 그 상품 배치의 `catalogVersion`으로 `generation-data.json`을 만든다. 재료 적재용 SQL은 넣지 않는다.
+3. combination의 API와 워커에 같은 `GENERATION_DATA_PATH`를 넣고, 워커를 이렇게 실행한다.
+   한 번 읽은 파일은 다시 읽지 않으므로, 파일을 바꾼 뒤에는 API와 워커를 다시 띄운다.
 
    ```bash
    python -m app.workers.generation --candidate-factory app.services.generation_sources:create_candidates
    ```
 
-로컬 Compose에서는 `infra/local/.env`에 `GENERATION_DATA_DIR`(파일이 있는 저장소 밖 폴더)와 Catalog 설정 두 개를 적는다.
+로컬 Compose에서는 `infra/local/.env`에 `GENERATION_DATA_DIR`(파일이 있는 저장소 밖 폴더)를 적는다.
 `GENERATION_DATA_PATH`가 있으면 샘플보다 먼저 쓴다. AWS에서 파일을 두는 위치와 권한은 이 이슈 범위가 아니다.

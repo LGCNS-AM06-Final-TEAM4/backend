@@ -117,7 +117,7 @@ public class ProfileRepository {
                          AND p.is_sold_out IS NOT TRUE AND p.recommendable IS NOT FALSE
                          AND (? OR v.item->>'ingredientInfoStatus' = 'COMPLETE')
                          AND v.item->>'recommendable' = 'true' AND v.item->>'saleStatus' = 'ON_SALE'
-                         AND v.item->>'safetyInfoStatus' = 'COMPLETE'
+                         AND (? OR v.item->>'safetyInfoStatus' = 'COMPLETE')
                          AND v.item->>'safetyMetadataVersion' = ?
                          AND jsonb_typeof(v.item->'allergenIds') = 'array'
                          AND jsonb_typeof(v.item->'ingredientIds') = 'array'
@@ -127,7 +127,7 @@ public class ProfileRepository {
                    )
                 RETURNING s.product_id
                 """, String.class, user, ready && !approvedMetadata.isBlank() && !approvedDictionary.isBlank(),
-                approvedDictionary, ingredients.isEmpty(), approvedMetadata,
+                approvedDictionary, ingredients.isEmpty(), codes.isEmpty(), approvedMetadata,
                 codes.toArray(String[]::new), ingredients.toArray(String[]::new),
                 products.toArray(String[]::new));
         return invalidated.stream().distinct().sorted().toList();

@@ -4,11 +4,29 @@ import httpx
 from pydantic import ValidationError
 
 from app.schemas.combination_detail import CurrentProduct, DetailContext
+from app.services.allergens import normalize_warning_state
 from app.services.combination_editor import CombinationError
 
 
 def _normalize_category_id(raw) -> str | None:
     return raw.strip() if isinstance(raw, str) and raw.strip() else None
+
+
+def extract_review_warning_state(review: dict) -> tuple[object, object]:
+    raw_warnings = review["warnings"]
+    raw_allergy_names = review.get("allergyNames")
+    if raw_allergy_names is None:
+        allergy_names: object = []
+    elif (
+        isinstance(raw_warnings, list)
+        and all(isinstance(code, str) for code in raw_warnings)
+        and isinstance(raw_allergy_names, list)
+        and all(isinstance(name, str) for name in raw_allergy_names)
+    ):
+        raw_warnings, allergy_names = normalize_warning_state(raw_warnings, raw_allergy_names)
+    else:
+        allergy_names = raw_allergy_names
+    return raw_warnings, allergy_names
 
 
 class CatalogProducts:
@@ -150,6 +168,7 @@ class CatalogProducts:
                         raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
             try:
                 name = item_data["name"]
+                warnings, allergy_names = extract_review_warning_state(review)
                 products.append(CurrentProduct(
                     productId=item.productId,
                     skuId=item.skuId,
@@ -159,7 +178,8 @@ class CatalogProducts:
                     discountPrice=item_data["discountPrice"],
                     saleStatus=item_data["saleStatus"],
                     soldOut=item_data["soldOut"],
-                    warnings=review["warnings"],
+                    warnings=warnings,
+                    allergyNames=allergy_names,
                     allergyChecked=review["allergyChecked"],
                     categoryId=item_data.get("categoryId"),
                 ))

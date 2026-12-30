@@ -5,7 +5,7 @@
 작업 실행 측에서 호출할 비동기 계산 함수다. 대표 카드가 선택한 레시피 한 개와 고정 상품 후보로
 재현 가능한 구매 구성을 만든다. 공개 POST /api/v1/combinations의 202 접수·작업 큐·취소·DB 저장·
 EVT-005 발행은 계산기에서 하지 않는다. 계산기는 LLM을 호출하지 않고, 상품 후보는 넘겨받은 공급자로만 조회한다.
-실제 레시피와 CAT-I02 연결은 [generation-data.md](generation-data.md)에 있다.
+실제 레시피와 Catalog 상품 연결은 [generation-data.md](generation-data.md)에 있다.
 
 기존 ranking.CandidateItem의 product_id:int 모델은 사용하지 않는다.
 새 CombinationCandidate는 문자열 product_id를 검증하고 '0001002' 같은 원형을 그대로 유지한다.
@@ -18,10 +18,9 @@ EVT-005 발행은 계산기에서 하지 않는다. 계산기는 LLM을 호출�
 - parse_calculation_input은 내부 작업 입력의 ID·인원·수량·필드 타입을 검증한다.
 - CandidateProvider.candidates(semantic_id, ingredient_name)는 HTTP 라이브러리에 의존하지 않는다.
 - SampleCandidateProvider는 작성한 가상 계약 샘플만 사용한다. 샘플 키가 없으면 미준비이며 빈 결과로 처리하지 않는다.
-- `CatalogCandidateProvider`는 GET /internal/v1/products/candidates의 ingredient=검수된 재료명/별칭을 사용한다.
-  현재 계약에 없는 semanticId 쿼리를 추가하지 않는다. 내부 semantic ID와 응답의 semanticId 또는
-  ingredients[].semanticId가 일치하는지 계산 단계에서 다시 검사한다.
-- 200 data.items=[]는 확인된 후보 0건이다. 503 INGREDIENT_DATA_NOT_READY는 공급 미준비다.
+- `CatalogCandidateProvider`는 비공개 데이터 파일에서 재료의 상품 ID를 찾아 POST /internal/v1/products/batch로 조회한다.
+  상품의 semantic ID는 파일의 연결을 쓴다. 요청한 상품 ID가 items와 notFoundIds에 정확히 한 번씩 있어야 한다.
+- 모든 ID가 notFoundIds에 있으면 확인된 후보 0건이다. 파일에 없는 재료는 CATALOG_DATA_NOT_READY다.
   다른 비정상 상태는 CATALOG_UNAVAILABLE, 깨진 성공 응답은 CATALOG_RESPONSE_INVALID다.
 
 입력 전체 예시는 tests/fixtures/combination/sample.json의 calculationInput에 있다.
@@ -29,7 +28,7 @@ requestId·eventCardId·recipe·기준 인분·요청 인원·카탈로그 버�
 headcount는 1~20 정수다. 수량은 양수 정수·Decimal·소수 문자열 또는 미확인 null을 받는다.
 직접 Python 호출에서 이진 float를 수량으로 변환하지 않으며, JSON 숫자를 읽을 때는 parse_float=Decimal을 사용한다.
 
-CAT-I02 응답에는 현재 구조화된 구매 포장량·단위가 없다. packageSpecs는 CAT 응답 필드가 아니라
+Catalog 응답에는 현재 구조화된 구매 포장량·단위가 없다. packageSpecs는 CAT 응답 필드가 아니라
 worker가 별도로 공급하는 검증된 메타데이터다. 상품 ID별 semanticId·quantity·unit·verified를 받는다.
 공급 경로는 [generation-data.md](generation-data.md)에 있다. 포장량을 모르면 임의의 값을 넣지 않는다.
 그 재료를 1개 살지, 실패로 둘지는 [수량 정책](quantity-policy.md)이 정한다.
@@ -49,6 +48,12 @@ skuId, 장바구니·주문 가능한 SKU 식별자 해석은 이번 계산 결�
 
 1. semantic ID가 없으면 INGREDIENT_UNMAPPED로 남긴다. 이름으로 임의 매핑하지 않는다.
 2. pantryEligible=true이고 보유 semantic ID와 일치하는 재료만 구매 대상에서 제외한다.
+   실제 레시피는 조미료·육수(`CONTAINER`)와 주재료(`CORE`)가 아닌 재료를 true로 표시한다. 보유 목록에 잘못된 ID가
+   들어와도 고기나 요리 이름에 든 재료는 항상 산다. 보유 목록은 PREF-I01의 `pantry.items[].seasoningId`이며
+   레시피의 `semanticId`와 같은 값이어야 한다. 이름으로 짐작해 맞추지 않는다.
+   같은 조미료인데 ID가 다른 표기(`들깨가루`와 `들깻가루`)는 검수한 목록 `app/services/seasoning_names.py`에 있을 때만
+   함께 제외한다. 목록에는 이름만 두고 ID는 비공개 레시피 파일에서 찾는다. 대응표는 preference의
+   `preference.context.seasonings`에 있고, 대응이 없는 조미료를 가진 사용자는 PREF-I01 전체가 503이다.
 3. 같은 semantic ID의 레시피 행은 단위(g·ml·ea)별로 합산한 뒤 목표 인원/기준 인분으로 스케일한다.
    단위가 섞이면 단위마다 상품을 따로 고르므로 한 재료가 두 항목이 될 수 있다.
 4. g↔kg, ml↔L, ea↔개만 명시적 단위 표기로 처리한다. 밀도·큰술·한줌 등의 환산은 하지 않는다.

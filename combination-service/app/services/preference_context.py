@@ -1,6 +1,6 @@
 """Read-only API-PREF-I01 adapter. IDs are joined exactly, never guessed from labels.
 
-Only the fields used by side recommendations are projected. The producer owns the rest
+Only the fields used by the pantry and by side recommendations are projected. The producer owns the rest
 of the context contract; raw history, onboarding and safety data never enter an LLM prompt.
 """
 
@@ -91,6 +91,15 @@ class Wishlist(Projection):
     items: list[Wish]
 
 
+class Seasoning(Projection):
+    seasoningId: Id  # the semanticId of a recipe ingredient
+    dictionaryVersion: Id
+
+
+class Pantry(Projection):
+    items: list[Seasoning]
+
+
 class PreferenceContext(Projection):
     schemaVersion: Literal["1.0"]
     userId: Id
@@ -99,6 +108,11 @@ class PreferenceContext(Projection):
     generalPreference: General
     safety: Safety
     wishlist: Wishlist
+    pantry: Pantry = Pantry(items=[])  # without it nothing is assumed to be at home
+
+    @property
+    def pantry_ids(self) -> frozenset[str]:
+        return frozenset(item.seasoningId for item in self.pantry.items)
 
     def evidence(self, candidate):
         """Return only positive, current-version evidence for this exact product."""

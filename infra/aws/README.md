@@ -85,15 +85,18 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - 태스크를 늘리기 전에 `yorijori/dev/identity-service` 금고에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 사람이 넣어야 해요. 이미 있는 `DB_PASSWORD`는 그대로 두고 두 값을 한 번에 저장해요. 없으면 identity 태스크가 시작하지 못해요.
 - 태스크를 늘리기 전에 아래 "DB 계정 만들기"를 한 번 돌려요. 안 하면 Java 서비스 5개가 DB에 접속하지 못해 종료돼요.
 - 상품 검색은 DB의 `catalog.dictionary_release`에 `SEARCH_DICTIONARY_VERSION`과 같은 버전이 `PUBLISHED`로 있어야 돼요. 아래 "상품 데이터 넣기"가 상품과 함께 넣어요. 그 전에는 검색이 503이에요.
-- 값이 정해지지 않은 환경변수(재료 사전 `SEARCH_INGREDIENT_*`, 홈 추천 안전 기준)는 `service_extra_env`(`base/variables.tf`)에 이름만 적어 뒀어요. 비어 있는 동안 해당 기능은 닫혀 있어요.
+- 값이 정해지지 않은 환경변수(재료 사전 `SEARCH_INGREDIENT_*`)는 `service_extra_env`(`base/variables.tf`)에 이름만 적어 뒀어요. 비어 있는 동안 해당 기능은 닫혀 있어요. 홈 스와이프 값은 아래 "홈 스와이프 켜기"에서 따로 켜요.
 - 서비스는 정해진 서비스만 부를 수 있어요. 새 호출을 만들면 아래 "서비스끼리 부르는 길"을 봐요.
 - CloudFront VPC Origin은 배포 완료까지 최대 15분 걸려요. ALB 보안 그룹은 VPC Origin이 만든 보안 그룹(`CloudFront-VPCOrigins-Service-SG`)에서만 받는데, 이 그룹은 VPC Origin이 생긴 뒤에 있어요. 처음 `apply`가 이 그룹을 못 찾아 멈추면 `apply`를 한 번 더 해요.
 - ECS 서비스는 태스크 0개로 만들어요. 이미지 태그 `bootstrap`은 ECR에 없어서, deploy.yml로 이미지를 올리기 전에 태스크를 늘리면 이미지를 못 받아 실패해요.
 - 태스크 수와 실행 중인 태스크 정의는 GitHub Actions가 바꿔서 Terraform은 무시해요. Terraform에서 환경변수를 바꾸면 다음 deploy.yml 실행 때 반영돼요.
 - `apply`가 끝나면 GitHub 저장소 변수 `ECS_ROLLOUT_ENABLED`를 `true`로 바꾸고 deploy.yml을 `all`로 한 번 돌려요. 그 전에는 이미지만 올라가요. 켠 뒤에는 ECS 이름이 다르거나 권한이 없으면 배포가 실패로 끝나요.
 - 태스크를 늘리는 순서: platform(eureka · config)이 healthy가 된 뒤 업무 서비스 6개, 마지막에 gateway예요. Java 서비스는 Config Server가 없으면 재시도 없이 약 10초 만에 종료돼요 (`SPRING_CLOUD_CONFIG_FAIL_FAST=true`).
+- 공통 설정은 `config-server/src/main/resources/config-repo`에 있어요. 이미지에 들어가서, 바꾸면 platform을 배포한 뒤 그 설정을 읽는 서비스도 배포해요. GitHub의 config 저장소는 AWS에서 읽지 않아요.
 - 배포하는 동안만 새 태스크를 하나 더 띄우고, 새 태스크가 준비되면 옛 태스크를 꺼요 (`minimum 100 / maximum 200`). 몇 분 동안 태스크 요금이 두 배예요. 새 태스크가 계속 못 뜨면 ECS가 마지막으로 성공한 배포로 되돌려요.
 - platform도 같은 방식이에요. 먼저 끄고 띄우면 그동안 뜨는 Java 서비스가 Config Server를 못 찾아 종료되기 때문이에요. 대신 새 Eureka가 빈 목록으로 시작해서, 서비스들이 스스로 다시 등록할 때까지 API가 30초~1분쯤 503일 수 있어요. 발표나 시연 직전에는 `all`이나 platform 배포를 피해요.
+- 배포로 바뀐 주소를 gateway가 아는 데 최대 13초쯤 걸려요. 그 사이 사라진 주소로 간 요청은 2초 뒤 503이에요.
+- Java 업무 서비스의 상태 확인에는 DB와 Valkey가 들어 있지 않아요. 끊겨도 태스크가 교체되지 않으니, 배포한 뒤에는 로그에서 접속 오류가 없는지 봐요.
 - 아침: NAT · RDS가 08:40에 켜지고 08:45부터 태스크를 늘려요. 저녁: 18:00에 태스크를 0개로 줄인 뒤 18:10에 NAT · RDS를 꺼요.
 
 ### 게시 사진 올리기
@@ -204,6 +207,35 @@ aws logs tail /ecs/yorijori-dev/catalog-load --since 15m --format short
 - 금고의 키를 바꾸면 combination을 다시 배포해요. 켜져 있는 태스크는 새 값을 읽지 않아요.
 - OpenAI가 실패하면 조건 추출이 502나 504로 끝나요. 규칙으로 자동으로 바뀌지는 않아요.
 
+### 조합 생성 켜기 (기본 꺼짐)
+
+조합 생성은 비공개 레시피 파일과 작업을 처리하는 worker가 있어야 돌아요. 두 스위치(`base/variables.tf`)로 따로 켜고, 둘 다 꺼져 있으면 AWS에서 바뀌는 것이 없어요 (`base/generation_worker.tf`).
+
+| 스위치 | 켜면 | 끄면 |
+|---|---|---|
+| `combination_generation_data` | combination API와 worker가 켜질 때 S3에서 파일을 받아요. 조합 생성을 접수할 수 있어요 | 접수가 503이에요 |
+| `combination_worker_enabled` | combination 태스크에 `combination-worker` 컨테이너가 하나 늘어요. vCPU, 메모리, 요금은 그대로예요 | 접수한 작업이 처리되지 않아요 |
+
+worker를 켜면 ECS 컨테이너가 11개에서 12개가 돼요 (모니터링 2개 포함). `ecs.tf`의 한도도 12개예요.
+
+켜는 순서를 지켜요.
+
+1. 이 코드가 `main`에 배포된 뒤에 시작해요. 예전 `deploy.yml`은 worker의 이미지를 찾지 못해 배포가 실패해요.
+2. 레시피 파일을 앱 버킷의 `private/combination/` 아래에 올려요. 이름에 상품 배치를 넣으면 구분하기 쉬워요. 파일과 내용은 GitHub, 이슈, Discord에 올리지 않아요.
+3. `shasum -a 256 <파일>`로 해시를 구해 `combination_generation_data`에 경로와 함께 적고, `combination_worker_enabled`를 `true`로 바꿔요.
+4. PR을 병합하고 `apply`해요. plan에는 combination 태스크 정의 교체와 읽기 권한 추가(`2 to add, 1 to destroy`)만 나와요.
+5. deploy.yml을 `combination-service`로 돌려요.
+6. `/ecs/yorijori-dev/combination-service` 로그에서 `Generation data is ready`(API와 worker 한 번씩)와 `Generation worker started`를 확인해요. **worker가 꺼져 있어도 배포는 성공으로 끝나니** 로그를 꼭 봐요.
+
+- **파일을 받지 못하면** API는 켜지고 조합 생성 접수만 503이에요. worker는 파일을 받을 때까지 작업을 꺼내지 않아요. `Generation data download failed`에 이유가 나와요. `AccessDenied`는 경로가 틀렸거나 파일이 없을 때도 나와요. 파일을 고쳐 올리면 5분 안에 다시 받아요. 해시나 경로를 바꿨으면 `apply`와 배포를 다시 해요.
+- **worker가 꺼지면** ECS가 다시 켜요. 켜지고 60초 안에 꺼지면 다시 켜지 않아서 combination을 다시 배포해야 해요.
+- **정상이면** 접수가 202이고 작업이 `SUCCEEDED`로 끝나요. 상품은 레시피 파일의 상품 ID로 찾아서 재료 SQL과 `SEARCH_INGREDIENT_DATA_READY`는 쓰지 않아요.
+- **`CATALOG_DATA_NOT_READY`로 실패하면** API와 worker의 파일이 다른 거예요. combination을 다시 배포해요.
+- **`GENERATION_DATA_PATH cannot be read`가 나오고 worker가 꺼지면** 파일의 형식이 지금 코드와 맞지 않는 거예요. 파일을 만든 담당자에게 확인해요.
+- **간식·음료 추천과 집에 있는 양념 빼기**는 preference의 `PREFERENCE_HOME_APPROVED_DICTIONARY`가 정해져야 돌아요. 비어 있으면 worker 로그에 `Preferences not used`가 나오고 메인 조합만 만들어요.
+- 파일의 `catalogVersion`은 DB에 넣은 상품 배치와 같아야 해요. 상품을 새 배치로 바꾸면 파일도 바꿔요.
+- **되돌리기**: 두 스위치를 `false`와 `null`로 바꿔 `apply`하고 combination을 배포해요.
+
 ### 생성 이미지 저장
 
 combination-service가 만든 이미지를 앱 버킷의 `images/combination/dev/`에 바로 올릴 수 있게 권한과 환경변수를 준비해요. ③단계에서만 생기고 고정 요금은 없어요 (`base/image_upload.tf`). 저장하는 코드는 아직 없어요.
@@ -220,6 +252,58 @@ identity-service가 회원 프로필 사진을 앱 버킷의 `images/profile/`�
 - 권한은 이 경로에 올리기(`s3:PutObject`)와 지우기(`s3:DeleteObject`)뿐이에요.
 - `images/`는 CloudFront 공개 경로라서 주소를 아는 누구나 볼 수 있어요. 지운 사진도 CloudFront에 남은 복사본이 하루쯤 보일 수 있어요.
 - ③단계를 켠 뒤에 이 내용을 `apply`하면 identity 태스크 정의가 새 리비전으로 바뀌어서 plan에 `1 to destroy`가 나와요. 그 하나는 정상이고, 다음 identity 배포 때 반영돼요.
+
+### 홈 스와이프 켜기
+
+preference-service가 catalog의 추천판을 받아 홈 카드를 보여 주게 해요. `preference_home`(`base/variables.tf`) 하나로 켜고, 기본은 꺼짐(`null`)이에요. 켜면 간식·음료 추천이 쓰는 조합 문맥(`combination-context`)도 함께 열려요.
+
+켜질 때 컨테이너가 속성 사전 파일을 S3에서 받아요 (`base/preference_home_start.sh`). 상품을 적재할 때 올린 배치의 `raw/attribute-dictionary.json`을 그대로 써서 새로 올릴 파일은 없어요.
+
+- preference 태스크 역할은 그 파일 하나만 읽을 수 있어요.
+- 받지 못해도 서비스는 켜지고 찜과 온보딩은 돌아요. 홈 카드와 조합 문맥만 503이에요.
+- 실패하면 5초 뒤, 그다음부터 60초마다 다시 받아요. 앱도 1분마다 다시 확인해서, 늦게 받아도 다시 켤 필요가 없어요.
+- 요금은 늘지 않아요. 컨테이너 수와 태스크 크기가 그대로예요.
+
+켜는 순서예요.
+
+1. **DB를 먼저 확인해요.** "못 먹어요"에 재료를 등록한 사용자가 한 명이라도 있으면 첫 추천판이 모두에게 적용되지 않아요 (#388이 병합되면 없어지는 제한이에요). 아래 값이 0이어야 해요. 읽기만 하는 SQL이에요.
+
+   ```sql
+   SELECT count(*) FROM preference.user_constraint WHERE status = 'ACTIVE' AND target_type = 'INGREDIENT';
+   ```
+
+2. `preference_home` 기본값에 네 값을 적어 커밋하고, `develop`에 병합한 뒤 `apply`해요. `batch_id`는 상품을 적재할 때 쓴 `BATCH_ID`예요. 켜져 있는 태스크는 그대로예요. plan에는 preference 태스크 정의 교체, 새 역할과 읽기 권한, 배포 역할의 권한 변경(`3 to add, 1 to change, 1 to destroy`)만 나와요.
+
+   ```hcl
+   default = {
+     batch_id           = "<적재한 배치 폴더 이름>"
+     dictionary_version = "integrated-numeric-v1.1.0"
+     dictionary_sha256  = "a5b810051fdf57c34e97bbe7018ef1b1f764a30c6800f6c5e6926f366132d156"
+     safety_metadata    = "ADR-0001-2026-12-18-FINAL"
+   }
+   ```
+
+3. deploy.yml을 `main`에서 `preference-service`로 돌려요. 이때부터 켜져요. `apply`만으로는 켜져 있는 태스크가 바뀌지 않아요. 앱 코드는 12/30에 배포한 `main`에 이미 있어서 `main`에 새로 병합할 것은 없어요.
+4. CloudWatch Logs의 preference 로그에서 아래 두 줄을 확인하고, 화면에서 홈 카드가 나오는지 봐요. 배포 뒤 2~3분 안에 나와요.
+   - `속성 사전을 받았어요.`
+   - `Catalog recommendation applied: … products`
+
+안 될 때는 로그를 봐요.
+
+| 로그 | 뜻과 할 일 |
+|---|---|
+| `속성 사전을 받지 못했어요 (S3 HTTP 403 …)` | `batch_id`가 틀렸거나 파일이 없거나 권한이 없어요. 목록 권한이 없어서 파일이 없어도 403이에요 |
+| `속성 사전을 받지 못했어요 (SHA-256이 다름)` | `dictionary_sha256`과 파일이 달라요 |
+| `Catalog recommendation unavailable: NoSuchFileException` | 아직 파일을 받기 전이에요. 1분 뒤 다시 해요 |
+| `Catalog recommendation unavailable: dictionary approval` | 추천판의 사전 버전이나 해시가 설정과 달라요 |
+| `Catalog recommendation unavailable: safety version` | 추천판의 알레르기 사전 버전이 `safety_metadata`와 달라요 |
+| `Catalog recommendation unavailable: HTTP 503` | catalog가 아직 추천판을 내지 않았어요. catalog 로그를 봐요 |
+| `Catalog recommendation unavailable: InvalidDataAccessApiUsageException` | 1번의 재료 등록이 있거나 상품 정보가 이전 추천판과 맞지 않아요 |
+
+- **되돌리기**: `preference_home` 기본값을 `null`로 바꿔 `apply`하고 preference를 배포해요. 찜과 온보딩 데이터는 그대로예요.
+- **배치 폴더를 지우지 않아요.** 태스크가 켜질 때마다 받아서, 지우면 다음 날 아침부터 홈 카드가 503이에요.
+- 상품을 새 배치로 바꾸면 네 값도 함께 확인해요. 사전이 달라졌으면 바꿔야 홈 카드가 나와요.
+- 재료를 "못 먹어요"로 등록한 사용자는 켠 뒤에도 홈 카드와 조합 문맥이 503이에요. 지금은 재료 목록이 비어 있어 등록할 수 없어요. 재료 정보(`SEARCH_INGREDIENT_DATA_READY`)를 켜기 전에 preference 담당과 먼저 확인해요.
 
 ### Eureka에 등록된 주소 확인 (처음 켠 날)
 
