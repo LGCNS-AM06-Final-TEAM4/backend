@@ -28,6 +28,7 @@ class CombinationCandidate:
     allergen_codes: frozenset[str] | None = None  # None: the response had no allergen field
     ingredient_names: tuple[str, ...] = ()
     attribute_values: frozenset[str] = frozenset()
+    image_url: str | None = None
 
 
 class CandidateProvider(Protocol):
@@ -47,6 +48,10 @@ def _allergen_codes(rows):
         raise CatalogError('CATALOG_RESPONSE_INVALID')
     # An unknown relation is treated as a conflict instead of being ignored.
     return frozenset(_identifier(row.get('allergenCode')).upper() for row in rows)
+
+
+def _first_image(urls):
+    return urls[0] if isinstance(urls, list) and urls and isinstance(urls[0], str) else None
 
 
 def parse_cat_i02_response(http_status, body):
@@ -114,8 +119,23 @@ def parse_cat_i02_response(http_status, body):
             attribute_values=frozenset(
                 a['value'] for a in row.get('attributes') or ()
                 if isinstance(a, dict) and isinstance(a.get('value'), str)
-            )))
+            ),
+            image_url=_first_image(row.get('imageUrls'))))
     return tuple(result)
+
+
+def parse_product_batch(response, ids):
+    """Rows of POST /internal/v1/products/batch. Every ID is accounted for once: a product Catalog
+    no longer has is not a candidate."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    rows = parse_cat_i02_response(response.status_code, body)
+    missing = body['data'].get('notFoundIds')
+    if not isinstance(missing, list) or sorted([row.product_id for row in rows] + missing, key=str) != sorted(ids):
+        raise CatalogError('CATALOG_RESPONSE_INVALID')
+    return rows
 
 
 class SampleCandidateProvider:
@@ -174,17 +194,7 @@ class CatalogCandidateProvider:
                     raise CatalogError('CATALOG_UNAVAILABLE') from None
                 continue
             try:
-                body = response.json()
-            except ValueError:
-                body = None
-            try:
-                rows = parse_cat_i02_response(response.status_code, body)
+                return parse_product_batch(response, ids)
             except CatalogError as error:
                 if last or error.code != 'CATALOG_UNAVAILABLE' or response.status_code < 500:
                     raise
-                continue
-            # Every ID is accounted for once: a product Catalog no longer has is not a candidate.
-            missing = body['data'].get('notFoundIds')
-            if not isinstance(missing, list) or sorted([row.product_id for row in rows] + missing, key=str) != sorted(ids):
-                raise CatalogError('CATALOG_RESPONSE_INVALID')
-            return rows
