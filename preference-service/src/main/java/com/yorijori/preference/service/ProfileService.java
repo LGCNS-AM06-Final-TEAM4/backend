@@ -23,6 +23,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 
 @Service
 public class ProfileService {
@@ -132,7 +133,13 @@ public class ProfileService {
         return next;
     }
 
-    record Safety(boolean ready, Set<String> codes, Set<String> ingredients, Set<String> products) {}
+    record Safety(boolean ready, Set<String> codes, Set<String> ingredients, Set<String> products) {
+        /** 회원에게 제약이 있는 항목만 상품 정보가 확인됐는지 본다. 알레르기가 없는 회원에게는 미확인 상품도 보여 준다. */
+        boolean verified(JsonNode item) {
+            return (codes.isEmpty() || "COMPLETE".equals(item.path("safetyInfoStatus").asString("")))
+                    && (ingredients.isEmpty() || "COMPLETE".equals(item.path("ingredientInfoStatus").asString("")));
+        }
+    }
 
     Safety safety(Profile profile, List<Row> rows) {
         var codes = new TreeSet<String>();
