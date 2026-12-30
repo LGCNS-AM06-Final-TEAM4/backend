@@ -17,10 +17,11 @@
 4. 선택된 간식들, 그 뒤 음료들의 상품·궁합 근거·일치 선호를 **한 번의 Structured Outputs
    요청**에 담아 `gpt-5.4-mini`로 상품마다 구체적인 한국어 추천 이유를 생성한다.
    선호가 없으면 취향을 지어내지 않고 레시피·상황 궁합을 설명하도록 한다.
-5. 이유와 상품·단계 구성을 함께 저장한다. LLM이 상품을 만들거나 누락하거나, 없는 선호를
-   근거로 반환하거나, 응답이 거절·미완료되면 저장하지 않는다. API 오류를 고정 문구로 대체하지 않는다.
-   구조는 맞지만 구매·빈도·건강 효과를 주장하거나 상품·근거가 빠진 문구는 같은 검증 근거의
-   로컬 문구로 대체한다. 이때 AI를 재호출하지 않는다.
+5. 이유와 상품·단계 구성을 함께 저장한다. LLM이 없는 상품을 만들거나 같은 상품을 두 번 답하거나,
+   응답이 거절·미완료되면 저장하지 않는다. API 오류를 고정 문구로 대체하지 않는다.
+   일부 상품의 이유가 빠지거나 비었거나, 없는 선호를 근거로 답하거나, 근거에 없는 구매·찜·취향·
+   건강 효과를 말하면 그 상품의 문구만 같은 검증 근거의 로컬 문구로 대체한다.
+   이때 AI를 재호출하지 않는다. 규칙은 [personalized-side-reasons.md](personalized-side-reasons.md)에 있다.
 6. FE는 상세 응답 하나로 메인 재료 + 모든 간식·음료 + 상품별 이유 + 전체 단계 금액을 받는다.
    슬라이더 최소값은 메인만 포함한다. 간식 한 줄씩, 그 뒤 음료 한 줄씩 추가한다.
    화면에서 단계와 이유를 로컬로 바꿀 수 있고, 저장할 때 기존 CMB-012 PATCH를 사용한다.
@@ -66,14 +67,14 @@ LLM 설명은 알레르기 검증을 대신하지 않는다.
       "addedAtLevel": 1,
       "basis": "PREFERENCE",
       "matchedPreferences": ["바삭"],
-      "reasonMessage": "선호하신 바삭한 식감에 맞는 크래커를 곁들여 보세요.",
+      "reasonMessage": "가상 바삭 크래커, 가상 주먹밥에 곁들여 보세요. 선호하시는 특징(바삭)에 맞는 상품이에요.",
       "item": {"productId": "0003001", "name": "가상 바삭 크래커", "quantity": 1, "amount": 500}
     }
   ],
   "recommendationGeneration": {
     "provider": "OPENAI",
     "model": "gpt-5.4-mini",
-    "promptVersion": "preference-side-reasons-v2",
+    "promptVersion": "preference-side-reasons-v3",
     "preferenceEpoch": "1",
     "preferenceRevision": "12",
     "catalogVersion": "추천 발행판 ID",

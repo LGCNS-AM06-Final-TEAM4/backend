@@ -29,6 +29,13 @@ PREF-I01은 공통 envelope 없는 JSON과 `Preference-Profile-Version` 헤더�
 `503 PREFERENCE_CONTEXT_UNAVAILABLE`로 처리한다. 비동기 작업은 같은 `errorCode`로 실패하며
 부분 결과나 DRAFT를 발행하지 않는다.
 
+취향 조회와 Catalog 조회는 타임아웃·연결 오류·5xx일 때 한 번만 다시 시도한다.
+
+사전은 두 가지이고 버전이 서로 다르다. 속성·재료는 PREF-I01 `versions.dictionaryVersion`을 CAT-I05
+manifest의 `dictionaryVersion`과 비교하고, 알레르기는 `safety.allergens[].dictionaryVersion`을 CAT-I05
+상품의 `safetyMetadataVersion`과 비교한다. 알레르기 버전이 다르거나 없으면 코드를 비교할 수 없으므로
+알레르기가 있는 사용자에게는 그 상품을 제외한다.
+
 CAT-I05의 사전·발행판을 PREF-I01과 맞춘다. `recommendable=true`, 판매 중,
 안전·재료 `COMPLETE`인 간식/음료 부문만 사용한다. 불변 발행판은 worker에서 버전별로 캐시하고,
 최대 100페이지를 전부 읽는다. 찜·행동 점수·상품 ID 순의 최대 200개를 CAT-I01로 다시 읽어
@@ -38,10 +45,21 @@ CAT-I05의 사전·발행판을 PREF-I01과 맞춘다. `recommendable=true`, 판
 동점이면 가격·상품 ID 순으로 선정한다.
 
 LLM에는 선정된 상품 이름·종류·카테고리와 일치한 선호 **라벨**, 궁합 근거만 보낸다.
-사용자 ID, 원본 활동 이력, 안전 조건은 보내지 않는다. 반환 상품 ID·종류·근거·중복을 검증한다.
-구매 횟수·빈도·건강 효과 주장, 근거/상품 누락, 여러 줄·과도한 길이의 문구는 같은 근거의
-로컬 문구로 대체한다. 이는 문구 검사이며 의미 전체를 증명하는 장치는 아니다.
-API 오류·거절·미완료·구조 오류는 `RECOMMENDATION_GENERATION_FAILED`로 실패시킨다.
+사용자 ID, 원본 활동 이력, 안전 조건은 보내지 않는다.
+
+받은 문구는 근거 종류별로 검사한다. 상품명과 레시피명은 먼저 빼고 본다("갈비찜"은 찜이 아니다).
+
+| 표현 | 허용되는 근거 |
+| --- | --- |
+| 구매·주문·지난 행동·빈도("지난번에 사셨어요", "자주"), 건강·안전 | 없음. 항상 대체 |
+| 찜("찜하신", "담아 두신") | `찜한 상품` |
+| 취향("선호", "취향", "좋아하시는") | 일치한 속성. 일치하지 않은 상품 속성을 함께 말하면 대체 |
+
+찜 근거가 있는데 찜을 말하지 않았거나, 일치한 속성을 상품명 밖에서 하나도 말하지 않았거나, 근거가 없는 상품에서 레시피·상황·궁합 이유가 빠졌거나,
+상품명 누락·빈 문구·여러 줄·160자 초과이거나, 근거 값이 다르거나, 그 상품의 답이 아예 없으면
+그 상품만 같은 근거의 로컬 문구로 대체하고 원인을 로그에 남긴다. 단어 검사이므로 의미 전체를
+증명하는 장치는 아니다. 선정하지 않은 상품·중복 답·API 오류·거절·미완료·구조 오류는
+`RECOMMENDATION_GENERATION_FAILED`로 실패시킨다.
 
 `recommendationGeneration`의 optional `preferenceEpoch`, `preferenceRevision`, `catalogVersion`,
 `dictionaryVersion`으로 생성 시점의 근거 판을 추적한다. 문자열 버전·ID를 숫자로 변환하지 않는다.
@@ -63,22 +81,25 @@ CMB-I01 스냅샷도 상품·수량·역할만 내보내므로 원 작성자의 
 ## 설정과 검증
 
 `PREFERENCE_SERVICE_URL`을 설정하면 worker와 내부 생성 훅에서 취향 API를 사용한다.
-Compose는 `http://preference-service:8084`를 공유 환경에 넣어 API/worker를 함께 설정한다.
-빈 값은 기존 샘플/내부 프로필 실행 호환 모드다. 실제 취향 기반 서비스에서는 반드시 설정한다.
+Compose는 `GENERATION_DATA_DIR`(실제 데이터)을 적었을 때 `http://preference-service:8084`를 넣는다.
+샘플 모드는 비워 두므로 `combination` 프로필만 띄워도 preference·catalog 없이 조합이 만들어진다.
+샘플 모드에서도 시험하려면 `all` 프로필과 `PREFERENCE_SERVICE_URL`을 함께 쓴다.
+빈 값이면 간식·음료 추천이 없으며 worker가 시작할 때 경고를 남긴다. 실제 서비스에서는 반드시 설정한다.
 `LLM_MODE=mock`은 실제 LLM 호출 없이 연결을 검증하고, `live`는 기존 OpenAI 설정을 사용한다.
 AWS 환경변수와 combination → preference 포트 접근을 Terraform에 추가했으며, 적용·배포는 별도다.
 
 검증 파일:
 
-- `test_preference_context.py`: 생산자 계약·헤더·신원·잘못된 가중치·버전·안전 제외.
+- `test_preference_context.py`: 생산자 계약·헤더·신원·잘못된 가중치·버전·안전 제외·알레르기 사전 버전·한 번 재시도.
 - `test_personalized_sides.py`: 실제 속성 근거, 잠금 상태, 문구 대체, Catalog 페이지/캐시/revision,
-  worker 저장·슬라이더 왕복 중 외부 호출 1회, 스냅샷에서 개인화 문구 미노출, 실패 시 원자성.
+  worker 저장·슬라이더 왕복 중 외부 호출 1회, 스냅샷에서 개인화 문구 미노출, 실패 시 원자성, 근거 종류별 허용 표현과 로컬 문구.
 - 기존 `test_combination_generation.py`: SDK 요청 경계, 일괄 생성, 멱등 재시도와 슬라이더 무재호출.
 - 기존 `test_combination_items.py`: 상품 교체 후 이전 상품의 설명 제거와 메인 단계 문구 숨김.
 
 실 서비스 PREF/Catalog/OpenAI, AWS 배포와 PostgreSQL 동시성 검증은 이 로컬 테스트와 구분한다.
 
-2026-12-29 최종 로컬 검증(Python 3.11.1): 전체 pytest **1,922 통과·43 건너뜀**, subtest 138 통과.
+2026-12-30 PR 리뷰 반영 후 로컬 검증(Python 3.11.9): 전체 pytest **1,960 통과·43 건너뜀**, subtest 138 통과.
+`docker compose config -q`가 `combination`·`all` 프로필에서 통과했다. 아래 나머지는 2026-12-29 확인 결과다.
 변경 Python 파일 Ruff 검사, Node 출력 발행 테스트 7개, 외부 호출 없는 mock 프리뷰가 통과했다.
 `terraform fmt -check -recursive infra/aws` 및 base의 `terraform validate`도 통과했다.
 Windows provider는 공식 서명·플랫폼 체크섬을 검증했으며 저장소 잠금 파일은 원래대로 보존했다.
