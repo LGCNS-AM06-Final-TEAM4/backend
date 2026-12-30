@@ -713,7 +713,7 @@ async def test_xautoclaim_advances_cursor_past_empty_page_to_reclaim_trailing_pe
 
 @pytest.mark.asyncio
 async def test_restart_xpending_delivery_count_not_double_counted():
-    """Finding 3: Restart recovery with XPENDING times_delivered=4 must not inflate to 5."""
+    """In-memory failure counting ignores inflated XPENDING times_delivered and dead-letters on 5th failure."""
     fake_redis = AsyncMock()
     failing_handler = Mock()
     failing_handler.expected_event_type = "ProductChanged"
@@ -724,20 +724,101 @@ async def test_restart_xpending_delivery_count_not_double_counted():
         [(b"catalog-events", [(b"10-0", valid_fields)])],
         [],
     ]
-    fake_redis.xpending_range.return_value = [{"times_delivered": 4}]
+    fake_redis.xpending_range.return_value = [{"times_delivered": 10}]
 
     consumer = ProductChangedStreamConsumer(fake_redis, failing_handler, max_attempts=5)
     assert await consumer.recover_pending() == 1
-    assert consumer._attempts["10-0"] == 4
+    assert consumer._attempts["10-0"] == 1
     fake_redis.xadd.assert_not_awaited()
     fake_redis.xack.assert_not_awaited()
 
-    # 5th delivery via XAUTOCLAIM hits max_attempts=5 -> dead-lettered + ACKed
-    fake_redis.xpending_range.return_value = [{"times_delivered": 5}]
     fake_redis.xautoclaim.return_value = (b"0-0", [(b"10-0", valid_fields)], [])
+    for expected in range(2, 5):
+        assert await consumer.reclaim_idle_pending() == 1
+        assert consumer._attempts["10-0"] == expected
+        fake_redis.xadd.assert_not_awaited()
+        fake_redis.xack.assert_not_awaited()
+
+    # 5th non-outage failure hits max_attempts=5 -> dead-lettered + ACKed
     assert await consumer.reclaim_idle_pending() == 1
     fake_redis.xadd.assert_awaited_once()
     fake_redis.xack.assert_awaited_once_with("catalog-events", "combination-service", "10-0")
+    fake_redis.xpending_range.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_outages_then_single_non_outage_error_recovers_and_persistent_error_dead_letters(
+    engine,
+):
+    """Outage retries (6x) + 1 non-outage error must NOT dead-letter; recovery succeeds and 5x error dead-letters."""
+    sessions = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    real_handler = ProductChangedHandler(sessions)
+    fake_redis = AsyncMock()
+    fake_redis.xpending_range.return_value = [{"times_delivered": 7}]
+
+    stage = {"mode": "outage"}
+
+    class FlakyCatalogHandler:
+        expected_event_type = "ProductChanged"
+
+        def handle_envelope(self, envelope):
+            if stage["mode"] == "outage":
+                raise OperationalError("SELECT 1", {}, Exception("db unreachable"))
+            if stage["mode"] == "non_outage":
+                raise RuntimeError("transient handler error")
+            return real_handler.handle_envelope(envelope)
+
+    consumer = ProductChangedStreamConsumer(
+        fake_redis,
+        FlakyCatalogHandler(),  # type: ignore[arg-type]
+        max_attempts=5,
+    )
+    fields = _envelope_fields(
+        event_id="evt-outage-then-err",
+        payload={
+            "catalogVersion": "cat-v1",
+            "changedAt": "2026-12-29T05:00:00Z",
+            "products": [_product_item("p-outage-mix", "CREATED", 1, price=4000, discount_price=3600)],
+        },
+    )
+
+    # 1. Six consecutive DB outages (> max_attempts=5) do not increment attempts.
+    for _ in range(6):
+        with pytest.raises(OperationalError):
+            await consumer._process_message("11-0", fields)
+    assert consumer._attempts == {}
+    fake_redis.xadd.assert_not_awaited()
+    fake_redis.xack.assert_not_awaited()
+
+    # 2. A single non-outage error counts as 1/5 (NOT dead-lettered despite 6 prior outages).
+    stage["mode"] = "non_outage"
+    assert await consumer._process_message("11-0", fields) is False
+    assert consumer._attempts["11-0"] == 1
+    fake_redis.xadd.assert_not_awaited()
+    fake_redis.xack.assert_not_awaited()
+
+    # 3. Recovery persists snapshot and ACKs cleanly.
+    stage["mode"] = "ok"
+    assert await consumer._process_message("11-0", fields) is True
+    fake_redis.xadd.assert_not_awaited()
+    fake_redis.xack.assert_awaited_once_with("catalog-events", "combination-service", "11-0")
+    with sessions() as db:
+        snap = find_snapshot(db, "p-outage-mix")
+        assert snap is not None and snap.price_krw == Decimal("3600.00")
+
+    # 4. A persistently failing non-outage event still dead-letters on max_attempts (5th failure).
+    fake_redis.reset_mock()
+    stage["mode"] = "non_outage"
+    bad_fields = _envelope_fields(event_id="evt-persist-err")
+    for expected in range(1, 5):
+        assert await consumer._process_message("12-0", bad_fields) is False
+        assert consumer._attempts["12-0"] == expected
+        fake_redis.xadd.assert_not_awaited()
+        fake_redis.xack.assert_not_awaited()
+    assert await consumer._process_message("12-0", bad_fields) is True
+    fake_redis.xadd.assert_awaited_once()
+    fake_redis.xack.assert_awaited_once_with("catalog-events", "combination-service", "12-0")
+    fake_redis.xpending_range.assert_not_awaited()
 
 
 @pytest.mark.asyncio

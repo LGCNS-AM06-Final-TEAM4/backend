@@ -27,6 +27,7 @@ from app.schemas.openapi import (
 )
 from app.schemas.shopping import Change, Conditions, ShoppingInput
 from app.services import household, shopping_extract
+from app.services.withdrawal_guard import ensure_user_not_withdrawn, user_withdrawal_lock
 
 User = Annotated[str, Depends(owner)]
 DB = Annotated[object, Depends(get_db)]
@@ -226,6 +227,21 @@ def record_call(engine, rid, metrics):
         logging.getLogger(__name__).warning("ai_call_log write failed for %s", rid)
 
 
+def _check_not_withdrawn_and_release(db: Session, user: str) -> None:
+    try:
+        ensure_user_not_withdrawn(db, user)
+    finally:
+        if db.in_transaction():
+            db.rollback()
+
+
+def _persist_shopping_request(db: Session, user: str, row: Shopping) -> None:
+    with user_withdrawal_lock(db, user):
+        ensure_user_not_withdrawn(db, user)
+        db.add(row)
+        commit(db)
+
+
 @router.post(
     "/requests",
     status_code=201,
@@ -299,6 +315,7 @@ def record_call(engine, rid, metrics):
     },
 )
 async def create(body: ShoppingInput, user: User, cfg: Config, db: DB):
+    await run_in_threadpool(_check_not_withdrawn_and_release, db, user)
     rid = str(uuid4())
     failure = None
     metrics = {}
@@ -336,8 +353,7 @@ async def create(body: ShoppingInput, user: User, cfg: Config, db: DB):
     }
     row = Shopping(id=rid, owner=user, payload=payload, expires=time() + 86400)
     result = view(row)
-    db.add(row)
-    await run_in_threadpool(commit, db)
+    await run_in_threadpool(_persist_shopping_request, db, user, row)
     if failure:
         raise failure
     return ok(result)
@@ -372,6 +388,7 @@ def get_request(
     user: User,
     db: DB,
 ):
+    ensure_user_not_withdrawn(db, user)
     return ok(view(owned(db, requestId, user)))
 
 
@@ -453,7 +470,8 @@ def patch(
     data = body.model_dump(mode="json", exclude_unset=True)
     key = command(request) if request.headers.getlist("Idempotency-Key") else None
     for phase in range(2):
-        with command_lock(db, user, key):
+        with command_lock(db, user, key), user_withdrawal_lock(db, user):
+            ensure_user_not_withdrawn(db, user)
             row = owned(db, requestId, user, True)
             if prior := replay(db, user, key, requestId, data):
                 return ok(prior)

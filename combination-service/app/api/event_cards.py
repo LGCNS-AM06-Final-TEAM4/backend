@@ -16,6 +16,7 @@ from app.schemas.openapi import (
     openapi_extra,
 )
 from app.services.card_jobs import Snapshot, card_job, current_cards, jobs
+from app.services.withdrawal_guard import ensure_user_not_withdrawn, user_withdrawal_lock
 
 router = APIRouter(prefix="/api/v1/ai-shopping", tags=["AI Shopping"])
 PATH = "/requests/{requestId}/event-cards"
@@ -73,7 +74,8 @@ def generate(
     db: DB,
 ):
     key = command(request)
-    with command_lock(db, user, key):
+    with command_lock(db, user, key), user_withdrawal_lock(db, user):
+        ensure_user_not_withdrawn(db, user)
         row = owned(db, requestId, user, True)
         p = row.payload
         if p["status"] != "CONFIRMED":
@@ -155,6 +157,7 @@ def get_cards(
     user: User,
     db: DB,
 ):
+    ensure_user_not_withdrawn(db, user)
     row = owned(db, requestId, user)
     cards = current_cards(db, jobs(request), row) if row.payload.get("_cardJob") else None
     if cards is None:

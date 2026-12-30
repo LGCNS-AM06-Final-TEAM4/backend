@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 
+import com.yorijori.community.PgBigmPostgres;
 import com.yorijori.community.repository.ProductSnapshotRepository;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -53,8 +54,7 @@ class ProductChangedEventTest {
 
     @Container
     @ServiceConnection
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
-            .withUrlParam("currentSchema", "community");
+    static PostgreSQLContainer postgres = PgBigmPostgres.create();
 
     @Container
     @ServiceConnection(name = "redis")

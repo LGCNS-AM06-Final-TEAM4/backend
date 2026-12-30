@@ -16,7 +16,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.api.common import Problem, ok
-from app.api.shopping import Config, User
+from app.api.shopping import DB, Config, User, _check_not_withdrawn_and_release
 from app.schemas.openapi import error_response
 from app.services.stt_postprocess import postprocess_transcript
 from app.services.stt_service import (
@@ -299,8 +299,9 @@ async def _run_pipeline_with_slot(audio: bytes, cfg, release_slot) -> str:
         504: error_response("음성 전사 시간 초과", "STT_TIMEOUT", "stt timeout"),
     },
 )
-async def voice(request: Request, user: User, cfg: Config):
+async def voice(request: Request, user: User, cfg: Config, db: DB):
     """음성 파일 하나를 받아 CMB-001 입력용 원문을 반환합니다."""
+    await run_in_threadpool(_check_not_withdrawn_and_release, db, user)
     if not cfg.stt_enabled:
         raise Problem(503, "SERVICE_UNAVAILABLE")
     audio = await read_audio(request)

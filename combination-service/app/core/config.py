@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     generation_sample_data: bool = False
     # Private recipe file for real generation (docs/generation-data.md). Used before the samples.
     generation_data_path: str = ""
+    # When a bucket is set, the API and the worker copy the file from S3 to the path above (generation_download.py).
+    generation_data_bucket: str = ""
+    generation_data_key: str = ""
+    generation_data_sha256: str = ""
     # Experiments only: the service uses the default (docs/quantity-policy.md).
     generation_quantity_policy: str = DEFAULT_POLICY
 
@@ -73,6 +77,12 @@ class Settings(BaseSettings):
     event_consumer_enabled: bool | None = None
     event_catalog_stream: str = "catalog-events"
     event_catalog_event_type: str = "ProductChanged"
+    event_withdrawal_consumer_enabled: bool | None = None
+    event_withdrawal_stream: str = "identity-events"
+    event_withdrawal_event_type: str = "UserWithdrawn"
+    event_withdrawal_ignored_types: str = "ProfileChanged"
+    event_withdrawal_result_stream: str = "withdrawal-results"
+    event_withdrawal_result_event_type: str = "WithdrawalProcessed"
     event_consumer_group: str = "combination-service"
     event_dead_max_len: int = Field(default=1000, ge=1)
     event_max_attempts: int = Field(default=5, ge=1)
@@ -190,9 +200,7 @@ class Settings(BaseSettings):
         )
 
     @property
-    def should_start_event_consumer(self) -> bool:
-        if self.event_consumer_enabled is not None:
-            return self.event_consumer_enabled
+    def _has_explicit_redis_config(self) -> bool:
         return bool(
             self.redis_url
             or self.redis_password
@@ -202,6 +210,20 @@ class Settings(BaseSettings):
         )
 
     @property
+    def should_start_event_consumer(self) -> bool:
+        if self.event_consumer_enabled is not None:
+            return self.event_consumer_enabled
+        return self._has_explicit_redis_config
+
+    @property
+    def should_start_withdrawal_consumer(self) -> bool:
+        if self.event_withdrawal_consumer_enabled is not None:
+            return self.event_withdrawal_consumer_enabled
+        if self.event_consumer_enabled is not None:
+            return self.event_consumer_enabled
+        return self._has_explicit_redis_config
+
+    @property
     def event_dead_stream(self) -> str:
         return f"{self.event_catalog_stream}:{self.event_consumer_group}:dead"
 
@@ -209,6 +231,18 @@ class Settings(BaseSettings):
     def event_ignored_type_set(self) -> frozenset[str]:
         return frozenset(
             part.strip() for part in self.event_ignored_types.split(",") if part.strip()
+        )
+
+    @property
+    def event_withdrawal_dead_stream(self) -> str:
+        return f"{self.event_withdrawal_stream}:{self.event_consumer_group}:dead"
+
+    @property
+    def event_withdrawal_ignored_type_set(self) -> frozenset[str]:
+        return frozenset(
+            part.strip()
+            for part in self.event_withdrawal_ignored_types.split(",")
+            if part.strip()
         )
 
     @property

@@ -18,6 +18,7 @@ from app.services.card_jobs import TYPES, Card, Job, Snapshot
 from app.services.job_completion import publish_if_running
 from app.services.ready_meals import KINDS
 from app.services.situations import campaign_near
+from app.services.withdrawal_guard import is_user_withdrawn, user_withdrawal_lock
 
 log = logging.getLogger(__name__)
 IMAGE_POLL_SECONDS = 1  # How often to look for an image another request is making.
@@ -216,7 +217,9 @@ class EventRuntime:
             dishes = getattr(self.recipes(), "dishes", None) if menu else None
             if images and images.can_show and dishes:
                 cards, missing = self.find_images(engine, images, cards, snapshot, dishes)
-            with Session(engine) as db, db.begin():
+            with Session(engine) as db, db.begin(), user_withdrawal_lock(db, snapshot.owner):
+                if is_user_withdrawn(db, snapshot.owner):
+                    return
                 row = db.get(Shopping, snapshot.request_id, with_for_update=True)
                 if (
                     not row
@@ -236,11 +239,12 @@ class EventRuntime:
                 published = publish_if_running(db, self, job_id, snapshot.owner, save_cards)
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).error("Event card generation failed for %s", job_id)
-            with Session(engine) as db, db.begin():
-                self.transition(db, job_id, snapshot.owner, "FAILED")
+            with Session(engine) as db, db.begin(), user_withdrawal_lock(db, snapshot.owner):
+                if not is_user_withdrawn(db, snapshot.owner):
+                    self.transition(db, job_id, snapshot.owner, "FAILED")
             return
         if published and missing:  # The cards are on the screen already. Their images follow.
-            self.make_images(engine, images, job_id, missing)
+            self.make_images(engine, images, job_id, missing, owner=snapshot.owner)
 
     @staticmethod
     def find_images(engine, images, cards, snapshot, dishes):
@@ -262,9 +266,9 @@ class EventRuntime:
         return tuple(found), missing
 
     @staticmethod
-    def make_images(engine, images, job_id, missing):
+    def make_images(engine, images, job_id, missing, *, owner: str | None = None):
         """Fill the images in one by one, so the first does not wait for the last."""
-        ImageWork(engine, images, str(job_id), missing).run()
+        ImageWork(engine, images, str(job_id), missing, owner=owner).run()
 
 
 class ImageWork:
@@ -274,8 +278,8 @@ class ImageWork:
     A database error on one image never stops the others.
     """
 
-    def __init__(self, engine, images, job_id, missing):
-        self.engine, self.images, self.job_id = engine, images, job_id
+    def __init__(self, engine, images, job_id, missing, *, owner: str | None = None):
+        self.engine, self.images, self.job_id, self.owner = engine, images, job_id, owner
         self.cards_of = {}  # Two cards of one job may show the same image too.
         for card_id, subject in missing.items():
             self.cards_of.setdefault(subject.key, (subject, []))[1].append(card_id)
@@ -425,6 +429,18 @@ class ImageWork:
     def set_cards(self, db, subject, status, key):
         card_ids = self.cards_of[subject.key][1]
         url = self.images.url(key) if key else None
+        if self.owner is not None:
+            with user_withdrawal_lock(db, self.owner):
+                if is_user_withdrawn(db, self.owner):
+                    return
+                if run := db.get(CardRun, self.job_id, with_for_update=True):
+                    run.cards = [
+                        (
+                            with_image(card, status, url) if card.eventCardId in card_ids else card
+                        ).stored()
+                        for card in map(Card.model_validate, run.cards)
+                    ]
+            return
         # The request may be gone by now.
         if run := db.get(CardRun, self.job_id, with_for_update=True):
             run.cards = [

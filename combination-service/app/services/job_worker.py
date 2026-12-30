@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.services.combination_calculator import calculate_combination
 from app.services.combination_editor import CombinationError
 from app.services.combination_models import parse_calculation_input
+from app.services.seasoning_names import seasoning_names
 
 log = logging.getLogger(__name__)
 EXECUTION_TIMEOUT_SECONDS = 120
@@ -87,11 +88,19 @@ async def read_preference(side_source, claim):
         return None
 
 
-def without_owned(calculation, preference):
-    """Leave the seasonings the user has at home out of the shopping list."""
+def without_owned(calculation, preference, ingredient_names=None):
+    """Leave the seasonings the user has at home out of the shopping list.
+
+    ingredient_names: semanticId -> name in the recipe file, to find other names of the same seasoning.
+    """
     if preference is None:
         return calculation
-    owned = calculation.pantry_semantic_ids | preference.pantry_ids
+    known = ingredient_names or {}
+    names = {name for key in preference.pantry_ids if key in known for name in seasoning_names(known[key])}
+    owned = calculation.pantry_semantic_ids | preference.pantry_ids | {
+        line.semantic_id for line in calculation.ingredients
+        if line.semantic_id in known and known[line.semantic_id] in names
+    }
     if all(line.pantry_eligible and line.semantic_id in owned for line in calculation.ingredients):
         return calculation  # A sauce made only of owned seasonings would leave nothing to buy.
     return replace(calculation, pantry_semantic_ids=owned)
@@ -118,7 +127,7 @@ async def run_one(repository, candidates, side_source=None):
     try:
         calculation = parse_calculation_input(claim.snapshot["calculationInput"])
         preference = await read_preference(side_source, claim)
-        calculation = without_owned(calculation, preference)
+        calculation = without_owned(calculation, preference, getattr(candidates, "ingredient_names", None))
         deadline = asyncio.get_running_loop().time() + EXECUTION_TIMEOUT_SECONDS
         try:
             async with asyncio.timeout_at(deadline):

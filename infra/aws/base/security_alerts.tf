@@ -6,6 +6,9 @@
 #
 # 요금: AWS 서비스가 보내는 이벤트를 규칙으로 받는 것은 무료. 이메일은 SNS 무료 1,000건에 함께 센다
 
+# 메일에는 형식이 정해진 값(종류, 심각도, 시각, ARN)만 넣는다. EventBridge는 값을 그대로 끼워 넣어서,
+# 제목이나 설명 같은 자유로운 글에 줄바꿈 문자가 있으면 이벤트를 거부하고 메일을 보내지 않는다
+# https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_findings_eventbridge.html
 locals {
   security_alerts = {
     for name, alert in {
@@ -20,14 +23,13 @@ locals {
             service  = { archived = [false] } # 콘솔에서 보관한 것은 다시 알리지 않는다
           }
         }
-        paths = { title = "$.detail.title", type = "$.detail.type", severity = "$.detail.severity", time = "$.time" }
+        paths = { type = "$.detail.type", severity = "$.detail.severity", time = "$.time" }
         lines = [
           "[요리조리] GuardDuty가 수상한 움직임을 찾았어요.",
-          "내용: <title>",
           "종류: <type>",
           "심각도: <severity> (4 이상 보통, 7 이상 높음, 9 이상 매우 높음)",
           "시각(UTC): <time>",
-          "GuardDuty 콘솔(서울)의 결과에서 자세히 확인하세요.",
+          "무슨 일인지는 GuardDuty 콘솔(서울)의 결과에서 확인하세요.",
         ]
       }
       "access-analyzer" = {
@@ -76,20 +78,28 @@ resource "aws_cloudwatch_event_target" "security" {
 
 # EventBridge가 이 주제에 보낼 때 쓰는 역할.
 # SNS 주제 정책에 적으면 기본 정책을 통째로 바꾸게 되어 CloudWatch 알림까지 막힐 수 있어서 역할로 준다
+data "aws_iam_policy_document" "security_alerts_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["events.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+}
+
 resource "aws_iam_role" "security_alerts" {
   count = length(local.security_alerts) > 0 ? 1 : 0
 
-  name        = "${var.name}-security-alerts"
-  description = "EventBridge publishes security findings to the alarms topic"
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Service = "events.amazonaws.com" }
-      Action    = "sts:AssumeRole"
-    }]
-  })
-  tags = { Service = "alarms" }
+  name               = "${var.name}-security-alerts"
+  description        = "EventBridge publishes security findings to the alarms topic"
+  assume_role_policy = data.aws_iam_policy_document.security_alerts_trust.json
+  tags               = { Service = "alarms" }
 }
 
 resource "aws_iam_role_policy" "security_alerts" {

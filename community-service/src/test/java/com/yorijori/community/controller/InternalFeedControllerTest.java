@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.yorijori.common.security.ServiceRequestAuth;
+import com.yorijori.community.PgBigmPostgres;
 import com.yorijori.community.config.ApiPaths;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,8 +35,7 @@ class InternalFeedControllerTest {
 
     @Container
     @ServiceConnection
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
-            .withUrlParam("currentSchema", "community");
+    static PostgreSQLContainer postgres = PgBigmPostgres.create();
 
     @Autowired
     private MockMvc mockMvc;

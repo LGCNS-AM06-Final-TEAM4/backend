@@ -7,6 +7,7 @@ import logging
 
 from app.core.config import get_settings
 from app.core.database import get_session_local
+from app.services.generation_download import download_until_ready
 from app.services.job_repository import JobRepository
 from app.services.job_worker import run_one
 from app.services.side_sources import SideSource
@@ -20,10 +21,12 @@ async def main():
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    settings = get_settings()
+    if settings.generation_data_bucket:
+        await download_until_ready(settings)
     module, function = args.candidate_factory.split(":", 1)
     candidates = getattr(importlib.import_module(module), function)()
     repository = JobRepository(get_session_local())
-    settings = get_settings()
     sides = SideSource(settings, repository.record_ai_call) if settings.preference_service_url else None
     log.info("Generation worker started candidates=%s", args.candidate_factory)
     if sides is None:

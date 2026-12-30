@@ -164,6 +164,7 @@ class CatalogCandidateProvider:
     def __init__(self, client: httpx.AsyncClient, internal_key: str, ingredients):
         """ingredients: {semantic ID: row with name and productIds}."""
         self.client, self.internal_key = client, internal_key
+        self.ingredient_names = {key: row.name for key, row in ingredients.items()}
         self.product_ids = {key: list(dict.fromkeys(row.productIds)) for key, row in ingredients.items()}
         self.links = defaultdict(dict)  # {product ID: {semantic ID: ingredient name}}
         for semantic_id, row in ingredients.items():

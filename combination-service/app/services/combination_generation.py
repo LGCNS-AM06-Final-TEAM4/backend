@@ -19,6 +19,10 @@ from app.services.combination_editor import (
 )
 from app.services.preference_context import load_context
 from app.services.side_recommendations import PROMPT_VERSION, explain_sides, select_sides
+from app.services.withdrawal_guard import (
+    acquire_user_withdrawal_lock,
+    ensure_user_not_withdrawn,
+)
 
 
 async def generate_completed_combination(
@@ -46,10 +50,16 @@ async def generate_completed_combination(
     ).on_conflict_do_nothing(index_elements=["id"]).returning(
         CombinationGenerationCommand.id
     )
+    def _reserve_and_guard():
+        acquire_user_withdrawal_lock(db, request.owner)
+        ensure_user_not_withdrawn(
+            db, request.owner, error_factory=lambda: CombinationError(401, "UNAUTHORIZED")
+        )
+        return db.execute(statement).scalar_one_or_none()
+
     # A concurrent retry may wait on this reservation while the first request awaits OpenAI.
     # Keep the event loop free so the first request can finish and release its transaction.
-    inserted = await run_in_threadpool(db.execute, statement)
-    inserted_id = inserted.scalar_one_or_none()
+    inserted_id = await run_in_threadpool(_reserve_and_guard)
     if inserted_id is None:
         command = db.get(CombinationGenerationCommand, context.combinationId)
         row = db.get(Combination, context.combinationId)
@@ -76,6 +86,9 @@ async def generate_completed_combination(
         request.calculation, context, list(request.mainProducts), selected, reasons, generation,
     )
     context = context.model_copy(update={"situationKey": request.profile.situation})
+    ensure_user_not_withdrawn(
+        db, request.owner, error_factory=lambda: CombinationError(401, "UNAUTHORIZED")
+    )
     return store_completed_combination(db, request.owner, calculation, context, products)
 
 
