@@ -226,7 +226,10 @@ worker를 켜면 ECS 컨테이너가 11개에서 12개가 돼요 (모니터링 2
 
 - **파일을 받지 못하면** API는 켜지고 조합 생성 접수만 503이에요. worker는 파일을 받을 때까지 작업을 꺼내지 않아요. `Generation data download failed`에 이유가 나와요. `AccessDenied`는 경로가 틀렸거나 파일이 없을 때도 나와요. 파일을 고쳐 올리면 5분 안에 다시 받아요. 해시나 경로를 바꿨으면 `apply`와 배포를 다시 해요.
 - **worker가 꺼지면** ECS가 다시 켜요. 켜지고 60초 안에 꺼지면 다시 켜지 않아서 combination을 다시 배포해야 해요.
-- **`CATALOG_DATA_NOT_READY`로 실패하는 작업**: 레시피 파일의 상품 ID로 상품을 조회하는 combination 수정이 배포되기 전에는 정상이에요. 재료 SQL과 `SEARCH_INGREDIENT_DATA_READY`는 쓰지 않아요. 접수가 202이고 작업이 이 코드로 끝나면 파일, worker, DB, catalog 연결은 된 거예요. 그 수정을 배포한 뒤에는 `SUCCEEDED`가 나와야 해요.
+- **정상이면** 접수가 202이고 작업이 `SUCCEEDED`로 끝나요. 상품은 레시피 파일의 상품 ID로 찾아서 재료 SQL과 `SEARCH_INGREDIENT_DATA_READY`는 쓰지 않아요.
+- **`CATALOG_DATA_NOT_READY`로 실패하면** API와 worker의 파일이 다른 거예요. combination을 다시 배포해요.
+- **`GENERATION_DATA_PATH cannot be read`가 나오고 worker가 꺼지면** 파일의 형식이 지금 코드와 맞지 않는 거예요. 파일을 만든 담당자에게 확인해요.
+- **간식·음료 추천과 집에 있는 양념 빼기**는 preference의 `PREFERENCE_HOME_APPROVED_DICTIONARY`가 정해져야 돌아요. 비어 있으면 worker 로그에 `Preferences not used`가 나오고 메인 조합만 만들어요.
 - 파일의 `catalogVersion`은 DB에 넣은 상품 배치와 같아야 해요. 상품을 새 배치로 바꾸면 파일도 바꿔요.
 - **되돌리기**: 두 스위치를 `false`와 `null`로 바꿔 `apply`하고 combination을 배포해요.
 
