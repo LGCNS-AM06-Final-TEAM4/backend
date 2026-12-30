@@ -4,7 +4,6 @@ The list is part of the private data file. Price, sale status and picture are ne
 read from Catalog when the cards are made, so a card shows something that can be bought.
 """
 
-import math
 import re
 from functools import cached_property
 from itertools import zip_longest
@@ -12,7 +11,7 @@ from types import SimpleNamespace
 from typing import Literal, NamedTuple
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.allergens import (
     DIET_WORDS,
@@ -32,7 +31,7 @@ from app.services.combination_catalog import (
     CombinationCandidate,
     parse_product_batch,
 )
-from app.services.quantity_policy import CORE, ESTIMATED, one_unit_allowed
+from app.services.quantity_policy import CORE, one_unit_allowed
 from app.services.situations import CAMPAIGN_FITS, DISH_GROUPS, DISH_KINDS, find_situation
 
 # Kinds in the order a request without a situation of its own is offered them.
@@ -66,19 +65,13 @@ class ReadyMeal(BaseModel):
     autoPick: bool
     # The buyer picks one of several kinds, so another product is offered first.
     hasOptions: bool
+    # What the product name says. Only shown: a card is one package, whatever the headcount.
     servings: int | None = Field(ge=1, le=100)
-    servingsBasis: Literal["SOURCE", "ESTIMATED"] | None
     popularity: float = Field(ge=0, allow_inf_nan=False)
     containsCodes: list[str]
     mayContainCodes: list[str]
     # False: the source has no allergen text, so "no codes" says nothing.
     allergensKnown: bool
-
-    @model_validator(mode="after")
-    def servings_are_complete(self):
-        if (self.servings is None) != (self.servingsBasis is None):
-            raise ValueError("servings need a basis")
-        return self
 
     @cached_property
     def dish(self):
@@ -93,9 +86,6 @@ class ReadyMeal(BaseModel):
     @property
     def semantic_id(self):
         return "READY-" + self.productId
-
-    def packages(self, headcount):
-        return math.ceil(headcount / self.servings) if self.servings else 1
 
 
 def dish_name(name):
@@ -113,9 +103,7 @@ class Pick(NamedTuple):
 class ReadyMeals:
     def __init__(self, rows, catalog_version, policy):
         self.catalog_version, self.policy = catalog_version, policy
-        self.by_id = {
-            row.productId: row for row in rows if row.servings or one_unit_allowed(policy, [CORE])
-        }
+        self.by_id = {row.productId: row for row in rows if one_unit_allowed(policy, [CORE])}
         self.dishes = {key: compact(row.dish) for key, row in self.by_id.items()}
         self.ranked = sorted(
             self.by_id.values(),
@@ -181,8 +169,11 @@ class ReadyMeals:
 
     def _for_situation(self, situation, meals):
         known = find_situation(situation)
+        baking = bool(known and known.baking)
+        if baking:  # A meal is no answer to "I want something sweet", nor is 닭강정 to 강정.
+            meals = [row for row in meals if row.kind == "SWEET"]
         rows = self._from_menus(known.menus_for("PREPARED") if known else (), meals)
-        if not (known and known.baking):  # A meal is no answer to "I want something sweet".
+        if not baking:
             automatic = [row for row in meals if row.autoPick]
             by_kind = [[row for row in automatic if row.kind == kind] for kind in KINDS]
             rows += [row for place in zip_longest(*by_kind) for row in place if row is not None]
@@ -249,8 +240,7 @@ class ReadyMeals:
         budget = conditions["budget"]["amountKrw"] if conditions.get("budget") else None
         within = {
             key for key, row in facts.items()
-            if not budget or row.selling_price_krw
-            * self.by_id[key].packages(conditions["headcount"]) <= budget
+            if not budget or row.selling_price_krw <= budget
         }
         # Over budget is still better than no answer.
         picks = self._picks(conditions, campaign, within) or self._picks(conditions, campaign, facts)
@@ -261,13 +251,11 @@ class ReadyMeals:
         meals = [self.by_id.get(key) for key in product_ids]
         if not meals or None in meals:
             return None
-        servings = math.lcm(*(row.servings or 1 for row in meals))
         lines = [
             {
                 "lineId": f"{row.semantic_id}:L1", "name": row.dish, "semanticId": row.semantic_id,
-                "quantity": str(servings // row.servings) if row.servings else None,
-                "unit": "ea" if row.servings else None, "pantryEligible": False,
-                "tags": sorted([CORE, *([ESTIMATED] if row.servingsBasis == "ESTIMATED" else [])]),
+                # No amount: the calculator then buys one package and marks it as not converted.
+                "quantity": None, "unit": None, "pantryEligible": False, "tags": [CORE],
             }
             for row in meals
         ]
@@ -277,7 +265,7 @@ class ReadyMeals:
             "recipeNames": list(dict.fromkeys(row.dish for row in meals)),
             "recipe": {
                 "recipeId": "+".join(row.semantic_id for row in meals),
-                "baseServings": servings, "ingredients": lines,
+                "baseServings": conditions["headcount"], "ingredients": lines,
             },
             "packageSpecs": {
                 row.productId: {

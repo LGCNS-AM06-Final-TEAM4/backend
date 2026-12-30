@@ -111,9 +111,7 @@ def ready_cards(ready, current, snapshot):
     for card, pick in zip(generate_cards(snapshot, campaign), picks):
         card = card.model_copy(update={
             "title": f"{card.title} · {', '.join(meal.title for meal in pick.meals)}",
-            "description": " / ".join(
-                ready_description(meal, conditions["headcount"]) for meal in pick.meals
-            ),
+            "description": " / ".join(map(ready_description, pick.meals)),
             "meals": tuple(meal.productId for meal in pick.meals),
         })
         try:
@@ -124,14 +122,8 @@ def ready_cards(ready, current, snapshot):
     return tuple(cards)
 
 
-def ready_description(meal, headcount):
-    count = meal.packages(headcount)
-    if meal.servingsBasis == "SOURCE":
-        amount = f"{meal.servings}인분 상품 {count}개로 {headcount}인분 준비"
-    elif meal.servingsBasis == "ESTIMATED":
-        amount = f"무게로 어림해 {headcount}인분에 {count}개"
-    else:
-        amount = f"{count}개 구성"
+def ready_description(meal):
+    amount = f"{meal.servings}인분 상품 1개" if meal.servings else "상품 1개"
     return f"{KINDS[meal.kind]} · {amount}"
 
 

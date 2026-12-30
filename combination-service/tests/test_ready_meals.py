@@ -18,6 +18,7 @@ from app.services.event_runtime import CardRun
 from app.services.generation_data import GenerationData, Source, load_generation_data
 from app.services.job_worker import run_one
 from app.services.ready_meals import CurrentProducts, dish_name
+from app.services.situations import READY_FIRST, SITUATIONS, find_situation
 from tests.generation_data_sample import VERSION, source
 from tests.test_event_cards import key
 from tests.test_generation_input import accept, flow, snapshot_of  # noqa: F401
@@ -26,21 +27,21 @@ KEY = "test-internal-key"
 IMAGE = "https://images.example/{}.jpg"
 
 
-def meal(number, name, kind="MAIN", servings=None, basis=None, contains=(), **options):
+def meal(number, name, kind="MAIN", servings=None, contains=(), **options):
     return {
         "productId": f"90{number:02d}", "name": name, "kind": kind, "autoPick": True,
         "hasOptions": False, "servings": servings,
-        "servingsBasis": basis or ("SOURCE" if servings else None), "popularity": 50.0 - number,
+        "popularity": 50.0 - number,
         "containsCodes": list(contains), "mayContainCodes": [], "allergensKnown": True, **options,
     }
 
 
 MEALS = [
     meal(1, "[시험] 함박스테이크 2인분", servings=2, contains=["PORK", "BEEF"]),
-    meal(2, "[시험] 크림 파스타 600g", "NOODLE", 1, "ESTIMATED", ["MILK", "WHEAT"]),
+    meal(2, "[시험] 크림 파스타 600g", "NOODLE", contains=["MILK", "WHEAT"]),
     meal(3, "[시험] 리코타 샐러드", "SALAD", contains=["MILK"]),
     meal(4, "[시험] 월남쌈 밀키트 (2인분)", "KIT", 2, contains=["SHRIMP"]),
-    meal(5, "[시험] 소고기 미역국 500g", "SOUP", 1, "ESTIMATED", ["BEEF"]),
+    meal(5, "[시험] 소고기 미역국 500g", "SOUP", contains=["BEEF"]),
     meal(6, "[시험] 새우볶음밥 2개입", "RICE", contains=["SHRIMP"]),
     meal(7, "[시험] 해장국 1인분", "SOUP", 1, contains=["BEEF"]),
     meal(8, "[시험] 모둠 덮밥", "RICE", allergensKnown=False),
@@ -48,6 +49,9 @@ MEALS = [
     meal(10, "[시험] 붕어빵 2종 (택1)", "SWEET", autoPick=False, hasOptions=True),
     meal(11, "[시험] 생크림 케이크", "SWEET", autoPick=False, contains=["MILK", "EGG", "WHEAT"]),
     meal(12, "[시험] 식물성 콩 볶음밥", "RICE", allergensKnown=False),
+    meal(13, "[시험] 반반닭강정", "SNACK", autoPick=False),
+    meal(14, "[시험] 초코스틱 만들기세트", "SWEET", autoPick=False, contains=["MILK"]),
+    meal(15, "[시험] 쌀 가래떡 500g", "SWEET", autoPick=False),
 ]
 PRICES = {row["productId"]: 10000 for row in MEALS} | {"9003": 4000}
 
@@ -126,6 +130,19 @@ def test_the_situation_chooses_four_different_products():
     assert chosen(situation="화이트데이") == ["생크림 케이크"]
 
 
+def test_the_ready_meals_decided_for_a_situation_come_first():
+    # 닭강정 is no 강정 for a day of sweets, but it is what to eat with a match.
+    assert chosen(situation="빼빼로데이 홈베이킹")[:2] == ["초코스틱 만들기", "쌀 가래떡"]
+    assert "반반닭강정" not in chosen(situation="빼빼로데이 홈베이킹")
+    assert chosen(situation="경기 응원")[0] == "반반닭강정"
+    labels = {row.label for row in SITUATIONS}
+    assert set(READY_FIRST) <= labels
+    # 요리모드 keeps its own dishes.
+    chuseok = find_situation("추석")
+    assert chuseok.menus_for("COOK") == chuseok.menus
+    assert chuseok.menus_for("PREPARED")[0] == ("송편",)
+
+
 def test_requested_dishes_are_never_replaced():
     assert chosen(dishes=["파스타"]) == ["크림 파스타"]
     assert chosen(dishes=["파스타", "미역국"]) == ["크림 파스타+소고기 미역국"]
@@ -171,7 +188,7 @@ def test_what_catalog_says_now_decides():
 
 
 def test_products_within_the_budget_come_first():
-    assert "함박스테이크" in chosen(budget={"type": "UNDER_20000", "amountKrw": 20000})
+    assert "함박스테이크" in chosen(budget={"type": "CUSTOM", "amountKrw": 10000})
     assert chosen(budget={"type": "CUSTOM", "amountKrw": 5000}) == ["리코타 샐러드"]
     assert len(chosen(budget={"type": "CUSTOM", "amountKrw": 1000})) == 4
 
@@ -188,18 +205,18 @@ def test_catalog_is_asked_twice_at_most():
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize(("ids", "headcount", "expected"), [
-    (["9001"], 5, {"9001": (3, "CALCULATED")}),  # two servings each
-    (["9002"], 3, {"9002": (3, "ESTIMATED_WEIGHT")}),
-    (["9003"], 4, {"9003": (1, "ONE_SALES_UNIT_UNCONVERTED")}),
-    (["9001", "9005"], 4, {"9001": (2, "CALCULATED"), "9005": (4, "ESTIMATED_WEIGHT")}),
+@pytest.mark.parametrize(("ids", "headcount"), [
+    (["9001"], 1), (["9001"], 12), (["9003"], 4), (["9001", "9005"], 4),
 ])
-def test_the_number_of_packages(ids, headcount, expected):
+def test_one_package_whatever_the_headcount(ids, headcount):
     data = GenerationData(Source.model_validate(ready_source()))
-    built = data.build(SimpleNamespace(type="DEFAULT", meals=ids), asked(), "PREPARED")
+    asked_for = asked(headcount=headcount)
+    built = data.build(SimpleNamespace(type="DEFAULT", meals=ids), asked_for, "PREPARED")
     request = parse_calculation_input({
         "requestId": "r", "eventCardId": "c", "headcount": headcount, "pantrySemanticIds": [],
-        **{key: built[key] for key in ("catalogVersion", "recipe", "packageSpecs", "avoid")},
+        **{key: built[key] for key in (
+            "catalogVersion", "recipe", "packageSpecs", "avoid", "quantityPolicy",
+        )},
     })
 
     async def run():
@@ -210,10 +227,10 @@ def test_the_number_of_packages(ids, headcount, expected):
 
     result = asyncio.run(run())
     assert result["status"] == "SUCCEEDED", result
-    assert {
-        row["productId"]: (row["quantity"], row["quantityBasis"]) for row in result["items"]
-    } == expected
-    assert result["totalAmount"] == sum(PRICES[id_] * n for id_, (n, _) in expected.items())
+    assert {row["productId"]: (row["quantity"], row["quantityBasis"]) for row in result["items"]} == {
+        id_: (1, "ONE_SALES_UNIT_UNCONVERTED") for id_ in ids
+    }
+    assert result["totalAmount"] == sum(PRICES[id_] for id_ in ids)
 
 
 def test_a_card_whose_product_left_the_file_cannot_be_built():
@@ -286,15 +303,14 @@ def test_from_the_cards_to_the_combination(prepared):
     ]
     assert cards[0]["title"].endswith("· [시험] 함박스테이크")
     assert [card["description"] for card in cards] == [
-        "간편식 · 2인분 상품 2개로 4인분 준비", "간편식 · 무게로 어림해 4인분에 4개",
-        "델리 · 1개 구성", "밀키트 · 2인분 상품 2개로 4인분 준비",
+        "간편식 · 2인분 상품 1개", "간편식 · 상품 1개", "델리 · 상품 1개", "밀키트 · 2인분 상품 1개",
     ]
     with sessions() as db:
         assert [Card.model_validate(card).meals for card in db.get(CardRun, job_id).cards] == [
             ("9001",), ("9002",), ("9003",), ("9004",),
         ]
     candidates = generation_sources.create_candidates(client.app.state.settings)
-    for card, amount in zip(cards, (20000, 40000, 4000, 20000), strict=True):
+    for card, amount in zip(cards, (10000, 10000, 4000, 10000), strict=True):
         accepted = accept(client, path, card["eventCardId"])
         assert accepted.status_code == 202, accepted.text
         event = snapshot_of(sessions, accepted)["eventContext"]

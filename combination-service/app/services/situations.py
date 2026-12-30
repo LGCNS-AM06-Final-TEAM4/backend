@@ -24,15 +24,18 @@ class Situation(NamedTuple):
     dishes_per_card: int = 1
     # A day for sweets: a meal is no answer to it, as for the baking rows.
     sweets: bool = False
-    # Endings of product names for ready meals, where they differ from the dishes to cook.
-    ready_menus: tuple[tuple[str, ...], ...] = ()
 
     @property
     def baking(self) -> bool:
         return self.sweets or "베이킹" in self.label
 
     def menus_for(self, mode):
-        return self.ready_menus if mode == "PREPARED" and self.ready_menus else self.menus
+        if mode != "PREPARED":
+            return self.menus
+        first = READY_FIRST.get(self.label, ())
+        named = {word for menu in first for word in menu}
+        rest = (tuple(word for word in menu if word not in named) for menu in self.menus)
+        return (*first, *filter(None, rest))
 
 
 def both(first, second):
@@ -128,6 +131,38 @@ VALENTINE = "[발밸][렌런]타인"
 WHITE_DAY = r"화이트\s*데이"
 SWEET_GIFT = (("쿠키",), CAKE, ("타르트",), ("스콘", "머핀"), *(menu for menu in NO_OVEN if "빵" not in menu))
 
+# Ready meals that go before the dishes above them in the table, as endings of product names. From the
+# expected ready meals of the situation review (prepared_menu_hints), where a product is on sale.
+RIBS = ("폭립", "백립")
+READY_FIRST = {
+    "크리스마스": (("스테이크",), ("감바스",)),
+    "빼빼로데이 홈베이킹": (("초코스틱만들기",), ("가래떡",)),
+    "어버이날": (("갈비찜",), ("삼계탕",)),
+    "수능": (("전복죽",), ("장조림",)),
+    "신학기": (("돈까스",), ("핫도그",)),
+    "추석": (("송편",),),
+    "설날": (("떡국", "떡만두국"), ("왕만두",)),
+    "연말 모임": (("감바스",), RIBS),
+    "집들이": (RIBS, ("밀푀유나베", "밀푀유나베&칼국수")),
+    "백패킹": (("비빔밥",),),
+    "별 보기": (("호빵", "찐빵"),),
+    "계곡 물놀이": (("삼계탕",),),
+    "스키장": (("어묵탕",), ("돈까스",)),
+    "서핑": (("스테이크",),),
+    "복날": (("삼계탕",), ("추어탕",), ("갈비탕",)),
+    "감기": (("전복죽",), ("야채죽",)),
+    "장염 회복": (("야채죽",),),
+    "아이 도시락": (("유부초밥",), ("돈까스",)),
+    "시험기간": (("핫도그",),),
+    "영화 보기": (("핫도그",),),
+    "보드게임 모임": (("닭강정", "치킨"), ("떡볶이",), ("핫도그",), ("붕어빵",)),
+    "경기 응원": (("닭강정", "치킨"),),
+    "독서모임": (("마들렌",),),
+    "겨울 간식": (("붕어빵",), ("호빵", "찐빵"), ("어묵탕",)),
+    "저염식": (("샐러드",),),
+    "가족모임": (("동태전",),),
+}
+
 # The first match wins. "생일" comes before "홈파티", and a drink "at a birthday yesterday" is a hangover.
 SITUATIONS = (
     Situation(
@@ -222,7 +257,6 @@ SITUATIONS = (
     Situation(
         "추석", r"추석|한가위",
         (("잡채",), ("갈비찜",), PANCAKE, ("송편", "나물"), ("탕국",), ("산적", "육전"), ("불고기",)),
-        ready_menus=(("송편",), ("잡채",), ("갈비찜",), PANCAKE, ("산적", "육전"), ("나물",)),
     ),
     Situation(
         "설날", r"설날|구정|새해|설\s*(?:명절|연휴|음식|상차림)",
@@ -435,7 +469,6 @@ SITUATIONS = (
     Situation(
         "겨울 간식", r"겨울\s*간식|붕어빵|호빵|군고구마",
         (("어묵탕",), ("호떡",), ("고구마맛탕",), ("팥죽",)),
-        ready_menus=(("붕어빵",), ("호빵", "찐빵"), ("호떡",), ("어묵탕",), ("팥죽",)),
     ),
     Situation(
         "제철 해산물", r"제철\s*(?:해산물|수산물|생선)|전어|(?<![가-힣])대하(?=\s*(?:구이|철|축제|를|랑|$))",
