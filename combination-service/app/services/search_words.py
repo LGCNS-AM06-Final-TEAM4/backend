@@ -7,13 +7,15 @@ ingredients (ingredient_synonyms.json) is not used: there "흰밥" is "밥", whi
 
 import re
 import unicodedata
-from itertools import product
+from itertools import islice, product
 
 MAX_TERMS = 6  # searches of Catalog for one keyword
+_MAX_MIXES = 50  # mixes looked at for one keyword; every known word in it multiplies them
 
 # (words in product names, words only understood when typed).
 # A typed-only word has no product of ours, or finds other food: "포도주" is in "포도주스".
-# Only words for the same food. Not "스파게티" and "파스타", nor "명태" and "코다리".
+# Only words for the same food. Not "스파게티" and "파스타", nor "명태" and "코다리". "요구르트" is mostly a
+# drink and "요거트" mostly eaten with a spoon, so only their Greek and drinking kinds are together.
 _WORDS = (
     # Meat, fish and eggs
     ("달걀 계란", ""), ("소고기 쇠고기", ""), ("돼지고기", "돈육"), ("갈비살 갈빗살", ""), ("la갈비", "엘에이갈비"),
@@ -37,7 +39,9 @@ _WORDS = (
     ("사탕 캔디", ""), ("샤베트", "셔벗 셔베트"), ("잼", "쨈"), ("시리얼 씨리얼", ""), ("그래놀라", "그라놀라"),
     ("뮤즐리", "뮤슬리"), ("콘푸레이크 콘후레이크", "콘플레이크 콘프레이크"),
     # Dairy and drinks
-    ("요거트 요구르트", ""), ("치즈~슬라이스 슬라이스~치즈", "슬라이스치즈"), ("모짜렐라", "모차렐라"), ("체다", "체더"), ("까망베르", "카망베르"),
+    ("그릭요거트 그릭~요거트 그릭~요구르트", "그릭요구르트"),
+    ("드링킹~요구르트 드링킹~요거트 드링크~요거트 마시는~요거트", "마시는~요구르트 드링크~요구르트 드링킹요구르트 마시는요구르트"),
+    ("치즈~슬라이스 슬라이스~치즈", "슬라이스치즈"), ("모짜렐라", "모차렐라"), ("체다", "체더"), ("까망베르", "카망베르"),
     ("파르미지아노 파마산", "파르메산"), ("마스카포네", "마스카르포네"), ("쉐이크", "셰이크"), ("라떼", "라테"),
     ("주스 쥬스", ""), ("탄산수", "스파클링워터 스파클링~워터 소다워터 소다~워터 셀처워터 셀처~워터"), ("레몬에이드", "레모네이드"),
     ("콤부차", "콤부챠 꼼부차"), ("커피믹스 믹스커피", ""), ("콜드브루 더치커피", "콜드브류"), ("와인", "포도주"),
@@ -65,7 +69,7 @@ _LAST_WORDS = (
     "닭갈비 닭죽 당면 덮밥 돈까스 두부 두유 떡볶이 또띠아 라떼 마늘 막창 만두 말랭이 메추리알 멸치 무침 물만두 "
     "미역 믹스 밀가루 밀크 배추김치 버섯 버터 볶음 볶음밥 불고기 비니거 사골곰탕 사이다 삼겹살 새우 샐러드 선물세트 "
     "설렁탕 세트 소금 소스 소시지 수제비 순대 쉐이크 스테이크 스톡 스틱 스프 시럽 식빵 식혜 쌀국수 쌈장 아몬드 "
-    "안심살 액젓 어묵 오리 오일 오징어 올리고당 올리브 와인 왕만두 요거트 우동 우유 워터 유부초밥 유산균 육수 음료 "
+    "안심살 액젓 어묵 오리 오일 오징어 올리고당 올리브 와인 왕만두 요거트 요구르트 우동 우유 워터 유부초밥 유산균 육수 음료 "
     "잡채 장아찌 장조림 젤리 주스 진액 짬뽕 찌개 참치 초콜릿 치즈 치즈케이크 치킨 카레 칼국수 캔디 커피 케이크 "
     "콜라 콩가루 콩물 쿠키 크래커 크림 타르트 토마토 트러플 파스타 페스토 프로틴 피자"
 )
@@ -84,8 +88,13 @@ for _named, _typed in _WORDS:
     for _word in [*_found, *(word.replace("~", " ") for word in _typed.split())]:
         _NAMES[_word] = tuple(name for name in _found if name != _word)
         _USUAL[_word] = _found[0]
-# A word is recognised at the start or the end of a written word: "딸기쨈", not "복숭아구미".
-_ANY = "|".join(sorted(map(re.escape, _NAMES), key=len, reverse=True))
+# A word is recognised at the start or the end of a written word: "딸기쨈", not "복숭아구미". After a
+# typed-only word only a last word may follow: "모차렐라치즈", not "포도주" in "포도주스".
+_TYPED = {word.replace("~", " ") for _, typed in _WORDS for word in typed.split()}
+_REST = rf"(?=(?:{'|'.join([*_LAST_WORDS.split(), *_SHORT_LAST_WORDS.split()])})?(?!\S))"
+_ANY = "|".join(
+    re.escape(word) + (_REST if word in _TYPED else "") for word in sorted(_NAMES, key=len, reverse=True)
+)
 _PATTERN = re.compile(rf"(?<!\S)(?:{_ANY})|(?:{_ANY})(?!\S)")
 _LAST = "|".join(sorted(_LAST_WORDS.split(), key=len, reverse=True))
 _SPLIT = re.compile(rf"^(\S{{2,}}?|닭)({_LAST})$|^(\S{{3,}})({'|'.join(_SHORT_LAST_WORDS.split())})$")
@@ -99,7 +108,8 @@ def _spellings(text: str) -> list[str]:
         end = match.end()
     parts.append((text[end:],))
     usual = [_USUAL.get(words[0], words[0]) for words in parts]
-    return list(dict.fromkeys([text, "".join(usual), *("".join(choice) for choice in product(*parts))]))
+    mixes = ("".join(choice) for choice in islice(product(*parts), _MAX_MIXES))
+    return list(dict.fromkeys([text, "".join(usual), *mixes]))
 
 
 def _spacings(text: str) -> list[str]:
@@ -117,9 +127,9 @@ def search_terms(keyword: str) -> list[str]:
     """
     spellings = _spellings(search_text(keyword))
     terms = [keyword]
-    common, others = spellings[:2], spellings[2:]
-    for term in [*common, *(x for text in common for x in _spacings(text)),
-                 *others, *(x for text in others for x in _spacings(text))]:
+    for term in [*spellings, *(spaced for text in spellings for spaced in _spacings(text))]:
         if not any(search_text(earlier) in term for earlier in terms):
             terms.append(term)
-    return terms[:MAX_TERMS]
+        if len(terms) == MAX_TERMS:
+            break
+    return terms

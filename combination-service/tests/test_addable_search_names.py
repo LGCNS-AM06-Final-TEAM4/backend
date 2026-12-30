@@ -1,9 +1,12 @@
 """CMB-015 finds a product whichever way its food is written."""
 
+from itertools import product as mixes
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.services import search_words
 from app.services.edit_catalog import _encode_cursor
 from app.services.search_words import _WORDS, MAX_TERMS, search_terms, search_text
 from tests.test_combination_items import make_shop, product
@@ -109,10 +112,40 @@ def test_wrong_term_in_the_cursor_is_refused(shop, term):
     ("닭가슴살", ["닭가슴살", "닭 가슴살"]),
     ("Sparkling", ["Sparkling"]),
     ("흰밥", ["흰밥", "쌀밥"]),  # not "밥", which is in "김밥"
-    ("비빔면", ["비빔면"]), ("멜라테닌", ["멜라테닌"]), ("아구르", ["아구르", "아귀르"]), ("파스타", ["파스타"]),
+    ("비빔면", ["비빔면"]), ("멜라테닌", ["멜라테닌"]), ("아구르", ["아구르"]), ("파스타", ["파스타"]),
 ])
 def test_terms_of_a_keyword(keyword, expected):
     assert search_terms(keyword) == expected
+
+
+@pytest.mark.parametrize(("keyword", "found", "not_found"), [
+    ("요구르트", [], "요거트"), ("요거트", [], "요구르트"), ("딸기 요구르트", [], "요거트"),
+    ("그릭 요구르트", ["그릭 요거트", "그릭요거트"], None),
+    ("마시는 요구르트", ["드링킹 요거트", "드링크 요거트", "마시는 요거트", "드링킹 요구르트"], None),
+])
+def test_only_the_same_kind_of_yogurt_is_searched(keyword, found, not_found):
+    terms = search_terms(keyword)
+    assert set(found) <= set(terms)
+    assert not_found is None or not any(not_found in term for term in terms)
+
+
+def test_a_typed_only_word_is_not_recognised_inside_another_word():
+    assert not any("와인" in term for term in search_terms("포도주스"))
+    assert "와인" in search_terms("포도주")
+    assert "모짜렐라치즈" in search_terms("모차렐라치즈")
+
+
+def test_a_keyword_with_many_known_words_stays_cheap(monkeypatch):
+    made = []
+
+    def counted(*parts):
+        for choice in mixes(*parts):
+            made.append(choice)
+            yield choice
+
+    monkeypatch.setattr(search_words, "product", counted)
+    assert len(search_terms("돈까스 " * 200)) <= MAX_TERMS
+    assert len(made) <= 50
 
 
 def test_the_most_common_spelling_is_tried_before_the_limit():
