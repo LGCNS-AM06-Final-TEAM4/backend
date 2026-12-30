@@ -11,6 +11,7 @@ import com.yorijori.community.dto.FeedSearchResponse;
 import com.yorijori.community.dto.FeedSort;
 import com.yorijori.community.dto.Headcount;
 import com.yorijori.community.dto.PopularCombinationsResponse;
+import com.yorijori.community.dto.Situation;
 import com.yorijori.community.service.FeedService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -71,6 +72,9 @@ public class FeedController {
             @Parameter(description = "구성 상품의 브랜드 전체 일치")
             @RequestParam(required = false) String brand,
             @RequestParam(defaultValue = "POPULAR") FeedSort sort,
+            @Parameter(description = "PICNIC 소풍, BIRTHDAY 생일, HOME_PARTY 홈파티, CAMPING 캠핑, LATE_NIGHT 야식, "
+                    + "HOUSEWARMING 집들이")
+            @RequestParam(required = false) Situation situation,
             @Parameter(description = "totalAmount 기준. UNDER_10K 1만원 이하, 10K_30K 1만원 초과~3만원, "
                     + "30K_50K 3만원 초과~5만원 미만, OVER_50K 5만원 이상",
                     schema = @Schema(allowableValues = {"UNDER_10K", "10K_30K", "30K_50K", "OVER_50K"}))
@@ -81,7 +85,7 @@ public class FeedController {
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size) {
         return ApiResponse.ok(feedService.search(
-                FeedSearch.of(keyword, hashtag, brand, priceRange, headcount), sort, cursor, size));
+                FeedSearch.of(keyword, hashtag, brand, situation, priceRange, headcount), sort, cursor, size));
     }
 
     @Operation(summary = "API-COM-017 AI 장보기 인기 조합 조회",

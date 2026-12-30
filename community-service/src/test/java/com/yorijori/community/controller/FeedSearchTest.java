@@ -120,12 +120,27 @@ class FeedSearchTest {
             String list = body(mockMvc.perform(get(ApiPaths.FEEDS).param("sort", sort).header("X-User-Id", "viewer")));
             // 빈 값과 공백, #만 있는 값도 조건이 없는 것이다
             String search = body(search("sort", sort, "keyword", " # ", "hashtag", "#", "brand", " ",
-                    "priceRange", "", "headcount", ""));
+                    "situation", "", "priceRange", "", "headcount", ""));
 
             assertThat(JsonPath.<Object>read(search, "$.data.items")).isEqualTo(JsonPath.read(list, "$.data.items"));
             assertThat(JsonPath.<Integer>read(search, "$.data.totalCount")).isEqualTo(5);
             assertThat(JsonPath.<List<String>>read(search, "$.data.relatedHashtags")).isEmpty();
         }
+    }
+
+    @Test
+    void situationMatchesStoredCode() throws Exception {
+        List<String> codes = List.of("PICNIC", "BIRTHDAY", "HOME_PARTY", "CAMPING", "LATE_NIGHT", "HOUSEWARMING");
+        for (String code : codes) {
+            insertPost(code, "제목", 0);
+            jdbc.update("UPDATE post SET situation_code = ? WHERE post_id = ?", code, code);
+        }
+        insertPost("other", "제목", 0);
+
+        for (String code : codes) {
+            assertThat(ids("situation", code)).containsExactly(code);
+        }
+        assertThat(ids()).hasSize(7).contains("other");
     }
 
     // 경계 금액이 한 구간에만 나온다. 품절 상품은 금액에서 뺀다
@@ -197,7 +212,8 @@ class FeedSearchTest {
         List<String> expected = List.of("와인", "치즈", "간식", "디저트", "파티");
         assertThat(related("keyword", "집들이")).isEqualTo(expected);
         assertThat(related("hashtag", "#집들이")).isEqualTo(expected);
-        assertThat(related("keyword", "집들이", "priceRange", "OVER_50K", "headcount", "ONE")).isEqualTo(expected);
+        assertThat(related("keyword", "집들이", "situation", "PICNIC", "priceRange", "OVER_50K",
+                "headcount", "ONE")).isEqualTo(expected);
         assertThat(related("priceRange", "UNDER_10K")).isEmpty();
     }
 
@@ -215,7 +231,7 @@ class FeedSearchTest {
 
     @ParameterizedTest
     @CsvSource({"sort,OLDEST", "size,0", "size,51", "cursor,!!", "priceRange,FROM_10K_TO_30K", "priceRange,CHEAP",
-        "headcount,SIX", "keyword,가나다라마바사아자차가나다라마바사아자차가나다라마바사아자차가"})
+        "headcount,SIX", "situation,PARTY", "situation,picnic", "keyword,가나다라마바사아자차가나다라마바사아자차가나다라마바사아자차가"})
     void invalidParametersAreRejected(String name, String value) throws Exception {
         search(name, value).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));

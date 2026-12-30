@@ -202,6 +202,9 @@ public class PostRepository {
         if (search.brand() != null) {
             where.and(BRAND_MATCHES, Map.of("brand", escapeLike(search.brand())));
         }
+        if (search.situation() != null) {
+            where.and("p.situation_code = :situation", Map.of("situation", search.situation().name()));
+        }
         if (search.headcount() != null) {
             where.and("p.servings BETWEEN :minServings AND :maxServings", Map.of(
                     "minServings", search.headcount().min(), "maxServings", search.headcount().max()));
