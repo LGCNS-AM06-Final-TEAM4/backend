@@ -320,6 +320,22 @@ def test_another_size_is_offered_when_the_first_is_sold_out():
     assert picked(soups, {"9041": 9000, "9042": 5000}, **ask, **cheap) == [["9042"]]
 
 
+def test_the_budget_is_for_all_products_of_a_card():
+    meals = [
+        meal(43, "[시험] 김치찌개", "SOUP"), meal(44, "[시험] 두부 김치찌개", "SOUP"),
+        meal(45, "[시험] 계란말이"), meal(46, "[시험] 치즈 계란말이"),
+    ]
+    prices = {"9043": 18000, "9044": 12000, "9045": 15000, "9046": 12000}
+    ask = {"dishes": ["김치찌개", "계란말이"]}
+    assert picked(meals, prices, **ask)[0] == ["9043", "9045"]
+    cards = picked(meals, prices, **ask, budget={"type": "CUSTOM", "amountKrw": 25000})
+    assert cards == [["9044", "9046"]]
+    cards = picked(meals, prices, **ask, budget={"type": "CUSTOM", "amountKrw": 30000})
+    assert cards == [["9044", "9046"], ["9043", "9046"]]
+    # Over budget is still better than no answer.
+    assert picked(meals, prices, **ask, budget={"type": "CUSTOM", "amountKrw": 20000})
+
+
 def test_what_catalog_says_now_decides():
     first = "함박스테이크"
     sold_out = {"saleStatus": "SOLD_OUT", "soldOut": True}

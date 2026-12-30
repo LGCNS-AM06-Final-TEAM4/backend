@@ -311,7 +311,31 @@ class ReadyMeals:
             special = self._from_menus(menus, meals)
         return [self._for_situation(conditions["situation"], meals, said, plants_only)], special
 
-    def _picks(self, conditions, campaign, said, prices):
+    @staticmethod
+    def _affordable(sets, lists, prices, budget):
+        """The sets of meals within the budget, then others made of meals that no card has yet."""
+        def total(rows):
+            return sum(prices[row.productId] for row in rows)
+
+        sets = [rows for rows in sets if total(rows) <= budget]
+        while len(sets) < len(TYPES):
+            used = {row.productId for rows in sets for row in rows}
+            rows = []
+            for at, meals in enumerate(lists):
+                least = sum(min(prices[row.productId] for row in rest) for rest in lists[at + 1:])
+                fits = [
+                    row for row in meals
+                    if row not in rows and total([*rows, row]) + least <= budget
+                ]
+                if not fits:
+                    return sets
+                rows.append(next((row for row in fits if row.productId not in used), fits[0]))
+            if used.issuperset(row.productId for row in rows):
+                return sets
+            sets.append(rows)
+        return sets
+
+    def _picks(self, conditions, campaign, said, prices, budget=None):
         """At most four different cards. Fewer when fewer meals are left, and never a repeat."""
         lists, special = self._lists(conditions, campaign, said, prices)
         lists, special = [self._distinct(rows) for rows in lists], self._distinct(special)
@@ -325,6 +349,9 @@ class ReadyMeals:
             size = known.dishes_per_card if known else 1
             count = min(len(TYPES), len(lists[0]) // size)
             sets = [lists[0][turn::count][:size] for turn in range(count)]
+            lists = lists * size
+        if budget and len(lists) > 1:
+            sets = self._affordable(sets, lists, prices, budget)
         picks = [Pick(tuple({row.productId: row for row in rows}.values())) for rows in sets]
         shown = {self.dishes[row.productId] for pick in picks[:3] for row in pick.meals}
         extra = next((r for r in special if self.dishes[r.productId] not in shown), None)
@@ -359,7 +386,7 @@ class ReadyMeals:
         within = {key: price for key, price in prices.items() if not budget or price <= budget}
         # Over budget is still better than no answer.
         picks = (
-            self._picks(conditions, campaign, said, within)
+            self._picks(conditions, campaign, said, within, budget)
             or self._picks(conditions, campaign, said, prices)
         )
         return picks, facts
