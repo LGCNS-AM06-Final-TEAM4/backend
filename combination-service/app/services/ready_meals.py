@@ -19,6 +19,7 @@ from app.services.allergens import (
     compact,
     exclusion_codes,
     label_codes,
+    labels_tell,
     normalize_allergy_codes,
     product_has,
     with_covered_foods,
@@ -173,6 +174,8 @@ class ReadyMeals:
         Nothing can be left out of a ready meal and its name does not tell all that is in it. So
         when a food with an allergen label is to be avoided, only labelled meals are offered.
         """
+        if not all(map(labels_tell, conditions["allergens"])):
+            return []  # Nothing tells which meals are free of sesame or kiwi.
         terms, by_label, by_name = self._avoid(conditions)
         plants_only = not PLANT_DIETS.isdisjoint(compact(term) for term in conditions["excludes"])
         labelled_only = bool(by_label or by_name - {"SPICY"} and not plants_only)

@@ -191,6 +191,21 @@ def label_codes(excludes, allergens) -> set[str]:
     return normalize_allergy_codes([*allergens, *gluten])
 
 
+# What Korean labels must declare. Sesame, almonds and any fish but mackerel need not be.
+DECLARED_CODES = frozenset({
+    "EGG", "MILK", "BUCKWHEAT", "PEANUT", "SOY", "SOYBEAN", "WHEAT", "PINE_NUT", "WALNUT", "CRAB",
+    "SHRIMP", "SQUID", "MACKEREL", "SHELLFISH", "OYSTER", "ABALONE", "MUSSEL", "PEACH", "TOMATO",
+    "CHICKEN", "PORK", "BEEF", "SULFITE",
+})
+
+
+def labels_tell(term) -> bool:
+    """Whether a label that does not name this food means that it is not in the product."""
+    key = compact(term).casefold()
+    codes = ALLERGEN_TERM_TO_CODES.get(key) or GROUP_TERM_TO_CODES.get(key) or (key.upper(),)
+    return DECLARED_CODES.issuperset(codes)
+
+
 def exclusion_codes(terms) -> set[str]:
     """Codes for foods the user does not eat, which can be wider than the same word as an allergy."""
     return normalize_allergy_codes(

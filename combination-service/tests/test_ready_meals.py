@@ -282,6 +282,17 @@ def test_a_label_about_the_factory_only_does_not_clear_other_foods():
     assert not left(allergens=["우유"])
 
 
+@pytest.mark.parametrize("allergy", ["참깨", "생선", "해산물", "아몬드", "견과류", "키위", "kiwi"])
+def test_an_allergy_that_no_label_tells_gets_no_card(allergy):
+    """Sesame and most fish need not be declared, so a label without them says nothing."""
+    assert chosen(allergens=[allergy]) == []
+
+
+@pytest.mark.parametrize("allergy", ["새우", "우유", "고등어", "조개류", "땅콩", "아황산류"])
+def test_an_allergy_that_labels_must_declare_still_gets_cards(allergy):
+    assert chosen(allergens=[allergy])
+
+
 def test_what_catalog_says_now_decides():
     first = "함박스테이크"
     sold_out = {"saleStatus": "SOLD_OUT", "soldOut": True}
