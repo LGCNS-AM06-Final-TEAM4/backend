@@ -27,8 +27,12 @@
 PREF-I01은 공통 envelope 없는 JSON과 `Preference-Profile-Version` 헤더를 반환한다.
 `X-Internal-Key`만 전송하고 외부 입력의 사용자 헤더를 전달하지 않는다. 사용자 ID·스키마·
 정책·가중치·준비 상태를 검사한다. 안전 정보 또는 취향 컨텍스트를 확인할 수 없으면
-`503 PREFERENCE_CONTEXT_UNAVAILABLE`로 처리한다. 비동기 작업은 같은 `errorCode`로 실패하며
-부분 결과나 DRAFT를 발행하지 않는다.
+`503 PREFERENCE_CONTEXT_UNAVAILABLE`로 처리한다.
+
+비동기 작업에서 곁들임은 부가 정보다. 취향·Catalog 조회 실패, 시간 초과, 예상 밖 오류가 나면 원인을
+로그에 남기고 곁들임 없이 메인 조합을 저장한다(`SUCCEEDED`, 단계 0만 있음). OpenAI만 실패하면 이미
+검증한 상품을 로컬 문구와 함께 저장하고 `recommendationGeneration.provider`는 `MOCK`(모델 출력이 아님)이다.
+preference의 `preference.home.approved-dictionary`가 비어 있으면 취향 조회가 항상 실패해 곁들임이 나오지 않는다.
 
 취향 조회와 Catalog 조회는 타임아웃·연결 오류·5xx일 때 한 번만 다시 시도한다.
 
@@ -36,6 +40,10 @@ PREF-I01은 공통 envelope 없는 JSON과 `Preference-Profile-Version` 헤더�
 manifest의 `dictionaryVersion`과 비교하고, 알레르기는 `safety.allergens[].dictionaryVersion`을 CAT-I05
 상품의 `safetyMetadataVersion`과 비교한다. 알레르기 버전이 다르거나 없으면 코드를 비교할 수 없으므로
 알레르기가 있는 사용자에게는 그 상품을 제외한다.
+
+문장에서 뺀 음식("비건", "우유 빼고")은 작업의 `avoid`(`allergenCodes`·`terms`·`nameCodes`)를 모두 넘겨
+메인과 같은 `product_has`로 거른다. 간식·음료는 상품 라벨도 `nameCodes`와 비교한다. "초코 과자"처럼
+이름에 우유가 드러나지 않는 상품이 많고, 곁들임은 없어도 되므로 의심되면 뺀다.
 
 CAT-I05의 사전·발행판을 PREF-I01과 맞춘다. `recommendable=true`, 판매 중,
 안전·재료 `COMPLETE`인 간식/음료 부문만 사용한다. 불변 발행판은 worker에서 버전별로 캐시하고,
@@ -53,6 +61,8 @@ LLM에는 선정된 상품 이름·종류·카테고리와 일치한 선호 **�
 | 표현 | 허용되는 근거 |
 | --- | --- |
 | 구매·주문·지난 행동·빈도("지난번에 사셨어요", "자주"), 건강·안전 | 없음. 항상 대체 |
+| 성분이 있거나 없다는 말("우유가 들어 있지 않은", "비건"), 영양·혈당 | 일치한 속성을 "비건 표기 상품"처럼 종류로 부를 때만 |
+| 판매량·인기·후기·가격("가장 많이 팔린") | 없음. 항상 대체 |
 | 용량·수량·보관("6개입이라 넉넉해요", "실온") | 없음. 상품명에 있는 표기만 허용 |
 | 찜("찜하신", "담아 두신") | `찜한 상품` |
 | 취향("선호", "취향", "좋아하시는") | 일치한 속성. 일치하지 않은 상품 속성을 함께 말하면 대체 |
@@ -66,7 +76,10 @@ LLM에는 선정된 상품 이름·종류·카테고리와 일치한 선호 **�
 닉네임은 나중에 바뀔 수 있으며 이 서비스가 갖고 있지도 않으므로, 이름 대신 "회원님"으로 부른다.
 
 선정하지 않은 상품·중복 답·API 오류·거절·미완료·구조 오류는
-`RECOMMENDATION_GENERATION_FAILED`로 실패시킨다.
+`RECOMMENDATION_GENERATION_FAILED`이다. 작업에서는 위와 같이 로컬 문구로 저장하고, 내부 생성 API는 502를 반환한다.
+
+작업의 live 호출은 실패해도 `ai_call_log`에 모델·토큰·지연·상태를 남긴다. 비용은 추천 모델이 조건 추출
+모델과 같을 때만 `EXTRACT_*_USD_PER_MILLION`으로 계산하고, 다르면 비워 둔다. 내부 생성 API는 기록하지 않는다.
 
 `recommendationGeneration`의 optional `preferenceEpoch`, `preferenceRevision`, `catalogVersion`,
 `dictionaryVersion`으로 생성 시점의 근거 판을 추적한다. 문자열 버전·ID를 숫자로 변환하지 않는다.
@@ -105,7 +118,7 @@ AWS 환경변수와 combination → preference 포트 접근을 Terraform에 추
 
 실 서비스 PREF/Catalog/OpenAI, AWS 배포와 PostgreSQL 동시성 검증은 이 로컬 테스트와 구분한다.
 
-2026-12-30 PR 리뷰 반영 후 로컬 검증(Python 3.11.9): 전체 pytest **1,966 통과·43 건너뜀**, subtest 138 통과.
+2026-12-30 PR 리뷰 반영 후 로컬 검증(Python 3.11.9): 전체 pytest **1,997 통과·43 건너뜀**, subtest 138 통과.
 `docker compose config -q`가 `combination`·`all` 프로필에서 통과했다. 아래 나머지는 2026-12-29 확인 결과다.
 변경 Python 파일 Ruff 검사, Node 출력 발행 테스트 7개, 외부 호출 없는 mock 프리뷰가 통과했다.
 `terraform fmt -check -recursive infra/aws` 및 base의 `terraform validate`도 통과했다.
