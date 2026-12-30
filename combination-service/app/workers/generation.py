@@ -26,6 +26,8 @@ async def main():
     settings = get_settings()
     sides = SideSource(settings) if settings.preference_service_url else None
     log.info("Generation worker started candidates=%s", args.candidate_factory)
+    if sides is None:
+        log.warning("PREFERENCE_SERVICE_URL is empty; combinations have no snack or drink recommendations")
     while True:
         try:
             worked = await run_one(repository, candidates, sides)
