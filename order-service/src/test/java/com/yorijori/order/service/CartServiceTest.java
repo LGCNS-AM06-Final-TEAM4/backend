@@ -19,6 +19,7 @@ import com.yorijori.order.repository.PurchasedCombinationRepository;
 import com.yorijori.order.repository.SavedCombinationRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
@@ -37,6 +38,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -57,6 +59,7 @@ class CartServiceTest {
     private PurchasedCombinationRepository purchased;
     private OutboxRepository outbox;
     private ProductLookup products;
+    private ProductSnapshotRepository snapshots;
     private CartSelection selection;
     private CartService service;
 
@@ -69,13 +72,14 @@ class CartServiceTest {
         outbox = mock(OutboxRepository.class);
         products = mock(ProductLookup.class);
         selection = mock(CartSelection.class);
+        snapshots = mock(ProductSnapshotRepository.class);
         TransactionTemplate tx = mock(TransactionTemplate.class);
         when(tx.execute(any())).thenAnswer(inv -> {
             TransactionCallback<?> cb = inv.getArgument(0);
             return cb.doInTransaction(mock(TransactionStatus.class));
         });
         service = new CartService(catalog, mock(CombinationClient.class), mock(CommunityClient.class), repository,
-                mock(ProductSnapshotRepository.class), mock(SavedCombinationRepository.class), purchased, orders,
+                snapshots, mock(SavedCombinationRepository.class), purchased, orders,
                 outbox, products, selection, tx,
                 mock(PlatformTransactionManager.class));
     }
@@ -230,6 +234,29 @@ class CartServiceTest {
         verify(outbox).cartItemsAdded(eq(CART), anyLong(), eq(USER), anyString(), eq("REORDER"), eq(2));
         assertThat(res.title()).isEqualTo("주말 파스타");
         assertThat(res.itemCount()).isEqualTo(2);
+    }
+
+    @Test
+    void 조합_담기는_상품_복사본을_상품_ID_오름차순으로_갱신한다() {
+        // 조합 안 순서(p9, p1, p5)가 아니라 ID 순서로 잠가야 다른 요청과 교착이 나지 않는다
+        when(purchased.find("pc1")).thenReturn(Optional.of(new PurchasedCombinationRepository.PurchasedRow(
+                "pc1", USER, "주말 파스타", "img", 3, null, null, "g1", "FEED", null, "551")));
+        when(purchased.findLines("g1")).thenReturn(List.of(
+                new PurchasedCombinationRepository.LineRow("p9", null, "상품 p9", null, "MAIN", 1, null),
+                new PurchasedCombinationRepository.LineRow("p1", null, "상품 p1", null, "SIDE", 1, null),
+                new PurchasedCombinationRepository.LineRow("p5", null, "상품 p5", null, "SIDE", 1, null)));
+        ProductInfo p1 = product("p1", 1000, 1000, false);
+        ProductInfo p5 = product("p5", 1000, 1000, false);
+        ProductInfo p9 = product("p9", 1000, 1000, false);
+        when(catalog.findMany(anyCollection())).thenReturn(Map.of("p9", p9, "p1", p1, "p5", p5));
+
+        service.addCombination(USER, new CartDto.AddCombinationRequest("PURCHASED_COMBINATION", "pc1", null));
+
+        InOrder order = inOrder(snapshots);
+        order.verify(snapshots).upsert(p1);
+        order.verify(snapshots).upsert(p5);
+        order.verify(snapshots).upsert(p9);
+        order.verifyNoMoreInteractions();
     }
 
     @Test

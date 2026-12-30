@@ -7,14 +7,21 @@ import com.yorijori.order.client.ProductInfo;
 import com.yorijori.order.repository.ProductSnapshotRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -105,5 +112,29 @@ class ProductLookupTest {
 
         assertThat(r.stale()).isTrue();
         assertThat(r.get("p1").amount(2)).isEqualTo(10_000);
+    }
+
+    @Test
+    void 조회할_때_상품_복사본을_상품_ID_오름차순으로_갱신한다() {
+        // 이 두 ID는 HashMap에 넣으면 5059807, 5059790 순서로 나온다. 그 순서로 잠그면 다른 요청과 교착이 날 수 있다
+        TransactionTemplate tx = mock(TransactionTemplate.class);
+        doAnswer(inv -> {
+            Consumer<TransactionStatus> cb = inv.getArgument(0);
+            cb.accept(null);
+            return null;
+        }).when(tx).executeWithoutResult(any());
+        ProductLookup sorting = new ProductLookup(catalog, snapshots, tx, JsonMapper.builder().build());
+        ProductInfo a = new ProductInfo("5059790", null, null, "두부", null, List.of(), 1000, null, null, false, 1L, "v1");
+        ProductInfo b = new ProductInfo("5059807", null, null, "대파", null, List.of(), 2000, null, null, false, 1L, "v1");
+        Map<String, ProductInfo> live = new HashMap<>();
+        live.put(b.productId(), b);
+        live.put(a.productId(), a);
+        when(catalog.findMany(anyCollection())).thenReturn(live);
+
+        sorting.lookup(List.of("5059807", "5059790"));
+
+        InOrder order = inOrder(snapshots);
+        order.verify(snapshots).upsert(a);
+        order.verify(snapshots).upsert(b);
     }
 }
