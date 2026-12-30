@@ -29,7 +29,7 @@
 | `recommendable` | 원천이 추천 불가로 정하지 않았고, 판매 중이고, 판매가가 있으면 true. 상품 데이터의 `project_candidate_eligible` 규칙을 현재 값으로 다시 계산한다 |
 | `departmentId` | `product.department`. 부문 ID가 따로 없어 `34-한우_육우` 같은 원천 값을 준다 |
 | `categoryId`, `homeCategoryId`, `categoryName` | 홈 카테고리 ID와 `category.name` |
-| `subcategoryId` | 항상 null. 소분류 데이터가 없다 |
+| `subcategoryId` | `product.department`와 `category_path` 전체가 같은 줄을 소분류 경로대응표 v1.0(`subcategories.json`)에서 찾는다. 보류한 경로 3개와 표에 없는 경로는 null이고, preference는 그 상품을 취향 카드로 고르지 않는다. 새 분류를 `home-categories.json`에 넣을 때 이 표에도 넣는다 |
 | `attributeIds` | 적재 배치 기록의 `preferenceMatchCandidateIds` 중 사전에서 `match_eligible`인 속성. 기록이 없으면 `product_attribute`에서 고른다 |
 | `productTypeId` | 상품 속성과 배치 기록에서 종류가 `product_type`인 속성. 원본의 `product_type_id`에만 종류가 있는 상품(v2.0.3에서 698개)은 PR 216의 적재 SQL이 그 값을 넣지 않아 null이고, 원본에도 종류가 없는 상품이 10개 있다. preference는 이 값이 없으면 '비싸요'를 받지 못한다 |
 | `safetyInfoStatus` | 상품 검색과 같은 규칙으로 알레르기 정보가 모두 검수됐으면 `COMPLETE`, 아니면 `INCOMPLETE`. 재료는 판단하지 않는다 |
