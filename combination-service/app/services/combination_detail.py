@@ -12,6 +12,7 @@ from app.schemas.combination_detail import (
     DetailContext,
     RecommendedSide,
 )
+from app.services.allergens import normalize_warning_state
 
 
 class DetailAssemblyError(ValueError):
@@ -134,6 +135,9 @@ def assemble_combination_detail(
         if product.discountPrice is None:
             raise DetailAssemblyError("CURRENT_PRICE_UNKNOWN", product_id=product_id)
         quantity = calculated[product_id]["quantity"]
+        warnings, allergy_names = normalize_warning_state(
+            product.warnings, product.allergyNames
+        )
         item = CombinationItem(
             itemId=assignment.itemId,
             productId=product_id,
@@ -145,7 +149,8 @@ def assemble_combination_detail(
             quantity=quantity,
             amount=product.discountPrice * quantity,
             soldOut=product.soldOut,
-            warnings=list(dict.fromkeys(product.warnings)),
+            warnings=warnings,
+            allergyNames=allergy_names,
         )
         if not product.allergyChecked:
             reviews.append(DetailReviewIssue(item.itemId, product_id, "ALLERGY_NOT_VERIFIED"))

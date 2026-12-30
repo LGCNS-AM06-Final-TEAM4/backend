@@ -5,7 +5,11 @@ Recipe generation and item editing share these rules, so both judge a condition 
 
 import re
 import unicodedata
+from collections.abc import Iterable, Mapping, Sequence
 from functools import lru_cache
+from typing import Any, Literal
+
+WarningCode = Literal["ALLERGY", "CANNOT_EAT"]
 
 # Aligns with preference-service OnboardingCatalog.java (ADR-0001-2026-12-18-FINAL)
 # plus common Korean synonyms extracted by shopping_extract.py.
@@ -558,3 +562,244 @@ def product_has(name, linked, terms, codes, labels=()) -> bool:
     return not _linked_codes(linked).isdisjoint(codes) or any(
         in_product_name(each, terms, codes) for each in (name, *linked)
     )
+
+
+ALLERGEN_CODE_TO_NAME: dict[str, str] = {
+    "EGG": "달걀",
+    "MILK": "우유",
+    "GOAT_MILK": "우유",
+    "GOAT_MILK_POWDER": "우유",
+    "SHEEP_MILK": "우유",
+    "SKIM_MILK_POWDER": "우유",
+    "RAW_MILK_UNSPECIFIED": "우유",
+    "WHEAT": "밀",
+    "BUCKWHEAT": "메밀",
+    "SOY": "대두",
+    "SOYBEAN": "대두",
+    "SOY_MILK": "대두",
+    "PEANUT": "땅콩",
+    "WALNUT": "호두",
+    "PINE_NUT": "잣",
+    "SHRIMP": "새우",
+    "CRAB": "게",
+    "CRUSTACEAN": "갑각류",
+    "MACKEREL": "고등어",
+    "FISH": "생선",
+    "OTHER_FISH": "생선",
+    "PEACH": "복숭아",
+    "TOMATO": "토마토",
+    "SESAME": "참깨",
+    "ALMOND": "아몬드",
+    "CASHEW": "캐슈너트",
+    "PISTACHIO": "피스타치오",
+    "HAZELNUT": "헤이즐넛",
+    "MACADAMIA": "마카다미아",
+    "NUTS": "견과류",
+    "CHICKEN": "닭고기",
+    "PORK": "돼지고기",
+    "BEEF": "쇠고기",
+    "OTHER_MEAT": "육류",
+    "SQUID": "오징어",
+    "SHELLFISH": "조개류",
+    "OYSTER": "굴",
+    "ABALONE": "전복",
+    "MUSSEL": "홍합",
+    "MOLLUSC": "연체류",
+    "OTHER_SEAFOOD": "해산물",
+    "SULFITE": "아황산류",
+    "BARLEY": "보리",
+    "HONEY": "꿀",
+    "SPICY": "매운 음식",
+}
+
+_ALLERGEN_CODE_ORDER: dict[str, int] = {
+    code: idx for idx, code in enumerate(ALLERGEN_CODE_TO_NAME)
+}
+_NUTS_EXPANSION = frozenset(ALLERGEN_TERM_TO_CODES["견과류"])
+_SPECIFIC_NUT_WORDS: dict[str, tuple[str, ...]] = {
+    "PEANUT": ("땅콩", "피넛"),
+    "WALNUT": ("호두",),
+    "PINE_NUT": ("잣",),
+    "ALMOND": ("아몬드",),
+    "CASHEW": ("캐슈너트", "캐슈넛"),
+}
+_SHELLFISH_EXPANSION = frozenset(("SHELLFISH", "OYSTER", "ABALONE", "MUSSEL"))
+_SHELLFISH_MEMBER_WORDS: dict[str, tuple[str, ...]] = {
+    "OYSTER": ("굴",),
+    "ABALONE": ("전복",),
+    "MUSSEL": ("홍합",),
+}
+_GENERAL_SHELLFISH_WORDS = (
+    "조개", "패류", "바지락", "꼬막", "가리비", "관자", "소라", "골뱅이", "재첩", "우렁",
+    "해물", "다시팩",
+)
+_CRUSTACEAN_MEMBER_WORDS: dict[str, tuple[str, ...]] = {
+    "SHRIMP": ("새우", "대하", "쉬림프", "슈림프", "감바스", "젓갈", "김치", "해물", "다시팩"),
+    "CRAB": ("게", "크랩", "맛살", "크래미", "해물"),
+}
+
+
+def allergen_display_name(code: str, entry: Mapping[str, Any] | None = None) -> str:
+    """Resolve a canonical Korean display name for an allergen code, with safe fallback."""
+    normalized = code.strip().upper()
+    known = ALLERGEN_CODE_TO_NAME.get(normalized)
+    if known is not None:
+        return known
+    if isinstance(entry, Mapping):
+        for key in ("allergenName", "name"):
+            raw = entry.get(key)
+            if isinstance(raw, str) and raw.strip():
+                return raw.strip()
+    return normalized
+
+
+def normalize_warning_state(
+    warnings: Iterable[str] | None,
+    allergy_names: Iterable[str] | None,
+) -> tuple[list[str], list[str]]:
+    """Deduplicate warnings and allergyNames while keeping them mutually consistent."""
+    clean_warnings = list(dict.fromkeys(warnings or ()))
+    if "ALLERGY" not in clean_warnings:
+        return clean_warnings, []
+    return clean_warnings, list(dict.fromkeys(allergy_names or ()))
+
+
+def _any_word_in_texts(words: Sequence[str], texts: Sequence[str]) -> bool:
+    for text in texts:
+        if not text:
+            continue
+        joined = compact(text)
+        if any(_word_in(word, text, joined) for word in words):
+            return True
+    return False
+
+
+def _collapse_detected_codes(detected: set[str], texts: Sequence[str]) -> set[str]:
+    if not detected:
+        return detected
+    collapsed = set(detected)
+    joined_texts = [compact(text) for text in texts if text]
+
+    if _NUTS_EXPANSION <= collapsed and any("견과" in text for text in joined_texts):
+        collapsed -= _NUTS_EXPANSION
+        collapsed.add("NUTS")
+        for code, words in _SPECIFIC_NUT_WORDS.items():
+            if code in detected and _any_word_in_texts(words, texts):
+                collapsed.add(code)
+
+    if _SHELLFISH_EXPANSION <= collapsed:
+        collapsed -= _SHELLFISH_EXPANSION
+        collapsed.add("SHELLFISH")
+        for code, words in _SHELLFISH_MEMBER_WORDS.items():
+            if code in detected and _any_word_in_texts(words, texts):
+                collapsed.add(code)
+    elif "SHELLFISH" in collapsed and (set(_SHELLFISH_MEMBER_WORDS) & collapsed):
+        has_general = _any_word_in_texts(_GENERAL_SHELLFISH_WORDS, texts)
+        explicit_members = {
+            code for code, words in _SHELLFISH_MEMBER_WORDS.items()
+            if code in collapsed and _any_word_in_texts(words, texts)
+        }
+        if has_general:
+            for code in set(_SHELLFISH_MEMBER_WORDS) & collapsed:
+                if code not in explicit_members:
+                    collapsed.discard(code)
+        elif explicit_members:
+            collapsed.discard("SHELLFISH")
+
+    if {"SHRIMP", "CRAB"} <= collapsed and any("갑각류" in text for text in joined_texts):
+        collapsed -= {"SHRIMP", "CRAB"}
+        collapsed.add("CRUSTACEAN")
+        for code, words in _CRUSTACEAN_MEMBER_WORDS.items():
+            if code in detected and _any_word_in_texts(words, texts):
+                collapsed.add(code)
+
+    return collapsed or set(detected)
+
+
+def evaluate_product_warnings(
+    *,
+    name: str,
+    allergens: Sequence[Mapping[str, Any]] = (),
+    linked_ingredients: Sequence[str] = (),
+    semantic_id: str | None = None,
+    allergies: Iterable[str] = (),
+    exclusions: Iterable[str] = (),
+    attribute_values: Iterable[str] = (),
+) -> tuple[list[WarningCode], list[str]]:
+    """Single source of truth for product warning codes and matched allergy names.
+
+    Derives ``ALLERGY`` directly from ``allergy_names`` so the warning flag and display names can
+    never diverge. Multiple matches are deduplicated in deterministic order.
+    """
+    linked = tuple(i for i in linked_ingredients if isinstance(i, str))
+    active_allergens = [
+        entry
+        for entry in allergens
+        if isinstance(entry, Mapping)
+        and isinstance(entry.get("allergenCode"), str)
+        and entry["allergenCode"].strip()
+        and entry.get("relationType") in (None, "CONTAINS", "MAY_CONTAIN")
+    ]
+    label_code_set = {entry["allergenCode"].strip().upper() for entry in active_allergens}
+
+    allergy_codes = normalize_allergy_codes(allergies)
+    texts = (name, *linked, semantic_id or "")
+
+    raw_names: list[str] = []
+    matched_codes: set[str] = set()
+
+    # 1. Explicit Catalog allergen labels (preserve product declaration order).
+    for entry in active_allergens:
+        code = entry["allergenCode"].strip().upper()
+        if code in allergy_codes:
+            raw_names.append(allergen_display_name(code, entry))
+            matched_codes.add(code)
+
+    # 2. Allergen codes inferred from linked ingredients, product name, or semanticId.
+    detected_codes = _linked_codes(linked) & allergy_codes
+    for text in texts:
+        if text:
+            detected_codes |= _product_codes(text) & allergy_codes
+    detected_codes = _collapse_detected_codes(detected_codes, texts)
+    for code in sorted(
+        detected_codes, key=lambda c: (_ALLERGEN_CODE_ORDER.get(c, len(_ALLERGEN_CODE_ORDER)), c)
+    ):
+        raw_names.append(allergen_display_name(code))
+        matched_codes.add(code)
+
+    # 3. Direct user allergy terms (custom words or explicit terms not covered by codes above).
+    raw_terms = sorted(
+        {
+            term.strip()
+            for term in allergies
+            if isinstance(term, str) and term.strip() and compact(term) not in DIET_WORDS
+        }
+    )
+    for term in raw_terms:
+        compacted = compact(term)
+        if not any(_word_in(compacted, text, compact(text)) for text in texts if text):
+            continue
+        term_codes = normalize_allergy_codes([term])
+        if term_codes and (term_codes & matched_codes):
+            continue
+        display = ALLERGEN_CODE_TO_NAME.get(term.upper(), term) if term.isascii() else term
+        raw_names.append(display)
+        matched_codes |= term_codes
+
+    allergy_names = list(dict.fromkeys(raw_names))
+
+    warnings: list[WarningCode] = []
+    if allergy_names:
+        warnings.append("ALLERGY")
+
+    exclude_codes = exclusion_codes(exclusions)
+    said_exclusions = {compact(term) for term in with_covered_foods(exclusions)} - DIET_WORDS - {""}
+    if (
+        label_code_set & label_codes(exclusions, ())
+        or product_has(name, linked, said_exclusions, exclude_codes, label_code_set)
+        or in_product_name(semantic_id or "", said_exclusions, exclude_codes)
+        or labelled_spicy(attribute_values, exclude_codes)
+    ):
+        warnings.append("CANNOT_EAT")
+
+    return warnings, allergy_names

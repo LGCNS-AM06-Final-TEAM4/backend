@@ -103,6 +103,7 @@ class CurrentProduct(DetailModel):
     saleStatus: Literal["ON_SALE", "SOLD_OUT", "UNKNOWN"]
     soldOut: bool | None
     warnings: list[WarningCode]
+    allergyNames: list[Identifier] = Field(default_factory=list)
     allergyChecked: bool
     categoryId: Identifier | None = None
 
@@ -118,7 +119,10 @@ class CombinationItem(DetailModel):
     quantity: Quantity
     amount: Money
     soldOut: bool
-    warnings: list[WarningCode]
+    warnings: list[WarningCode] = Field(description="알레르기/비선호 경고 코드 목록")
+    allergyNames: list[Identifier] = Field(
+        description="사용자 알레르기 조건과 실제 일치한 원인 알레르기 이름 목록 (일치 없으면 빈 배열)"
+    )
 
 
 class RecommendedSide(SideReason):

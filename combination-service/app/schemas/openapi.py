@@ -221,6 +221,9 @@ class AlternativeCandidate(BaseModel):
     price: int | None = Field(default=None, ge=0, description="정가")
     discountPrice: int | None = Field(default=None, ge=0, description="할인가")
     warnings: list[WarningCode] = Field(description="알레르기/비선호 경고 코드 목록")
+    allergyNames: list[str] = Field(
+        description="사용자 알레르기 조건과 실제 일치한 원인 알레르기 이름 목록 (일치 없으면 빈 배열)"
+    )
     rating: float | None = Field(default=None, description="상품 평점")
     reviewCount: int | None = Field(default=None, ge=0, description="리뷰 수")
     purchasedBefore: bool = Field(description="사용자의 이전 구매 이력 여부")
@@ -244,6 +247,9 @@ class AddableProductItem(BaseModel):
     price: int | None = Field(default=None, ge=0, description="정가")
     discountPrice: int | None = Field(default=None, ge=0, description="할인가")
     warnings: list[WarningCode] = Field(description="알레르기/비선호 경고 코드 목록")
+    allergyNames: list[str] = Field(
+        description="사용자 알레르기 조건과 실제 일치한 원인 알레르기 이름 목록 (일치 없으면 빈 배열)"
+    )
     brand: str | None = Field(default=None, description="브랜드명")
     soldOut: bool = Field(description="품절 여부")
 

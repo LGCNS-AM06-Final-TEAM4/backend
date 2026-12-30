@@ -10,15 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.models.combination import CombinationGenerationCommand
 from app.models.shopping import Shopping
 from app.services.allergens import (
-    DIET_WORDS,
-    compact,
-    exclusion_codes,
-    in_product_name,
-    label_codes,
-    labelled_spicy,
-    normalize_allergy_codes,
-    product_has,
-    with_covered_foods,
+    evaluate_product_warnings,
+    normalize_allergy_codes,  # noqa: F401 - re-exported for callers/tests
 )
 from app.services.combination_editor import CombinationError, owned_combination_snapshot
 
@@ -102,25 +95,22 @@ class Candidate(BaseModel):
 
     def review(self, safety):
         allergies, exclusions = safety
-        allergy_codes, exclude_codes = normalize_allergy_codes(allergies), exclusion_codes(exclusions)
         # Fresh food carries no allergen label, but its linked ingredient says what it is.
         linked = [i.get("name") or "" for i in self.ingredients]
-        codes = {
-            a["allergenCode"].strip().upper()
-            for a in self.allergens
-            if isinstance(a.get("allergenCode"), str)
-            and a["allergenCode"].strip()
-            and a.get("relationType") in (None, "CONTAINS", "MAY_CONTAIN")
-        }
-        warnings = []
-        if codes & allergy_codes or self._named(allergies, allergy_codes, linked, codes):
-            warnings.append("ALLERGY")
-        if codes & label_codes(exclusions, ()) or self._named(with_covered_foods(exclusions), exclude_codes, linked, codes) or labelled_spicy({a.get("value") for a in self.attributes}, exclude_codes):
-            warnings.append("CANNOT_EAT")
+        warnings, allergy_names = evaluate_product_warnings(
+            name=self.name,
+            allergens=self.allergens,
+            linked_ingredients=linked,
+            semantic_id=self.semanticId,
+            allergies=allergies,
+            exclusions=exclusions,
+            attribute_values=[a.get("value") for a in self.attributes],
+        )
         return {
             "productId": self.productId,
             "skuId": None,
             "warnings": warnings,
+            "allergyNames": allergy_names,
             "allergyChecked": False,
             "name": self.name,
             "imageUrl": next(iter(self.imageUrls), None),
@@ -131,17 +121,19 @@ class Candidate(BaseModel):
             "categoryId": self.categoryId,
         }
 
-    def _named(self, terms, codes, linked, labels):
-        said = {compact(term) for term in terms} - DIET_WORDS - {""}
-        return product_has(self.name, linked, said, codes, labels) or in_product_name(
-            self.semanticId or "", said, codes
-        )
-
     def display(self, safety):
         review = self.review(safety)
         return {
             k: review[k]
-            for k in ("productId", "name", "imageUrl", "price", "discountPrice", "warnings")
+            for k in (
+                "productId",
+                "name",
+                "imageUrl",
+                "price",
+                "discountPrice",
+                "warnings",
+                "allergyNames",
+            )
         }
 
 

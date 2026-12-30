@@ -24,6 +24,7 @@ from app.schemas.combination_detail import (
     SliderLevel,
     SnapshotItem,
 )
+from app.services.allergens import normalize_warning_state
 from app.services.card_images import rejected_urls
 from app.services.combination_detail import DetailAssemblyError, assemble_combination_detail
 
@@ -151,6 +152,24 @@ def append_draft_outbox(
     return row
 
 
+def _serialize_product_review(product: CurrentProduct) -> dict:
+    warnings, allergy_names = normalize_warning_state(product.warnings, product.allergyNames)
+    return {
+        "productId": product.productId,
+        "skuId": product.skuId,
+        "warnings": warnings,
+        "allergyNames": allergy_names,
+        "allergyChecked": product.allergyChecked,
+        "name": product.name,
+        "imageUrl": product.imageUrl,
+        "price": product.price,
+        "discountPrice": product.discountPrice,
+        "saleStatus": product.saleStatus,
+        "soldOut": product.soldOut,
+        **({"categoryId": product.categoryId} if product.categoryId is not None else {}),
+    }
+
+
 def store_completed_combination(
     db: Session, owner: str, calculation: dict, context: DetailContext,
     products: list[CurrentProduct],
@@ -187,14 +206,7 @@ def store_completed_combination(
     row = Combination(
         id=context.combinationId, owner=owner, version=context.version,
         calculation=stored_calculation, context=context.model_dump(mode="json"),
-        product_reviews=[{
-            "productId": product.productId, "skuId": product.skuId,
-            "warnings": product.warnings, "allergyChecked": product.allergyChecked,
-            "name": product.name, "imageUrl": product.imageUrl,
-            "price": product.price, "discountPrice": product.discountPrice,
-            "saleStatus": product.saleStatus, "soldOut": product.soldOut,
-            **({"categoryId": product.categoryId} if product.categoryId is not None else {}),
-        } for product in products],
+        product_reviews=[_serialize_product_review(product) for product in products],
     )
     db.add(row)
     db.flush()
@@ -554,7 +566,7 @@ def save_edit(db, row, context, products, calculation):
                                   Combination.version == expected_version)
         .values(context=context.model_dump(mode="json"), version=context.version,
                 calculation=calculation,
-                product_reviews=[p.model_dump(mode="json") for p in products])
+                product_reviews=[_serialize_product_review(p) for p in products])
         .execution_options(synchronize_session=False)
     )
     if changed.rowcount != 1:

@@ -216,6 +216,16 @@ def test_all_responses_non_empty_error_schemas_examples_and_internal_markers(
     assert "ErrorResponse" in schemas
     assert "HTTPValidationError" not in schemas
 
+    # CMB-013/014/015/016/017 and CMB-011 item schemas must expose allergyNames as string arrays.
+    for schema_name in ("CombinationItem", "AlternativeCandidate", "AddableProductItem"):
+        item_schema = schemas[schema_name]
+        assert "allergyNames" in item_schema["properties"], schema_name
+        assert "allergyNames" in item_schema.get("required", []), schema_name
+        allergy_prop = item_schema["properties"]["allergyNames"]
+        assert allergy_prop["type"] == "array", schema_name
+        assert allergy_prop["items"]["type"] == "string", schema_name
+        assert allergy_prop.get("description"), schema_name
+
     # Internal security scheme is declared for internal APIs.
     internal_scheme = openapi_spec["components"]["securitySchemes"]["internalKey"]
     assert internal_scheme["type"] == "apiKey"
@@ -586,12 +596,15 @@ def test_combination_item_endpoints_match_openapi_envelopes(
         assert r013.status_code == 200
         alt = AlternativesEnvelope.model_validate(r013.json())
         assert alt.data.candidates
+        assert all(isinstance(c.allergyNames, list) for c in alt.data.candidates)
 
         # CMB-015 추가 상품 검색
         r015 = client.get(f"{url}/addable-products?keyword=milk&section=SIDE&size=5")
         assert r015.status_code == 200
         addable = AddableProductsEnvelope.model_validate(r015.json())
         assert addable.data.items
+        assert addable.data.items[0].warnings == ["ALLERGY", "CANNOT_EAT"]
+        assert addable.data.items[0].allergyNames == ["우유"]
 
         # CMB-014 상품 교체 (If-Match: 1 -> version 2)
         r014 = client.put(
@@ -602,6 +615,7 @@ def test_combination_item_endpoints_match_openapi_envelopes(
         assert r014.status_code == 200
         replaced = ItemEditEnvelope.model_validate(r014.json())
         assert replaced.data.version == 2
+        assert replaced.data.item.allergyNames == []
 
         # CMB-016 상품 추가 (If-Match: 2 -> version 3)
         r016 = client.post(
@@ -612,6 +626,7 @@ def test_combination_item_endpoints_match_openapi_envelopes(
         assert r016.status_code == 201
         added = ItemEditEnvelope.model_validate(r016.json())
         assert added.data.version == 3
+        assert added.data.item.allergyNames == []
 
         # CMB-017 상품 빼기 (If-Match: 3 -> version 4)
         r017 = client.patch(
@@ -622,6 +637,7 @@ def test_combination_item_endpoints_match_openapi_envelopes(
         assert r017.status_code == 200
         excluded = ItemEditEnvelope.model_validate(r017.json())
         assert excluded.data.version == 4
+        assert excluded.data.item.allergyNames == []
 
 
 

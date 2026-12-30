@@ -162,6 +162,8 @@ async def test_worker_stores_explanations_and_slider_never_calls_sources(
         assert [r.basis for r in detail.sideRecommendations] == ["PREFERENCE", "PAIRING"]
         assert detail.recommendationGeneration.preferenceRevision == "12"
         assert [r.addedAtLevel for r in detail.sideRecommendations] == [1, 2]
+        assert all(review["allergyNames"] == [] for review in row.product_reviews)
+        assert all(r.item.allergyNames == [] for r in detail.sideRecommendations)
         assert detail.sliderLevel == 0 and not detail.sideItems
         assert detail.sliderLevels[0].reasonMessage is None
         assert db.get(CalculatedCombination, row.id).calculation == row.calculation

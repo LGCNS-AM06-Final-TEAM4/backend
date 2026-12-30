@@ -87,8 +87,8 @@ class Recipe(Strict):
 class Ingredient(Strict):
     name: str = ID
     words: list[str]
-    # CAT-I02 returns at most 100 products and has no next page: more could hide the best package.
-    productIds: list[str] = Field(min_length=1, max_length=CatalogCandidateProvider.PAGE_SIZE)
+    # Catalog is asked for all of them in one request.
+    productIds: list[str] = Field(min_length=1, max_length=CatalogCandidateProvider.BATCH_SIZE)
 
 
 class Product(Strict):
@@ -426,7 +426,6 @@ class GenerationData:
             for line in recipe.lines:
                 ingredients.append({
                     "lineId": f"{recipe.recipeId}:{line.lineId}",
-                    # CAT-I02 looks the ingredient up by its reviewed name.
                     "name": self.source.ingredients[line.semanticId].name,
                     "semanticId": line.semanticId,
                     "quantity": line.quantity and format(Decimal(line.quantity) * scale, "f"),
