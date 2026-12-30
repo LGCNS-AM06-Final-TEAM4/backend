@@ -99,3 +99,67 @@ def test_pending_ingredient_and_product_exclusions_are_withheld(preference_body)
     preference_body["safety"]["pendingExclusions"] = [
         {"targetKind": "PRODUCT", "targetId": "snack", "dictionaryVersion": None}]
     assert not PreferenceContext.model_validate(preference_body).allows(candidate)
+
+
+def safety_candidate(allergens, **versions):
+    from types import SimpleNamespace
+    return SimpleNamespace(**{"dictionaryVersion": "dict-1", "catalogVersion": "sample-catalog-v1",
+                              "safetyMetadataVersion": "allergen-dict-1", **versions},
+                           allergenCodes=allergens, ingredientIds=[],
+                           product=SimpleNamespace(productId="snack"))
+
+
+def test_allergens_use_their_own_dictionary_version(preference_body):
+    # Real contract: attribute dictionary and allergen dictionary have different versions.
+    preference_body["safety"]["allergens"] = [
+        {"allergenId": "MILK", "dictionaryVersion": "allergen-dict-1"}]
+    context = PreferenceContext.model_validate(preference_body)
+    assert context.allows(safety_candidate(["EGG"]))
+    assert not context.allows(safety_candidate(["MILK"]))
+    assert not context.allows(safety_candidate(["EGG", "MILK"]))
+    # Codes from another or unknown allergen dictionary cannot be compared, so stay excluded.
+    assert not context.allows(safety_candidate(["EGG"], safetyMetadataVersion="allergen-dict-0"))
+    assert not context.allows(safety_candidate(["EGG"], safetyMetadataVersion=None))
+    assert not context.allows(safety_candidate(["EGG"], dictionaryVersion="old-dict"))
+
+
+def test_allergen_version_does_not_matter_without_allergies(preference_body):
+    context = PreferenceContext.model_validate(preference_body)
+    assert context.allows(safety_candidate(["MILK"], safetyMetadataVersion="allergen-dict-0"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("first", "calls"), [("timeout", 2), (503, 2), (404, 1)])
+async def test_context_read_is_retried_once_for_temporary_failures(preference_body, first, calls):
+    seen = []
+
+    def respond(request):
+        seen.append(request)
+        if len(seen) > 1:
+            return httpx.Response(200, json=preference_body, headers={"Preference-Profile-Version": "1"})
+        if first == "timeout":
+            raise httpx.ReadTimeout("test timeout")
+        return httpx.Response(first)
+
+    async with httpx.AsyncClient(base_url="http://preference", transport=httpx.MockTransport(respond)) as c:
+        if calls == 1:
+            with pytest.raises(CombinationError):
+                await read_context(c, "user-1", "test-key")
+        else:
+            assert (await read_context(c, "user-1", "test-key")).userId == "user-1"
+    assert len(seen) == calls
+
+
+@pytest.mark.asyncio
+async def test_context_read_gives_up_after_two_failures():
+    seen = []
+
+    def respond(request):
+        seen.append(request)
+        raise httpx.ConnectError("test down")
+
+    async with httpx.AsyncClient(base_url="http://preference", transport=httpx.MockTransport(respond)) as c:
+        with pytest.raises(CombinationError) as error:
+            await read_context(c, "user-1", "test-key")
+    assert error.value.code == "PREFERENCE_CONTEXT_UNAVAILABLE"
+    assert len(seen) == 2

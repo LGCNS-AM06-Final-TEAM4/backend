@@ -38,7 +38,8 @@ class SideCandidate(DetailModel):
     allergenCodes: list[Identifier] = Field(default_factory=list, max_length=30)
     attributeLabels: dict[Identifier, Identifier] = Field(default_factory=dict)
     ingredientIds: list[Identifier] = Field(default_factory=list)
-    dictionaryVersion: Identifier | None = None
+    dictionaryVersion: Identifier | None = None  # attribute/ingredient dictionary
+    safetyMetadataVersion: Identifier | None = None  # allergen dictionary, versioned separately
     catalogVersion: Identifier | None = None
 
 

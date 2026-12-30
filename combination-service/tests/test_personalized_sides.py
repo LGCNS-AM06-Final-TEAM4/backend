@@ -76,7 +76,7 @@ async def test_catalog_release_pages_cache_and_current_batch_join(preference_bod
         "productId": "snack", "productVersion": "7", "departmentId": "03-간식",
         "recommendable": True, "saleStatus": "ON_SALE", "safetyInfoStatus": "COMPLETE",
         "ingredientInfoStatus": "COMPLETE", "attributeIds": ["crisp"],
-        "ingredientIds": ["rice"], "allergenIds": [],
+        "ingredientIds": ["rice"], "allergenIds": ["EGG"], "safetyMetadataVersion": "allergen-dict-1",
     }
     product = {
         "productId": "snack", "sourceRevision": "7", "dictionaryVersion": "dict-1",
@@ -105,6 +105,10 @@ async def test_catalog_release_pages_cache_and_current_batch_join(preference_bod
         first = await source.pool(client, context)
         assert first[0].attributeLabels == {"crisp": "바삭"}
         assert context.evidence(first[0])[0] == ["바삭"]
+        for code, allowed in (("MILK", True), ("EGG", False)):
+            preference_body["safety"]["allergens"] = [
+                {"allergenId": code, "dictionaryVersion": "allergen-dict-1"}]
+            assert PreferenceContext.model_validate(preference_body).allows(first[0]) is allowed
         product["sourceRevision"] = "8"
         assert await source.pool(client, context) == []  # changed version cannot inherit evidence
     assert [r.method for r in requests] == ["GET", "GET", "POST", "POST"]

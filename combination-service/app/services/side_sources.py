@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from app.schemas.combination_detail import CurrentProduct
 from app.schemas.combination_generation import RecommendationProfile, SideCandidate
 from app.services.combination_editor import CombinationError
+from app.services.edit_catalog import _send_with_retry
 from app.services.preference_context import load_context
 from app.services.side_recommendations import explain_sides, select_sides
 
@@ -44,8 +45,8 @@ class SideSource:
         if self.version != (version, dictionary):
             rows, cursors, cursor = [], set(), None
             for _ in range(100):  # bounded traversal; never use a truncated release
-                data = envelope(await client.get(
-                    "/internal/v2/catalog/recommendation-snapshot", headers=headers,
+                data = envelope(await _send_with_retry(
+                    client, "GET", "/internal/v2/catalog/recommendation-snapshot", headers,
                     params={"cursor": cursor} if cursor else {"size": 500},
                 ))
                 if (data["status"] != "AVAILABLE" or data["catalogVersion"] != version
@@ -83,8 +84,8 @@ class SideSource:
         if not eligible:
             return []
         by_id = {row["productId"]: row for row in eligible}
-        data = envelope(await client.post("/internal/v1/products/batch", headers=headers,
-                                          json={"productIds": list(by_id)}))
+        data = envelope(await _send_with_retry(client, "POST", "/internal/v1/products/batch", headers,
+                                               json={"productIds": list(by_id)}))
         found = [row["productId"] for row in data["items"]]
         missing = data["notFoundIds"]
         if (len(found + missing) != len(set(found + missing))
@@ -117,6 +118,7 @@ class SideSource:
                 ingredientNames=[i["name"] for i in row["ingredients"]],
                 allergenCodes=frozen["allergenIds"],
                 catalogVersion=version, dictionaryVersion=dictionary,
+                safetyMetadataVersion=frozen["safetyMetadataVersion"],
             ))
         return candidates
 

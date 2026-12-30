@@ -125,7 +125,8 @@ class PreferenceContext(Projection):
         # Pending safety exclusions are also withheld; uncertainty never becomes a reason.
         if not self.compatible(candidate):
             return False
-        if any(a.dictionaryVersion != self.versions.dictionaryVersion for a in self.safety.allergens):
+        # Allergen codes have their own dictionary; it never equals the attribute dictionary.
+        if any(a.dictionaryVersion != candidate.safetyMetadataVersion for a in self.safety.allergens):
             return False
         if {a.allergenId for a in self.safety.allergens} & set(candidate.allergenCodes):
             return False
@@ -140,11 +141,16 @@ class PreferenceContext(Projection):
 
 
 async def read_context(client: httpx.AsyncClient, owner: str, internal_key: str):
+    path = f"/internal/v1/preferences/users/{quote(owner, safe='')}/combination-context"
+    headers = {"X-Internal-Key": internal_key}
     try:
-        response = await client.get(
-            f"/internal/v1/preferences/users/{quote(owner, safe='')}/combination-context",
-            headers={"X-Internal-Key": internal_key},
-        )
+        # A read-only call: retry once on a timeout, connection error or 5xx.
+        try:
+            response = await client.get(path, headers=headers)
+        except httpx.RequestError:
+            response = None
+        if response is None or response.status_code >= 500:
+            response = await client.get(path, headers=headers)
         if response.status_code != 200:
             raise ValueError("context unavailable")
         context = PreferenceContext.model_validate(response.json())
