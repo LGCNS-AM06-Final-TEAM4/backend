@@ -315,7 +315,12 @@ variable "preference_home" {
     dictionary_sha256  = string
     safety_metadata    = string
   })
-  default = null
+  default = {
+    batch_id           = "20261228T051105Z-57bab23b"
+    dictionary_version = "integrated-numeric-v1.1.0"
+    dictionary_sha256  = "a5b810051fdf57c34e97bbe7018ef1b1f764a30c6800f6c5e6926f366132d156"
+    safety_metadata    = "ADR-0001-2026-12-18-FINAL"
+  }
 
   validation {
     condition     = var.preference_home == null || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]*$", var.preference_home.batch_id))
@@ -351,7 +356,10 @@ variable "combination_generation_data" {
     상품 배치가 바뀌면 파일도 새로 만들어 두 값을 함께 바꾼다. 바꾼 뒤 combination을 배포해야 반영된다
   EOT
   type        = object({ key = string, sha256 = string })
-  default     = null
+  default = {
+    key    = "private/combination/generation-data.json"
+    sha256 = "c92a5a121ff042df9128ac56bd5a3f56fda9475dd86e62993efc43e93f8f6202"
+  }
 
   validation {
     condition     = var.combination_generation_data == null || can(regex("^private/combination/[A-Za-z0-9._-]+\\.json$", var.combination_generation_data.key))
@@ -375,7 +383,7 @@ variable "combination_worker_enabled" {
     vCPU · 메모리 · 요금은 그대로지만 컨테이너가 11개에서 12개가 된다.
   EOT
   type        = bool
-  default     = false
+  default     = true
 
   validation {
     condition     = !var.combination_worker_enabled || var.combination_generation_data != null
