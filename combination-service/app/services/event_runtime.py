@@ -104,7 +104,9 @@ def ready_cards(ready, current, snapshot):
     """Cards for ready meals. The picture is the one of the product, so none is ever made."""
     conditions = snapshot.conditions
     campaign = campaign_near(cooking_day(conditions))
-    picks, facts = ready.choose(conditions, campaign and campaign[0], current)
+    picks, facts = ready.choose(
+        conditions, campaign and campaign[0], current, snapshot.utterance
+    )
     if not any(pick.campaign for pick in picks):
         campaign = None
     cards = []

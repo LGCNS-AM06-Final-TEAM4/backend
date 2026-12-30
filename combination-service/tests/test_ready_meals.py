@@ -18,7 +18,7 @@ from app.services.event_runtime import CardRun
 from app.services.generation_data import GenerationData, Source, load_generation_data
 from app.services.job_worker import run_one
 from app.services.ready_meals import CurrentProducts, dish_name
-from app.services.situations import READY_FIRST, SITUATIONS, find_situation
+from app.services.situations import READY_FIRST, READY_SAID, SITUATIONS, find_situation
 from tests.generation_data_sample import VERSION, source
 from tests.test_event_cards import key
 from tests.test_generation_input import accept, flow, snapshot_of  # noqa: F401
@@ -100,10 +100,10 @@ def asked(**conditions):
     }
 
 
-def chosen(campaign=None, changes=None, **conditions):
+def chosen(campaign=None, changes=None, said="", **conditions):
     ready = GenerationData(Source.model_validate(ready_source())).ready
     current = CurrentProducts(settings(), catalog(**(changes or {})))
-    picks, _ = ready.choose(asked(**conditions), campaign, current)
+    picks, _ = ready.choose(asked(**conditions), campaign, current, said)
     return ["+".join(row.dish for row in pick.meals) for pick in picks]
 
 
@@ -136,11 +136,37 @@ def test_the_ready_meals_decided_for_a_situation_come_first():
     assert "반반닭강정" not in chosen(situation="빼빼로데이 홈베이킹")
     assert chosen(situation="경기 응원")[0] == "반반닭강정"
     labels = {row.label for row in SITUATIONS}
-    assert set(READY_FIRST) <= labels
+    assert set(READY_FIRST) | {label for label, _, _ in READY_SAID} <= labels
     # 요리모드 keeps its own dishes.
     chuseok = find_situation("추석")
     assert chuseok.menus_for("COOK") == chuseok.menus
     assert chuseok.menus_for("PREPARED")[0] == ("송편",)
+
+
+@pytest.mark.parametrize(("said", "label", "first"), [
+    ("주말에 글램핑 가", "캠핑", "큐브스테이크"),
+    ("둘이 차박 여행", "캠핑", "볶음밥"),
+    ("글램핑 말고 차박", "캠핑", "볶음밥"),
+    ("가족이랑 캠핑", "캠핑", "바베큐폭립"),
+    ("바다로 놀러 가", "피크닉", "핫도그"),
+    ("한강 피크닉", "피크닉", "유부초밥"),
+    ("자취방 집들이", "집들이", "떡볶이"),
+    ("신혼집 집들이", "집들이", "바베큐폭립"),
+    ("손님 오는데 술안주", "손님맞이", "어묵탕"),
+    ("프로포즈 저녁", "데이트", "큐브스테이크"),
+])
+def test_the_users_words_tell_kinds_of_an_occasion_apart(said, label, first):
+    known = find_situation(said)
+    assert known.label == label  # The name of the situation and 요리모드 do not change.
+    assert known.menus_for("COOK", said) == known.menus
+    assert known.menus_for("PREPARED", said)[0][0] == first
+
+
+def test_the_words_reach_the_choice_of_products():
+    assert chosen(situation="캠핑", said="차박 가")[0] == "새우볶음밥"
+    assert chosen(situation="캠핑", said="글램핑 가")[:2] == ["함박스테이크", "크림 파스타"]
+    # A situation changed on the confirmation screen counts, not the old words.
+    assert chosen(situation="추석", said="글램핑 가")[0] == "수제 송편"
 
 
 def test_requested_dishes_are_never_replaced():

@@ -167,12 +167,12 @@ class ReadyMeals:
         named = [row for row in meals if len(dish) > 1 and dish in self.dishes[row.productId]]
         return self._distinct(self._ending(dish, meals) or named)
 
-    def _for_situation(self, situation, meals):
+    def _for_situation(self, situation, meals, said):
         known = find_situation(situation)
         baking = bool(known and known.baking)
         if baking:  # A meal is no answer to "I want something sweet", nor is 닭강정 to 강정.
             meals = [row for row in meals if row.kind == "SWEET"]
-        rows = self._from_menus(known.menus_for("PREPARED") if known else (), meals)
+        rows = self._from_menus(known.menus_for("PREPARED", said) if known else (), meals)
         if not baking:
             automatic = [row for row in meals if row.autoPick]
             by_kind = [[row for row in automatic if row.kind == kind] for kind in KINDS]
@@ -185,7 +185,7 @@ class ReadyMeals:
             found.setdefault(compact(row.title), row)
         return list(found.values())
 
-    def _lists(self, conditions, campaign, only=None):
+    def _lists(self, conditions, campaign, said, only=None):
         """(meals for each requested dish or for the situation, meals of the 기획전)"""
         meals = [r for r in self._allowed(conditions) if only is None or r.productId in only]
         dishes = dict.fromkeys(compact(dish) for dish in conditions["dishes"])
@@ -196,11 +196,11 @@ class ReadyMeals:
         if campaign and known and known.label in CAMPAIGN_FITS:
             menus = find_situation(campaign).menus_for("PREPARED")
             special = self._distinct(self._from_menus(menus, meals))
-        return [self._for_situation(conditions["situation"], meals)], special
+        return [self._for_situation(conditions["situation"], meals, said)], special
 
-    def _picks(self, conditions, campaign, only):
+    def _picks(self, conditions, campaign, said, only):
         """At most four different cards. Fewer when fewer meals are left, and never a repeat."""
-        lists, special = self._lists(conditions, campaign, only)
+        lists, special = self._lists(conditions, campaign, said, only)
         if not all(lists):  # Never silently drop a dish the user asked for.
             return []
         if len(lists) > 1:
@@ -218,9 +218,12 @@ class ReadyMeals:
             picks.insert(1, Pick((extra,), True))
         return picks[:len(TYPES)]
 
-    def choose(self, conditions, campaign, current):
-        """(picks, {product ID: current facts}). current(ids) asks Catalog."""
-        lists, special = self._lists(conditions, campaign)
+    def choose(self, conditions, campaign, current, said=""):
+        """(picks, {product ID: current facts}). current(ids) asks Catalog.
+
+        `said` is what the user wrote, for the kinds of an occasion the situation does not tell apart.
+        """
+        lists, special = self._lists(conditions, campaign, said)
         order = [row for place in zip_longest(*lists, special) for row in place if row]
         ids = list(dict.fromkeys(row.productId for row in order))[:CatalogCandidateProvider.BATCH_SIZE]
         if not ids:
@@ -243,7 +246,10 @@ class ReadyMeals:
             if not budget or row.selling_price_krw <= budget
         }
         # Over budget is still better than no answer.
-        picks = self._picks(conditions, campaign, within) or self._picks(conditions, campaign, facts)
+        picks = (
+            self._picks(conditions, campaign, said, within)
+            or self._picks(conditions, campaign, said, facts)
+        )
         return picks, facts
 
     def build(self, product_ids, conditions):
