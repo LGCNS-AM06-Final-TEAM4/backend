@@ -7,6 +7,7 @@ import java.util.List;
 /**
  * 추천용 발행판의 상품 한 개.
  *
+ * @param subcategoryId 소분류 경로대응표에 없거나 보류한 경로면 null. preference는 null인 상품을 취향 카드로 고르지 않는다.
  * @param safetyInfoStatus 알레르기 정보가 모두 검수됐으면 COMPLETE. 재료 정보는 ingredientInfoStatus로 따로 알린다.
  * @param allergenIds 들어 있음과 들어 있을 수 있음을 합친 코드. 둘을 구분하려면 allergens를 쓴다.
  */

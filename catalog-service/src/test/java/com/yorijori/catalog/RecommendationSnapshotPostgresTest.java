@@ -10,6 +10,7 @@ import com.yorijori.catalog.repository.RecommendationReleaseRepository;
 import com.yorijori.catalog.repository.RecommendationSourceRepository;
 import com.yorijori.catalog.service.IngredientImporter;
 import com.yorijori.catalog.service.RecommendationPublisher;
+import com.yorijori.catalog.service.SubcategoryMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -148,6 +149,21 @@ class RecommendationSnapshotPostgresTest {
         assertThat(data.get("items").findValuesAsString("safetyInfoStatus"))
                 .containsExactly("COMPLETE", "INCOMPLETE", "INCOMPLETE", "INCOMPLETE");
         assertThat(data.at("/items/2/price/amount").isNull()).isTrue();
+    }
+
+    @Test
+    void subcategoryComesFromTheFullPathAndUnknownPathIsNull() throws Exception {
+        String before = publish().get("catalogVersion").asString();
+        jdbc.execute("""
+                UPDATE catalog.product SET department='11-밀키트', category_path='["밀키트","떡볶이","기타 떡볶이"]' WHERE product_id='001';
+                UPDATE catalog.product SET department='11-밀키트', category_path='["밀키트","떡볶이"]' WHERE product_id='01';
+                UPDATE catalog.product SET category_path='"밀키트"' WHERE product_id='1'""");
+        JsonNode after = publish();
+        assertThat(after.get("catalogVersion").asString()).isNotEqualTo(before);
+        assertThat(after.at("/items/0/subcategoryId").asString()).isEqualTo("sub-0039");
+        for (int i = 1; i < 4; i++) {
+            assertThat(after.at("/items/" + i + "/subcategoryId").isNull()).isTrue();
+        }
     }
 
     @Test
@@ -354,7 +370,7 @@ class RecommendationSnapshotPostgresTest {
 
         // 설정이 꺼져 있으면 검수 기록이 있어도 내보내지 않는다.
         var disabled = new RecommendationPublisher(source, releases, new SearchProperties(null, "allergen-1",
-                Set.of("MILK", "SOY"), false, null, null), JSON);
+                Set.of("MILK", "SOY"), false, null, null), new SubcategoryMapper(JSON), JSON);
         new TransactionTemplate(transactions).executeWithoutResult(status -> disabled.publish());
         assertThat(ingredients(data())).isEqualTo(UNKNOWN);
         assertThat(data().at("/items/0/safetyInfoStatus").asString()).isEqualTo("COMPLETE");

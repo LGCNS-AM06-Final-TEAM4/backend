@@ -36,6 +36,7 @@ public class RecommendationPublisher {
     private final RecommendationSourceRepository source;
     private final RecommendationReleaseRepository releases;
     private final SearchProperties properties;
+    private final SubcategoryMapper subcategories;
     private final JsonMapper json;
 
     /**
@@ -118,7 +119,7 @@ public class RecommendationPublisher {
             var popularity = p.popularityScore() != null && Double.isFinite(p.popularityScore()) ? p.popularityScore() : null;
             return new RecommendationItem(p.productId(), Long.toString(p.sourceRevision()), recommendable(p),
                     SaleStatus.from(p.soldOut()), p.department(), p.categoryId(), p.categoryName(), p.categoryId(),
-                    null, productTypeId.orElse(null), attributeIds, new Price(ProductPrice.won(p.priceKrw()), "KRW"),
+                    subcategories.resolve(p.department(), p.categoryPath()).orElse(null), productTypeId.orElse(null), attributeIds, new Price(ProductPrice.won(p.priceKrw()), "KRW"),
                     popularity, reviewed(found) ? "COMPLETE" : "INCOMPLETE", allergenVersion,
                     ingredients.containsKey(p.productId()) ? "COMPLETE" : "INCOMPLETE",
                     ingredients.getOrDefault(p.productId(), List.of()),
