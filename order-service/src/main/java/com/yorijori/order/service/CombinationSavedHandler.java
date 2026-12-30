@@ -53,6 +53,8 @@ public class CombinationSavedHandler {
      * ⑤ 임시 저장 개수 제한은 없다 (팀 결정, 명세 EVT-005의 5개 문장은 combination 담당이 고칠 예정).
      *    7일 지난 것은 1시간마다 removeExpiredDrafts가 삭제 상태로 바꾼다 (행은 지우지 않음, 팀 명세 ORD-023)
      *    삭제 상태인 임시 저장에 DRAFT가 와도 숨은 채로 구성만 갱신, SAVE가 오면 되살려 저장
+     *    결제한 AI 조합은 임시 저장 탭에 두지 않는다: 결제 때 CheckoutService가 삭제 상태로 바꾸고,
+     *    결제보다 늦게 온 첫 DRAFT는 삭제 상태로 만든다 (저장한 조합은 그대로)
      */
     public void handle(CombinationSavedEvent e) {
         e.validate();
@@ -92,8 +94,14 @@ public class CombinationSavedHandler {
             insertItems(id, e.items());
             if (save) {
                 saved.recordSavedState(List.of(id), stateTime(e));
+                what = "새로 만듦 " + id;
+            } else if (saved.isPurchasedAiCombination(e.userId(), e.combinationId())) {
+                // 결제가 이 DRAFT보다 먼저 끝났으면 임시 저장 탭에 보이지 않게 삭제 상태로 만든다 (결제 시 정리와 같게)
+                saved.markDraftsDeleted(List.of(id));
+                what = "새로 만듦(이미 결제한 조합 → 임시 저장에 안 보임) " + id;
+            } else {
+                what = "새로 만듦 " + id;
             }
-            what = "새로 만듦 " + id;
         } else {
             id = found.get().savedCombinationId();
             saved.lockMany(List.of(id));

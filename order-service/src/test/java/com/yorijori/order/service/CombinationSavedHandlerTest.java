@@ -241,4 +241,40 @@ class CombinationSavedHandlerTest {
 
         verify(saved, never()).findBySourceIncludingDeleted(anyString(), anyString());
     }
+
+    // ---------------------------------------------------------------- 결제한 AI 조합은 임시 저장에 두지 않는다
+
+    @Test
+    void 결제보다_늦게_온_첫_DRAFT는_임시_저장에_보이지_않게_만든다() {
+        when(saved.isPurchasedAiCombination(USER, COMBO)).thenReturn(true);
+
+        handler.handle(event("e-draft-late", "DRAFT", 1, true));
+
+        // 행은 만들어 두어 나중에 SAVE가 오면 되살아나 저장되고, 이후 DRAFT로 다시 생기지 않게 한다
+        verify(saved).insertFromEvent(anyString(), eq(USER), eq(COMBO), anyString(), anyString(), anyString(),
+                anyInt(), any(), eq(1L), eq(false), any(OffsetDateTime.class));
+        verify(saved).markDraftsDeleted(any());
+    }
+
+    @Test
+    void 결제하지_않은_조합의_첫_DRAFT는_임시_저장에_보인다() {
+        when(saved.isPurchasedAiCombination(USER, COMBO)).thenReturn(false);
+
+        handler.handle(event("e-draft-new", "DRAFT", 1, true));
+
+        verify(saved).insertFromEvent(anyString(), eq(USER), eq(COMBO), anyString(), anyString(), anyString(),
+                anyInt(), any(), eq(1L), eq(false), any(OffsetDateTime.class));
+        verify(saved, never()).markDraftsDeleted(any());
+    }
+
+    @Test
+    void 결제한_조합이어도_SAVE는_저장_탭에_만든다() {
+        when(saved.isPurchasedAiCombination(USER, COMBO)).thenReturn(true);
+
+        handler.handle(event("e-save-paid", "SAVE", 1, true));
+
+        verify(saved).insertFromEvent(anyString(), eq(USER), eq(COMBO), anyString(), anyString(), anyString(),
+                anyInt(), any(), eq(1L), eq(true), any(OffsetDateTime.class));
+        verify(saved, never()).markDraftsDeleted(any());
+    }
 }

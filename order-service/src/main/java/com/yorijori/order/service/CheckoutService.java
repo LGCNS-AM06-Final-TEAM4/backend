@@ -273,6 +273,9 @@ public class CheckoutService {
         Map<String, Integer> stockBySku = stockBySku(plan.groups());
 
         return inTx(status -> {
+            // 아래에서 임시 저장을 정리하므로 EVT-005 처리와 겹치지 않게 저장 조합 잠금을 먼저 잡는다.
+            // 순서는 탈퇴 처리(WithdrawalRepository.lockUser)와 같게 저장 조합 → 장바구니 (반대면 교착)
+            saved.lockUser(userId);
             carts.lockCart(cartId, userId);
             if (!stockHeld) {
                 Optional<T> replay = replayIfDone(userId, plan.commandId(), plan.commandType(), plan.requestHash(),
@@ -320,6 +323,14 @@ public class CheckoutService {
                 orders.updateStockStatus(orderId, "NOT_APPLIED", null);
             }
             orders.markPaid(orderId, plan.payable(), paidAt);
+
+            // 결제한 AI 조합은 임시 저장 탭에서 뺀다 (장바구니 결제·바로 구매 모두). 저장한 조합은 그대로
+            List<String> paidAiCombinations = plan.groups().stream()
+                    .filter(g -> AI_COMBINATION.equals(g.kind()))
+                    .map(Group::sourceCombinationId)
+                    .distinct()
+                    .toList();
+            saved.markPurchasedDraftsDeleted(userId, paidAiCombinations);
 
             if (plan.fromCart()) {
                 // 결제한 묶음은 품절 줄까지 통째로 삭제 상태로 (행은 남긴다, 공통 규격 삭제 처리)
