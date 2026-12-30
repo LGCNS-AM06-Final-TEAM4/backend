@@ -11,6 +11,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -108,8 +109,11 @@ public class ProductLookup {
             }
         }
         if (!live.isEmpty()) {
-            Map<String, ProductInfo> toCache = new HashMap<>(live);
-            tx.executeWithoutResult(status -> toCache.values().forEach(snapshots::upsert));
+            // 상품 ID 오름차순으로 갱신한다 (교착 방지, ProductSnapshotRepository 설명 참고)
+            List<ProductInfo> toCache = live.values().stream()
+                    .sorted(Comparator.comparing(ProductInfo::productId))
+                    .toList();
+            tx.executeWithoutResult(status -> toCache.forEach(snapshots::upsert));
         }
         return new Result(shown, stale);
     }

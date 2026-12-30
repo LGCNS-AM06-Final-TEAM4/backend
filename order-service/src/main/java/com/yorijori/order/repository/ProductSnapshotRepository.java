@@ -15,6 +15,10 @@ import java.util.Map;
  * product_snapshot: 상품 서비스 응답의 캐시 (장애 대비).
  * 컬럼 대응: list_price_krw = 정가(price), price_krw = 판매가(할인가가 있으면 할인가).
  * catalog_version·source_revision은 NOT NULL이라 받기 전에는 "unversioned"·0을 넣는다.
+ *
+ * <p>잠금 순서: 아래 INSERT … ON CONFLICT DO UPDATE는 갱신하지 않아도 그 행을 트랜잭션 끝까지 잠근다.
+ * 한 트랜잭션에서 여러 상품을 쓰는 곳(ProductLookup, ProductChangedHandler, CartService 조합 담기)은
+ * 모두 상품 ID 오름차순(String 기본 정렬)으로 쓴다. 순서가 서로 다르면 두 요청이 서로의 행을 기다려 교착이 난다.
  */
 @Repository
 public class ProductSnapshotRepository {
