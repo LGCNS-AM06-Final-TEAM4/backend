@@ -228,16 +228,16 @@ class ReadyMeals:
     def _for_dish(self, dish, meals, bake_for=None):
         """`bake_for`: the situation, when the user wants to bake the dish."""
         if dish in READY_GROUPS:
-            return self._distinct(self._from_menus(READY_GROUPS[dish], meals))
+            return self._from_menus(READY_GROUPS[dish], meals)
         if sweets := SWEETS_OF.fullmatch(dish):
             found = [
                 row for row in meals
                 if row.kind == "SWEET" and sweets[1] in self.dishes[row.productId]
             ]
             if found:
-                return self._distinct(found)
+                return found
         if dish in DISH_GROUPS:
-            return self._distinct(self._from_menus(DISH_GROUPS[dish], meals))
+            return self._from_menus(DISH_GROUPS[dish], meals)
         dish = dish.replace("쇠고기", "소고기")
         if len(dish) > 3 and dish.endswith("요리"):
             dish = dish.removesuffix("요리")
@@ -255,7 +255,7 @@ class ReadyMeals:
             if len(dish) > 1 and dish in (name := self.dishes[row.productId])
             and not (other and other.search(name))
         ]
-        return self._distinct(rows or named)
+        return rows or named
 
     @staticmethod
     def _bakes(known, said):
@@ -280,16 +280,21 @@ class ReadyMeals:
             automatic = [row for row in meals if row.autoPick or plants_only and row.kind != "SWEET"]
             by_kind = [[row for row in automatic if row.kind == kind] for kind in KINDS]
             rows += [row for place in zip_longest(*by_kind) for row in place if row is not None]
-        return self._distinct(rows)
+        return rows
 
-    def _distinct(self, rows):
+    @staticmethod
+    def _distinct(rows):
         found = {}
         for row in rows:
             found.setdefault(compact(row.title), row)
         return list(found.values())
 
     def _lists(self, conditions, campaign, said, only=None):
-        """(meals for each requested dish or for the situation, meals of the 기획전)"""
+        """(meals for each requested dish or for the situation, meals of the 기획전)
+
+        Products of the same name are all in them, as the first one may be sold out. `only`: the
+        products that can be bought, once Catalog has told.
+        """
         meals = [r for r in self._allowed(conditions) if only is None or r.productId in only]
         if WANTS_LIGHT.search(said):
             meals.sort(key=lambda row: not LIGHT.search(compact(row.name)))
@@ -303,12 +308,13 @@ class ReadyMeals:
         plants_only = not PLANT_DIETS.isdisjoint(compact(term) for term in conditions["excludes"])
         if campaign and known and known.label in CAMPAIGN_FITS:
             menus = find_situation(campaign).menus_for("PREPARED")
-            special = self._distinct(self._from_menus(menus, meals))
+            special = self._from_menus(menus, meals)
         return [self._for_situation(conditions["situation"], meals, said, plants_only)], special
 
-    def _picks(self, conditions, campaign, said, only):
+    def _picks(self, conditions, campaign, said, prices):
         """At most four different cards. Fewer when fewer meals are left, and never a repeat."""
-        lists, special = self._lists(conditions, campaign, said, only)
+        lists, special = self._lists(conditions, campaign, said, prices)
+        lists, special = [self._distinct(rows) for rows in lists], self._distinct(special)
         if not all(lists):  # Never silently drop a dish the user asked for.
             return []
         if len(lists) > 1:
@@ -349,14 +355,12 @@ class ReadyMeals:
             if sellable and not avoid_exclusions(row, avoid):
                 facts[row.product_id] = row
         budget = conditions["budget"]["amountKrw"] if conditions.get("budget") else None
-        within = {
-            key for key, row in facts.items()
-            if not budget or row.selling_price_krw <= budget
-        }
+        prices = {key: row.selling_price_krw for key, row in facts.items()}
+        within = {key: price for key, price in prices.items() if not budget or price <= budget}
         # Over budget is still better than no answer.
         picks = (
             self._picks(conditions, campaign, said, within)
-            or self._picks(conditions, campaign, said, facts)
+            or self._picks(conditions, campaign, said, prices)
         )
         return picks, facts
 

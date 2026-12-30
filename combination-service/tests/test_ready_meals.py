@@ -12,7 +12,11 @@ from app.models.generation_job import CalculatedCombination
 from app.services import generation_sources
 from app.services.card_jobs import TYPES, Card
 from app.services.combination_calculator import calculate_combination
-from app.services.combination_catalog import CatalogCandidateProvider, CatalogError
+from app.services.combination_catalog import (
+    CatalogCandidateProvider,
+    CatalogError,
+    CombinationCandidate,
+)
 from app.services.combination_models import parse_calculation_input
 from app.services.event_runtime import CardRun
 from app.services.generation_data import GenerationData, Source, load_generation_data
@@ -226,8 +230,9 @@ def ready_of(meals):
 
 def lists_of(said="", **conditions):
     """The meals in order, before Catalog is asked."""
-    lists, _ = ready_of(MEALS + MORE)._lists(asked(**conditions), None, said)
-    return [[row.dish for row in rows] for rows in lists]
+    ready = ready_of(MEALS + MORE)
+    lists, _ = ready._lists(asked(**conditions), None, said)
+    return [[row.dish for row in ready._distinct(rows)] for rows in lists]
 
 
 @pytest.mark.parametrize(("dish", "found"), [
@@ -291,6 +296,28 @@ def test_an_allergy_that_no_label_tells_gets_no_card(allergy):
 @pytest.mark.parametrize("allergy", ["새우", "우유", "고등어", "조개류", "땅콩", "아황산류"])
 def test_an_allergy_that_labels_must_declare_still_gets_cards(allergy):
     assert chosen(allergens=[allergy])
+
+
+def picked(meals, prices, facts=None, **conditions):
+    """Dishes and product IDs of the cards when Catalog gives these prices, or None: sold out."""
+    def current(ids):
+        return tuple(
+            CombinationCandidate(
+                id_, frozenset(), "SOLD_OUT" if prices[id_] is None else "ON_SALE", prices[id_] is None,
+                prices[id_] or 1000, VERSION, "0", allergen_codes=frozenset(), **(facts or {}).get(id_, {}),
+            ) for id_ in ids
+        )
+    picks, _ = ready_of(meals).choose(asked(**conditions), None, current)
+    return [[row.productId for row in pick.meals] for pick in picks]
+
+
+def test_another_size_is_offered_when_the_first_is_sold_out():
+    soups = [meal(41, "[시험] 미역국 460g", "SOUP"), meal(42, "[시험] 미역국 1kg", "SOUP")]
+    ask = {"dishes": ["미역국"]}
+    assert picked(soups, {"9041": 5000, "9042": 9000}, **ask) == [["9041"]]
+    assert picked(soups, {"9041": None, "9042": 9000}, **ask) == [["9042"]]
+    cheap = {"budget": {"type": "CUSTOM", "amountKrw": 6000}}
+    assert picked(soups, {"9041": 9000, "9042": 5000}, **ask, **cheap) == [["9042"]]
 
 
 def test_what_catalog_says_now_decides():
