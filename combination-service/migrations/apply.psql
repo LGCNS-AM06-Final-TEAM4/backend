@@ -68,4 +68,10 @@ SELECT to_regclass('combination.ai_card_image') IS NULL
 \ir 012_card_image.sql
 \endif
 
+SELECT to_regclass('combination.inbox_event') IS NULL
+    OR to_regclass('combination.product_snapshot') IS NULL AS needs_product_snapshot_inbox \gset
+\if :needs_product_snapshot_inbox
+\ir 013_product_snapshot_inbox.sql
+\endif
+
 SELECT pg_advisory_unlock(hashtext('combination.migrations'));

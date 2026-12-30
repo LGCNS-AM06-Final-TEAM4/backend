@@ -69,6 +69,18 @@ class Settings(BaseSettings):
     event_outbox_stream: str = "combination-events"
     event_outbox_event_type: str = "CombinationSaveRequested"
     event_outbox_poll_seconds: float = 1.0
+    event_consumer_enabled: bool | None = None
+    event_catalog_stream: str = "catalog-events"
+    event_catalog_event_type: str = "ProductChanged"
+    event_consumer_group: str = "combination-service"
+    event_dead_max_len: int = Field(default=1000, ge=1)
+    event_max_attempts: int = Field(default=5, ge=1)
+    event_retry_delay_seconds: float = Field(default=3.0, gt=0)
+    event_claim_idle_ms: int = Field(default=3000, ge=1)
+    event_unknown_hold_seconds: float = Field(default=1800.0, gt=0)
+    event_consumer_block_ms: int = Field(default=1000, ge=1, lt=2000)
+    event_consumer_batch_size: int = Field(default=10, ge=1, le=100)
+    event_ignored_types: str = ""
 
     llm_mode: Literal["mock", "live"] = "mock"
     openai_api_key: str = ""
@@ -174,6 +186,28 @@ class Settings(BaseSettings):
         password = quote(self.db_password, safe="")
         return (
             f"postgresql+psycopg://{user}:{password}@{self.db_host}:{self.db_port}/{self.db_name}"
+        )
+
+    @property
+    def should_start_event_consumer(self) -> bool:
+        if self.event_consumer_enabled is not None:
+            return self.event_consumer_enabled
+        return bool(
+            self.redis_url
+            or self.redis_password
+            or self.redis_ssl
+            or self.redis_host != "localhost"
+            or self.redis_port != 6379
+        )
+
+    @property
+    def event_dead_stream(self) -> str:
+        return f"{self.event_catalog_stream}:{self.event_consumer_group}:dead"
+
+    @property
+    def event_ignored_type_set(self) -> frozenset[str]:
+        return frozenset(
+            part.strip() for part in self.event_ignored_types.split(",") if part.strip()
         )
 
     @property
