@@ -69,13 +69,16 @@ async def test_unfounded_purchase_copy_is_replaced_without_second_call(generatio
 
 @pytest.mark.asyncio
 async def test_catalog_release_pages_cache_and_current_batch_join(preference_body):
+    # Liking a size, pack count or storage type is neither a reason nor a score.
+    preference_body["generalPreference"]["attributeWeights"] += [
+        {"attributeId": key, "weight": "0.9"} for key in ("size", "pack", "keep")]
     context = PreferenceContext.model_validate(preference_body)
     source = SideSource(Settings(_env_file=None, db_password="test", internal_key="test"))
     requests = []
     frozen = {
         "productId": "snack", "productVersion": "7", "departmentId": "03-간식",
         "recommendable": True, "saleStatus": "ON_SALE", "safetyInfoStatus": "COMPLETE",
-        "ingredientInfoStatus": "COMPLETE", "attributeIds": ["crisp"],
+        "ingredientInfoStatus": "COMPLETE", "attributeIds": ["crisp", "size", "pack", "keep"],
         "ingredientIds": ["rice"], "allergenIds": ["EGG"], "safetyMetadataVersion": "allergen-dict-1",
     }
     product = {
@@ -83,8 +86,11 @@ async def test_catalog_release_pages_cache_and_current_batch_join(preference_bod
         "saleStatus": "ON_SALE", "soldOut": False, "categoryId": "snack",
         "categoryPath": ["간식", "비스킷/크래커/샌드"], "name": "쌀 크래커",
         "imageUrls": [], "price": 1000, "discountPrice": 900,
-        "attributes": [{"attributeId": "crisp", "value": "바삭"},
-                       {"attributeId": "invented", "value": "허위 속성"}],
+        "attributes": [{"attributeId": "crisp", "kind": "taste", "value": "바삭"},
+                       {"attributeId": "size", "kind": "volume", "value": "330mL"},
+                       {"attributeId": "pack", "kind": "count", "value": "6개입"},
+                       {"attributeId": "keep", "kind": "storage", "value": "실온"},
+                       {"attributeId": "invented", "kind": "taste", "value": "허위 속성"}],
         "ingredients": [{"name": "쌀"}],
     }
 
@@ -104,7 +110,7 @@ async def test_catalog_release_pages_cache_and_current_batch_join(preference_bod
     async with httpx.AsyncClient(base_url="http://catalog", transport=httpx.MockTransport(respond)) as client:
         first = await source.pool(client, context)
         assert first[0].attributeLabels == {"crisp": "바삭"}
-        assert context.evidence(first[0])[0] == ["바삭"]
+        assert context.evidence(first[0]) == (["바삭"], pytest.approx(0.4 * 8))
         for code, allowed in (("MILK", True), ("EGG", False)):
             preference_body["safety"]["allergens"] = [
                 {"allergenId": code, "dictionaryVersion": "allergen-dict-1"}]
@@ -263,6 +269,10 @@ async def explain_one(generation, monkeypatch, matched, change, *, recipe="가�
     ([], f"좋아하시는 {NAME}, 소풍 도시락에 어울려요."),
     ([WISH], f"찜하신 {NAME}, 선호하시는 맛이에요."),
     ([CRISP], f"선호하시는 바삭한 식감과 단맛의 {NAME}예요."),
+    # Size, pack count and storage are not reasons.
+    ([], f"{NAME}, 소풍에 들고 가기 좋은 용량이에요."),
+    ([CRISP], f"바삭한 식감의 {NAME}, 6개입이라 넉넉해요."),
+    ([WISH], f"찜해 두신 {NAME}, 실온에 두고 드세요."),
     # The reason itself is missing.
     ([], f"{NAME}를 추천해요."),
     ([], "   "),

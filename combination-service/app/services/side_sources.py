@@ -16,6 +16,9 @@ from app.services.edit_catalog import _send_with_retry
 from app.services.preference_context import load_context
 from app.services.side_recommendations import explain_sides, select_sides
 
+# People do not choose a snack by its size, pack count or storage, so these are not tastes.
+PACKAGE_KINDS = {"volume", "count", "storage"}
+
 
 def envelope(response):
     response.raise_for_status()
@@ -102,7 +105,8 @@ class SideSource:
             if not category:
                 continue
             labels = {a["attributeId"]: a["value"] for a in row["attributes"]
-                      if a["attributeId"] in frozen["attributeIds"] and a["value"]}
+                      if a["attributeId"] in frozen["attributeIds"] and a["value"]
+                      and a["kind"] not in PACKAGE_KINDS}
             candidates.append(SideCandidate(
                 product=CurrentProduct(
                     productId=row["productId"], skuId=None, name=row["name"],

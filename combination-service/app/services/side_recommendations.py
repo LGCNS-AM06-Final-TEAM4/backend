@@ -32,6 +32,7 @@ reasonMessage는 상품마다 구체적인 1~2문장으로 작성하세요. 빈 
 속성 이름이 여러 개면 추천 이유로 가장 자연스러운 것을 하나 이상 상품 name과 별도로 쓰세요.
 "찜한 상품"은 "찜해 두신"처럼 쓰고, 이 값이 있을 때만 찜을 말하세요.
 "취향·선호·좋아하시는"은 "찜한 상품"이 아닌 속성 이름이 있을 때, 그 속성에만 쓰세요.
+용량·수량·보관 방법은 추천 이유로 쓰지 마세요. 상품 name에 들어 있을 때만 name 그대로 쓰세요.
 """
 WISH = "찜한 상품"
 # Words that state a fact about the user. Each needs its own kind of evidence. This is a
@@ -43,6 +44,10 @@ NEVER = re.compile(
     r"|검색하|조회하|둘러보|보셨"
     r"|건강|치료|효능|면역|다이어트|알레르기|알러지|알레르겐|안전|안심"
 )
+# The product name may hold a size; the sentence must not use it as a reason.
+PACKAGE = re.compile(
+    r"용량|수량|보관|실온|상온|냉장|냉동|낱개|묶음"
+    r"|[0-9]\s*(?:ml|l|kg|g|개|입|팩|봉|병|캔|구|매)(?![a-z])", re.IGNORECASE)
 WISH_CLAIM = re.compile(r"찜|위시|담아\s?두|담으신|관심\s?상품|눈여겨")
 WISH_STATED = re.compile(r"찜(?:하|한|해|했)")
 TASTE_CLAIM = re.compile(r"취향|선호|입맛|기호(?!식품)|좋아하|좋아해|좋아할|최애")
@@ -91,7 +96,7 @@ def pairing_evidence(candidate: SideCandidate, profile: RecommendationProfile):
             notes.append("식사와 곁들이는 음료")
         if portable and re.search(r"(?:200|250|330|350|500)\s*ml", name, re.IGNORECASE):
             score += 2
-            notes.append("휴대하기 쉬운 용량")
+            notes.append("밖에서 마시기 편한 음료")
     else:
         if leaf in {"스프레드", "과일 잼", "플레이크", "그래놀라", "오트밀/뮤즐리", "간식 시즌 선물세트"}:
             return None
@@ -201,6 +206,8 @@ def _problem(draft, row: dict, payload: dict, other_labels: set[str]) -> str | N
     labels = [term for term in matched if term != WISH]
     if NEVER.search(claims):
         return "unsupported"
+    if PACKAGE.search(claims):
+        return "package"
     if WISH in matched:
         if not WISH_STATED.search(claims):
             return "reason"
