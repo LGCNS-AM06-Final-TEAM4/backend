@@ -211,8 +211,8 @@ Products = Annotated[CatalogProducts | SampleProducts, Depends(current_products)
     response_model=DetailEnvelope,
     summary="CMB-011 조합 상세 조회",
     description=(
-        "생성된 조합의 최신 상품 가격·품절·경고 정보, 슬라이더 단계별 구성, 사이드 추천 이유 및 "
-        "저장 여부(`saved`)를 조회합니다."
+        "생성된 조합의 최신 상품 가격·품절·경고(`warnings`, `allergyNames`) 정보, 슬라이더 단계별 구성, "
+        "사이드 추천 이유 및 저장 여부(`saved`)를 조회합니다."
     ),
     responses={
         401: error_response("인증 필요", "UNAUTHORIZED", "로그인이 필요합니다."),
