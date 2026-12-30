@@ -3,6 +3,7 @@ package com.yorijori.preference.repository;
 import static com.yorijori.preference.domain.CatalogRelease.check;
 import com.yorijori.preference.domain.CatalogRelease;
 import java.util.*;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -16,7 +17,19 @@ public class CatalogReplicaRepository {
     private final JdbcTemplate db;
     private final JsonMapper json;
 
-    public record Applied(String version,String hash,String dictionary) {}
+    /** ingredientRelease가 null이면 유효한 재료판을 확인하지 못한 상태다. */
+    public record Applied(String version,String hash,String dictionary,String ingredientRelease) {
+        public Applied(String version,String hash,String dictionary) { this(version,hash,dictionary,null); }
+    }
+
+    /**
+     * 재료 제약을 저장하는 트랜잭션이 끝날 때까지 적용판 교체를 막는다. 사용자 행을 잠근 뒤에 호출한다.
+     * 교체 쪽도 사용자 행, 적용판 행 순서로 잠가 교착을 피한다.
+     */
+    public void holdCurrent() {
+        db.queryForList("SELECT catalog_version FROM preference.catalog_replica_state WHERE singleton FOR SHARE",
+                String.class);
+    }
 
     public boolean lockCurrent(String version) {
         return !db.queryForList("SELECT catalog_version FROM preference.catalog_replica_state "
@@ -24,8 +37,9 @@ public class CatalogReplicaRepository {
     }
 
     public Optional<Applied> current() {
-        return db.query("SELECT catalog_version,manifest_hash,dictionary_version FROM preference.catalog_replica_state WHERE singleton",
-                (r,i)->new Applied(r.getString(1),r.getString(2).trim(),r.getString(3))).stream().findFirst();
+        return db.query("SELECT catalog_version,manifest_hash,dictionary_version,ingredient_release_version "
+                +"FROM preference.catalog_replica_state WHERE singleton",
+                (r,i)->new Applied(r.getString(1),r.getString(2).trim(),r.getString(3),r.getString(4))).stream().findFirst();
     }
 
     // 늦게 수신한 철회 응답으로 다른 프로세스가 적용한 새 판을 해제하지 않는다.
@@ -35,13 +49,14 @@ public class CatalogReplicaRepository {
     }
 
     // 외부 호출을 마친 후 적용자끼리 직렬화한다. 늦게 도착한 요청은 다음 동기화에서 재검증한다.
+    // remap은 적용판을 바꾸기 직전에 같은 트랜잭션에서 실행한다. 실패하면 상품 사본까지 함께 되돌린다.
     @Transactional
-    public void apply(Optional<Applied> expected, CatalogRelease release, Collection<JsonNode> copies) {
+    public <T> T apply(Optional<Applied> expected, CatalogRelease release, Collection<JsonNode> copies, Supplier<T> remap) {
         db.execute("LOCK TABLE preference.catalog_replica_state IN SHARE ROW EXCLUSIVE MODE");
         check(current().equals(expected),"concurrent publication");
-        if (expected.isEmpty() || !expected.get().dictionary().equals(release.dictionary())) {
-            guardIngredients(release.dictionary());
-        }
+        // 추천판 이름은 manifest 해시라 같은 판의 재료판은 바뀌지 않는다. 컬럼 추가 전에 적용한 판만 NULL에서 채운다.
+        expected.filter(now->now.version().equals(release.version()) && now.ingredientRelease()!=null)
+                .ifPresent(now->check(now.ingredientRelease().equals(release.ingredientRelease()),"ingredient release changed"));
         applyDefinitions(release);
         String items=json.writeValueAsString(release.items());
         db.update("""
@@ -57,26 +72,15 @@ public class CatalogReplicaRepository {
                 SELECT item->>'productId',?,jsonb_array_elements_text(item->'attributeIds')
                 FROM jsonb_array_elements(?::jsonb) item
                 """,release.dictionary(),items);
+        T result=remap.get();
         db.update("""
-                INSERT INTO preference.catalog_replica_state(singleton,catalog_version,dictionary_version,manifest_hash)
-                VALUES(true,?,?,?) ON CONFLICT(singleton) DO UPDATE SET catalog_version=excluded.catalog_version,
-                  dictionary_version=excluded.dictionary_version, manifest_hash=excluded.manifest_hash, applied_at=now()
-                """,release.version(),release.dictionary(),release.hash());
-    }
-
-    // 검수된 대응표 없이 과거 스와이프와 직접 입력의 의미를 새 사전으로 옮기지 않는다.
-    private void guardIngredients(String target) {
-        db.execute("LOCK TABLE preference.user_constraint IN SHARE MODE");
-        boolean affected=Boolean.TRUE.equals(db.queryForObject("""
-                SELECT EXISTS(SELECT 1 FROM preference.user_constraint c
-                  JOIN preference.user_preference u USING(user_id)
-                  LEFT JOIN preference.swipe_action a ON a.action_id=c.source_action_id AND a.user_id=c.user_id
-                    AND a.preference_epoch=c.preference_epoch AND a.action_type='CANNOT_EAT'
-                 WHERE c.status='ACTIVE' AND c.target_type='INGREDIENT'
-                   AND (c.source_type='DIRECT' OR (c.preference_epoch=u.preference_epoch
-                        AND a.dictionary_version IS DISTINCT FROM ?)))
-                """,Boolean.class,target));
-        check(!affected,"ingredient mapping required");
+                INSERT INTO preference.catalog_replica_state(singleton,catalog_version,dictionary_version,manifest_hash,
+                  ingredient_release_version)
+                VALUES(true,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET catalog_version=excluded.catalog_version,
+                  dictionary_version=excluded.dictionary_version, manifest_hash=excluded.manifest_hash,
+                  ingredient_release_version=excluded.ingredient_release_version, applied_at=now()
+                """,release.version(),release.dictionary(),release.hash(),release.ingredientRelease());
+        return result;
     }
 
     private void applyDefinitions(CatalogRelease release) {

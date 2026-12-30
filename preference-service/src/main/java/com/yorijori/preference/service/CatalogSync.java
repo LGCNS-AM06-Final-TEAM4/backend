@@ -25,6 +25,7 @@ public class CatalogSync {
     private final CatalogVerifier verifier;
     private final CatalogReplicaRepository repository;
     private final CatalogIndex index;
+    private final IngredientRemapService ingredients;
     private final JsonMapper json;
 
     @Scheduled(fixedDelayString="${preference.snapshot.interval-ms:60000}",
@@ -88,8 +89,11 @@ public class CatalogSync {
         var confirmed=readSnapshot(version,()->reader.first(version,release.hash()));
         check(unchanged(confirmed,version,release.hash()),"publication changed");
         var matching=release.items().stream().map(item->copies.get(item.get("productId").asString())).toList();
-        repository.apply(expected,release,matching);
+        // 대응표 자체가 잘못되면 전환하지 않는다. 사용자별 미해결은 전환을 막지 않는다.
+        ingredients.verify(expected,release);
+        var remapped=repository.apply(expected,release,matching,()->ingredients.remap(expected,release));
         index.publish(next);
+        log.info("Ingredient constraints remapped: {}",remapped);
         log.info("Catalog recommendation applied: {} products, {} popular candidates",release.items().size(),next.popular().size());
     }
 

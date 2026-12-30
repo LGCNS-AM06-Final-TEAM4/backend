@@ -59,10 +59,10 @@ public class ResetService {
         boolean safetyChanged = !before.equals(after);
 
         resets.invalidateGuides(user);
-        resets.clearBehavior(user, epoch);
+        resets.clearBehavior(user, epoch, after.retainedIngredients());
         if (!resets.cleared(user)) throw new BusinessException(ResetErrorCode.SAVE_FAILED);
         resets.advance(user, safetyChanged);
-        if (safetyChanged) profiles.publishSafety(user, after.codes(), after.ingredients());
+        if (safetyChanged) profiles.publishSafety(user, after.codes(), after.retainedIngredients());
         resets.complete(user, key, hash);
         return ResetResponse.completed(epoch + 1);
     }

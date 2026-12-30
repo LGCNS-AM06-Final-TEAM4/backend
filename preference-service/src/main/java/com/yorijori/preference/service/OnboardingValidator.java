@@ -59,7 +59,8 @@ class OnboardingValidator {
         }
         for (String id : ingredients) {
             var item = catalog.ingredient(id);
-            constraints.put("ingredient:" + id, new OnboardingConstraint("INGREDIENT", id, item.name(), null, null, null));
+            constraints.put("ingredient:" + id, new OnboardingConstraint("INGREDIENT", id, item.name(), null, null,
+                    catalog.ingredientRelease()));
         }
         return List.copyOf(constraints.values());
     }

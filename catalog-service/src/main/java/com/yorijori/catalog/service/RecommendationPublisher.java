@@ -2,6 +2,7 @@ package com.yorijori.catalog.service;
 
 import com.yorijori.catalog.config.SearchProperties;
 import com.yorijori.catalog.domain.ProductPrice;
+import com.yorijori.catalog.domain.ReviewedIngredients;
 import com.yorijori.catalog.domain.SaleStatus;
 import com.yorijori.catalog.domain.SearchProduct.Allergen;
 import com.yorijori.catalog.dto.RecommendationItem;
@@ -58,11 +59,17 @@ public class RecommendationPublisher {
         }
         List<Product> products = source.products();
         Dictionary dictionary = verify(products, allergenVersion);
-        String items = json.writeValueAsString(items(products, dictionary.version(), allergenVersion));
-        String manifest = json.createObjectNode()
+        var ingredients = ingredients(dictionary.version(), products.get(0).catalogVersion());
+        String items = json.writeValueAsString(items(products, dictionary.version(), allergenVersion, ingredients.byProduct()));
+        var manifestNode = json.createObjectNode()
                 .put("dictionaryVersion", dictionary.version()).put("dictionaryContentSha256", dictionary.contentSha256())
                 .put("popularityVersion", products.get(0).catalogVersion()).put("mappingVersion", MAPPING_VERSION)
-                .put("itemCount", products.size()).put("manifestHash", canonicalSha256(items)).toString();
+                .put("itemCount", products.size()).put("manifestHash", canonicalSha256(items));
+        // 확인하지 못하면 null로도 넣지 않는다. 필드가 없으면 받는 쪽은 재료판을 모르는 것으로 처리한다.
+        if (ingredients.releaseVersion() != null) {
+            manifestNode.put("ingredientReleaseVersion", ingredients.releaseVersion());
+        }
+        String manifest = manifestNode.toString();
         String version = RecommendationReleaseRepository.PREFIX + canonicalSha256(manifest).substring(0, 32);
 
         if (current.filter(now -> now.version().equals(version)).isEmpty()) {
@@ -100,10 +107,10 @@ public class RecommendationPublisher {
         }
     }
 
-    private List<RecommendationItem> items(List<Product> products, String dictionaryVersion, String allergenVersion) {
+    private List<RecommendationItem> items(List<Product> products, String dictionaryVersion, String allergenVersion,
+            Map<String, List<String>> ingredients) {
         var definitions = source.attributeDefinitions(dictionaryVersion);
         var attributes = source.attributeIds(dictionaryVersion);
-        var ingredients = ingredients(dictionaryVersion, products.get(0).catalogVersion());
         var allergens = source.allergens();
         return products.stream().map(p -> {
             var own = attributes.getOrDefault(p.productId(), List.of());
@@ -128,15 +135,17 @@ public class RecommendationPublisher {
     }
 
     /** 재료를 확인한 상품만 준다. 설정이 꺼져 있으면 내보내지 않는다. 조합용 후보 조회(API-CAT-I02)와 같은 설정을 쓴다. */
-    private Map<String, List<String>> ingredients(String dictionaryVersion, String catalogVersion) {
+    private ReviewedIngredients ingredients(String dictionaryVersion, String catalogVersion) {
         if (!properties.ingredientDataReady()) {
-            return Map.of();
+            return ReviewedIngredients.unknown(null);
         }
         var reviewed = source.reviewedIngredients(dictionaryVersion, catalogVersion);
         if (reviewed.problem() != null) {
             log.warn("재료를 확인할 수 없는 상품은 INCOMPLETE로 발행합니다. {}", reviewed.problem());
+        } else if (reviewed.releaseVersion() == null) {
+            log.warn("현재 재료 데이터가 적재한 내용과 다르거나 비교할 해시가 없어 재료사전 적재 버전을 빼고 발행합니다.");
         }
-        return reviewed.byProduct();
+        return reviewed;
     }
 
     /**

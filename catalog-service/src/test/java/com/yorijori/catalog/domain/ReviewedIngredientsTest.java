@@ -15,7 +15,7 @@ class ReviewedIngredientsTest {
     private static final Evidence EGG = new Evidence("INGREDIENT_LABEL", "달걀", "r", AT);
 
     private static Release release(String status, int links) {
-        return new Release("ingredient-1", status, "attribute-1", "batch-1", Integer.toString(links));
+        return new Release("ingredient-1", status, "attribute-1", "batch-1", Integer.toString(links), true);
     }
 
     private static Review complete(String productId, String... ingredientIds) {
@@ -35,7 +35,7 @@ class ReviewedIngredientsTest {
         var result = of(List.of(complete("a", "egg"), complete("empty"), new Review("unknown", "INCOMPLETE", null, null, null, null),
                 new Review("noEvidence", "COMPLETE", null, null, null, List.of())),
                 link("a", "egg", EGG), link("unknown", "egg", EGG), link("noRow", "egg", EGG));
-        assertThat(result).isEqualTo(new ReviewedIngredients(Map.of("a", List.of("egg"), "empty", List.of()), null));
+        assertThat(result).isEqualTo(new ReviewedIngredients(Map.of("a", List.of("egg"), "empty", List.of()), null, "ingredient-1"));
     }
 
     @Test
@@ -49,6 +49,7 @@ class ReviewedIngredientsTest {
             var result = of(List.of(complete("a", "egg", "milk"), complete("b", "egg")), link("a", "egg", EGG), bad, link("b", "egg", EGG));
             assertThat(result.byProduct()).as(bad.toString()).isEqualTo(Map.of("b", List.of("egg")));
             assertThat(result.problem()).contains("1개", "[a]");
+            assertThat(result.releaseVersion()).isNull();
         }
     }
 
@@ -80,7 +81,15 @@ class ReviewedIngredientsTest {
             var result = ReviewedIngredients.of(release("PUBLISHED", recorded), List.of(complete("a", "egg")), List.of(link("a", "egg", EGG)));
             assertThat(result.byProduct()).isEmpty();
             assertThat(result.problem()).contains("연결 수");
+            assertThat(result.releaseVersion()).isNull();
         }
+    }
+
+    @Test
+    void changedContentHidesOnlyTheReleaseVersion() {
+        var changed = new Release("ingredient-1", "PUBLISHED", "attribute-1", "batch-1", "1", false);
+        assertThat(ReviewedIngredients.of(changed, List.of(complete("a", "egg")), List.of(link("a", "egg", EGG))))
+                .isEqualTo(new ReviewedIngredients(Map.of("a", List.of("egg")), null, null));
     }
 
     @Test

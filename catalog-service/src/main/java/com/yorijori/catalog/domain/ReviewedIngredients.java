@@ -14,15 +14,21 @@ import java.util.TreeSet;
  *
  * @param byProduct 확인된 상품만 있다. 빈 목록은 사전에 있는 재료가 없음을 확인한 상품이고, 키가 없으면 미확인이다.
  * @param problem 적재 기록이나 연결을 믿을 수 없는 이유. 없으면 null
+ * @param releaseVersion 현재 재료 데이터 전체가 적재한 내용 그대로일 때만 그 적재 버전. 하나라도 다르거나 확인할 수 없으면 null
  */
-public record ReviewedIngredients(Map<String, List<String>> byProduct, String problem) {
-    /** 적재할 때 남긴 manifest의 값. links는 적재한 전체 연결 수다. */
-    public record Release(String version, String status, String dictionaryVersion, String catalogVersion, String links) {}
+public record ReviewedIngredients(Map<String, List<String>> byProduct, String problem, String releaseVersion) {
+    /**
+     * 적재할 때 남긴 manifest의 값. links는 적재한 전체 연결 수다.
+     *
+     * @param unchanged 버전과 내용 해시가 적재 기록과 같은지
+     */
+    public record Release(String version, String status, String dictionaryVersion, String catalogVersion, String links,
+            boolean unchanged) {}
 
     public record Link(String productId, String semanticId, boolean active, String dictionaryVersion, Evidence evidence) {}
 
     public static ReviewedIngredients unknown(String problem) {
-        return new ReviewedIngredients(Map.of(), problem);
+        return new ReviewedIngredients(Map.of(), problem, null);
     }
 
     /** 이 적재 기록을 현재 상품과 사전에 쓸 수 없는 이유. 쓸 수 있으면 null */
@@ -76,7 +82,7 @@ public record ReviewedIngredients(Map<String, List<String>> byProduct, String pr
         // 잘못된 연결만 빼면 재료가 빠진 목록이 확인된 목록으로 나간다.
         result.keySet().removeAll(invalid);
         return new ReviewedIngredients(result, invalid.isEmpty() ? null : "재료 연결이 적재 기록과 다르거나 잘못된 상품 " + invalid.size()
-                + "개: " + invalid.stream().limit(5).toList());
+                + "개: " + invalid.stream().limit(5).toList(), invalid.isEmpty() && release.unchanged() ? release.version() : null);
     }
 
     private static boolean valid(Link link, Review review, String dictionaryVersion) {

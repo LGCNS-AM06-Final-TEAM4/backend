@@ -52,6 +52,14 @@ class HomeNavigation {
         return result;
     }
 
+    /** 재료 제약을 확인하지 못한 사용자에게는 저장된 카드와 소진 상태도 돌려주지 않는다. */
+    void requireIngredients(State u) {
+        var p = profiles.find(u.user()).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
+        if (!profile.safety(p,profiles.constraints(u.user(),u.epoch())).ingredientReady()) {
+            throw new BusinessException(CARDS_NOT_READY);
+        }
+    }
+
     void impress(State u, Impression c) {
         var s = current(u,c.sessionId(),c.epoch(),c.scopeGeneration());
         var nav = s.nav();
@@ -306,6 +314,7 @@ class HomeNavigation {
     }
 
     JsonNode response(State u, Session s, JsonNode claims) {
+        requireIngredients(u);
         var nav = s.nav();
         if (nav.path("exhausted").asBoolean(false) && !home.validExhaustion(s,u.constraints()))
             throw new BusinessException(CARDS_NOT_READY);

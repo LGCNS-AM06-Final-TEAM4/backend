@@ -69,6 +69,7 @@ public class HomeService {
         var today = LocalDate.now(zone);
         var start = today.atStartOfDay(zone).toInstant();
         var result = locked(user, u -> {
+            navigation.requireIngredients(u);
             var session = swipes.active(user).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
             if (!"PERSONAL".equals(session.mode()) || home.hasStaged(u)
                     || !cards.finished(session,u.constraints())) throw new BusinessException(CARDS_NOT_READY);
@@ -151,6 +152,8 @@ public class HomeService {
                 var saved = receipt.get();
                 if (saved.epoch() != u.epoch()) throw new BusinessException(STALE_EPOCH);
                 if (!hash.equals(saved.hash())) throw new BusinessException(CommonErrorCode.COMMAND_PAYLOAD_MISMATCH);
+                // 재료판이 바뀐 뒤의 재전송이 확인하지 못한 카드를 되살리지 않게 한다.
+                if (c instanceof Scope) navigation.requireIngredients(u);
                 return new Step(null,saved.response().body());
             }
             JsonNode body = json.nullNode();

@@ -1,6 +1,7 @@
 package com.yorijori.preference.repository;
 
 import java.util.List;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -78,7 +79,7 @@ public class ResetRepository {
             "product_day_contribution", "general_activity_day", "price_activity_day", "modal_activity_day",
             "preference_checkpoint");
 
-    public void clearBehavior(String user, long epoch) {
+    public void clearBehavior(String user, long epoch, Set<String> directIngredients) {
         db.update("""
                 DELETE FROM preference.swipe_slot l USING preference.swipe_session s
                  WHERE l.session_id=s.session_id AND s.user_id=?
@@ -97,10 +98,10 @@ public class ResetRepository {
                                WHERE j.user_id=o.aggregate_id AND j.change_type='FEEDBACK'
                                  AND j.authority_revision=o.aggregate_revision)
                        OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(o.payload->'cannotEatSemanticIds') AS i(id)
-                                  WHERE NOT EXISTS (SELECT 1 FROM preference.user_constraint c
+                                  WHERE i.id <> ALL(?) AND NOT EXISTS (SELECT 1 FROM preference.user_constraint c
                                       WHERE c.user_id=o.aggregate_id AND c.source_type='DIRECT'
                                         AND c.status='ACTIVE' AND c.target_type='INGREDIENT' AND c.target_id=i.id)))
-                """, user);
+                """, user, directIngredients.toArray(String[]::new));
         db.update("""
                 DELETE FROM preference.wishlist_event e WHERE e.user_id=? AND e.preference_epoch<=?
                   AND NOT EXISTS (SELECT 1 FROM preference.wishlist w

@@ -81,13 +81,26 @@ class CombinationContextPostgresTest {
                 VALUES (?,?,0,'ALL','POPULAR','ACTIVE')
                 """, user,user);
         db.update("""
-                INSERT INTO preference.catalog_replica_state(catalog_version,dictionary_version,manifest_hash)
-                VALUES ('v1','d1','hash') ON CONFLICT (singleton) DO UPDATE SET dictionary_version='d1'
+                INSERT INTO preference.catalog_replica_state(catalog_version,dictionary_version,manifest_hash,
+                    ingredient_release_version) VALUES ('v1','d1','hash','ingredient-'||repeat('1',64))
+                ON CONFLICT (singleton) DO UPDATE SET dictionary_version='d1'
                 """);
     }
 
     private MockHttpServletRequestBuilder request(String id) {
         return get(API,id).header("X-Internal-Key","test-only");
+    }
+
+    /** 등록할 때 적용판 기준으로 남기는 적용 기록. */
+    private void applied() {
+        db.update("""
+                INSERT INTO preference.user_constraint_ingredient(constraint_id,source_release,source_id,
+                       target_release,target_id,evidence)
+                SELECT c.constraint_id,r.ingredient_release_version,c.target_id,r.ingredient_release_version,
+                       c.target_id,'SAME_RELEASE'
+                  FROM preference.user_constraint c, preference.catalog_replica_state r
+                 WHERE c.user_id=? AND c.target_type='INGREDIENT'
+                """,user);
     }
 
     private JsonNode read() throws Exception {
@@ -132,6 +145,7 @@ class CombinationContextPostgresTest {
                 VALUES (?,?,'DIRECT','ALLERGEN','MILK','milk','ACTIVE','MAPPED','ADR-0001-2026-12-18-FINAL'),
                        (?,?,'DIRECT','INGREDIENT','egg','egg','ACTIVE',null,null)
                 """,user,user,UUID.randomUUID().toString(),user);
+        applied();
         var body = read();
         assertThat(body.at("/safety/allergens/0/allergenId").asString()).isEqualTo("MILK");
         assertThat(body.at("/safety/confirmedExclusions/0/dictionaryVersion").asString()).isEqualTo("d1");
@@ -488,20 +502,23 @@ class CombinationContextPostgresTest {
                        display_name,status,preference_epoch,source_action_id)
                 VALUES (?,?,'SWIPE','INGREDIENT','egg','egg','ACTIVE',0,?)
                 """,id,user,id);
+        applied();
         String path = confirmed ? "/safety/confirmedExclusions/0" : "/safety/pendingExclusions/0";
         var original = read().at(path);
         assertThat(original.path("dictionaryVersion").asString()).isEqualTo("d1");
         assertThat(original.path("targetId").asString()).isEqualTo("egg");
         try {
             // 적용판과 승인 설정이 모두 바뀌어도 기존 제약은 재해석하지 않는다.
-            db.update("UPDATE preference.catalog_replica_state SET catalog_version='v2',dictionary_version='d2'");
+            db.update("UPDATE preference.catalog_replica_state SET catalog_version='v2',dictionary_version='d2',"
+                    + "ingredient_release_version='ingredient-'||repeat('2',64)");
             ReflectionTestUtils.setField(service, "approvedDictionary", "d2");
             failure(request(user),503,"CONTEXT_NOT_READY");
             failure(request(user),503,"CONTEXT_NOT_READY");
             assertThat(output.getAll()).contains("reason=INGREDIENT_DICTIONARY_MISMATCH");
         } finally {
             ReflectionTestUtils.setField(service, "approvedDictionary", "d1");
-            db.update("UPDATE preference.catalog_replica_state SET catalog_version='v1',dictionary_version='d1'");
+            db.update("UPDATE preference.catalog_replica_state SET catalog_version='v1',dictionary_version='d1',"
+                    + "ingredient_release_version='ingredient-'||repeat('1',64)");
         }
         assertThat(read().at(path)).isEqualTo(original);
     }

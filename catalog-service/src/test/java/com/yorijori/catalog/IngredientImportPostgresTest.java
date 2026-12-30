@@ -134,7 +134,7 @@ class IngredientImportPostgresTest {
                 .contains("INGREDIENT_LABEL", "새우(국산)", "reviewer-1", "2026-12-29T00:00:00Z");
         // 추천용 발행판, 조합용 후보 검색이 읽는 값
         assertThat(source.reviewedIngredients("attribute-1", "batch-1")).isEqualTo(new ReviewedIngredients(
-                Map.of("001", List.of("SEM-MILK", "SEM-SHRIMP"), "01", List.of()), null));
+                Map.of("001", List.of("SEM-MILK", "SEM-SHRIMP"), "01", List.of()), null, result.version()));
         assertThat(search.ingredientProducts("shrimp", "attribute-1")).containsExactly("001");
         // 연결이 없는 두 상품도 확인된 빈 목록과 미확인으로 구분된다.
         assertThat(status(result.version(), "001")).isEqualTo("COMPLETE");
@@ -151,6 +151,22 @@ class IngredientImportPostgresTest {
         var before = state();
         assertThat(load(full()).changedRows()).isZero();
         assertThat(state()).isEqualTo(before);
+    }
+
+    @Test
+    void appliedContentHashDependsOnlyOnTheFile() throws Exception {
+        String hash = "SELECT manifest->>'appliedContentSha256' FROM catalog.catalog_release WHERE catalog_version=?";
+        String first = load(full()).version();
+        String recorded = jdbc.queryForObject(hash, String.class, first);
+        assertThat(recorded).matches("[0-9a-f]{64}");
+        String second = load(file("attribute-1", List.of(MILK), EMPTY)).version();
+        assertThat(jdbc.queryForObject(hash, String.class, second)).isNotEqualTo(recorded);
+        assertThat(repository.appliedContentSha256(first)).isNotEqualTo(recorded);
+        // 되돌리면 다른 파일이 남긴 비활성 재료와 관계없이 처음 해시와 같다.
+        load(file("attribute-1", List.of(MILK, MILK.replace("SEM-MILK", "SEM-SOY").replace("우유", "대두")), EMPTY));
+        load(full());
+        assertThat(repository.appliedContentSha256(first)).isEqualTo(recorded);
+        assertThat(jdbc.queryForObject(hash, String.class, first)).isEqualTo(recorded);
     }
 
     @Test

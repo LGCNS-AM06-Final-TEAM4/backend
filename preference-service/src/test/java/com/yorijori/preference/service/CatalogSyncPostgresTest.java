@@ -54,6 +54,7 @@ class CatalogSyncPostgresTest {
     @Autowired JdbcTemplate db;
     @Autowired JsonMapper json;
     @Autowired CatalogReplicaRepository replicas;
+    @Autowired IngredientRemapService ingredients;
     @Autowired CatalogReader reader;
     @Autowired HomeRepository home;
     @Autowired SwipeRepository swipes;
@@ -85,7 +86,7 @@ class CatalogSyncPostgresTest {
     @BeforeEach
     void prepare() throws Exception {
         db.execute("TRUNCATE preference.product_attribute_snapshot,preference.attribute_definition_snapshot,"
-                +"preference.product_snapshot,preference.catalog_replica_state,preference.user_constraint");
+                +"preference.product_snapshot,preference.catalog_replica_state,preference.user_constraint CASCADE");
         db.update("INSERT INTO preference.user_preference(user_id) VALUES ('u') ON CONFLICT DO NOTHING");
         db.update("""
                 INSERT INTO preference.onboarding(user_id,questionnaire_version,usage_contexts,favorite_food_ids,
@@ -98,7 +99,7 @@ class CatalogSyncPostgresTest {
         String digest=CatalogVerifier.sha256(Files.readAllBytes(path));
         verifier=new CatalogVerifier(json,"d1","v1",path.toString(),digest);
         index.publish(null);
-        sync=new CatalogSync(reader,verifier,replicas,index,json);
+        sync=new CatalogSync(reader,verifier,replicas,index,ingredients,json);
         item=(ObjectNode)json.readTree("""
                 {"productId":"001","productVersion":"3","recommendable":true,"saleStatus":"ON_SALE",
                  "categoryId":"meat_egg","homeCategoryId":"meat_egg","categoryName":"고기·달걀","subcategoryId":null,
@@ -113,7 +114,8 @@ class CatalogSyncPostgresTest {
                 json.writeValueAsString(List.of(item,other))).getEncodedUTF8());
         first=json.createObjectNode().put("status","AVAILABLE").put("catalogVersion","rec-a").put("nextCursor","next");
         first.putObject("manifest").put("dictionaryVersion","d1").put("dictionaryContentSha256",digest)
-                .put("mappingVersion","home-category-v1.0").put("popularityVersion","raw").put("itemCount",2).put("manifestHash",hash);
+                .put("mappingVersion","home-category-v1.0").put("popularityVersion","raw").put("itemCount",2).put("manifestHash",hash)
+                .put("ingredientReleaseVersion","ingredient-"+"1".repeat(64));
         first.putArray("items").add(item);
         second=first.deepCopy().putNull("nextCursor");
         second.putArray("items").add(other);
@@ -664,7 +666,8 @@ class CatalogSyncPostgresTest {
     @Test
     void installsBothVersionsAndPaginatesWithRealSafetyChecks() {
         sync.refresh();
-        assertThat(replicas.current()).contains(new CatalogReplicaRepository.Applied("rec-a",hash,"d1"));
+        assertThat(replicas.current()).contains(new CatalogReplicaRepository.Applied("rec-a",hash,"d1",
+                "ingredient-"+"1".repeat(64)));
         assertThat(home.categories()).containsExactly(new HomeRepository.Category("meat_egg","고기·달걀",1));
         assertThat(home.products(List.of("001","2"),"rec-a")).hasSize(2);
         assertThat(swipes.exposureEvidence("001","rec-a").orElseThrow().at("/attributeIds/0").asString()).isEqualTo("11");
@@ -784,7 +787,7 @@ class CatalogSyncPostgresTest {
     }
 
     @Test
-    void blocksUnknownMappingAndDoesNotLosePreviousState() {
+    void unknownMappingBlocksOnlyThatUserAndKeepsTheOriginal() {
         db.update("""
                 INSERT INTO preference.catalog_replica_state(catalog_version,dictionary_version,manifest_hash)
                 VALUES ('previous','old',repeat('a',64))
@@ -794,8 +797,11 @@ class CatalogSyncPostgresTest {
                 VALUES('d','u','DIRECT','INGREDIENT','i','i','ACTIVE')
                 """);
         sync.refresh();
-        assertThat(index.current()).isNull();
-        assertThat(replicas.current().orElseThrow().version()).isEqualTo("previous");
+        // 등록 재료판을 모르는 한 사람 때문에 전체 전환을 막지 않는다. 그 사용자만 공급을 멈춘다.
+        assertThat(index.current()).isNotNull();
+        assertThat(replicas.current().orElseThrow().version()).isEqualTo("rec-a");
+        assertThat(profiles.unresolved("u")).extracting(ProfileService.Unresolved::reason).containsExactly("ORIGIN_UNKNOWN");
+        assertThat(supply.load(query(null,null))).isEmpty();
         assertThat(db.queryForObject("SELECT target_id FROM preference.user_constraint",String.class)).isEqualTo("i");
     }
 

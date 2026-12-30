@@ -22,8 +22,10 @@ public class OnboardingCatalog {
     static final String ALLERGEN_VERSION = "ADR-0001-2026-12-18-FINAL";
 
     private final OnboardingOptionsResponse options;
+    private final String ingredientRelease;
 
     public OnboardingCatalog(OnboardingProperties properties) {
+        ingredientRelease = properties.ingredientReleaseVersion();
         options = new OnboardingOptionsResponse(
                 List.of(new ShoppingType("STUDENT", "간식 찾는 학생", "간식 / 소용량"),
                         new ShoppingType("FAMILY", "가족 식사 담당", "반찬 / 아이 도시락"),
@@ -65,6 +67,11 @@ public class OnboardingCatalog {
         String term = keyword.strip();
         var items = ALLERGENS.stream().filter(a -> a.name().contains(term)).toList();
         return new AllergenSearchResponse(items.size(), items);
+    }
+
+    /** 선택지를 검수한 재료 적재판. 확인하지 못했으면 null이다. */
+    String ingredientRelease() {
+        return ingredientRelease;
     }
 
     Allergen allergen(String code) {

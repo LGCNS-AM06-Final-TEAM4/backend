@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 
 class OnboardingValidatorTest {
 
-    private final OnboardingCatalog catalog = new OnboardingCatalog(new OnboardingProperties(null));
+    private final OnboardingCatalog catalog = new OnboardingCatalog(new OnboardingProperties(null, null));
     private final OnboardingValidator validator = new OnboardingValidator(catalog);
 
     private OnboardingRequest form(boolean none, List<String> codes, List<String> raw, List<String> ingredients) {

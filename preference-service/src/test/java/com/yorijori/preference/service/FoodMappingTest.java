@@ -22,7 +22,7 @@ import tools.jackson.databind.node.ObjectNode;
 class FoodMappingTest {
     @TempDir Path dir;
     private final JsonMapper json = new JsonMapper();
-    private final OnboardingCatalog catalog = new OnboardingCatalog(new OnboardingProperties(List.of()));
+    private final OnboardingCatalog catalog = new OnboardingCatalog(new OnboardingProperties(List.of(), null));
     private final HomeRepository home = mock(HomeRepository.class);
     private final ProfileService.Safety safe = new ProfileService.Safety(true, Set.of(), Set.of(), Set.of());
     private final List<String> favorites = List.of("BUNSIK");
