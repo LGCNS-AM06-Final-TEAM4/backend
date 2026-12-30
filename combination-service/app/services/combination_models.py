@@ -80,6 +80,7 @@ class CalculationInput:
     avoid_allergen_codes: frozenset[str] = frozenset()
     avoid_terms: frozenset[str] = frozenset()
     avoid_name_codes: frozenset[str] = frozenset()  # foods to look for in product names
+    avoid_contained_codes: frozenset[str] = frozenset()  # foods to look for in what labels say is inside
 
 
 def parse_calculation_input(data):
@@ -89,8 +90,9 @@ def parse_calculation_input(data):
     if policy not in POLICIES:
         raise CalculationInputError('quantityPolicy is not supported')
     avoid = data.get('avoid', {'allergenCodes': [], 'terms': []})
-    # Jobs accepted before nameCodes existed do not have it.
-    object_fields(avoid, ('allergenCodes', 'terms', 'nameCodes'), ('allergenCodes', 'terms'), 'avoid')
+    # Jobs accepted before nameCodes existed do not have it. Only 조리모드 has containedCodes.
+    object_fields(avoid, ('allergenCodes', 'terms', 'nameCodes', 'containedCodes'),
+                  ('allergenCodes', 'terms'), 'avoid')
     headcount = data['headcount']
     if isinstance(headcount, bool) or not isinstance(headcount, int) or not 1 <= headcount <= 20:
         raise CalculationInputError('headcount must be an integer from 1 to 20')
@@ -130,4 +132,5 @@ def parse_calculation_input(data):
         identifier(recipe['recipeId'], 'recipeId'), identifier(data['catalogVersion'], 'catalogVersion'),
         decimal_quantity(recipe['baseServings'], 'baseServings'), headcount, tuple(ingredients), pantry, MappingProxyType(packages),
         policy, identifiers(avoid['allergenCodes'], 'avoid allergenCodes'), identifiers(avoid['terms'], 'avoid terms'),
-        identifiers(avoid.get('nameCodes', []), 'avoid nameCodes'))
+        identifiers(avoid.get('nameCodes', []), 'avoid nameCodes'),
+        identifiers(avoid.get('containedCodes', []), 'avoid containedCodes'))

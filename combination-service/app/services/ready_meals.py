@@ -371,7 +371,8 @@ class ReadyMeals:
             return [], {}
         terms, by_label, by_name = self._avoid(conditions)
         avoid = SimpleNamespace(
-            avoid_terms=terms, avoid_allergen_codes=by_label, avoid_name_codes=by_name
+            avoid_terms=terms, avoid_allergen_codes=by_label, avoid_name_codes=by_name,
+            avoid_contained_codes=by_name,
         )
         facts = {}
         for row in current(ids):
@@ -379,9 +380,7 @@ class ReadyMeals:
                 raise CatalogError("CATALOG_VERSION_MISMATCH")  # The combination would fail too.
             # The checks of the worker, so a card does not lead to a combination it refuses.
             sellable = set(candidate_exclusions(row, None)) <= {"SEMANTIC_ID_MISMATCH"}
-            # An exclusion is not about traces, so what the factory also handles does not count.
-            contained = not row.contained_codes.isdisjoint(by_name)
-            if sellable and not contained and not avoid_exclusions(row, avoid):
+            if sellable and not avoid_exclusions(row, avoid):
                 facts[row.product_id] = row
         budget = conditions["budget"]["amountKrw"] if conditions.get("budget") else None
         prices = {key: row.selling_price_krw for key, row in facts.items()}
@@ -424,7 +423,7 @@ class ReadyMeals:
             "quantityPolicy": self.policy,
             "avoid": {
                 "allergenCodes": sorted(by_label), "terms": sorted(terms),
-                "nameCodes": sorted(by_name),
+                "nameCodes": sorted(by_name), "containedCodes": sorted(by_name),
             },
         }
 

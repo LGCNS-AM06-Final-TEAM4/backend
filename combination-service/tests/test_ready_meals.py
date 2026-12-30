@@ -416,6 +416,35 @@ def test_one_package_whatever_the_headcount(ids, headcount):
     assert result["totalAmount"] == sum(PRICES[id_] for id_ in ids)
 
 
+@pytest.mark.parametrize(("relation", "asked_for", "status"), [
+    ("CONTAINS", {"excludes": ["새우"]}, "PARTIAL"),
+    ("MAY_CONTAIN", {"excludes": ["새우"]}, "SUCCEEDED"),
+    ("CONTAINS", {"allergens": ["새우"]}, "PARTIAL"),
+    ("MAY_CONTAIN", {"allergens": ["새우"]}, "PARTIAL"),
+    ("CONTAINS", {}, "SUCCEEDED"),
+])
+def test_the_worker_reads_a_label_that_changed_after_the_card(relation, asked_for, status):
+    data = GenerationData(Source.model_validate(ready_source()))
+    built = data.build(SimpleNamespace(type="DEFAULT", meals=["9001"]), asked(**asked_for), "PREPARED")
+    request = parse_calculation_input({
+        "requestId": "r", "eventCardId": "c", "headcount": 4, "pantrySemanticIds": [],
+        **{key: built[key] for key in (
+            "catalogVersion", "recipe", "packageSpecs", "avoid", "quantityPolicy",
+        )},
+    })
+    label = {"9001": {"allergens": [{"allergenCode": "SHRIMP", "relationType": relation}]}}
+
+    async def run():
+        async with httpx.AsyncClient(base_url="http://catalog", transport=catalog(**label)) as client:
+            return await calculate_combination(
+                request, CatalogCandidateProvider(client, KEY, data.purchases())
+            )
+
+    result = asyncio.run(run())
+    assert result["status"] == status, result
+    assert [row["productId"] for row in result["items"]] == (["9001"] if status == "SUCCEEDED" else [])
+
+
 def test_a_card_whose_product_left_the_file_cannot_be_built():
     data = GenerationData(Source.model_validate(ready_source()))
     for meals in ((), ("9999",)):
