@@ -32,7 +32,7 @@ locals {
 
   # 컨테이너 공통값 (업무 Java 서비스 · gateway가 Config Server · Eureka를 쓴다)
   java_platform_env = {
-    SPRING_PROFILES_ACTIVE        = "prod" # 로컬은 dev, AWS는 prod 프로필을 쓴다. TODO(team): config 레포에 application-prod.yml 없음
+    SPRING_PROFILES_ACTIVE        = "prod" # 로컬은 dev, AWS는 prod 프로필을 쓴다. TODO(team): config-repo에 application-prod.yml 없음
     CONFIG_SERVER_URI             = "http://${local.platform_host}:${var.services["config-server"]}"
     SPRING_CLOUD_CONFIG_FAIL_FAST = "true"
     EUREKA_URI                    = "http://${local.platform_host}:${var.services["eureka-server"]}/eureka/"
@@ -135,14 +135,9 @@ locals {
         health  = "curl -fsS http://localhost:${var.services["eureka-server"]}/actuator/health || exit 1"
       }
       "config-server" = {
-        # AWS에서는 GitHub의 config 레포(공개)를 읽는다. 로컬은 native
-        env = merge({
-          CONFIG_SERVER_PROFILE = "git"
-          # 뜰 때 레포를 먼저 받는다. healthy가 되면 바로 설정을 줄 수 있다 (안 켜면 첫 요청이 약 11초)
-          SPRING_CLOUD_CONFIG_SERVER_GIT_CLONE_ON_START = "true"
-          # 헬스체크가 매번 GitHub에 다녀오지 않게 한다. 5초를 넘기면 같은 태스크의 eureka까지 다시 뜬다
-          SPRING_CLOUD_CONFIG_SERVER_HEALTH_ENABLED = "false"
-        }, local.metrics_env)
+        # 로컬처럼 이미지 안의 설정(config-server/src/main/resources/config-repo)을 쓴다.
+        # git으로 두면 뜰 때마다 GitHub에서 config 레포를 받아야 해서, GitHub이 멈춘 아침에는 서비스가 하나도 뜨지 않는다
+        env     = merge({ CONFIG_SERVER_PROFILE = "native" }, local.metrics_env)
         secrets = []
         health  = "curl -fsS http://localhost:${var.services["config-server"]}/actuator/health || exit 1"
       }
@@ -401,7 +396,7 @@ resource "aws_ecs_task_definition" "service" {
           interval    = 15
           timeout     = 5
           retries     = 5
-          startPeriod = 120 # 로컬 측정(0.5 vCPU): Java 26~53초, config-server는 레포 받기까지 39초
+          startPeriod = 120 # 로컬 측정(0.5 vCPU): Java 26~53초
         }
       },
       # 포트가 없는 worker. 꺼지면 ECS가 이 컨테이너만 다시 켠다 (켜지고 60초 안에 꺼지면 다시 켜지 않는다)

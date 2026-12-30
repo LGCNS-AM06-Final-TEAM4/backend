@@ -58,7 +58,7 @@ services:
     environment:
       <<: *metrics-env
       # 로컬은 native 프로필로 폴더를 그대로 읽는다 (커밋 · push 전에도 바로 반영).
-      # AWS에서는 git 프로필로 GitHub의 config 레포를 읽는다 (config-server/application.yml).
+      # AWS도 native다 (infra/aws/base/ecs.tf).
       CONFIG_SERVER_PROFILE: native
       SPRING_CLOUD_CONFIG_SERVER_NATIVE_SEARCH_LOCATIONS: file:/config-repo/
     volumes:
