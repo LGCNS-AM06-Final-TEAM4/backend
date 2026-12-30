@@ -6,9 +6,13 @@ import com.yorijori.common.response.ApiResponse;
 import com.yorijori.common.security.ServiceRequestAuth;
 import com.yorijori.preference.dto.HomeCommand;
 import com.yorijori.preference.dto.HomeCommand.*;
+import com.yorijori.preference.dto.ReasonQuery;
 import com.yorijori.preference.service.HomeService;
+import com.yorijori.preference.service.RecommendationReasonService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.time.DateTimeException;
+import java.util.Collections;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -20,6 +24,7 @@ import tools.jackson.databind.JsonNode;
 @RequestMapping("/api/v1/home")
 public class HomeController {
     private final HomeService service;
+    private final RecommendationReasonService reasons;
 
     @GetMapping("/categories")
     public ResponseEntity<?> categories(HttpServletRequest request) {
@@ -60,6 +65,24 @@ public class HomeController {
             throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
         }
         return ok(service.products(user, query));
+    }
+
+    @GetMapping("/recommendation-reasons/{productId}")
+    public ResponseEntity<?> reason(HttpServletRequest request, HttpServletResponse response,
+                                    @PathVariable String productId) {
+        // 오류 응답도 저장되지 않게 먼저 붙인다.
+        response.setHeader("Cache-Control", "no-store");
+        String user = ServiceRequestAuth.member(request);
+        ReasonQuery query;
+        try {
+            query = OnboardingController.INPUT.treeToValue(parameters(request), ReasonQuery.class);
+            query.validate(productId);
+        } catch (JacksonException | IllegalArgumentException e) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
+        }
+        var tokens = Collections.list(request.getHeaders("Origin-Token"));
+        return ResponseEntity.ok(ApiResponse.ok(
+                reasons.find(user, productId, query, tokens.size() == 1 ? tokens.get(0) : null)));
     }
 
     private JsonNode parameters(HttpServletRequest request) {

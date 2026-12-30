@@ -22,6 +22,8 @@ public enum SwipeErrorCode implements ErrorCode {
     CARD_NOT_READY(503, "카드를 준비 중입니다."),
     CARDS_NOT_READY(503, "다음 카드를 준비 중입니다."),
     PRODUCT_NOT_FOUND(404, "상품이 없습니다."),
+    REASON_NOT_FOUND(404, "표시할 추천 이유가 없습니다."),
+    REASON_UNAVAILABLE(503, "추천 이유를 확인할 수 없습니다."),
     NOTHING_TO_UNDO(409, "되돌릴 행동이 없습니다."),
     NOT_UNDOABLE(409, "되돌릴 수 없는 행동입니다."),
     RESTORE_NOT_ALLOWED(409, "이전 카드를 다시 표시할 수 없습니다.");

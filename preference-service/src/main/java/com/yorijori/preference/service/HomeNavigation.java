@@ -81,15 +81,7 @@ class HomeNavigation {
             var selection = ctx.path("selection");
             if (snapshotEnabled || !selection.isMissingNode()) {
                 if (position != selection.path("ordinal").asLong(-1)
-                        || !slot.product().equals(selection.path("productId").asString(""))
-                        || !slot.catalog().equals(selection.path("catalogVersion").asString(""))
-                        || !evidence.path("dictionaryVersion").equals(selection.path("dictionaryVersion"))
-                        || !ctx.path("actualType").equals(selection.path("actualType"))
-                        || !ctx.at("/card/requestedSlotType").equals(selection.path("requestedType"))
-                        || ctx.at("/card/relaxationLevel").asInt(-1) != selection.path("relaxationLevel").asInt(-2)
-                        || ctx.at("/card/reasonAvailable").asBoolean(false) != selection.hasNonNull("message")
-                        || !PersonalPlanner.validReason(selection, evidence)
-                        || !ctx.path("policyVersion").equals(selection.path("policyVersion"))
+                        || !consistent(ctx,evidence,selection,slot.product(),slot.catalog())
                         || !slot.item().path("homeCategoryId").equals(selection.path("homeCategoryId"))
                         || !slot.item().path("subcategoryId").equals(selection.path("subcategoryId")))
                     throw new BusinessException(STALE_EXPOSURE);
@@ -107,6 +99,19 @@ class HomeNavigation {
                 || (!nav.hasNonNull("nextSlotNo") && !nav.path("tailExhausted").asBoolean(false))) {
             recommendations.request(s.user());
         }
+    }
+
+    /** 선정 근거가 배정한 카드, 상품, 추천판과 맞는지 본다. 노출을 수락할 때와 추천 이유를 조회할 때 함께 쓴다. */
+    static boolean consistent(JsonNode ctx, JsonNode evidence, JsonNode selection, String product, String catalog) {
+        return product.equals(selection.path("productId").asString(""))
+                && catalog.equals(selection.path("catalogVersion").asString(""))
+                && evidence.path("dictionaryVersion").equals(selection.path("dictionaryVersion"))
+                && ctx.path("actualType").equals(selection.path("actualType"))
+                && ctx.at("/card/requestedSlotType").equals(selection.path("requestedType"))
+                && ctx.at("/card/relaxationLevel").asInt(-1) == selection.path("relaxationLevel").asInt(-2)
+                && ctx.at("/card/reasonAvailable").asBoolean(false) == selection.hasNonNull("message")
+                && PersonalPlanner.validReason(selection, evidence)
+                && ctx.path("policyVersion").equals(selection.path("policyVersion"));
     }
 
     Query productsQuery(State u, Products q) {
