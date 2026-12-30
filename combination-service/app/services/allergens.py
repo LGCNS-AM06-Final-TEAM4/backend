@@ -285,10 +285,12 @@ NAME_ALLERGENS = {
 LOOKALIKES = {
     "HONEY": re.compile("꿀밤?고구마|꿀밤|꿀맛|허니팟|허니블루베리|허니버터"),
     "SPICY": re.compile(
-        # A brand, mild peppers, and food sold for a spicy dish without its sauce.
-        r"\[[^\]]*김치\]|안매운|맵지않은|고추냉이|(?:오이맛?|아삭이?|꽈리)고추|(?:백|명이)김치|마라(?:스|카스|톤)|"
+        # A brand, mild peppers, Maras salt, and food sold for a spicy dish without its sauce. Spaces are
+        # gone here, so each one says what follows: "마라 스낵" is no Maras salt, "오이 고추장" no mild pepper.
+        r"\[[^\]]*김치\]|안매운|맵지않은|고추냉이|꽈리고추|(?:오이맛?|아삭이?)고추(?!장(?!아찌)|가루)|(?:백|명이)김치|"
+        "마라스(?:소금|솔트)|고구마라|"
         "(?:궁중|간장|짜장|크림)떡볶이|(?:간장|소금)닭갈비|간장(?:제육|닭볶음탕)|(?:라면|쫄면)사리|짜장라면|백짬뽕|"
-        "떡볶이떡|(?:떡볶이|닭볶음탕|닭갈비|제육(?:볶음)?|김치찌개|부대찌개)(?:전용|용)"
+        "떡볶이떡|(?:떡볶이|닭볶음탕|닭갈비|제육(?:볶음)?|김치찌개|부대찌개)(?:전용|용)(?!.*(?:소스|양념))"
     ),
     "EGG": re.compile("에그레히오|에그플랜트|(?:품절|가격|구매|주문)대란"),
     "MILK": re.compile("성분유"),

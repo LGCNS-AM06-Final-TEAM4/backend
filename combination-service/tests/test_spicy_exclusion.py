@@ -21,7 +21,10 @@ def test_wordings_of_spicy_food(term):
     ("시험 불닭 소스", True), ("시험 라면", True), ("[시험김치] 묵은지", True), ("시험 제육볶음", True),
     ("간장", False), ("파프리카", False), ("고추냉이", False), ("꽈리고추", False), ("시험 오이맛고추 150g", False),
     ("[시험김치] 어린이 백김치", False), ("궁중떡볶이", False), ("떡볶이떡", False), ("시험 닭볶음탕용 1kg", False),
-    ("시험 안매운 카레", False), ("시험 마라스 소금", False), ("시험 핫도그", False), ("시험 한돈 제육용", False),
+    ("시험 안매운 카레", False), ("시험 마라스 소금", False), ("시험 마라스소금 110g", False),
+    ("마라 스낵", True), ("마라스낵", True), ("마라 스프", True), ("마라맛 스낵", True), ("마라 카스테라", True),
+    ("고구마 라떼", False), ("오이 고추장 무침", True), ("아삭고추장아찌", False), ("시험 떡볶이용 밀떡", False),
+    ("시험 떡볶이용 소스", True), ("시험 핫도그", False), ("시험 한돈 제육용", False),
 ])
 def test_spicy_names(name, spicy):
     assert product_has(name, (), set(), {"SPICY"}) is spicy

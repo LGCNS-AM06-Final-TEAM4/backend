@@ -678,7 +678,9 @@ def test_refused_word_is_not_part_of_the_cause():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("name", "labels"), [("가상 매운맛 과자", {}), ("가상 과자", {"hot": "매콤"})])
+@pytest.mark.parametrize(("name", "labels"), [
+    ("가상 매운맛 과자", {}), ("가상 과자", {"hot": "매콤"}), ("가상 마라 스낵", {}), ("가상 마라스낵", {}),
+])
 async def test_no_spicy_snack_when_the_user_refuses_spicy_food(
     prepared, preferences, generation, monkeypatch, name, labels,
 ):
