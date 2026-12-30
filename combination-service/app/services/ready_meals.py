@@ -170,8 +170,8 @@ class ReadyMeals:
             normalize_allergy_codes(allergens) | exclusion_codes(excludes),
         )
 
-    def _allowed(self, conditions):
-        """Meals without the foods to avoid.
+    def _allowed(self, conditions, meals=None):
+        """Those of `meals`, or of all, without the foods to avoid.
 
         Nothing can be left out of a ready meal and its name does not tell all that is in it. So
         when a food with an allergen label is to be avoided, only labelled meals are offered.
@@ -192,7 +192,7 @@ class ReadyMeals:
 
         endings = tuple(end for term in terms for end in DISH_KINDS.get(term, ()))
         return [
-            row for row in self.ranked
+            row for row in (self.ranked if meals is None else meals)
             if (not avoided or label_tells(row))
             and (not plants_only or PLANT_MEAL.search(NOT_VEGAN.sub("", compact(row.name))))
             and not ("SPICY" in by_name and USUALLY_SPICY.search(self.dishes[row.productId]))
@@ -418,9 +418,9 @@ class ReadyMeals:
         return picks, facts
 
     def build(self, product_ids, conditions):
-        """The calculation input of a card, or None when the file no longer has its products."""
+        """The calculation input of a card, or None when the file no longer has or allows its products."""
         meals = [self.by_id.get(key) for key in product_ids]
-        if not meals or None in meals:
+        if not meals or None in meals or len(self._allowed(conditions, meals)) < len(meals):
             return None
         lines = [
             {

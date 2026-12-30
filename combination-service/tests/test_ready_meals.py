@@ -498,6 +498,19 @@ def test_a_card_whose_product_left_the_file_cannot_be_built():
         assert data.build(SimpleNamespace(type="DEFAULT", meals=meals), asked(), "PREPARED") is None
 
 
+def test_a_card_whose_label_changed_in_the_file_cannot_be_built():
+    card = SimpleNamespace(type="DEFAULT", meals=["9003"])
+    changed = [
+        row | {"containsCodes": ["MILK", "SHRIMP"]} if row["productId"] == "9003" else row
+        for row in MEALS
+    ]
+    for meals, built in ((MEALS, True), (changed, False)):
+        data = GenerationData(Source.model_validate(source() | {"readyMeals": meals}))
+        for condition in ({"excludes": ["새우"]}, {"allergens": ["새우"]}):
+            assert bool(data.build(card, asked(**condition), "PREPARED")) == built
+        assert data.build(card, asked(), "PREPARED")
+
+
 def test_a_file_without_ready_meals_is_still_read():
     data = GenerationData(Source.model_validate(source()))
     assert data.ready is None
