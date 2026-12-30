@@ -116,6 +116,9 @@ GROUP_TERM_TO_CODES: dict[str, tuple[str, ...]] = {
     # Product decision (goldenset S061): no honey, anchovy stock or fish sauce for vegans.
     "비건": (*MEAT, *SEAFOOD, "EGG", "MILK", "HONEY"),
     "채식": (*MEAT, *SEAFOOD),
+    # shopping_extract stores "매운 거" as "매운 음식"; the model may keep other wordings.
+    **dict.fromkeys(("매운음식", "매운요리", "매운메뉴", "매운맛", "매운것", "매운거", "매운",
+                     "매콤한음식", "매콤한요리", "매콤한것", "매콤한맛"), ("SPICY",)),
 }
 # Ways of eating, not foods. Names that have these words ("비건 빵") are the ones to keep.
 DIET_WORDS = frozenset({"글루텐", "비건", "채식"})
@@ -242,6 +245,13 @@ NAME_ALLERGENS = {
         "고르곤졸라", "그뤼에르",
     ),
     "PEANUT": ("피넛",),
+    # Only "매운 음식" asks for it. Someone who cannot eat spicy food gets no chili at all, however little.
+    "SPICY": (
+        "고추", "고춧가루", "청양", "매운", "매콤", "얼큰", "김치", "깍두기", "묵은지", "겉절이", "쌈장", "두반장",
+        "마라", "칠리", "핫소스", "핫윙", "스리라차", "타바스코", "할라피뇨", "페페론치노", "페퍼론치노", "카옌",
+        "불닭", "떡볶이", "라면", "짬뽕", "육개장", "닭볶음탕", "닭갈비", "제육", "비빔면", "비빔냉면", "쫄면",
+        "순두부찌개", "부대찌개",
+    ),
     "PORK": ("베이컨", "소시지", "햄", "살라미", "프로슈토", "삼겹", "족발", "순대", "스팸", "젤라틴", "한돈",
              "돈육", "돈등심", "돈안심", "돈민찌", "등갈비", "돈까스", "돈가스", "돈카츠", "하몽", "탕수육",
              "잠봉", "페퍼로니", "이베리코", "흑돼지", "암퇘지", "항정살"),
@@ -278,6 +288,14 @@ NAME_ALLERGENS = {
 # "비프" in it. "돈까스소스" is a sauce for pork, but "돈까스 소스포함" is pork sold with a sauce.
 LOOKALIKES = {
     "HONEY": re.compile("꿀밤?고구마|꿀밤|꿀맛|허니팟|허니블루베리|허니버터"),
+    "SPICY": re.compile(
+        # A brand, mild peppers, Maras salt, and food sold for a spicy dish without its sauce. Spaces are
+        # gone here, so each one says what follows: "마라 스낵" is no Maras salt, "오이 고추장" no mild pepper.
+        r"\[[^\]]*김치\]|안매운|맵지않은|고추냉이|꽈리고추|(?:오이맛?|아삭이?)고추(?!장(?!아찌)|가루)|(?:백|명이)김치|"
+        "마라스(?:소금|솔트)|고구마라|"
+        "(?:궁중|간장|짜장|크림)떡볶이|(?:간장|소금)닭갈비|간장(?:제육|닭볶음탕)|(?:라면|쫄면)사리|짜장라면|백짬뽕|"
+        "떡볶이떡|(?:떡볶이|닭볶음탕|닭갈비|제육(?:볶음)?|김치찌개|부대찌개)(?:전용|용)(?!.*(?:소스|양념))"
+    ),
     "EGG": re.compile("에그레히오|에그플랜트|(?:품절|가격|구매|주문)대란"),
     "MILK": re.compile("성분유"),
     # A shrimp, a brand, young leaves without gluten, and meat of animals fed barley.
@@ -522,6 +540,15 @@ def _reads_meat_label(names) -> bool:
     )
 
 
+# Values of the Catalog attributes "맛 표현" and "맵기 표기".
+SPICY_LABELS = frozenset({"매콤", "매운맛"})
+
+
+def labelled_spicy(values, codes) -> bool:
+    """Few products carry the label, so this only adds to what the names say."""
+    return "SPICY" in codes and not SPICY_LABELS.isdisjoint(values)
+
+
 def product_has(name, linked, terms, codes, labels=()) -> bool:
     """Whether a product's name or an ingredient it is linked to is one of the foods to avoid.
 
@@ -582,6 +609,7 @@ ALLERGEN_CODE_TO_NAME: dict[str, str] = {
     "SULFITE": "아황산류",
     "BARLEY": "보리",
     "HONEY": "꿀",
+    "SPICY": "매운 음식",
 }
 
 _ALLERGEN_CODE_ORDER: dict[str, int] = {
@@ -696,6 +724,7 @@ def evaluate_product_warnings(
     semantic_id: str | None = None,
     allergies: Iterable[str] = (),
     exclusions: Iterable[str] = (),
+    attribute_values: Iterable[str] = (),
 ) -> tuple[list[WarningCode], list[str]]:
     """Single source of truth for product warning codes and matched allergy names.
 
@@ -769,6 +798,7 @@ def evaluate_product_warnings(
         label_code_set & label_codes(exclusions, ())
         or product_has(name, linked, said_exclusions, exclude_codes, label_code_set)
         or in_product_name(semantic_id or "", said_exclusions, exclude_codes)
+        or labelled_spicy(attribute_values, exclude_codes)
     ):
         warnings.append("CANNOT_EAT")
 

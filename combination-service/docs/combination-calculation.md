@@ -48,6 +48,10 @@ skuId, 장바구니·주문 가능한 SKU 식별자 해석은 이번 계산 결�
 
 1. semantic ID가 없으면 INGREDIENT_UNMAPPED로 남긴다. 이름으로 임의 매핑하지 않는다.
 2. pantryEligible=true이고 보유 semantic ID와 일치하는 재료만 구매 대상에서 제외한다.
+   실제 레시피는 조미료·육수(`CONTAINER`)와 주재료(`CORE`)가 아닌 재료를 true로 표시한다. 보유 목록에 잘못된 ID가
+   들어와도 고기나 요리 이름에 든 재료는 항상 산다. 보유 목록은 PREF-I01의 `pantry.items[].seasoningId`이며
+   레시피의 `semanticId`와 같은 값이어야 한다. 이름으로 짐작해 맞추지 않는다. 대응표는 preference의
+   `preference.context.seasonings`에 있고, 대응이 없는 조미료를 가진 사용자는 PREF-I01 전체가 503이다.
 3. 같은 semantic ID의 레시피 행은 단위(g·ml·ea)별로 합산한 뒤 목표 인원/기준 인분으로 스케일한다.
    단위가 섞이면 단위마다 상품을 따로 고르므로 한 재료가 두 항목이 될 수 있다.
 4. g↔kg, ml↔L, ea↔개만 명시적 단위 표기로 처리한다. 밀도·큰술·한줌 등의 환산은 하지 않는다.

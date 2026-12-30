@@ -185,10 +185,13 @@ async def test_worker_stores_explanations_and_slider_never_calls_sources(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["preference", "unexpected", "hang"])
-async def test_side_failure_still_saves_the_main_combination(repo, monkeypatch, failure):
+async def test_side_failure_still_saves_the_main_combination(repo, preferences, monkeypatch, failure):
     from app.services.combination_editor import CombinationError
 
     class Unavailable:
+        async def preference(self, claim):
+            return preferences
+
         async def prepare(self, *args):
             if failure == "hang":
                 await asyncio.sleep(30)
@@ -316,6 +319,9 @@ async def explain_one(generation, monkeypatch, matched, change, *, recipe="가�
     (["비건 표기"], f"비건도 드시기 좋은 {NAME}, 비건 표기 상품이에요."),
     # A word of the dish must not describe the product.
     ([], f"주먹밥 {NAME}를 곁들여 보세요."),
+    # A list of names is no reason.
+    ([], f"주먹밥, {NAME}"),
+    ([], f"소풍 도시락, {NAME}예요."),
     # The reason itself is missing.
     ([], f"{NAME}를 추천해요."),
     ([], "   "),
@@ -418,13 +424,13 @@ def side_claim(excludes=(), allergens=()):
 
 
 @pytest.fixture
-def prepared(generation, preference_body, monkeypatch):
+def preferences(preference_body):
+    return PreferenceContext.model_validate(preference_body)
+
+
+@pytest.fixture
+def prepared(generation, monkeypatch):
     """SideSource with a fixed pool: a butter cookie, a chocolate snack labelled MILK, and a jelly."""
-    from app.services import side_sources
-
-    async def context(settings, owner):
-        return PreferenceContext.model_validate(preference_body)
-
     def snack(product_id, name, ingredients, allergens):
         base = candidates_with_versions(generation)[0]
         return base.model_copy(update={
@@ -443,7 +449,6 @@ def prepared(generation, preference_body, monkeypatch):
         monkeypatch.setattr(source, "pool", pool)
         return source
 
-    monkeypatch.setattr(side_sources, "load_context", context)
     return build
 
 
@@ -457,8 +462,10 @@ def prepared(generation, preference_body, monkeypatch):
     (("계란",), (), "s2"),
     (("딸기", "우유"), (), None),
 ])
-async def test_sentence_exclusions_apply_to_sides_like_the_main(prepared, excludes, allergens, expected):
-    result = await prepared().prepare(side_claim(excludes, allergens), {"items": []})
+async def test_sentence_exclusions_apply_to_sides_like_the_main(
+    prepared, preferences, excludes, allergens, expected,
+):
+    result = await prepared().prepare(side_claim(excludes, allergens), {"items": []}, preferences)
     assert [c.product.productId for c, _ in result.selected] == ([expected] if expected else [])
 
 
@@ -483,7 +490,7 @@ LIVE = {"llm_mode": "live", "openai_api_key": "test-only", "openai_model": "test
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["ok", "refused", "timeout"])
-async def test_live_call_is_logged_and_failure_uses_local_sentences(prepared, repo, monkeypatch, case):
+async def test_live_call_is_logged_and_failure_uses_local_sentences(prepared, preferences, repo, monkeypatch, case):
     from openai import APITimeoutError
 
     message = "소풍 도시락 뒤에 먹기 좋은 가상 버터 쿠키예요."
@@ -499,7 +506,7 @@ async def test_live_call_is_logged_and_failure_uses_local_sentences(prepared, re
                 "basis": "PAIRING", "matchedPreferences": []}]}))
 
     fake_openai(monkeypatch, respond)
-    result = await prepared(repo.record_ai_call, **LIVE).prepare(side_claim(), {"items": []})
+    result = await prepared(repo.record_ai_call, **LIVE).prepare(side_claim(), {"items": []}, preferences)
     if case == "ok":
         assert result.reasons[0].reasonMessage == message
         assert result.generation.provider == "OPENAI"
@@ -519,20 +526,20 @@ async def test_live_call_is_logged_and_failure_uses_local_sentences(prepared, re
 
 
 @pytest.mark.asyncio
-async def test_mock_mode_logs_no_ai_call_and_another_model_has_no_cost(prepared, repo, monkeypatch):
-    await prepared(repo.record_ai_call, llm_mode="mock").prepare(side_claim(), {"items": []})
+async def test_mock_mode_logs_no_ai_call_and_another_model_has_no_cost(prepared, preferences, repo, monkeypatch):
+    await prepared(repo.record_ai_call, llm_mode="mock").prepare(side_claim(), {"items": []}, preferences)
     with repo.sessions() as db:
         assert db.scalars(select(AiCallLog)).all() == []
     fake_openai(monkeypatch, lambda kwargs: SimpleNamespace(
         status="incomplete", output_text="", usage=SimpleNamespace(input_tokens=5, output_tokens=5)))
     settings = {**LIVE, "openai_recommendation_model": "another-model"}
-    await prepared(repo.record_ai_call, **settings).prepare(side_claim(), {"items": []})
+    await prepared(repo.record_ai_call, **settings).prepare(side_claim(), {"items": []}, preferences)
     with repo.sessions() as db:
         assert db.scalars(select(AiCallLog)).one().cost_usd is None
 
 
 @pytest.mark.asyncio
-async def test_call_stopped_by_the_job_limit_is_logged_as_canceled(prepared, repo, monkeypatch):
+async def test_call_stopped_by_the_job_limit_is_logged_as_canceled(prepared, preferences, repo, monkeypatch):
     from app.services import llm_client
 
     async def create(**kwargs):
@@ -543,18 +550,21 @@ async def test_call_stopped_by_the_job_limit_is_logged_as_canceled(prepared, rep
     sdk.with_options = lambda **kwargs: SimpleNamespace(responses=SimpleNamespace(create=create))
     with pytest.raises(TimeoutError):
         async with asyncio.timeout(0.2):
-            await prepared(repo.record_ai_call, **LIVE).prepare(side_claim(), {"items": []})
+            await prepared(repo.record_ai_call, **LIVE).prepare(side_claim(), {"items": []}, preferences)
     with repo.sessions() as db:
         assert db.scalars(select(AiCallLog)).one().status == "CANCELED"
 
 
 @pytest.mark.asyncio
-async def test_sides_that_cannot_be_stored_still_save_the_main(repo, generation):
+async def test_sides_that_cannot_be_stored_still_save_the_main(repo, generation, preferences):
     """The stored composition allows product IDs of up to 64 characters."""
     from app.services.side_sources import PreparedSides
 
     class Broken:
-        async def prepare(self, claim, result):
+        async def preference(self, claim):
+            return preferences
+
+        async def prepare(self, claim, result, preference):
             candidate = candidates_with_versions(generation)[0]
             evidence = {"matchedPreferences": [], "pairingEvidence": ["간식"], "expectedSides": []}
             broken = candidate.model_copy(update={"product": candidate.product.model_copy(
@@ -656,3 +666,35 @@ def test_evidence_words_need_their_own_context(matched, message):
     assert _problem(draft, row, payload)
     lead = "달콤한 걸 좋아하시는 회원님께 맞는 " if matched else "매콤하거나 기름진 메뉴에 곁들이기 좋은 "
     assert _problem(draft.model_copy(update={"reasonMessage": lead + "가상 생수예요."}), row, payload) is None
+
+
+def test_refused_word_is_not_part_of_the_cause():
+    """The model may repeat what the user typed, so a log line holds the kind of problem only."""
+    from app.services.side_recommendations import DraftReason, _problem
+
+    row = {"itemId": "side-1", "kind": "SNACK", "name": "버터 쿠키", "category": "쿠키",
+           "matchedPreferences": [], "pairingEvidence": ["식사 뒤에 곁들이는 간식"]}
+    draft = DraftReason(itemId="side-1", kind="SNACK", basis="PAIRING", matchedPreferences=[],
+                        reasonMessage="우유알레르기아이에게 어울리는 버터 쿠키, 주먹밥에 곁들여 보세요.")
+    assert _problem(draft, row, {"recipeNames": ["주먹밥"], "situation": "우유알레르기아이 소풍"}) == "word"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "labels"), [
+    ("가상 매운맛 과자", {}), ("가상 과자", {"hot": "매콤"}), ("가상 마라 스낵", {}), ("가상 마라스낵", {}),
+])
+async def test_no_spicy_snack_when_the_user_refuses_spicy_food(
+    prepared, preferences, generation, monkeypatch, name, labels,
+):
+    base = candidates_with_versions(generation)[0]
+    snack = base.model_copy(update={"product": base.product.model_copy(update={"name": name}),
+                                    "ingredientNames": [], "attributeLabels": labels})
+
+    async def pool(client, preference):
+        return [snack]
+
+    source = prepared()
+    monkeypatch.setattr(source, "pool", pool)
+    for excludes, count in (((), 1), (("매운 음식",), 0)):
+        result = await source.prepare(side_claim(excludes), {"items": []}, preferences)
+        assert len(result.selected) == count

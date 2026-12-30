@@ -8,7 +8,7 @@
 - [API-CMB-012](https://app.notion.com/p/21a710ba68e383c0b7d681445b5e2def): PATCH는 단계·이름만 변경하고 AI를 호출하지 않는다. 응답 계약을 바꾸지 않았다.
 - [API-PREF-I01](https://app.notion.com/p/1da710ba68e3820d9375015348aa5d8f): Notion의 응답·오류 상세는 비어 있다. 구현된 `CombinationContextController`, `CombinationContext`, 생산자 JSON Schema의 실제 v1.0 계약을 기준으로 연결했다.
 
-`POST /api/v1/combinations` → DB 작업 큐 → 메인 계산 → `SideSource.prepare` → 취향 조회 →
+`POST /api/v1/combinations` → DB 작업 큐 → 취향 조회 → 메인 계산(보유 조미료 제외) → `SideSource.prepare` →
 추천 발행판/현재 상품 조회 → 후보 선정 → 설명 한 번에 생성 → 결과·상세·DRAFT outbox 커밋.
 조회·이름 변경·슬라이더 저장은 저장된 이유를 사용한다. 기본 간식 1개·음료 1개를 제공하며,
 적합한 후보가 없는 종류는 생략한다. 새 상품을 만들거나 미검증 상품으로 채우지 않는다.
@@ -68,6 +68,9 @@ LLM에는 선정된 상품 이름·종류·카테고리와 일치한 선호 **�
 | "찜해 두신 (상품명)", "찜해 두신 상품" | "찜한 상품" 근거가 있을 때. 있으면 필수 |
 | "달콤한 걸 좋아하시는 회원님께", "좋아하시는 바삭한 식감" | 일치한 취향 속성에만. 하나 이상 필수 |
 
+취향 근거가 없으면 "어울려요", "곁들이기 좋은"처럼 둘의 관계를 말해야 한다. "주먹밥, 버터 쿠키"처럼 이름만 나열하면 대체한다.
+로그에는 원인의 종류만 남긴다. 모델이 사용자가 쓴 말을 따라 쓸 수 있으므로 단어 자체는 기록하지 않는다.
+
 정해 둔 표현을 늘릴 때는 부정("없는"), 과거 행동("고르신"), 상품의 사실("신선한")을 넣지 않는다.
 허용 범위를 좁게 잡아 자연스러운 문장도 대체될 수 있다. 이때도 근거가 같은 로컬 문구가 나간다.
 그 상품만 같은 근거의 로컬 문구로 대체하고 원인을 로그에 남긴다. 단어 검사이므로 의미 전체를
@@ -120,6 +123,7 @@ AWS 환경변수와 combination → preference 포트 접근을 Terraform에 추
 실 서비스 PREF/Catalog/OpenAI, AWS 배포와 PostgreSQL 동시성 검증은 이 로컬 테스트와 구분한다.
 
 2026-12-30 PR 리뷰 반영 후 로컬 검증(Python 3.11.9): 전체 pytest **2,019 통과·43 건너뜀**, subtest 138 통과.
+같은 날 3.4.3 연동(보유 조미료, 매운 것 제외) 후: 전체 pytest **2,098 통과·47 건너뜀**, subtest 138 통과. PostgreSQL 테스트는 건너뛴 쪽에 있다.
 `docker compose config -q`가 `combination`·`preference`·`all` 프로필에서 통과했다. 아래 나머지는 2026-12-29 확인 결과다.
 변경 Python 파일 Ruff 검사, Node 출력 발행 테스트 7개, 외부 호출 없는 mock 프리뷰가 통과했다.
 `terraform fmt -check -recursive infra/aws` 및 base의 `terraform validate`도 통과했다.

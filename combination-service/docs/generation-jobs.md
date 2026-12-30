@@ -51,7 +51,7 @@ GET /api/v1/ai-shopping/jobs/작업-UUID
 - 샘플에서는 요청한 요리가 없거나 제외 조건 때문에 만들 수 없으면 다른 요리로 바꾸지 않고 같은 503을 반환한다.
   요리를 말하지 않았으면 카드 유형별 기본 요리를 쓴다. 제외·알레르기와 일치하는 재료는 빼고,
   제외한 요리는 고르지 않는다. 고를 수 있는 요리가 없으면 같은 503이다.
-- 예산과 조리 시간은 아직 계산에 반영하지 않는다. Preference 미연동으로 보유 조미료는 없는 것으로 본다.
+- 예산과 조리 시간은 아직 계산에 반영하지 않는다. 보유 조미료는 worker가 실행할 때 취향 API(PREF-I01)에서 읽어 구매 목록에서 뺀다. 조회가 실패하거나 15초를 넘으면 빼지 않고 모두 산다.
 - 샘플 상품 ID는 `SAMPLE-`로 시작한다. CMB-011은 이 상품만 샘플 가격으로 보여 주고 나머지는 Catalog에서 조회한다.
   EVT-005 DRAFT에도 이 ID가 들어가므로 order-service의 Catalog 조회에서는 없는 상품이다.
 
@@ -102,7 +102,7 @@ SUCCEEDED 계산이며 구성 항목이 있을 때만 결과·EVT-005 DRAFT outb
 | SUCCEEDED + 비어 있지 않은 items | SUCCEEDED, resultId=combinationId |
 | PARTIAL, 후보 0건·미매핑, [수량 정책](quantity-policy.md)이 1개 구매를 막은 재료 포함 | FAILED / COMBINATION_INCOMPLETE |
 | 카탈로그 미준비·버전 불일치 등 FAILED | FAILED / 계산 error.code 보존 |
-| 모든 재료가 보유 조미료로 제외 | FAILED / COMBINATION_EMPTY |
+| 모든 재료가 보유 조미료 | 살 것이 없어지므로 빼지 않고 모두 구매 |
 | 필수 역할·이벤트 한도 문제 | FAILED / DRAFT_CONTEXT_INVALID |
 | 간식·음료 추천만 실패 | SUCCEEDED, 메인만 저장([규칙](personalized-side-reasons.md)) |
 | 후보 조회를 포함한 계산 시간 초과 | FAILED / COMBINATION_EXECUTION_TIMEOUT |
