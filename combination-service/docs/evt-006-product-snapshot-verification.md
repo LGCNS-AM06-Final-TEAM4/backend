@@ -68,7 +68,7 @@
    - `decode_responses=False` 원시 바이트 모드로 Redis Streams를 읽어 메시지 단위로 엄격 UTF-8 디코딩(`_decode_fields`)을 수행하므로, 비-UTF-8 바이트가 포함된 손상 엔트리가 들어와도 소비자 루프가 종료되지 않고 해당 메시지만 UTF-8 안전 치환 후 `:dead` 격리 + `XACK`하며 후속 정상 이벤트를 계속 처리한다(`event_consumer.py:112-140, 314-319, 460-467`).
    - 기동 시 `XGROUP CREATE catalog-events combination-service 0 MKSTREAM`(`BUSYGROUP` 무시) 및 `recover_pending`(`XREADGROUP 0`) 수행.
    - `reclaim_idle_pending()`은 `XAUTOCLAIM`이 빈 페이지(`entries=[]`)와 non-zero 다음 커서(`101-0` 등)를 반환해도 `"0-0"`에 도달할 때까지 커서를 유지·진행해 뒤쪽 pending 항목이 굶주리지 않으며, 순환 커서 가드로 무한 루프를 방지한다(`event_consumer.py:218-263`).
-   - `_record_failure_attempt()`는 `max(in_memory, times_delivered)`로 계산해 재시작 복구 시 `XPENDING` 전달 횟수(예: 4회)를 5회로 중복 가산하지 않는다(`event_consumer.py:392-411`).
+   - `_record_failure_attempt()`는 비장애 실패만 메모리 카운터(`in_memory`)로 집계해 DB·인프라 장애 중 누적된 Redis `XPENDING` 전달 횟수(`times_delivered`)가 비장애 오류 1회 시 조기 `:dead` 격리로 이어지지 않도록 방지한다(`event_consumer.py:392-398`).
    - 오류 처리 분류는 `common-event/README.md` 3절과 완전히 일치한다:
      - **인프라 장애(`_is_outage`: DB 연결 거절 `OperationalError`, `InterfaceError`, `DisconnectionError`, 풀 타임아웃, `RedisError`, `OSError` 등)**: 시도 횟수를 세지 않고 pending 보존, 배치 즉시 중단(뒤 이벤트 앞지름 방지), `retry_delay_seconds` 대기 후 복구까지 재시도.
      - **영구 오류(`_is_permanent`: `InvalidEventError`, UTF-8/JSON/스키마 오류, `DataError`, 중복 키 제외 `IntegrityError`)**: 즉시 `:dead` 격리 + `XACK`.
