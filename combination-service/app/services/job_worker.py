@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -13,6 +14,8 @@ from app.services.combination_models import parse_calculation_input
 
 log = logging.getLogger(__name__)
 EXECUTION_TIMEOUT_SECONDS = 120
+# Two tries of 5 seconds. Its own limit, so a slow preference service never uses up the main meal's time.
+PREFERENCE_TIMEOUT_SECONDS = 15
 
 
 def draft_payload(claim, result):
@@ -71,13 +74,36 @@ async def renew_while_running(repository, claim):
             log.warning("Generation lease renewal failed: %s", type(error).__name__)
 
 
-async def prepare_sides(side_source, claim, result, deadline):
+async def read_preference(side_source, claim):
+    """Optional as well: without it every ingredient is bought and there are no snacks or drinks."""
+    if side_source is None:
+        return None
+    try:
+        async with asyncio.timeout(PREFERENCE_TIMEOUT_SECONDS):
+            return await side_source.preference(claim)
+    except Exception as error:  # noqa: BLE001 - see docstring
+        log.warning("Preferences not used job=%s cause=%s",
+                    claim.job_id, getattr(error, "code", type(error).__name__))
+        return None
+
+
+def without_owned(calculation, preference):
+    """Leave the seasonings the user has at home out of the shopping list."""
+    if preference is None:
+        return calculation
+    owned = calculation.pantry_semantic_ids | preference.pantry_ids
+    if all(line.pantry_eligible and line.semantic_id in owned for line in calculation.ingredients):
+        return calculation  # A sauce made only of owned seasonings would leave nothing to buy.
+    return replace(calculation, pantry_semantic_ids=owned)
+
+
+async def prepare_sides(side_source, claim, result, deadline, preference):
     """Snacks and drinks are optional: whatever goes wrong here, the finished main meal is saved."""
-    if side_source is None or result["status"] != "SUCCEEDED" or not result["items"]:
+    if preference is None or result["status"] != "SUCCEEDED" or not result["items"]:
         return None
     try:
         async with asyncio.timeout_at(deadline):
-            return await side_source.prepare(claim, result)
+            return await side_source.prepare(claim, result, preference)
     except Exception as error:  # noqa: BLE001 - see docstring
         log.warning("Side recommendations skipped job=%s cause=%s",
                     claim.job_id, getattr(error, "code", type(error).__name__))
@@ -91,6 +117,8 @@ async def run_one(repository, candidates, side_source=None):
     heartbeat = asyncio.create_task(renew_while_running(repository, claim))
     try:
         calculation = parse_calculation_input(claim.snapshot["calculationInput"])
+        preference = await read_preference(side_source, claim)
+        calculation = without_owned(calculation, preference)
         deadline = asyncio.get_running_loop().time() + EXECUTION_TIMEOUT_SECONDS
         try:
             async with asyncio.timeout_at(deadline):
@@ -98,7 +126,7 @@ async def run_one(repository, candidates, side_source=None):
         except TimeoutError:
             await asyncio.to_thread(repository.fail, claim, "COMBINATION_EXECUTION_TIMEOUT")
             return True
-        sides = await prepare_sides(side_source, claim, result, deadline)
+        sides = await prepare_sides(side_source, claim, result, deadline, preference)
         if result["status"] != "SUCCEEDED":
             code = (result.get("error") or {}).get("code") or "COMBINATION_INCOMPLETE"
             await asyncio.to_thread(repository.fail, claim, code, result)

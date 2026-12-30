@@ -161,13 +161,14 @@ class SideSource:
             ))
         return candidates
 
-    async def prepare(self, claim, calculation):
+    async def preference(self, claim):
+        """The user's current preferences, or None when no preference service is configured."""
+        return await load_context(self.settings, claim.owner_id)
+
+    async def prepare(self, claim, calculation, preference):
         from app.schemas.combination_detail import RecommendationGeneration
         from app.services.side_recommendations import PROMPT_VERSION
 
-        preference = await load_context(self.settings, claim.owner_id)
-        if preference is None:
-            return None
         try:
             async with httpx.AsyncClient(base_url=self.settings.catalog_service_url,
                                          timeout=10, trust_env=False) as client:
