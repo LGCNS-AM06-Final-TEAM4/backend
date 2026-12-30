@@ -74,4 +74,10 @@ SELECT to_regclass('combination.inbox_event') IS NULL
 \ir 013_product_snapshot_inbox.sql
 \endif
 
+SELECT to_regclass('combination.inbox_event') IS NULL
+    OR to_regclass('combination.withdrawn_user') IS NULL AS needs_withdrawal_tables \gset
+\if :needs_withdrawal_tables
+\ir 014_withdrawal_inbox.sql
+\endif
+
 SELECT pg_advisory_unlock(hashtext('combination.migrations'));

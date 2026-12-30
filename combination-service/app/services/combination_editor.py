@@ -26,6 +26,7 @@ from app.schemas.combination_detail import (
 )
 from app.services.card_images import rejected_urls
 from app.services.combination_detail import DetailAssemblyError, assemble_combination_detail
+from app.services.withdrawal_guard import ensure_user_not_withdrawn, user_withdrawal_lock
 
 MAX_SAVE_CLOCK_SKEW_SECONDS = 5
 
@@ -202,7 +203,17 @@ def store_completed_combination(
     return row
 
 
-def owned_combination(db: Session, combination_id: str, owner: str) -> Combination:
+def owned_combination(
+    db: Session,
+    combination_id: str,
+    owner: str,
+    *,
+    check_withdrawn: bool = True,
+) -> Combination:
+    if check_withdrawn:
+        ensure_user_not_withdrawn(
+            db, owner, error_factory=lambda: CombinationError(401, "UNAUTHORIZED")
+        )
     row = db.scalar(select(Combination).where(Combination.id == combination_id))
     if row is None:
         raise CombinationError(404, "COMBINATION_NOT_FOUND")
@@ -347,79 +358,24 @@ def save_combination(
     expected_version: int,
     saved: bool,
 ) -> dict:
-    row = db.scalar(
-        select(Combination)
-        .where(Combination.id == combination_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if row is None:
-        db.rollback()
-        raise CombinationError(404, "COMBINATION_NOT_FOUND")
-    if row.owner != owner:
-        db.rollback()
-        raise CombinationError(403, "FORBIDDEN")
-
-    request_hash = save_request_hash(combination_id, expected_version, saved)
-    prior = db.get(CombinationSaveCommand, (owner, key))
-    if prior is not None:
-        if prior.request_hash != request_hash or prior.combination_id != combination_id:
-            db.rollback()
-            raise CombinationError(422, "COMMAND_PAYLOAD_MISMATCH")
-        replay = dict(prior.response)
-        db.rollback()
-        return replay
-    if not saved:
-        db.rollback()
-        raise CombinationError(400, "VALIDATION_ERROR")
-    if row.version != expected_version:
-        db.rollback()
-        raise CombinationError(409, "VERSION_CONFLICT")
-
-    try:
-        context = DetailContext.model_validate(without_rejected_image(db, row.context))
-    except ValidationError:
-        db.rollback()
-        raise CombinationError(400, "VALIDATION_ERROR") from None
-    now_sec = utc_now_seconds()
-    previous_save_at = normalize_utc_seconds(row.last_save_occurred_at)
-    if (
-        previous_save_at is not None
-        and now_sec < previous_save_at <= now_sec + timedelta(seconds=MAX_SAVE_CLOCK_SKEW_SECONDS)
-    ):
-        occurred_at = previous_save_at
-    else:
-        occurred_at = now_sec
-    context = context.model_copy(update={"saved": True})
-    response = {
-        "combinationId": combination_id,
-        "saved": True,
-        "version": row.version,
-    }
-    try:
-        outbox = append_save_outbox(
-            db, owner, context, row.calculation, occurred_at=occurred_at
+    with user_withdrawal_lock(db, owner):
+        ensure_user_not_withdrawn(
+            db, owner, error_factory=lambda: CombinationError(401, "UNAUTHORIZED")
         )
-    except Exception:
-        db.rollback()
-        raise
-    event_id = outbox.event_id
-    response["eventId"] = event_id
+        row = db.scalar(
+            select(Combination)
+            .where(Combination.id == combination_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if row is None:
+            db.rollback()
+            raise CombinationError(404, "COMBINATION_NOT_FOUND")
+        if row.owner != owner:
+            db.rollback()
+            raise CombinationError(403, "FORBIDDEN")
 
-    row.context = context.model_dump(mode="json")
-    row.last_save_occurred_at = occurred_at
-    db.add(CombinationSaveCommand(
-        owner=owner,
-        key=key,
-        request_hash=request_hash,
-        combination_id=combination_id,
-        event_id=event_id,
-        response=response,
-    ))
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
+        request_hash = save_request_hash(combination_id, expected_version, saved)
         prior = db.get(CombinationSaveCommand, (owner, key))
         if prior is not None:
             if prior.request_hash != request_hash or prior.combination_id != combination_id:
@@ -428,8 +384,67 @@ def save_combination(
             replay = dict(prior.response)
             db.rollback()
             return replay
-        raise
-    return response
+        if not saved:
+            db.rollback()
+            raise CombinationError(400, "VALIDATION_ERROR")
+        if row.version != expected_version:
+            db.rollback()
+            raise CombinationError(409, "VERSION_CONFLICT")
+
+        try:
+            context = DetailContext.model_validate(without_rejected_image(db, row.context))
+        except ValidationError:
+            db.rollback()
+            raise CombinationError(400, "VALIDATION_ERROR") from None
+        now_sec = utc_now_seconds()
+        previous_save_at = normalize_utc_seconds(row.last_save_occurred_at)
+        if (
+            previous_save_at is not None
+            and now_sec < previous_save_at <= now_sec + timedelta(seconds=MAX_SAVE_CLOCK_SKEW_SECONDS)
+        ):
+            occurred_at = previous_save_at
+        else:
+            occurred_at = now_sec
+        context = context.model_copy(update={"saved": True})
+        response = {
+            "combinationId": combination_id,
+            "saved": True,
+            "version": row.version,
+        }
+        try:
+            outbox = append_save_outbox(
+                db, owner, context, row.calculation, occurred_at=occurred_at
+            )
+        except Exception:
+            db.rollback()
+            raise
+        event_id = outbox.event_id
+        response["eventId"] = event_id
+
+        row.context = context.model_dump(mode="json")
+        row.last_save_occurred_at = occurred_at
+        db.add(CombinationSaveCommand(
+            owner=owner,
+            key=key,
+            request_hash=request_hash,
+            combination_id=combination_id,
+            event_id=event_id,
+            response=response,
+        ))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            prior = db.get(CombinationSaveCommand, (owner, key))
+            if prior is not None:
+                if prior.request_hash != request_hash or prior.combination_id != combination_id:
+                    db.rollback()
+                    raise CombinationError(422, "COMMAND_PAYLOAD_MISMATCH")
+                replay = dict(prior.response)
+                db.rollback()
+                return replay
+            raise
+        return response
 
 
 def combination_snapshot(
@@ -439,7 +454,7 @@ def combination_snapshot(
 ) -> CombinationSnapshot:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", owner):
         raise CombinationError(400, "VALIDATION_ERROR")
-    row = owned_combination(db, combination_id, owner)
+    row = owned_combination(db, combination_id, owner, check_withdrawn=False)
     try:
         context = DetailContext.model_validate(without_rejected_image(db, row.context))
     except ValidationError:
@@ -524,42 +539,46 @@ def save_edit(db, row, context, products, calculation):
     if not any(not item.excluded for item in context.items):
         raise CombinationError(400, "VALIDATION_ERROR")
     row_id, row_owner, expected_version = row.id, row.owner, row.version
-    latest = db.scalar(
-        select(Combination)
-        .where(Combination.id == row_id, Combination.owner == row_owner)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if latest is None:
-        db.rollback()
-        raise CombinationError(404, "COMBINATION_NOT_FOUND")
-    if latest.owner != row_owner or latest.version != expected_version:
-        db.rollback()
-        raise CombinationError(409, "VERSION_CONFLICT")
-    latest_context = DetailContext.model_validate(latest.context)
-    context = context.model_copy(update={"saved": latest_context.saved})
-    context = context.model_copy(update={
-        "version": latest.version + 1,
-        "draftSavedAt": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-    })
-    try:
-        response = render(calculation, context, products)
-    except Exception:
-        db.rollback()
-        raise
-    context = context.model_copy(update={"sliderLevels": response.sliderLevels})
-    # Update only edit columns; last_save_occurred_at lives in its own DB column and is preserved.
-    changed = db.execute(
-        update(Combination).where(Combination.id == row_id, Combination.owner == row_owner,
-                                  Combination.version == expected_version)
-        .values(context=context.model_dump(mode="json"), version=context.version,
-                calculation=calculation,
-                product_reviews=[p.model_dump(mode="json") for p in products])
-        .execution_options(synchronize_session=False)
-    )
-    if changed.rowcount != 1:
-        db.rollback()
-        raise CombinationError(409, "VERSION_CONFLICT")
-    append_draft_outbox(db, row_owner, context, calculation)
-    db.commit()
-    return response
+    with user_withdrawal_lock(db, row_owner):
+        ensure_user_not_withdrawn(
+            db, row_owner, error_factory=lambda: CombinationError(401, "UNAUTHORIZED")
+        )
+        latest = db.scalar(
+            select(Combination)
+            .where(Combination.id == row_id, Combination.owner == row_owner)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if latest is None:
+            db.rollback()
+            raise CombinationError(404, "COMBINATION_NOT_FOUND")
+        if latest.owner != row_owner or latest.version != expected_version:
+            db.rollback()
+            raise CombinationError(409, "VERSION_CONFLICT")
+        latest_context = DetailContext.model_validate(latest.context)
+        context = context.model_copy(update={"saved": latest_context.saved})
+        context = context.model_copy(update={
+            "version": latest.version + 1,
+            "draftSavedAt": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        })
+        try:
+            response = render(calculation, context, products)
+        except Exception:
+            db.rollback()
+            raise
+        context = context.model_copy(update={"sliderLevels": response.sliderLevels})
+        # Update only edit columns; last_save_occurred_at lives in its own DB column and is preserved.
+        changed = db.execute(
+            update(Combination).where(Combination.id == row_id, Combination.owner == row_owner,
+                                      Combination.version == expected_version)
+            .values(context=context.model_dump(mode="json"), version=context.version,
+                    calculation=calculation,
+                    product_reviews=[p.model_dump(mode="json") for p in products])
+            .execution_options(synchronize_session=False)
+        )
+        if changed.rowcount != 1:
+            db.rollback()
+            raise CombinationError(409, "VERSION_CONFLICT")
+        append_draft_outbox(db, row_owner, context, calculation)
+        db.commit()
+        return response
