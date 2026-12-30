@@ -1,5 +1,6 @@
 dependencies {
     implementation project(':common')
+    implementation project(':common-event')
 
     implementation libs.spring.boot.starter.webmvc
     implementation libs.spring.boot.starter.data.jpa
@@ -34,4 +35,10 @@ dependencies {
     testImplementation 'org.springframework.boot:spring-boot-testcontainers'
     testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
     testImplementation 'org.testcontainers:testcontainers-postgresql'
+}
+
+test {
+    // 이벤트와 관계없는 테스트에서는 발행 스레드와 예약 작업을 띄우지 않는다. 필요한 테스트가 직접 켠다.
+    systemProperty 'events.enabled', 'false'
+    systemProperty 'catalog.product-changed.publish-schedule-enabled', 'false'
 }

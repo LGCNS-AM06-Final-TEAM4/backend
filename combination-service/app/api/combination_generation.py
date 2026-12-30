@@ -53,7 +53,7 @@ def internal_settings(request: Request) -> Settings:
             "추천 이유를 생성하지 못했어요. 다시 시도해 주세요.",
         ),
         503: error_response(
-            "현재 상품 정보 조회 실패 또는 일시적 서비스 장애",
+            "현재 상품 또는 취향 컨텍스트(PREFERENCE_CONTEXT_UNAVAILABLE) 조회 실패",
             "CURRENT_PRODUCT_UNAVAILABLE",
             "현재 상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
         ),

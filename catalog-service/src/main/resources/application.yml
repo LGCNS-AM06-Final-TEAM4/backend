@@ -78,11 +78,20 @@ catalog:
     # 상품이 바뀌었는지 확인해 추천용 발행판(API-CAT-I05)을 만드는 예약 작업
     publish-schedule-enabled: ${RECOMMENDATION_PUBLISH_SCHEDULE_ENABLED:true}
 
+  product-changed:
+    # 상품이 바뀌었는지 확인해 상품 변경 이벤트(EVT-006)를 남기는 예약 작업
+    publish-schedule-enabled: ${PRODUCT_CHANGED_PUBLISH_SCHEDULE_ENABLED:true}
+
   ingredient-import:
     # 켜면 서버가 시작할 때 승인한 재료사전 파일을 적재한다. sha256이 파일과 다르면 적재하지 않는다.
     enabled: ${INGREDIENT_IMPORT_ENABLED:false}
     file: ${INGREDIENT_IMPORT_FILE:}
     sha256: ${INGREDIENT_IMPORT_SHA256:}
+
+events:
+  outbox:
+    streams:
+      ProductChanged: catalog-events # EVT-006
 
 management:
   endpoints:

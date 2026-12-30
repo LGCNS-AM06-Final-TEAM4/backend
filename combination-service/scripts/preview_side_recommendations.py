@@ -27,7 +27,8 @@ async def preview(mode: str):
         (root / "tests/fixtures/combination/generation_input.json").read_text(encoding="utf-8")
     )
     # Explicit env path allows running from either repo root or combination-service.
-    settings = Settings(_env_file=root / ".env", llm_mode=mode, db_password="unused-preview-db")
+    settings = Settings(_env_file=root / ".env", llm_mode=mode, db_password="unused-preview-db",
+                        preference_service_url="")
     engine = create_engine("sqlite://", poolclass=StaticPool,
                            connect_args={"check_same_thread": False})
     try:

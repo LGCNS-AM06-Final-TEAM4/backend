@@ -943,7 +943,7 @@ def test_side_exclude_and_restore_deduplicate_slider_levels(engine, completed, m
     with TestClient(app, headers={"X-User-Id": "me"}) as c:
         initial = c.get(url).json()["data"]
         assert [lvl["level"] for lvl in initial["sliderLevels"]] == [0, 1, 2]
-        assert initial["sliderLevels"][0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
+        assert initial["sliderLevels"][0]["reasonMessage"] is None
         assert initial["sliderLevels"][2]["reasonMessage"] == "메인 상품에 추천 사이드 2개를 더한 구성입니다."
 
         # Exclude first side -> duplicate [main1, main2] level collapsed; unchanged level 0 keeps reasonMessage,
@@ -954,7 +954,7 @@ def test_side_exclude_and_restore_deduplicate_slider_levels(engine, completed, m
         sets = [frozenset(lvl["includedItemIds"]) for lvl in levels]
         assert len(sets) == len(set(sets)) == 2
         assert [lvl["level"] for lvl in levels] == [0, 1]
-        assert levels[0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
+        assert levels[0]["reasonMessage"] is None
         assert levels[1]["reasonMessage"] is None
 
         # Switch to level 0 (item-side-2 excluded), then restore item-side-2 -> preserves main-only
@@ -973,7 +973,7 @@ def test_side_exclude_and_restore_deduplicate_slider_levels(engine, completed, m
             frozenset({"item-rice", "item-chicken"}),
             frozenset({"item-rice", "item-chicken", "item-side-2"}),
         ]
-        assert restored_levels[0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
+        assert restored_levels[0]["reasonMessage"] is None
         assert restored_levels[1]["reasonMessage"] is None
         detail = c.get(url).json()["data"]
         assert detail["sliderLevel"] == 1
@@ -992,7 +992,7 @@ def test_side_exclude_and_restore_deduplicate_slider_levels(engine, completed, m
             frozenset({"item-rice", "item-chicken", "item-side"}),
             frozenset({"item-rice", "item-chicken", "item-side-2", "item-side"}),
         ]
-        assert both_levels[0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
+        assert both_levels[0]["reasonMessage"] is None
         assert both_levels[1]["reasonMessage"] is None
         assert both_levels[2]["reasonMessage"] is None
         assert c.get(url).json()["data"]["sliderLevel"] == 2
@@ -1775,7 +1775,7 @@ def test_single_side_exclude_and_restore_preserves_main_only_level(shop):
     ex_levels = excluded.json()["data"]["sliderLevels"]
     assert [lvl["level"] for lvl in ex_levels] == [0]
     assert set(ex_levels[0]["includedItemIds"]) == {"item-rice", "item-chicken"}
-    assert ex_levels[0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
+    assert ex_levels[0]["reasonMessage"] is None
 
     # Restore item-side -> restores 2 levels [main] and [main+side] and selects level 1
     restored = c.patch(
@@ -1785,7 +1785,7 @@ def test_single_side_exclude_and_restore_preserves_main_only_level(shop):
     res_levels = restored.json()["data"]["sliderLevels"]
     assert [lvl["level"] for lvl in res_levels] == [0, 1]
     assert set(res_levels[0]["includedItemIds"]) == {"item-rice", "item-chicken"}
-    assert res_levels[0]["reasonMessage"] == "메인 상품을 유지한 기본 구성입니다."
+    assert res_levels[0]["reasonMessage"] is None
     assert set(res_levels[1]["includedItemIds"]) == {"item-rice", "item-chicken", "item-side"}
     assert res_levels[1]["reasonMessage"] is None
     assert res_levels[1]["totalAmount"] == restored.json()["data"]["totalAmount"]

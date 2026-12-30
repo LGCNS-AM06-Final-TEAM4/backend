@@ -433,6 +433,7 @@ class GenerationData:
                             linked[key].append(line.semanticId)
         return {
             "catalogVersion": self.source.catalogVersion,
+            "recipeNames": [recipe.name for recipe in selected],
             "recipe": {
                 "recipeId": "+".join(recipe.recipeId for recipe in selected),
                 "baseServings": servings,
