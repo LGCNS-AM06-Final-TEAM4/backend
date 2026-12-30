@@ -337,6 +337,27 @@ def test_the_budget_is_for_all_products_of_a_card():
     assert picked(meals, prices, **ask, budget={"type": "CUSTOM", "amountKrw": 20000})
 
 
+def test_another_size_is_tried_before_going_over_the_budget():
+    meals = [
+        meal(41, "[시험] 미역국 1kg", "SOUP"), meal(42, "[시험] 미역국 460g", "SOUP"),
+        meal(43, "[시험] 계란말이"),
+    ]
+    prices = {"9041": 15000, "9042": 9000, "9043": 8000}
+    ask = {"dishes": ["미역국", "계란말이"]}
+    assert picked(meals, prices, **ask, budget={"type": "CUSTOM", "amountKrw": 20000}) == [["9042", "9043"]]
+    # The first size stays when it fits, and another size of the same meals is no other card.
+    assert picked(meals, prices, **ask, budget={"type": "CUSTOM", "amountKrw": 23000}) == [["9041", "9043"]]
+
+
+def test_a_card_of_two_meals_never_has_two_sizes_of_one():
+    meals = [
+        meal(44, "[시험] 김치볶음밥 600g"), meal(45, "[시험] 김치볶음밥 300g"), meal(46, "[시험] 유부초밥"),
+    ]
+    prices = {"9044": 10000, "9045": 9000, "9046": 11000}
+    cards = picked(meals, prices, situation="첫 자취", budget={"type": "CUSTOM", "amountKrw": 20000})
+    assert [sorted(card) for card in cards] == [["9045", "9046"]]
+
+
 def test_the_label_of_catalog_counts_for_an_exclusion_too():
     soups = [
         meal(47, "[시험] 맑은 국", "SOUP", contains=["SOY"]),
