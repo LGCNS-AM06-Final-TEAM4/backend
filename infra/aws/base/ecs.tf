@@ -63,6 +63,17 @@ locals {
     REDIS_HOST = one(aws_elasticache_replication_group.main[*].primary_endpoint_address)
   }
 
+  # Java 업무 서비스 공통
+  java_business_env = {
+    REDIS_SSL_ENABLED = "true" # ElastiCache는 TLS 필수 (data.tf transit_encryption_mode = required)
+    # DB나 Valkey가 끊겨도 상태 확인은 정상으로 답한다. 태스크를 바꿔도 낫지 않는데 5개가 한꺼번에 교체되기 때문이다.
+    # DB에 접속하지 못하는 배포는 시작할 때 Flyway에서 걸러진다. Valkey 주소나 비밀번호가 틀린 것은 걸러지지 않는다
+    MANAGEMENT_HEALTH_DB_ENABLED    = "false"
+    MANAGEMENT_HEALTH_REDIS_ENABLED = "false"
+    # DB 연결이 모두 쓰일 때 기다리는 시간 (밀리초). 앱 설정은 30초다
+    SPRING_DATASOURCE_HIKARI_CONNECTIONTIMEOUT = "3000"
+  }
+
   java_business = ["identity-service", "catalog-service", "preference-service", "order-service", "community-service"]
 
   # 금고 키 → ECS secrets. 키가 금고 JSON에 없으면 태스크가 시작하지 못하므로 Terraform이 넣는 키만 쓴다
@@ -165,7 +176,7 @@ locals {
           local.java_platform_env,
           local.metrics_env,
           local.data_env,
-          { REDIS_SSL_ENABLED = "true" }, # ElastiCache는 TLS 필수 (data.tf transit_encryption_mode = required)
+          local.java_business_env,
           # order-service는 이 값이 없으면 기동하지 않는다
           svc == "order-service" ? { COMBINATION_SERVICE_URI = local.combination_uri } : {},
           svc == "catalog-service" ? local.catalog_search_env : {},
