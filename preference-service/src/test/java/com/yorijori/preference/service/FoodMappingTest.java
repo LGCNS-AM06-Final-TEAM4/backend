@@ -136,8 +136,11 @@ class FoodMappingTest {
                 new ProfileService.Safety(true,Set.of(),Set.of(),Set.of("02")))) {
             assertTrue(planner.plan(query(1,0),view,blocked,favorites).orElseThrow().containsKey("01"));
         }
-        for (var invalid : List.of(item("02").put("safetyInfoStatus","INCOMPLETE"),
-                item("02").putNull("subcategoryId"), item("02").put("saleStatus","SOLD_OUT"))) {
+        var unverified = view(item("02").put("safetyInfoStatus","INCOMPLETE"));
+        var allergic = new ProfileService.Safety(true,Set.of("egg"),Set.of(),Set.of());
+        assertTrue(planner.plan(query(1,0),unverified,allergic,favorites).orElseThrow().containsKey("01"));
+        assertTrue(planner.plan(query(1,0),unverified,safe,favorites).orElseThrow().containsKey("02"));
+        for (var invalid : List.of(item("02").putNull("subcategoryId"), item("02").put("saleStatus","SOLD_OUT"))) {
             assertTrue(planner.plan(query(1,0),view(invalid),safe,favorites).orElseThrow().containsKey("01"));
         }
         for (int position : List.of(3,6,9)) {
