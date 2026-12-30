@@ -1,8 +1,7 @@
-"""Copy the private recipe file from S3 to GENERATION_DATA_PATH before the API reads it.
+"""Copy the private recipe file from S3 to GENERATION_DATA_PATH, in the API and in the worker.
 
-Off unless GENERATION_DATA_BUCKET is set. The API must start without the file, so a failure is only
-logged and tried again; until then generation answers 503 as it does without a file.
-The worker checks that the path is set but never reads the file, so it does not download.
+Off unless GENERATION_DATA_BUCKET is set. A failure is only logged and tried again. The API starts
+without the file and answers 503 to generation until it is there; the worker waits for it.
 """
 
 import asyncio

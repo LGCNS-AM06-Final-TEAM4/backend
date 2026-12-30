@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import logging
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +14,7 @@ from app.core.config import Settings
 from app.main import create_app
 from app.services import generation_download
 from app.services.generation_sources import recipe_inputs
+from app.workers import generation as worker
 from tests.generation_data_sample import source
 
 DATA = json.dumps(source(), ensure_ascii=False).encode()
@@ -105,6 +107,26 @@ def test_the_file_is_there_when_the_api_starts(tmp_path, s3):
     config = settings(tmp_path, event_consumer_enabled=False)
     with TestClient(create_app(config)):
         assert recipe_inputs(config) is not None
+
+
+@pytest.mark.parametrize("bucket", ["made-up", ""])
+def test_the_worker_has_the_file_before_it_takes_a_job(tmp_path, s3, monkeypatch, bucket):
+    client = s3(AccessDenied(), DATA)
+    monkeypatch.setattr(generation_download, "RETRY_SECONDS", (0,))
+    config, seen = settings(tmp_path, generation_data_bucket=bucket), []
+
+    async def run_one(*args):
+        seen.append(Path(config.generation_data_path).exists())
+
+    monkeypatch.setattr(worker, "get_settings", lambda: config)
+    monkeypatch.setattr("app.services.generation_sources.get_settings", lambda: config)
+    monkeypatch.setattr(worker, "get_session_local", lambda: None)
+    monkeypatch.setattr(worker, "run_one", run_one)
+    monkeypatch.setattr("sys.argv", [
+        "generation", "--once", "--candidate-factory", "app.services.generation_sources:create_candidates"])
+    asyncio.run(worker.main())
+    assert seen == [bool(bucket)]
+    assert len(client.calls) == (2 if bucket else 0)
 
 
 def test_it_is_off_by_default(tmp_path, monkeypatch):
