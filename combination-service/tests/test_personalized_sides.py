@@ -300,6 +300,20 @@ async def explain_one(generation, monkeypatch, matched, change, *, recipe="가�
     ([], f"소풍 도시락에 인기 있는 {NAME}, 저렴해요."),
     (["단백질"], f"단백질 상품을 좋아하시는 회원님께 맞는 {NAME}, 단백질이 풍부해요."),
     (["비건 표기"], f"비건 표기 상품인 {NAME}, 비건도 안심하세요."),
+    # Unknown words are refused, however the claim is phrased.
+    ([], f"주먹밥과 우유를 사용하지 않은 {NAME}가 잘 맞아요."),
+    ([], f"주먹밥에는 회원님이 사 보신 {NAME}가 잘 어울려요."),
+    ([], f"주먹밥과 하트를 눌러 두신 {NAME}를 곁들여 보세요."),
+    ([], f"주먹밥에 회원님께 맞는 {NAME}를 곁들여 보세요."),
+    ([], f"회원님이 드신 {NAME}는 주먹밥과 잘 어울려요."),
+    ([], f"달콤한 {NAME}를 주먹밥에 곁들여 보세요."),
+    ([], f"주먹밥에 곁들이기 좋은 {NAME}, 아이도 먹을 수 있어요."),
+    ([WISH], f"찜해 두신 주먹밥에 {NAME}를 곁들여 보세요."),
+    ([WISH], f"찜해 두신 {NAME}, 달콤한 걸 좋아하시는 회원님께 맞아요."),
+    ([CRISP], f"바삭한 식감을 좋아하시는 분들이 고른 {NAME}예요."),
+    (["비건 표기"], f"비건도 드시기 좋은 {NAME}, 비건 표기 상품이에요."),
+    # A word of the dish must not describe the product.
+    ([], f"주먹밥 {NAME}를 곁들여 보세요."),
     # The reason itself is missing.
     ([], f"{NAME}를 추천해요."),
     ([], "   "),
@@ -324,12 +338,13 @@ async def test_claims_without_their_own_evidence_use_the_local_sentence(
     ([], "가상 주먹밥", f"소풍에서 주먹밥과 함께 먹기 좋은 {NAME}예요."),
     ([WISH], "가상 주먹밥", f"찜해 두신 {NAME}를 주먹밥과 함께 준비해 보세요."),
     ([CRISP], "가상 주먹밥", f"선호하시는 바삭한 식감의 {NAME}, 오늘 도시락에 잘 어울려요."),
-    ([WISH, CRISP], "가상 주먹밥", f"찜하신 {NAME}는 좋아하시는 바삭한 식감도 갖췄어요."),
+    ([WISH, CRISP], "가상 주먹밥", f"찜하신 {NAME}는 좋아하시는 바삭한 식감이라 잘 맞아요."),
     # The brand is already in the name; naming one matched attribute is enough.
     (["가상", CRISP], "가상 주먹밥", f"선호하시는 바삭한 식감의 {NAME}, 도시락에 잘 어울려요."),
     # A label on the product may be said when it is the matched attribute.
     (["비건 표기"], "가상 주먹밥", f"비건 표기 상품을 좋아하시는 회원님께 맞는 {NAME}예요."),
-    ([], "가상 주먹밥", f"소풍에서 부담 없이 먹기 좋은 {NAME}예요."),
+    ([], "가상 주먹밥", f"소풍 도시락과 함께 가볍게 즐기기 좋은 {NAME}입니다. 주먹밥에 곁들여 보세요!"),
+    (["달콤", "오리온"], "가상 주먹밥", f"달콤한 맛을 좋아하시는 회원님께 어울리는 {NAME}, 식사 뒤에 드세요."),
     # "찜" in a dish name is not a wishlist claim.
     ([], "가상 갈비찜", f"가상 갈비찜을 드신 뒤 곁들이기 쉬운 {NAME}예요."),
 ])
@@ -382,7 +397,7 @@ def test_local_sentence_reads_naturally_and_passes_the_same_check(matched, expec
     row = {"itemId": "side-1", "kind": "DRINK", "name": NAME, "category": "생수", **evidence}
     draft = DraftReason(itemId="side-1", kind="DRINK", reasonMessage=message,
                         basis="PREFERENCE" if matched else "PAIRING", matchedPreferences=matched)
-    assert _problem(draft, row, {"recipeNames": ["떡볶이"], "situation": "저녁"}, set()) is None
+    assert _problem(draft, row, {"recipeNames": ["떡볶이"], "situation": "저녁"}) is None
 
 
 def side_claim(excludes=(), allergens=()):
@@ -599,3 +614,43 @@ async def test_liked_size_does_not_decide_which_products_reach_the_batch(prefere
         assert asked[2][0] == "p299" and asked[2][1:] == [f"p{n:03}" for n in range(199)]
         await source.pool(client, context)
     assert len(asked) == 4 and asked[3] == asked[2]  # learned once per release
+
+
+@pytest.mark.parametrize(("recipe", "situation", "message"), [
+    ("주먹밥", "우유 알레르기 있는 아이와 소풍", "우유 알레르기 있는 아이와 먹기 좋은 버터 쿠키예요."),
+    ("주먹밥", "우유 없이 저당 저녁", "우유 없이 저당 버터 쿠키, 주먹밥과 잘 어울려요."),
+    ("비건 떡볶이", "저녁", "비건 버터 쿠키, 비건 떡볶이와 잘 어울려요."),
+    ("달콤 떡볶이", "저녁", "달콤한 버터 쿠키, 떡볶이와 잘 어울려요."),
+])
+def test_words_of_the_user_and_the_dish_never_describe_the_product(recipe, situation, message):
+    from app.services.side_recommendations import DraftReason, _problem
+
+    row = {"itemId": "side-1", "kind": "SNACK", "name": "버터 쿠키", "category": "쿠키",
+           "matchedPreferences": [], "pairingEvidence": [f"{recipe}에 곁들이는 쿠키"]}
+    payload = {"recipeNames": [recipe], "situation": situation}
+    draft = DraftReason(itemId="side-1", kind="SNACK", reasonMessage=message,
+                              basis="PAIRING", matchedPreferences=[])
+    assert _problem(draft, row, payload)
+    good = draft.model_copy(update={"reasonMessage": f"{recipe}에 곁들이기 좋은 버터 쿠키예요."})
+    assert _problem(good, row, payload) is None
+
+
+@pytest.mark.parametrize(("matched", "message"), [
+    ([], "떡볶이  가상 생수를 곁들여 보세요."),
+    ([], "가상 생수는 생수예요."),
+    ([], "기름진 가상 생수, 떡볶이와 잘 어울려요."),
+    ([], "매콤한 가상 생수예요. 떡볶이에 곁들여 보세요."),
+    (["달콤"], "달콤한 가상 생수예요. 떡볶이에 곁들여 보세요."),
+])
+def test_evidence_words_need_their_own_context(matched, message):
+    from app.services.side_recommendations import DraftReason, _problem
+
+    row = {"itemId": "side-1", "kind": "DRINK", "name": "가상 생수", "category": "생수",
+           "matchedPreferences": matched, "pairingEvidence": ["매콤하거나 기름진 메뉴에 곁들이는 담백한 음료"]}
+    payload = {"recipeNames": ["떡볶이"], "situation": "저녁"}
+    basis = "PREFERENCE" if matched else "PAIRING"
+    draft = DraftReason(itemId="side-1", kind="DRINK", reasonMessage=message, basis=basis,
+                        matchedPreferences=matched)
+    assert _problem(draft, row, payload)
+    lead = "달콤한 걸 좋아하시는 회원님께 맞는 " if matched else "매콤하거나 기름진 메뉴에 곁들이기 좋은 "
+    assert _problem(draft.model_copy(update={"reasonMessage": lead + "가상 생수예요."}), row, payload) is None

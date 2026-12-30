@@ -75,7 +75,7 @@ LLM 설명은 알레르기 검증을 대신하지 않는다.
   "recommendationGeneration": {
     "provider": "OPENAI",
     "model": "gpt-5.4-mini",
-    "promptVersion": "preference-side-reasons-v3",
+    "promptVersion": "preference-side-reasons-v4",
     "preferenceEpoch": "1",
     "preferenceRevision": "12",
     "catalogVersion": "추천 발행판 ID",
