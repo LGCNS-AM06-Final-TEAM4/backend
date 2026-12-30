@@ -199,6 +199,21 @@ def test_a_vegan_only_gets_products_that_say_so():
     assert chosen(situation="일상 식사", excludes=["비건"]) == ["식물성 콩 볶음밥"]
 
 
+def ready_of(meals):
+    return GenerationData(Source.model_validate(source() | {"readyMeals": meals})).ready
+
+
+def test_a_label_about_the_factory_only_does_not_clear_other_foods():
+    """"같은 시설에서 제조" lists what is not in the food. The rest is simply not told."""
+    sausage = meal(40, "[시험] 순한 프랑크", mayContainCodes=["CHICKEN", "SHRIMP"])
+    left = lambda **conditions: ready_of([sausage])._allowed(asked(**conditions))
+    assert left()
+    assert left(excludes=["닭고기"])
+    assert not left(excludes=["돼지고기"])
+    assert not left(allergens=["새우"])
+    assert not left(allergens=["우유"])
+
+
 def test_what_catalog_says_now_decides():
     first = "함박스테이크"
     sold_out = {"saleStatus": "SOLD_OUT", "soldOut": True}
