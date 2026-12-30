@@ -129,7 +129,8 @@ async def alternatives(
     summary="CMB-015 추가 상품 검색",
     description=(
         "조합에 새로 추가할 수 있는 상품을 키워드·섹션(`MAIN`/`SIDE`)·커서 기반으로 검색하며, "
-        "사용자의 알레르기/제외 조건 경고(`warnings`, `allergyNames`)를 함께 반환합니다."
+        "사용자의 알레르기/제외 조건 경고(`warnings`, `allergyNames`)를 함께 반환합니다. "
+        "같은 음식의 다른 표기와 띄어쓰기로도 찾습니다(예: 모차렐라 → 모짜렐라, 리코타치즈 → 리코타 치즈)."
     ),
     responses={
         200: {
