@@ -165,9 +165,17 @@ class EventCardItem(BaseModel):
     description: str = Field(description="기획전 카드 설명")
     imageUrl: str | None = Field(
         default=None,
-        description="카드 이미지 URL (`imageStatus == READY`일 때만 존재)",
+        description=(
+            "카드 이미지 URL (`imageStatus == READY`일 때만 존재). "
+            "조리모드(`PREPARED`)는 추천 상품의 상품 이미지입니다."
+        ),
     )
-    imageStatus: Literal["PENDING", "READY", "FAILED"] = Field(description="카드 이미지 생성 상태")
+    imageStatus: Literal["PENDING", "READY", "FAILED"] = Field(
+        description=(
+            "카드 이미지 상태. 조리모드(`PREPARED`)는 이미지를 생성하지 않으므로 `PENDING`이 없고, "
+            "상품 이미지가 없으면 `FAILED`입니다."
+        )
+    )
 
 
 class EventCardsData(BaseModel):

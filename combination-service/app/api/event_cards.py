@@ -27,7 +27,8 @@ PATH = "/requests/{requestId}/event-cards"
     summary="CMB-004 AI 기획전 카드 생성 요청",
     description=(
         "조건이 확정(`CONFIRMED`)된 AI 장보기 요청을 기반으로 기획전 카드 비동기 생성 작업을 접수합니다. "
-        "`Idempotency-Key`(UUID) 헤더가 필수이며, 반환된 `jobId`로 CMB-006에서 상태를 조회할 수 있습니다."
+        "`Idempotency-Key`(UUID) 헤더가 필수이며, 반환된 `jobId`로 CMB-006에서 상태를 조회할 수 있습니다. "
+        "조리모드(`PREPARED`)는 판매 중인 밀키트·완제품을 카드로 추천하며 이미지를 생성하지 않습니다."
     ),
     openapi_extra=openapi_extra(headers=[IDEMPOTENCY_KEY_REQUIRED_HEADER]),
     responses={
