@@ -317,6 +317,9 @@ async def explain_one(generation, monkeypatch, matched, change, *, recipe="가�
     (["비건 표기"], f"비건도 드시기 좋은 {NAME}, 비건 표기 상품이에요."),
     # A word of the dish must not describe the product.
     ([], f"주먹밥 {NAME}를 곁들여 보세요."),
+    # A list of names is no reason.
+    ([], f"주먹밥, {NAME}"),
+    ([], f"소풍 도시락, {NAME}예요."),
     # The reason itself is missing.
     ([], f"{NAME}를 추천해요."),
     ([], "   "),
@@ -661,6 +664,17 @@ def test_evidence_words_need_their_own_context(matched, message):
     assert _problem(draft, row, payload)
     lead = "달콤한 걸 좋아하시는 회원님께 맞는 " if matched else "매콤하거나 기름진 메뉴에 곁들이기 좋은 "
     assert _problem(draft.model_copy(update={"reasonMessage": lead + "가상 생수예요."}), row, payload) is None
+
+
+def test_refused_word_is_not_part_of_the_cause():
+    """The model may repeat what the user typed, so a log line holds the kind of problem only."""
+    from app.services.side_recommendations import DraftReason, _problem
+
+    row = {"itemId": "side-1", "kind": "SNACK", "name": "버터 쿠키", "category": "쿠키",
+           "matchedPreferences": [], "pairingEvidence": ["식사 뒤에 곁들이는 간식"]}
+    draft = DraftReason(itemId="side-1", kind="SNACK", basis="PAIRING", matchedPreferences=[],
+                        reasonMessage="우유알레르기아이에게 어울리는 버터 쿠키, 주먹밥에 곁들여 보세요.")
+    assert _problem(draft, row, {"recipeNames": ["주먹밥"], "situation": "우유알레르기아이 소풍"}) == "word"
 
 
 @pytest.mark.asyncio
