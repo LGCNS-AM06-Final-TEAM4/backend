@@ -14,6 +14,7 @@ from pydantic import Field, ValidationError
 from app.core.config import Settings
 from app.schemas.combination_detail import DetailModel, SideReason
 from app.schemas.combination_generation import RecommendationProfile, SideCandidate
+from app.services.allergens import compact, product_has
 from app.services.combination_editor import CombinationError
 from app.services.llm_client import OpenAILLMClient
 
@@ -27,7 +28,8 @@ matchedPreferences=[]로 하고 제공된 레시피·상황·pairingEvidence에 
 근거 없는 '당신의 취향', 구매 이력, 건강 효과, 알레르기 안전성을 주장하지 마세요.
 reasonMessage는 상품마다 구체적인 1~2문장으로 작성하세요. 빈 이유나 같은 이유 반복은 금지합니다.
 한 줄로 작성하고 160자를 넘기지 마세요. 찜은 구매가 아닙니다. 구매·주문·빈도·횟수·건강 효과를
-추측하지 마세요. 속성 선호는 실제 positive 가중치와 상품 속성이 일치한 근거입니다.
+추측하지 마세요. 어떤 성분이 들어 있거나 없다는 말, 영양·칼로리·혈당, 판매량·인기·후기, 가격·할인도
+입력에 없는 사실이므로 쓰지 마세요. 속성 선호는 실제 positive 가중치와 상품 속성이 일치한 근거입니다.
 상품 name과 matchedPreferences의 속성 이름은 글자를 바꾸지 말고 문장에 그대로 넣으세요.
 속성 이름이 여러 개면 추천 이유로 가장 자연스러운 것을 하나 이상 상품 name과 별도로 쓰세요.
 "찜한 상품"은 "찜해 두신"처럼 쓰고, 이 값이 있을 때만 찜을 말하세요.
@@ -45,6 +47,15 @@ NEVER = re.compile(
     r"|자주|매번|항상|평소|즐겨|단골|애용|(?<![가-힣])늘\s|(?:[0-9]+|두|세|네|여러)\s*번"
     r"|검색하|조회하|둘러보|보셨"
     r"|건강|치료|효능|면역|다이어트|알레르기|알러지|알레르겐|안전|안심"
+    r"|혈당|혈압|콜레스테롤|칼로리|열량|체중|살\s?(?:이\s?)?(?:안\s?)?(?:찌|찔|빠)|몸에\s?좋"
+    r"|영양|단백질|비타민|식이섬유|나트륨|당류|당분|카페인|소화|숙취|피로"
+    # What a product contains or lacks. Close to allergy advice, so a stray "없이" is refused too.
+    r"|성분|원재료|함유|첨가|들어\s?(?:있|간|가)|[이가]\s든|(?:안|못)\s?(?:들|넣)|넣지\s?않|(?<!부담\s)(?<!부담)없(?:는|이|어|습|고|답)"
+    r"|(?:뺀|빼고|뺐)|제외|제로|zero|free|프리(?!미엄)|글루텐|비건|채식|할랄|유기농|무농약|무설탕|무가당|저당"
+    # Popularity and price.
+    r"|팔리|팔린|팔려|판매|인기|베스트|[0-9]\s?위|랭킹|후기|리뷰|평점|입소문|사랑받|유명|화제|대세"
+    r"|할인|세일|특가|저렴|최저가|가성비|무료",
+    re.IGNORECASE,
 )
 # The product name may hold a size; the sentence must not use it as a reason.
 PACKAGE = re.compile(
@@ -139,6 +150,14 @@ def select_sides(candidates: list[SideCandidate], profile: RecommendationProfile
                          *candidate.ingredientNames])
         if any(_compact(term) in _compact(text) for term in profile.dislikes + profile.exclusions):
             continue
+        # Same reading as the main meal ("비건", "우유 빼고"), and the label as well: "초코 과자" does
+        # not name its milk. A side is optional, so when in doubt it is left out.
+        excluded = set(profile.excludedFoodCodes)
+        if excluded & set(candidate.allergenCodes) or product_has(
+            product.name, candidate.ingredientNames, {compact(t) for t in profile.exclusions},
+            excluded, candidate.allergenCodes,
+        ):
+            continue
         if re.search("논알콜|무알콜|알코올|맥주|와인|골라|택1|낱개|에너지|선물세트", text):
             continue
         if candidate.kind == "DRINK":
@@ -217,7 +236,12 @@ def _problem(draft, row: dict, payload: dict, other_labels: set[str]) -> str | N
     for recipe in payload["recipeNames"]:
         claims = claims.replace(recipe, " ")
     labels = [term for term in matched if term != WISH]
-    if NEVER.search(claims):
+    # A matched "비건 표기" may name the kind of product ("비건 표기 상품"), never claim more.
+    unlabelled = claims
+    if labels:
+        name = "(?:" + "|".join(re.escape(label.removesuffix(" 표기")) for label in labels) + ")(?: 표기)?"
+        unlabelled = re.sub(rf"{name}(?:, {name})*\s?(?:상품|제품|간식|음료)", " ", unlabelled)
+    if NEVER.search(unlabelled):
         return "unsupported"
     if PACKAGE.search(claims):
         return "package"
@@ -241,22 +265,29 @@ def _problem(draft, row: dict, payload: dict, other_labels: set[str]) -> str | N
     return None
 
 
-async def explain_sides(selected, profile: RecommendationProfile, settings: Settings):
+def local_reasons(selected, profile: RecommendationProfile) -> list[SideReason]:
+    """Sentences made here from the checked evidence, without a model."""
+    return [SideReason(
+        itemId="side-" + candidate.product.productId, kind=candidate.kind,
+        reasonMessage=_fallback(candidate.product.name, evidence, profile.recipeNames[0]),
+        basis="PREFERENCE" if evidence["matchedPreferences"] else "PAIRING",
+        matchedPreferences=evidence["matchedPreferences"],
+    ) for candidate, evidence in selected]
+
+
+async def explain_sides(selected, profile: RecommendationProfile, settings: Settings,
+                        metrics: dict | None = None):
+    """`metrics` receives the usage of the live call, also when it fails."""
     if not selected:
         return []
+    metrics = {} if metrics is None else metrics
     payload = {"situation": profile.situation, "recipeNames": profile.recipeNames, "selected": []}
-    mock_reasons = []
+    local = local_reasons(selected, profile)
     for candidate, evidence in selected:
         item_id = "side-" + candidate.product.productId
         payload["selected"].append({
             "itemId": item_id, "kind": candidate.kind, "name": candidate.product.name,
             "category": candidate.categoryLeaf, **evidence,
-        })
-        likes = evidence["matchedPreferences"]
-        mock_reasons.append({
-            "itemId": item_id, "kind": candidate.kind,
-            "reasonMessage": _fallback(candidate.product.name, evidence, profile.recipeNames[0]),
-            "basis": "PREFERENCE" if likes else "PAIRING", "matchedPreferences": likes,
         })
     client = OpenAILLMClient(api_key=settings.openai_api_key,
                              model=settings.resolved_recommendation_model,
@@ -264,8 +295,8 @@ async def explain_sides(selected, profile: RecommendationProfile, settings: Sett
     try:
         raw = await client.generate_json(
             json.dumps(payload, ensure_ascii=False), SYSTEM_PROMPT, ReasonBatch.model_json_schema(),
-            mock_response={"reasons": mock_reasons}, timeout=settings.openai_timeout_seconds,
-            max_output_tokens=settings.openai_max_output_tokens,
+            mock_response={"reasons": [r.model_dump() for r in local]}, timeout=settings.openai_timeout_seconds,
+            max_output_tokens=settings.openai_max_output_tokens, metrics=metrics,
         )
         batch = ReasonBatch.model_validate(raw)
         indexed = {reason.itemId: reason for reason in batch.reasons}
@@ -275,14 +306,14 @@ async def explain_sides(selected, profile: RecommendationProfile, settings: Sett
         }:
             raise ValueError("Wrong recommendation coverage")
         reasons = []
-        for (candidate, _), row, local in zip(selected, payload["selected"], mock_reasons, strict=True):
+        for (candidate, _), row, own in zip(selected, payload["selected"], local, strict=True):
             draft = indexed.get(row["itemId"])
             others = set(candidate.attributeLabels.values()) - set(row["matchedPreferences"])
             problem = _problem(draft, row, payload, others)
             if problem:
                 # Replace only this sentence locally; never call the model again.
                 log.warning("Replaced a side reason itemId=%s cause=%s", row["itemId"], problem)
-                reasons.append(SideReason.model_validate(local))
+                reasons.append(own)
             else:
                 reasons.append(SideReason.model_validate(
                     {**draft.model_dump(), "reasonMessage": draft.reasonMessage.strip()}))
@@ -292,4 +323,12 @@ async def explain_sides(selected, profile: RecommendationProfile, settings: Sett
     except (OpenAIError, ValidationError, ValueError, TypeError, RuntimeError):
         raise CombinationError(502, "RECOMMENDATION_GENERATION_FAILED") from None
     finally:
+        # The configured price is for the extraction model; another model's cost stays unknown.
+        if ("input_tokens" in metrics
+                and settings.resolved_recommendation_model == settings.resolved_extract_model
+                and settings.extract_input_usd_per_million is not None
+                and settings.extract_output_usd_per_million is not None):
+            metrics["cost_usd"] = (
+                metrics["input_tokens"] * settings.extract_input_usd_per_million
+                + metrics["output_tokens"] * settings.extract_output_usd_per_million) / 1000000
         await client.aclose()

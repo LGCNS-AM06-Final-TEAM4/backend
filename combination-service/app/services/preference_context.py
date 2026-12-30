@@ -144,10 +144,10 @@ async def read_context(client: httpx.AsyncClient, owner: str, internal_key: str)
     path = f"/internal/v1/preferences/users/{quote(owner, safe='')}/combination-context"
     headers = {"X-Internal-Key": internal_key}
     try:
-        # A read-only call: retry once on a timeout, connection error or 5xx.
+        # A read-only call: retry once on a timeout, connection error or 5xx, never on a bad request.
         try:
             response = await client.get(path, headers=headers)
-        except httpx.RequestError:
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
             response = None
         if response is None or response.status_code >= 500:
             response = await client.get(path, headers=headers)

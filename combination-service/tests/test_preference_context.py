@@ -163,3 +163,17 @@ async def test_context_read_gives_up_after_two_failures():
             await read_context(c, "user-1", "test-key")
     assert error.value.code == "PREFERENCE_CONTEXT_UNAVAILABLE"
     assert len(seen) == 2
+
+
+@pytest.mark.asyncio
+async def test_unsendable_request_is_not_repeated():
+    seen = []
+
+    def respond(request):
+        seen.append(request)
+        raise httpx.UnsupportedProtocol("test")
+
+    async with httpx.AsyncClient(base_url="http://preference", transport=httpx.MockTransport(respond)) as c:
+        with pytest.raises(CombinationError):
+            await read_context(c, "user-1", "test-key")
+    assert len(seen) == 1

@@ -19,8 +19,10 @@ class RecommendationProfile(DetailModel):
     shortLikes: list[Identifier] = Field(default_factory=list, max_length=30)
     longLikes: list[Identifier] = Field(default_factory=list, max_length=30)
     dislikes: list[Identifier] = Field(default_factory=list, max_length=30)
-    exclusions: list[Identifier] = Field(default_factory=list, max_length=30)
-    allergyCodes: list[Identifier] = Field(default_factory=list, max_length=30)
+    # Filled from the job's "avoid". A diet or a food group expands to many codes.
+    exclusions: list[Identifier] = Field(default_factory=list, max_length=100)
+    allergyCodes: list[Identifier] = Field(default_factory=list, max_length=100)
+    excludedFoodCodes: list[Identifier] = Field(default_factory=list, max_length=100)
     expectedSides: list[Identifier] = Field(default_factory=list, max_length=30)
     snackCount: Annotated[int, Field(strict=True, ge=0, le=5)] = 1
     drinkCount: Annotated[int, Field(strict=True, ge=0, le=5)] = 1
