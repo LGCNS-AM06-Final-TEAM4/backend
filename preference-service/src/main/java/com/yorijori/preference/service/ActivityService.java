@@ -7,12 +7,16 @@ import com.yorijori.preference.repository.CombinationContextRepository;
 import com.yorijori.preference.repository.CombinationContextRepository.Signal;
 import com.yorijori.preference.repository.ContributionRepository;
 import com.yorijori.preference.repository.OnboardingRepository;
+import com.yorijori.preference.service.RecommendationMetrics.Aggregation;
+import com.yorijori.preference.service.RecommendationMetrics.Outcome;
 import java.time.LocalDate;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -28,19 +32,38 @@ public class ActivityService {
     private final OnboardingRepository users;
     private final CatalogReplicaRepository replicas;
     private final JsonMapper json;
+    private final RecommendationQueue recommendations;
+    private final RecommendationMetrics metrics;
 
     // 스와이프·홈·찜의 사용자 잠금과 쓰기 트랜잭션을 공유한다.
     void refresh(String user) {
-        var h = store.lock(user);
-        var cp = store.checkpoint(h);
-        boolean save = cp == null ? h.epoch() == 0 : h.change() - cp.change() >= CHECKPOINT_INTERVAL;
-        var changed = save ? replay(h, cp) : Set.<LocalDate>of();
-        project(h, save ? cp : null, changed, save);
+        long start = System.nanoTime();
+        var outcome = Outcome.FAILURE;
+        try {
+            var h = store.lock(user);
+            var cp = store.checkpoint(h);
+            boolean save = cp == null ? h.epoch() == 0 : h.change() - cp.change() >= CHECKPOINT_INTERVAL;
+            var changed = save ? replay(h, cp) : Set.<LocalDate>of();
+            project(h, save ? cp : null, changed, save);
+            outcome = Outcome.SUCCESS;
+        } finally {
+            metrics.aggregated(Aggregation.REFRESH, outcome, System.nanoTime() - start);
+        }
+        // 확정 행동과 찜 변경만 집계를 갱신한다. 발행까지의 시간을 잴 시작점이다.
+        recommendations.confirmed();
     }
 
     /** 장애 복구 진입점. 지연된 작업이 초기화 이후 세대를 덮어쓰지 못하게 한다. */
     @Transactional
     public void rebuild(String user, long expectedEpoch) {
+        long start = System.nanoTime();
+        // 커밋 시간까지 포함하고, 롤백되면 실패로 남긴다.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCompletion(int status) {
+                metrics.aggregated(Aggregation.REBUILD, status == STATUS_COMMITTED ? Outcome.SUCCESS : Outcome.FAILURE,
+                        System.nanoTime() - start);
+            }
+        });
         var h = store.lock(user);
         check(h.epoch() == expectedEpoch && !users.withdrawn(user));
         var cp = store.checkpoint(h);
