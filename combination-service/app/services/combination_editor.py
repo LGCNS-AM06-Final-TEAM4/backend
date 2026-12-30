@@ -26,7 +26,11 @@ from app.schemas.combination_detail import (
 )
 from app.services.card_images import rejected_urls
 from app.services.combination_detail import DetailAssemblyError, assemble_combination_detail
-from app.services.withdrawal_guard import ensure_user_not_withdrawn, user_withdrawal_lock
+from app.services.withdrawal_guard import (
+    ensure_user_not_withdrawn,
+    is_user_withdrawn,
+    user_withdrawal_lock,
+)
 
 MAX_SAVE_CLOCK_SKEW_SECONDS = 5
 
@@ -455,6 +459,8 @@ def combination_snapshot(
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", owner):
         raise CombinationError(400, "VALIDATION_ERROR")
     row = owned_combination(db, combination_id, owner, check_withdrawn=False)
+    if is_user_withdrawn(db, row.owner):
+        raise CombinationError(404, "COMBINATION_NOT_FOUND")
     try:
         context = DetailContext.model_validate(without_rejected_image(db, row.context))
     except ValidationError:

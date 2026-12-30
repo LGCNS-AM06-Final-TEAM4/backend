@@ -1,6 +1,6 @@
 # EVT-001 회원 탈퇴 구독, 동시성 경합 차단 및 EVT-007 계약 검증 (WBS 3.4.4)
 
-- 기준 브랜치: `origin/develop` (`1e37bf6c818887e5a5a2f57d630422279fbaafbe`, PR #374 `[3.4.2]` 및 PR #369 머지 포함)
+- 기준 브랜치: `origin/develop` (`6759ba6d0707ca5b5128b4ad75668e9b8edd5aa9`, PR #374 `[3.4.2]` · PR #372 · PR #378 머지 포함)
 - 작업 브랜치: `feat/3.4.4-evt001-user-withdrawal-cleanup`
 - 연결 이슈: `#375`
 - 검증 일시: 2026-12-30
@@ -59,7 +59,7 @@
 ### 경합 3건별 점검·보완 내역
 1. **경합 1 — 탈퇴 중 이미 진입한 HTTP 요청의 INSERT/UPDATE 재생성**: `shopping.py` (`create`, `patch`), `event_cards.py` (`generate`), `combination_editor.py` (`save_edit`, `save_combination`), `combination_generation.py` (`generate_completed_combination`) 커밋 직전 shared 락 + 탈퇴 재확인으로 `401 UNAUTHORIZED` 차단 및 0행 재생성.
 2. **경합 2 — 탈퇴 직전 큐에 들어간 백그라운드 워커/잡의 결과 재생성**: `JobRepository.claim` 탈퇴 잡 클레임 차단(`CANCELED` 스킵), `JobRepository.complete`/`renew`/`fail` shared 락 + 탈퇴 확인 시 `False` 반환(0행 기록), `EventRuntime.execute` 및 `ImageWork.set_cards` 안전 폐기(`ai_event_card_run` 0행).
-3. **경합 3 — 탈퇴 완료 후 동일 사용자의 후속 HTTP 요청 차단**: 사용자 API 17개 엔드포인트 전수 `401 UNAUTHORIZED`, 내부 `GET /internal/v1/combinations/{id}/snapshot` `404 COMBINATION_NOT_FOUND`, 타 활성·신규 재가입 `userId` 정상 동작 확인.
+3. **경합 3 — 탈퇴 완료 후 동일 사용자의 후속 HTTP 요청 차단**: 사용자 API 17개 엔드포인트 전수 `401 UNAUTHORIZED`, 내부 `GET /internal/v1/combinations/{id}/snapshot`은 `BLOCKED`/`FAILED` 잔존 행 포함 `404 COMBINATION_NOT_FOUND`, `event_publisher.py`는 배치 로드 후 `XADD` 직전 DB 최신 상태(행 잔존·미발행·비-`EVT-007` 소유자 탈퇴 여부)를 재확인해 삭제/탈퇴 건을 건너뛰고 `EVT-007`만 정상 발행, 타 활성·신규 재가입 `userId` 정상 동작 확인.
 
 ---
 
@@ -111,6 +111,7 @@
 | **합계** | **166 passed, 0 failed, 0 skipped** | 전수 통과 |
 | 임시 컨테이너 및 Docker 정리 | PASS | `evt001-pg-tmp`, `evt001-valkey-tmp` 삭제(`leftover_evt001_containers=[]`), `docker desktop stop` 정상 종료 (`rc=0`) |
 | PR #376 리뷰 수정 대상 검증 (Docker 미기동) | PASS (`63 passed, 9 skipped`) | `ruff check` 0건, `git diff --check` 0건, `test_evt001_user_withdrawal.py`(35 passed, 5 skipped) + `test_evt006_product_snapshot.py`(28 passed, 4 skipped) — 장애 6회 후 비장애 오류 1회 미격리·복구 및 5회 지속 실패 `:dead` 격리 회귀 통과 |
+| PR #376 `DFRAKE` 리뷰 2건 + `develop`(`6759ba6d`) 병합 대상 검증 (Docker 미기동) | PASS (`253 passed, 9 skipped`) | `ruff check` 0건, `git diff --check` 0건, `test_evt001_user_withdrawal.py`(38 passed, 5 skipped), `test_evt006_product_snapshot.py`(28 passed, 4 skipped), `test_combination_save_snapshot.py`, `test_combination_generation.py`, `test_personalized_sides.py`, `test_config.py`, `test_api_access.py`, `test_event_publisher.py` 전수 통과 |
 
 ---
 

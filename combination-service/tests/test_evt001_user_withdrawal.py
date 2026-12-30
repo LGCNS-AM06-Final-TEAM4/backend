@@ -1095,6 +1095,192 @@ async def test_outbox_publisher_routes_combination_and_withdrawal_streams(sqlite
     assert routed["evt-wd-res-1"][1]["occurredAt"] == "2026-12-29T07:00:00Z"
 
 
+@pytest.mark.asyncio
+async def test_outbox_publisher_skips_deleted_and_withdrawn_evt005_but_publishes_evt007(
+    sqlite_sessions, monkeypatch
+) -> None:
+    """DFRAKE review 1: re-verify fresh DB state before XADD; skip deleted/withdrawn EVT-005, publish EVT-007."""
+    from app.services import event_publisher
+
+    _, sessions = sqlite_sessions
+    now = datetime(2026, 12, 30, 1, 0, 0, tzinfo=UTC)
+    with sessions() as db:
+        db.add_all(
+            [
+                CombinationOutbox(
+                    event_id="evt-save-deleted",
+                    event_type="CombinationSaveRequested",
+                    aggregate_type="Combination",
+                    aggregate_id="combo-del",
+                    aggregate_revision=1,
+                    schema_version="1",
+                    payload={"eventId": "evt-save-deleted", "userId": "u-del"},
+                    occurred_at=now,
+                    published_at=None,
+                    attempt_count=0,
+                ),
+                CombinationOutbox(
+                    event_id="evt-save-blocked",
+                    event_type="CombinationSaveRequested",
+                    aggregate_type="Combination",
+                    aggregate_id="combo-blk",
+                    aggregate_revision=1,
+                    schema_version="1",
+                    payload={"eventId": "evt-save-blocked", "userId": "u-blk"},
+                    occurred_at=now,
+                    published_at=None,
+                    attempt_count=0,
+                ),
+                CombinationOutbox(
+                    event_id="evt-wd-blk",
+                    event_type=RESULT_EVENT_TYPE,
+                    aggregate_type=RESULT_AGGREGATE_TYPE,
+                    aggregate_id="req-blk-1",
+                    aggregate_revision=RESULT_DONE_REVISION,
+                    schema_version=RESULT_SCHEMA_VERSION,
+                    payload={
+                        "requestId": "req-blk-1",
+                        "serviceName": RESULT_SERVICE_NAME,
+                        "status": RESULT_STATUS_DONE,
+                        "errorCode": None,
+                        "processedAt": "2026-12-30T01:00:00Z",
+                    },
+                    occurred_at=now,
+                    published_at=None,
+                    attempt_count=0,
+                ),
+                CombinationOutbox(
+                    event_id="evt-save-active",
+                    event_type="CombinationSaveRequested",
+                    aggregate_type="Combination",
+                    aggregate_id="combo-act",
+                    aggregate_revision=1,
+                    schema_version="1",
+                    payload={"eventId": "evt-save-active", "userId": "u-act"},
+                    occurred_at=now,
+                    published_at=None,
+                    attempt_count=0,
+                ),
+            ]
+        )
+        db.commit()
+
+    real_load = event_publisher.load_unpublished
+
+    def load_then_mutate(session_local, event_types=None):
+        batch = real_load(session_local, event_types)
+        # Simulate EVT-001 deleting one row and blocking another user AFTER batch fetch.
+        with session_local() as db:
+            row = db.get(CombinationOutbox, "evt-save-deleted")
+            if row is not None:
+                db.delete(row)
+            db.add(
+                WithdrawnUser(
+                    user_id="u-blk",
+                    request_id="req-blk-1",
+                    lifecycle_key="u-blk",
+                    status="BLOCKED",
+                    withdrawn_at=now,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            db.commit()
+        return batch
+
+    monkeypatch.setattr(event_publisher, "load_unpublished", load_then_mutate)
+
+    redis_mock = AsyncMock()
+
+    async def xadd_and_delete_active(stream, envelope, **_kwargs):
+        # Also verify mark_published does not fail if a row disappears right after XADD.
+        if envelope["eventId"] == "evt-save-active":
+            with sessions() as db:
+                row = db.get(CombinationOutbox, "evt-save-active")
+                if row is not None:
+                    db.delete(row)
+                    db.commit()
+        return "1-0"
+
+    redis_mock.xadd.side_effect = xadd_and_delete_active
+    settings = Settings(_env_file=None, db_password="pw")
+
+    published = await publish_outbox_batch(redis_mock, sessions, settings)
+    assert set(published) == {"evt-wd-blk", "evt-save-active"}
+    sent = {
+        call.args[1]["eventId"]: call.args[0] for call in redis_mock.xadd.await_args_list
+    }
+    assert sent == {
+        "evt-wd-blk": "withdrawal-results",
+        "evt-save-active": "combination-events",
+    }
+    with sessions() as db:
+        assert db.get(CombinationOutbox, "evt-wd-blk").published_at is not None
+        assert db.get(CombinationOutbox, "evt-save-blocked").published_at is None
+
+
+@pytest.mark.parametrize("withdrawal_status", ["BLOCKED", RESULT_STATUS_FAILED])
+def test_internal_combination_snapshot_returns_404_when_withdrawn_blocked_or_failed_and_200_active(
+    sqlite_sessions, completed, withdrawal_status: str
+) -> None:
+    """DFRAKE review 2: CMB-I01 snapshot must return 404 when owner is BLOCKED/FAILED even if row remains."""
+    _, sessions = sqlite_sessions
+    calculation, context, products = completed
+    now = datetime(2026, 12, 30, 1, 0, 0, tzinfo=UTC)
+
+    withdrawn_ctx = context.model_copy(update={"combinationId": "combo-withdrawn-snap"})
+    active_ctx = context.model_copy(update={"combinationId": "combo-active-snap"})
+    with sessions() as db:
+        store_completed_combination(db, "u-withdrawn-snap", calculation, withdrawn_ctx, products)
+        store_completed_combination(db, "u-active-snap", calculation, active_ctx, products)
+        db.add(
+            WithdrawnUser(
+                user_id="u-withdrawn-snap",
+                request_id=f"req-snap-{withdrawal_status}",
+                lifecycle_key="u-withdrawn-snap",
+                status=withdrawal_status,
+                error_code=ERR_WITHDRAWAL_FAILED if withdrawal_status == RESULT_STATUS_FAILED else None,
+                withdrawn_at=now,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        db.commit()
+
+    app = create_app(
+        Settings(
+            _env_file=None,
+            db_password="pw",
+            trust_gateway=True,
+            internal_key="internal-secret",
+            llm_mode="mock",
+        )
+    )
+
+    def db_dep():
+        with sessions() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = db_dep
+
+    with TestClient(app) as client:
+        blocked_resp = client.get(
+            "/internal/v1/combinations/combo-withdrawn-snap/snapshot",
+            params={"userId": "u-withdrawn-snap"},
+            headers={"X-Internal-Key": "internal-secret"},
+        )
+        assert blocked_resp.status_code == 404
+        assert blocked_resp.json()["error"]["code"] == "COMBINATION_NOT_FOUND"
+
+        active_resp = client.get(
+            "/internal/v1/combinations/combo-active-snap/snapshot",
+            params={"userId": "u-active-snap"},
+            headers={"X-Internal-Key": "internal-secret"},
+        )
+        assert active_resp.status_code == 200
+        assert active_resp.json()["data"]["combinationId"] == "combo-active-snap"
+
+
 # ---------------------------------------------------------------------------
 # 4. Consumer Resilience, Dead-Letter, XAUTOCLAIM, XPENDING, Lifespan, Config
 # ---------------------------------------------------------------------------
