@@ -52,6 +52,8 @@ KINDS = {
 ANY_READY_MEAL = frozenset({"밀키트", "간편식", "완제품", "즉석식품", "냉동식품"})
 # Fish stock and the like need no allergen label, so only a name can say that a meal has no animals.
 PLANT_DIETS = frozenset({"비건", "채식"})
+# Meals tried for all cards of one request together. Dishes that share products have too many sets.
+MAX_TRIES = 500
 PLANT_MEAL = re.compile("비건|식물성|채식")
 # Sold cooked, these are hot more often than not, and few products carry a label for it.
 USUALLY_SPICY = re.compile(
@@ -316,17 +318,25 @@ class ReadyMeals:
         """The sets of meals within the budget, then others with a meal that no card has yet.
 
         `lists` have every size of a meal, so a smaller one is tried before a set is given up.
+        After MAX_TRIES the sets found so far have to do.
         """
+        titles = {row.productId: compact(row.title) for rows in lists for row in rows}
+        tries = 0
+
         def title(row):
-            return compact(row.title)
+            return titles[row.productId]
 
         def fit(lists, used=frozenset(), left=budget):
             """The first set within the budget: one of each list, never two sizes of one meal."""
+            nonlocal tries
             if not lists:
                 return []
             least = sum(min(prices[row.productId] for row in rest) for rest in lists[1:])
             fits = [row for row in lists[0] if prices[row.productId] + least <= left]
             for row in sorted(fits, key=lambda row: title(row) in used):
+                if tries >= MAX_TRIES:
+                    return None
+                tries += 1
                 others = [[other for other in rest if title(other) != title(row)] for rest in lists[1:]]
                 if all(others):
                     found = fit(others, used, left - prices[row.productId])

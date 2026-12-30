@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -356,6 +357,22 @@ def test_a_card_of_two_meals_never_has_two_sizes_of_one():
     prices = {"9044": 10000, "9045": 9000, "9046": 11000}
     cards = picked(meals, prices, situation="첫 자취", budget={"type": "CUSTOM", "amountKrw": 20000})
     assert [sorted(card) for card in cards] == [["9045", "9046"]]
+
+
+def test_the_search_for_a_set_within_the_budget_ends():
+    """The dishes share their products, so only trying every set would tell that none fits."""
+    word = "매콤한치즈김치볶음밥"
+    dishes = [word[start:] for start in range(8)]
+    meals = [meal(20 + n, f"[시험] {n}번 {word}", "RICE") for n in range(30)]
+    prices = {row["productId"]: 5000 + 10 * n for n, row in enumerate(meals)}
+    least = sum(sorted(prices.values())[:len(dishes)])
+    start = time.perf_counter()
+    cards = picked(meals, prices, dishes=dishes, budget={"type": "CUSTOM", "amountKrw": least - 10})
+    assert time.perf_counter() - start < 5
+    assert cards  # Over budget is still better than no answer.
+    # An easy budget is not affected.
+    cards = picked(meals, prices, dishes=dishes, budget={"type": "CUSTOM", "amountKrw": least * 2})
+    assert len(cards[0]) == len(set(cards[0])) == len(dishes)
 
 
 def test_the_label_of_catalog_counts_for_an_exclusion_too():
