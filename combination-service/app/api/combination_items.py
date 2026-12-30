@@ -129,7 +129,8 @@ async def alternatives(
     summary="CMB-015 추가 상품 검색",
     description=(
         "조합에 새로 추가할 수 있는 상품을 키워드·섹션(`MAIN`/`SIDE`)·커서 기반으로 검색하며, "
-        "사용자의 알레르기/제외 조건 경고(`warnings`, `allergyNames`)를 함께 반환합니다."
+        "사용자의 알레르기/제외 조건 경고(`warnings`, `allergyNames`)를 함께 반환합니다. "
+        "재료 사전에 있는 이름이면 같은 재료의 다른 이름으로도 찾습니다(예: 스파클링워터 → 탄산수)."
     ),
     responses={
         200: {

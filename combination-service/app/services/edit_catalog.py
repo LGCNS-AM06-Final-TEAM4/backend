@@ -2,11 +2,14 @@
 
 import base64
 import json
+import re
+import unicodedata
 from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.data_pipeline.ingredient_aliases import entry_for
 from app.models.combination import CombinationGenerationCommand
 from app.models.shopping import Shopping
 from app.services.allergens import (
@@ -16,6 +19,25 @@ from app.services.allergens import (
 from app.services.combination_editor import CombinationError, owned_combination_snapshot
 
 MAX_SEARCH_PAGES = 200
+
+
+def _search_text(value: str | None) -> str:
+    """Written as Catalog compares names (its SearchText.normalize)."""
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value or "")).strip().lower()
+
+
+def search_terms(keyword: str) -> list[str]:
+    """The keyword, then the other names of the same ingredient in the reviewed dictionary.
+
+    Catalog finds products by the letters of their name, so "스파클링워터" needs a second search for
+    "탄산수". A name that holds an earlier one ("다진마늘" after "마늘") would find nothing new.
+    """
+    entry = entry_for(keyword)
+    terms = [keyword]
+    for name in (entry["canonical_name"], *entry["aliases"]) if entry else ():
+        if not any(_search_text(term) in _search_text(name) for term in terms):
+            terms.append(name)
+    return terms
 
 
 def stored_category_id(row, product_id: str) -> str | None:
@@ -51,6 +73,9 @@ def _decode_cursor(token: str) -> dict:
         raise CombinationError(400, "VALIDATION_ERROR")
     cat_cursor = state.get("c")
     if cat_cursor is not None and (not isinstance(cat_cursor, str) or not cat_cursor.strip()):
+        raise CombinationError(400, "VALIDATION_ERROR")
+    term = state.get("k", 0)  # which of search_terms; a cursor from before it had one is the keyword
+    if type(term) is not int or term < 0:
         raise CombinationError(400, "VALIDATION_ERROR")
     fetch_size = state.get("f")
     if fetch_size is not None and (
@@ -361,6 +386,7 @@ class EditCatalog:
         return matched, True
 
     async def search(self, owner, keyword, section, cursor, size, safety):
+        terms, first_term = search_terms(keyword), 0
         if cursor is None:
             phase, cat_cursor, skip = "ing", None, 0
             fetch_size = min(100, max(size * 2, 20)) if section is not None else min(100, size + 1)
@@ -375,6 +401,9 @@ class EditCatalog:
                 state["o"],
                 state["i"],
             )
+            first_term = state.get("k", 0)
+            if first_term >= len(terms):
+                raise CombinationError(400, "VALIDATION_ERROR")
             fetch_size = state.get("f") or (
                 min(100, max(size * 2, 20)) if section is not None else min(100, size + 1)
             )
@@ -400,13 +429,16 @@ class EditCatalog:
             if len(collected) <= size:
                 phase, cat_cursor, skip = "src", None, 0
 
-        if phase == "src" and len(collected) <= size:
+        for number in range(first_term, len(terms)) if phase == "src" else ():
+            if len(collected) > size:
+                break
+            earlier = [_search_text(term) for term in terms[:number]]
             visited_cursors: set[str | None] = set()
             for _ in range(MAX_SEARCH_PAGES):
                 if cat_cursor in visited_cursors:
                     raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
                 visited_cursors.add(cat_cursor)
-                params: dict[str, object] = {"keyword": keyword, "size": fetch_size}
+                params: dict[str, object] = {"keyword": terms[number], "size": fetch_size}
                 if cat_cursor:
                     params["cursor"] = cat_cursor
                 page = await request_data(
@@ -429,7 +461,12 @@ class EditCatalog:
                 page_matches = [
                     p
                     for p in rows
-                    if p.productId not in ing_ids and (section is None or p.section == section)
+                    if p.productId not in ing_ids
+                    and (section is None or p.section == section)
+                    # Already listed by the search for an earlier name, perhaps on an earlier page.
+                    and not any(
+                        term in _search_text(text) for term in earlier for text in (p.name, p.brand)
+                    )
                 ]
                 for idx in range(skip, len(page_matches)):
                     candidate = page_matches[idx]
@@ -445,6 +482,7 @@ class EditCatalog:
                                 "o": idx,
                                 "f": fetch_size,
                                 "i": use_ingredient,
+                                "k": number,
                             },
                         )
                     )
@@ -458,6 +496,7 @@ class EditCatalog:
                 skip = 0
             else:
                 raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
+            cat_cursor, skip = None, 0
 
         if cursor is None and not use_ingredient and not collected:
             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE")
