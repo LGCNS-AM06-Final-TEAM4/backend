@@ -192,6 +192,7 @@ docker compose --profile all --profile monitoring up -d --build
 - 서비스가 Eureka에 등록된 뒤 1분쯤 지나야 그래프가 나와요. 요청이 없는 서비스는 비어 있어요.
 - identity-service는 보안 설정이 `/actuator/health`만 열어 두어서 지금은 `401`로 나와요.
 - combination-worker는 포트와 지표 주소가 없어서 화면에 나오지 않아요. 로그로 봐요.
+- 실제 데이터로 취향 기반 간식·음료까지 보려면 preference-service가 상품 추천판을 받아야 해요. `.env`에 `PREFERENCE_HOME_APPROVED_DICTIONARY`(추천판의 `dictionaryVersion`), `PREFERENCE_DICTIONARY_DIR`(검수한 `attribute-dictionary.json`이 있는 레포 밖 폴더), `PREFERENCE_SNAPSHOT_DICTIONARY_SHA256`(그 파일의 해시), `PREFERENCE_SNAPSHOT_ENABLED=true`를 적어요. `PREFERENCE_HOME_APPROVED_SAFETY_METADATA`는 기본값이 catalog와 같아서 사전판이 바뀔 때만 고쳐요. 사전 버전이 비거나 다르면 취향 조회가 503이 되고, 메인 조합만 저장돼요.
 - 모니터링만 끄기: `docker compose --profile monitoring rm -sf prometheus grafana`
 - 전부 내릴 때는 `docker compose --profile all --profile monitoring down`이에요. `--profile monitoring`을 빼면 두 컨테이너가 남아요.
 - 메모리는 Prometheus 256MB, Grafana 384MB까지만 써요. 설정과 대시보드 파일은 `infra/monitoring/`에 있고 AWS도 같은 파일을 써요.
@@ -221,7 +222,7 @@ docker compose --profile all --profile monitoring up -d --build
 - 각 DB 계정은 **자기 스키마만** 읽고 쓸 수 있어요. 다른 스키마는 `permission denied`.
 - 시작 순서: postgres · valkey · config · eureka가 healthy → gateway · 업무 서비스. Config를 못 받으면 Java 서비스는 바로 멈춰요(fail-fast).
 - Compose에서는 combination이 Config Server 응답을 받아야 기동해요. Eureka에 등록되지 않으면 백그라운드에서 재시도하고, Gateway의 Eureka 목록에 반영된 뒤 요청을 받을 수 있어요. 기본 `LLM_MODE=mock`이라 OpenAI 키 없이 떠요.
-- combination-worker는 접수된 조합 생성 작업을 처리해요. 이 컨테이너가 없으면 작업이 계속 `RUNNING`이에요. 로컬은 가상 레시피와 상품을 쓰고, 실제 레시피를 쓰는 방법은 [generation-data.md](../../combination-service/docs/generation-data.md)에 있어요. 실제 데이터 없이 `.env`에 `GENERATION_SAMPLE_DATA=false`를 넣으면 접수가 503이 되고 이 컨테이너는 바로 종료돼요(정상). 먼저 `combination-service/migrations/apply.psql`을 적용해야 해요.
+- combination-worker는 접수된 조합 생성 작업을 처리해요. 이 컨테이너가 없으면 작업이 계속 `RUNNING`이에요. 로컬은 가상 레시피와 상품을 쓰고(이때 취향 기반 간식·음료 추천은 꺼져 있어요), 실제 레시피를 쓰는 방법은 [generation-data.md](../../combination-service/docs/generation-data.md)에 있어요. 실제 데이터 없이 `.env`에 `GENERATION_SAMPLE_DATA=false`를 넣으면 접수가 503이 되고 이 컨테이너는 바로 종료돼요(정상). 먼저 `combination-service/migrations/apply.psql`을 적용해야 해요.
 
 ## 6. 파일
 

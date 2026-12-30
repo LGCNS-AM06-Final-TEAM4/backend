@@ -129,10 +129,10 @@ locals {
           EUREKA_CLIENT_ENABLED   = "true"
           EUREKA_URI              = "http://${local.platform_host}:${var.services["eureka-server"]}/eureka/"
           # gateway가 넣은 X-User-Id를 믿는다. 이 포트는 gateway · order만 부를 수 있다 (security_groups.tf).
-          TRUST_GATEWAY       = "true"
-          CATALOG_SERVICE_URL = local.catalog_uri
-          ORDER_SERVICE_URL   = local.order_uri
-          # HOUSEHOLD_READ_URL · HOUSEHOLD_WRITE_URL(preference)을 넣을 때는 service_callers에도 combination을 더한다 (security_groups.tf)
+          TRUST_GATEWAY          = "true"
+          CATALOG_SERVICE_URL    = local.catalog_uri
+          ORDER_SERVICE_URL      = local.order_uri
+          PREFERENCE_SERVICE_URL = local.preference_uri
         }, local.combination_llm.env, local.image_upload_env)
         secrets = concat([
           { name = "DB_PASSWORD", arn = aws_secretsmanager_secret.service["combination-service"].arn },

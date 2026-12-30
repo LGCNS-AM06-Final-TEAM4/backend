@@ -60,6 +60,10 @@ class RecommendationGeneration(DetailModel):
     provider: Literal["OPENAI", "MOCK"]
     model: Identifier
     promptVersion: Identifier
+    preferenceEpoch: Identifier | None = None
+    preferenceRevision: Identifier | None = None
+    catalogVersion: Identifier | None = None
+    dictionaryVersion: Identifier | None = None
 
 
 class DetailContext(DetailModel):

@@ -104,6 +104,7 @@ SUCCEEDED 계산이며 구성 항목이 있을 때만 결과·EVT-005 DRAFT outb
 | 카탈로그 미준비·버전 불일치 등 FAILED | FAILED / 계산 error.code 보존 |
 | 모든 재료가 보유 조미료로 제외 | FAILED / COMBINATION_EMPTY |
 | 필수 역할·이벤트 한도 문제 | FAILED / DRAFT_CONTEXT_INVALID |
+| 간식·음료 추천만 실패 | SUCCEEDED, 메인만 저장([규칙](personalized-side-reasons.md)) |
 | 후보 조회를 포함한 계산 시간 초과 | FAILED / COMBINATION_EXECUTION_TIMEOUT |
 | 계산 예외·결과/outbox 저장 실패 | FAILED / COMBINATION_EXECUTION_FAILED |
 

@@ -28,6 +28,7 @@ ERROR_MESSAGES = {
     "COMBINATION_NOT_FOUND": "조합을 찾을 수 없습니다.",
     "COMBINATION_GENERATION_CONFLICT": "같은 생성 요청이 다른 내용으로 이미 접수되었습니다.",
     "RECOMMENDATION_GENERATION_FAILED": "추천 이유를 생성하지 못했어요. 다시 시도해 주세요.",
+    "PREFERENCE_CONTEXT_UNAVAILABLE": "취향 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
     "CURRENT_PRODUCT_UNAVAILABLE": "현재 상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
     "SERVICE_UNAVAILABLE": "서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
     "MAIN_COMPOSITION_INVALID": "메인 조합이 올바르지 않습니다.",

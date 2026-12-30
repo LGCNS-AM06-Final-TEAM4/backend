@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     eureka_lease_expiration_seconds: int = Field(default=90, ge=30, le=180)
     catalog_service_url: str = "http://catalog-service:8082"
     order_service_url: str = ""
+    preference_service_url: str = ""
     order_save_pending_seconds: int = Field(default=30, ge=0)
     # Local only: accept CMB-010 with fictional recipes and products. Keep off when deployed.
     generation_sample_data: bool = False
