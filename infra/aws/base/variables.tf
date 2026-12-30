@@ -290,8 +290,7 @@ variable "service_extra_env" {
     Java 업무 서비스에 더 넣을 환경변수 { 서비스 = { 이름 = 값 } }. 비밀값은 적지 않는다 (금고에 둔다).
     아래는 코드가 읽지만 값을 아직 정하지 못해 비워 둔 것이다. 비어 있으면 코드 기본값(기능 닫힘)으로 뜬다. TODO(team)
       catalog-service    SEARCH_INGREDIENT_DICTIONARY_VERSION, SEARCH_INGREDIENT_DATA_READY
-      preference-service PREFERENCE_HOME_APPROVED_DICTIONARY (preference.home.approved-dictionary),
-                         PREFERENCE_HOME_APPROVED_SAFETY_METADATA (preference.home.approved-safety-metadata)
+    preference-service의 PREFERENCE_HOME_*, PREFERENCE_SNAPSHOT_*는 여기에 적지 않는다 (var.preference_home이 한꺼번에 넣는다)
   EOT
   type        = map(map(string))
   default     = {}
@@ -299,6 +298,38 @@ variable "service_extra_env" {
   validation {
     condition     = length(setsubtract(keys(var.service_extra_env), ["identity-service", "catalog-service", "preference-service", "order-service", "community-service"])) == 0
     error_message = "service_extra_env에는 Java 업무 서비스 5개 이름만 쓸 수 있어요."
+  }
+}
+
+variable "preference_home" {
+  description = <<-EOT
+    홈 스와이프를 켜는 값 (preference_home.tf). null이면 꺼짐. 네 값은 catalog에 적재한 배치와 같아야 하고, 하나라도 다르면 홈 카드가 503이다.
+      batch_id           상품을 적재한 배치. S3 catalog/<env>/batches/ 아래 폴더 이름. 이 폴더를 지우면 켜질 때 사전을 받지 못한다
+      dictionary_version 속성 사전 버전 (추천판 manifest의 dictionaryVersion)
+      dictionary_sha256  배치 안 raw/attribute-dictionary.json의 SHA-256
+      safety_metadata    알레르기 사전 버전 (catalog-service의 SEARCH_DICTIONARY_VERSION과 같은 값)
+  EOT
+  type = object({
+    batch_id           = string
+    dictionary_version = string
+    dictionary_sha256  = string
+    safety_metadata    = string
+  })
+  default = null
+
+  validation {
+    condition     = var.preference_home == null || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]*$", var.preference_home.batch_id))
+    error_message = "batch_id에는 폴더 이름만 적어요. 경로(/)는 적지 않아요."
+  }
+
+  validation {
+    condition     = var.preference_home == null || can(regex("^[0-9a-f]{64}$", var.preference_home.dictionary_sha256))
+    error_message = "dictionary_sha256은 소문자 16진수 64자리여야 해요."
+  }
+
+  validation {
+    condition     = var.preference_home == null || try(trimspace(var.preference_home.dictionary_version) != "" && trimspace(var.preference_home.safety_metadata) != "", false)
+    error_message = "dictionary_version과 safety_metadata를 모두 적어 주세요."
   }
 }
 

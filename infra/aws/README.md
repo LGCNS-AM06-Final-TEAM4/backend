@@ -85,7 +85,7 @@ VPC 안에서만 조회되는 주소예요. 이름은 ①단계에서 만들고,
 - 태스크를 늘리기 전에 `yorijori/dev/identity-service` 금고에 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 사람이 넣어야 해요. 이미 있는 `DB_PASSWORD`는 그대로 두고 두 값을 한 번에 저장해요. 없으면 identity 태스크가 시작하지 못해요.
 - 태스크를 늘리기 전에 아래 "DB 계정 만들기"를 한 번 돌려요. 안 하면 Java 서비스 5개가 DB에 접속하지 못해 종료돼요.
 - 상품 검색은 DB의 `catalog.dictionary_release`에 `SEARCH_DICTIONARY_VERSION`과 같은 버전이 `PUBLISHED`로 있어야 돼요. 아래 "상품 데이터 넣기"가 상품과 함께 넣어요. 그 전에는 검색이 503이에요.
-- 값이 정해지지 않은 환경변수(재료 사전 `SEARCH_INGREDIENT_*`, 홈 추천 안전 기준)는 `service_extra_env`(`base/variables.tf`)에 이름만 적어 뒀어요. 비어 있는 동안 해당 기능은 닫혀 있어요.
+- 값이 정해지지 않은 환경변수(재료 사전 `SEARCH_INGREDIENT_*`)는 `service_extra_env`(`base/variables.tf`)에 이름만 적어 뒀어요. 비어 있는 동안 해당 기능은 닫혀 있어요. 홈 스와이프 값은 아래 "홈 스와이프 켜기"에서 따로 켜요.
 - 서비스는 정해진 서비스만 부를 수 있어요. 새 호출을 만들면 아래 "서비스끼리 부르는 길"을 봐요.
 - CloudFront VPC Origin은 배포 완료까지 최대 15분 걸려요. ALB 보안 그룹은 VPC Origin이 만든 보안 그룹(`CloudFront-VPCOrigins-Service-SG`)에서만 받는데, 이 그룹은 VPC Origin이 생긴 뒤에 있어요. 처음 `apply`가 이 그룹을 못 찾아 멈추면 `apply`를 한 번 더 해요.
 - ECS 서비스는 태스크 0개로 만들어요. 이미지 태그 `bootstrap`은 ECR에 없어서, deploy.yml로 이미지를 올리기 전에 태스크를 늘리면 이미지를 못 받아 실패해요.
@@ -249,6 +249,58 @@ identity-service가 회원 프로필 사진을 앱 버킷의 `images/profile/`�
 - 권한은 이 경로에 올리기(`s3:PutObject`)와 지우기(`s3:DeleteObject`)뿐이에요.
 - `images/`는 CloudFront 공개 경로라서 주소를 아는 누구나 볼 수 있어요. 지운 사진도 CloudFront에 남은 복사본이 하루쯤 보일 수 있어요.
 - ③단계를 켠 뒤에 이 내용을 `apply`하면 identity 태스크 정의가 새 리비전으로 바뀌어서 plan에 `1 to destroy`가 나와요. 그 하나는 정상이고, 다음 identity 배포 때 반영돼요.
+
+### 홈 스와이프 켜기
+
+preference-service가 catalog의 추천판을 받아 홈 카드를 보여 주게 해요. `preference_home`(`base/variables.tf`) 하나로 켜고, 기본은 꺼짐(`null`)이에요. 켜면 간식·음료 추천이 쓰는 조합 문맥(`combination-context`)도 함께 열려요.
+
+켜질 때 컨테이너가 속성 사전 파일을 S3에서 받아요 (`base/preference_home_start.sh`). 상품을 적재할 때 올린 배치의 `raw/attribute-dictionary.json`을 그대로 써서 새로 올릴 파일은 없어요.
+
+- preference 태스크 역할은 그 파일 하나만 읽을 수 있어요.
+- 받지 못해도 서비스는 켜지고 찜과 온보딩은 돌아요. 홈 카드와 조합 문맥만 503이에요.
+- 실패하면 5초 뒤, 그다음부터 60초마다 다시 받아요. 앱도 1분마다 다시 확인해서, 늦게 받아도 다시 켤 필요가 없어요.
+- 요금은 늘지 않아요. 컨테이너 수와 태스크 크기가 그대로예요.
+
+켜는 순서예요.
+
+1. **DB를 먼저 확인해요.** "못 먹어요"에 재료를 등록한 사용자가 한 명이라도 있으면 첫 추천판이 모두에게 적용되지 않아요 (#388이 병합되면 없어지는 제한이에요). 아래 값이 0이어야 해요. 읽기만 하는 SQL이에요.
+
+   ```sql
+   SELECT count(*) FROM preference.user_constraint WHERE status = 'ACTIVE' AND target_type = 'INGREDIENT';
+   ```
+
+2. `preference_home` 기본값에 네 값을 적어 커밋하고, `develop`에 병합한 뒤 `apply`해요. `batch_id`는 상품을 적재할 때 쓴 `BATCH_ID`예요. 켜져 있는 태스크는 그대로예요. plan에는 preference 태스크 정의 교체, 새 역할과 읽기 권한, 배포 역할의 권한 변경(`3 to add, 1 to change, 1 to destroy`)만 나와요.
+
+   ```hcl
+   default = {
+     batch_id           = "<적재한 배치 폴더 이름>"
+     dictionary_version = "integrated-numeric-v1.1.0"
+     dictionary_sha256  = "a5b810051fdf57c34e97bbe7018ef1b1f764a30c6800f6c5e6926f366132d156"
+     safety_metadata    = "ADR-0001-2026-12-18-FINAL"
+   }
+   ```
+
+3. deploy.yml을 `main`에서 `preference-service`로 돌려요. 이때부터 켜져요. `apply`만으로는 켜져 있는 태스크가 바뀌지 않아요. 앱 코드는 12/30에 배포한 `main`에 이미 있어서 `main`에 새로 병합할 것은 없어요.
+4. CloudWatch Logs의 preference 로그에서 아래 두 줄을 확인하고, 화면에서 홈 카드가 나오는지 봐요. 배포 뒤 2~3분 안에 나와요.
+   - `속성 사전을 받았어요.`
+   - `Catalog recommendation applied: … products`
+
+안 될 때는 로그를 봐요.
+
+| 로그 | 뜻과 할 일 |
+|---|---|
+| `속성 사전을 받지 못했어요 (S3 HTTP 403 …)` | `batch_id`가 틀렸거나 파일이 없거나 권한이 없어요. 목록 권한이 없어서 파일이 없어도 403이에요 |
+| `속성 사전을 받지 못했어요 (SHA-256이 다름)` | `dictionary_sha256`과 파일이 달라요 |
+| `Catalog recommendation unavailable: NoSuchFileException` | 아직 파일을 받기 전이에요. 1분 뒤 다시 해요 |
+| `Catalog recommendation unavailable: dictionary approval` | 추천판의 사전 버전이나 해시가 설정과 달라요 |
+| `Catalog recommendation unavailable: safety version` | 추천판의 알레르기 사전 버전이 `safety_metadata`와 달라요 |
+| `Catalog recommendation unavailable: HTTP 503` | catalog가 아직 추천판을 내지 않았어요. catalog 로그를 봐요 |
+| `Catalog recommendation unavailable: InvalidDataAccessApiUsageException` | 1번의 재료 등록이 있거나 상품 정보가 이전 추천판과 맞지 않아요 |
+
+- **되돌리기**: `preference_home` 기본값을 `null`로 바꿔 `apply`하고 preference를 배포해요. 찜과 온보딩 데이터는 그대로예요.
+- **배치 폴더를 지우지 않아요.** 태스크가 켜질 때마다 받아서, 지우면 다음 날 아침부터 홈 카드가 503이에요.
+- 상품을 새 배치로 바꾸면 네 값도 함께 확인해요. 사전이 달라졌으면 바꿔야 홈 카드가 나와요.
+- 재료를 "못 먹어요"로 등록한 사용자는 켠 뒤에도 홈 카드와 조합 문맥이 503이에요. 지금은 재료 목록이 비어 있어 등록할 수 없어요. 재료 정보(`SEARCH_INGREDIENT_DATA_READY`)를 켜기 전에 preference 담당과 먼저 확인해요.
 
 ### Eureka에 등록된 주소 확인 (처음 켠 날)
 
