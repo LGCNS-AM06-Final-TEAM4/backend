@@ -68,6 +68,7 @@ class CardSnapshots:
                 **{key: built[key] for key in ("quantityPolicy", "avoid") if key in built},
             },
             "eventContext": {
+                "recipeNames": built.get("recipeNames") or [card.title.strip()],
                 "title": card.title.strip()[:255].strip(),
                 "situationKey": situation[:100].strip(),
                 "mode": mode,

@@ -16,7 +16,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class IngredientImportPlanTest {
-    private static final Current CURRENT = new Current(true, Map.of("001", "batch-1", "1", "batch-1", "2", "batch-0"),
+    private static final Current CURRENT = new Current(true, true, Map.of("001", "batch-1", "1", "batch-1"),
             Set.of("9817"), Map.of("SEM-OLD", "우유"));
     private static final Ingredient SHRIMP = ingredient("SEM-SHRIMP", "새우", "APPROVED");
     private static final Ingredient CANDIDATE = ingredient("SEM-CRAB", "홍게", "UNAPPROVED");
@@ -53,8 +53,8 @@ class IngredientImportPlanTest {
         assertThat(plan.ingredients()).containsExactly(new IngredientImportPlan.Ingredient("SEM-SHRIMP", "새우", "새우"));
         assertThat(plan.aliases()).containsExactly(new IngredientImportPlan.Alias("SEM-SHRIMP", "Shrimp", "shrimp"));
         assertThat(plan.links()).isEmpty();
-        assertThat(plan.reviews()).extracting(IngredientImportPlan.Review::productId, IngredientImportPlan.Review::ingredientInfoStatus)
-                .containsExactly(tuple("001", "COMPLETE"), tuple("1", "INCOMPLETE"));
+        assertThat(plan.reviews()).extracting(IngredientImportPlan.Review::productId, IngredientImportPlan.Review::ingredientInfoStatus,
+                IngredientImportPlan.Review::ingredientIds).containsExactly(tuple("001", "COMPLETE", List.of()), tuple("1", "INCOMPLETE", null));
         assertThat(List.of(plan.excludedIngredients(), plan.excludedProducts(), plan.excludedLinks())).containsExactly(1, 1, 2);
     }
 
@@ -84,7 +84,8 @@ class IngredientImportPlanTest {
     void rejectsBadProductRowsAndEvidence() {
         var shrimp = List.of(SHRIMP, CANDIDATE);
         assertThat(errors(file(shrimp, verified("404", "새우")))).singleElement().asString().contains("없거나 삭제된 상품");
-        assertThat(errors(file(shrimp, verified("2", "새우")))).singleElement().asString().contains("상품 데이터 버전이 다름");
+        var mixed = new Current(true, true, Map.of("001", "batch-1", "2", "batch-0"), Set.of(), Map.of());
+        assertThat(errors(file(shrimp, verified("2", "새우")), mixed)).singleElement().asString().contains("상품 데이터 버전이 다름");
         assertThat(errors(file(shrimp, verified("001", "새우"), verified("001", "새우")))).singleElement().asString().contains("productId 중복");
         assertThat(errors(file(shrimp, verified("001", "새우", new Link("SEM-X", "새우"))))).singleElement().asString().contains("파일에 없는 재료");
         assertThat(errors(file(shrimp, verified("001", "홍게", new Link("SEM-CRAB", "홍게"))))).singleElement().asString().contains("승인하지 않은 재료");
@@ -99,8 +100,26 @@ class IngredientImportPlanTest {
     }
 
     @Test
+    void checksTheVersionOfProductsMissingFromTheFile() {
+        var stale = new Current(true, true, Map.of("001", "batch-2", "1", "batch-2"), Set.of(), Map.of());
+        assertThat(errors(file(List.of(SHRIMP)), stale)).singleElement().asString().contains("파일에 없는 상품 2개", "batch-1");
+        var mixed = new Current(true, true, Map.of("001", "batch-1", "1", "batch-2"), Set.of(), Map.of());
+        assertThat(errors(file(List.of(SHRIMP), verified("001", "정제수")), mixed)).singleElement().asString().contains("파일에 없는 상품 1개");
+        var none = new Current(true, true, Map.of(), Set.of(), Map.of());
+        assertThat(errors(file(List.of(SHRIMP)), none)).singleElement().asString().contains("현재 상품이 없음");
+        // 버전이 같으면 아직 검수한 상품이 없는 파일도 받는다.
+        assertThat(IngredientImportPlan.of(file(List.of(SHRIMP)), CURRENT).reviews()).isEmpty();
+    }
+
+    @Test
+    void rejectsDictionaryThatProductsDoNotUse() {
+        var allergen = new Current(true, false, CURRENT.productVersions(), Set.of(), Map.of());
+        assertThat(errors(file(List.of(SHRIMP)), allergen)).singleElement().asString().contains("속성 사전이 아님");
+    }
+
+    @Test
     void reportsEveryErrorTogether() {
-        var unpublished = new Current(false, CURRENT.productVersions(), Set.of(), Map.of());
+        var unpublished = new Current(false, true, CURRENT.productVersions(), Set.of(), Map.of());
         assertThat(errors(new IngredientImportFile("v0", "d", "batch-1", List.of(SHRIMP), List.of(verified("404", "새우"))), unpublished)).hasSize(3);
         assertThat(errors(new IngredientImportFile("ingredient-import-1", "d", "batch-1", null, null))).contains("ingredients와 products는 필수");
     }

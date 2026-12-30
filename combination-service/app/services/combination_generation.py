@@ -17,6 +17,7 @@ from app.services.combination_editor import (
     slider_context,
     store_completed_combination,
 )
+from app.services.preference_context import load_context
 from app.services.side_recommendations import PROMPT_VERSION, explain_sides, select_sides
 
 
@@ -34,8 +35,6 @@ async def generate_completed_combination(
         raise CombinationError(400, "MAIN_COMPOSITION_INVALID")
     # Validate the actual calculated main and current prices before reserving or calling AI.
     render(request.calculation, slider_context(context), request.mainProducts)
-    selected = select_sides(request.sideCandidates, request.profile,
-                            {item.productId for item in context.items})
     payload = request.model_dump(mode="json")
     # Include generation settings in the idempotency comparison; never persist the API key.
     payload["generationSettings"] = {"mode": settings.llm_mode,
@@ -61,17 +60,37 @@ async def generate_completed_combination(
         return row
     if db.get(Combination, context.combinationId) is not None:
         raise CombinationError(409, "COMBINATION_GENERATION_CONFLICT")
+    preference = await load_context(settings, request.owner)
+    selected = select_sides(request.sideCandidates, request.profile,
+                            {item.productId for item in context.items}, preference)
     reasons = await explain_sides(selected, request.profile, settings)
-    calculation = deepcopy(request.calculation)
+    generation = RecommendationGeneration(
+        provider="OPENAI" if settings.llm_mode == "live" else "MOCK",
+        model=settings.resolved_recommendation_model, promptVersion=PROMPT_VERSION,
+        **({"preferenceEpoch": preference.versions.preferenceEpoch,
+            "preferenceRevision": preference.versions.authorityRevision,
+            "catalogVersion": preference.versions.catalogVersion,
+            "dictionaryVersion": preference.versions.dictionaryVersion} if preference else {}),
+    ) if reasons else None
+    calculation, context, products = compose_sides(
+        request.calculation, context, list(request.mainProducts), selected, reasons, generation,
+    )
+    context = context.model_copy(update={"situationKey": request.profile.situation})
+    return store_completed_combination(db, request.owner, calculation, context, products)
+
+
+def compose_sides(calculation, context, products, selected, reasons, generation):
+    """Pure assembly shared by the private hook and the durable generation worker."""
+    calculation = deepcopy(calculation)
     main_categories = {
-        p.productId: p.categoryId for p in request.mainProducts if p.categoryId is not None
+        p.productId: p.categoryId for p in products if p.categoryId is not None
     }
     for row in calculation.get("items", []):
         if isinstance(row, dict) and not row.get("categoryId"):
             category_id = main_categories.get(row.get("productId"))
             if category_id is not None:
                 row["categoryId"] = category_id
-    products = list(request.mainProducts)
+    products = list(products)
     items = list(context.items)
     for candidate, _ in selected:
         product = candidate.product
@@ -95,10 +114,6 @@ async def generate_completed_combination(
     calculation["knownSubtotal"] = calculation["totalAmount"]
     context = context.model_copy(update={
         "items": items, "sliderLevel": 0, "sideRecommendations": reasons,
-        "situationKey": request.profile.situation,
-        "recommendationGeneration": RecommendationGeneration(
-            provider="OPENAI" if settings.llm_mode == "live" else "MOCK",
-            model=settings.resolved_recommendation_model, promptVersion=PROMPT_VERSION,
-        ) if reasons else None,
+        "recommendationGeneration": generation,
     })
-    return store_completed_combination(db, request.owner, calculation, context, products)
+    return calculation, context, products

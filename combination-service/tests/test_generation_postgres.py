@@ -1,18 +1,21 @@
 """Real PostgreSQL tests: isolated schema per test, production DDL, concurrent sessions."""
 
 import asyncio
+import base64
 import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from threading import Barrier, Event
 from time import monotonic, sleep, time
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, select, text
+from sqlalchemy import create_engine, event, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
@@ -26,8 +29,9 @@ from app.models.combination import (
     CombinationSaveCommand,
 )
 from app.models.generation_job import GenerationJob
-from app.models.shopping import Command, CommandClaim, Shopping
+from app.models.shopping import AiCallLog, Command, CommandClaim, Shopping
 from app.schemas.combination_detail import CombinationUpdate, DetailContext
+from app.services.card_images import KST, CardImage, CardImages, ImageClaim, ImageUsage
 from app.services.card_jobs import Snapshot
 from app.services.combination_editor import (
     CombinationError,
@@ -47,6 +51,8 @@ from app.services.item_edit import change_items, commit_items
 from app.services.job_contracts import JobError
 from app.services.job_repository import JobRepository
 from app.services.job_worker import draft_payload, run_one
+from tests.test_card_images import SOUP, Storage, Writer
+from tests.test_card_images import settings as image_settings
 from tests.test_combination_generation import generation_request  # noqa: F401
 from tests.test_confirmation import create
 from tests.test_generation_jobs import accept_sample, counts, provider
@@ -69,6 +75,7 @@ def pg_repo():
     migration_names = [
         "001_shopping.sql",
         "002_command.sql",
+        "003_ai_call_log.sql",
         "004_combination_detail.sql",
         "005_combination_generation_command.sql",
         "006_combination_outbox.sql",
@@ -77,6 +84,8 @@ def pg_repo():
         "009_combination_save_command.sql",
         "010_combination_last_save_occurred_at.sql",
         "011_shopping_command_claim.sql",
+        "012_card_image.sql",
+        "013_product_snapshot_inbox.sql",
     ]
     migration_dir = Path(__file__).parents[1] / "migrations"
     try:
@@ -1928,3 +1937,225 @@ def test_postgres_title_rename_syncs_detail_snapshot_outbox_and_ord_i03_http(pg_
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def card_image_requests(pg_repo, subjects, limit_used):
+    """One request for each subject, at the same time, with Cloudflare down. Returns the calls."""
+    engine, calls, start = pg_repo.sessions.kw["bind"], [], Barrier(len(subjects))
+    with pg_repo.sessions.begin() as db:
+        db.add(ImageUsage(server="gpu", day=datetime.now(KST).date().isoformat(), used=limit_used))
+
+    def answer(request):
+        gpu = request.url.host == "gpu.test"
+        calls.append("gpu" if gpu else "cloudflare")
+        sleep(0.2)
+        image = base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()
+        return httpx.Response(200 if gpu else 429, json={"data": [{"b64_json": image}]})
+
+    images = CardImages(
+        image_settings(), http=httpx.Client(transport=httpx.MockTransport(answer)),
+        storage=Storage(), openai=Writer(),
+    )
+
+    def request(n):
+        start.wait(10)
+        EventRuntime.make_images(engine, images, f"job-{n}", {f"card-{n}": subjects[n]})
+
+    with ThreadPoolExecutor(len(subjects)) as pool:
+        list(pool.map(request, range(len(subjects))))
+    return calls
+
+
+def test_two_requests_at_49_of_50_take_one_gpu_image(pg_repo):
+    calls = card_image_requests(pg_repo, [SOUP, SOUP._replace(recipe_id="R2")], 49)
+    assert sorted(calls) == ["cloudflare", "cloudflare", "gpu"]
+    with pg_repo.sessions() as db:
+        assert db.scalar(select(ImageUsage.used).where(ImageUsage.server == "gpu")) == 50
+        assert db.scalar(select(func.count()).select_from(CardImage)) == 1
+        assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
+
+
+def test_requests_for_the_same_image_make_it_once(pg_repo):
+    calls = card_image_requests(pg_repo, [SOUP] * 4, 0)
+    assert sorted(calls) == ["cloudflare", "gpu"]
+    with pg_repo.sessions() as db:
+        assert db.scalar(select(func.count()).select_from(CardImage)) == 1
+        assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
+
+
+def test_a_late_image_is_not_saved_after_another_request_took_over(pg_repo, monkeypatch):
+    """The first request is still uploading when its claim runs out and a second one takes it."""
+    engine, uploading, second_done = pg_repo.sessions.kw["bind"], Event(), Event()
+    monkeypatch.setattr("app.services.event_runtime.IMAGE_POLL_SECONDS", 0.05)
+    answer = {"result": {"image": base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()}}
+
+    class SlowStorage(Storage):
+        def put_object(self, **file):
+            uploading.set()
+            assert second_done.wait(20)
+            super().put_object(**file)
+
+    def images(storage):
+        http = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=answer)))
+        return CardImages(image_settings(), http=http, storage=storage, openai=Writer())
+
+    slow, fast = SlowStorage(), Storage()
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(EventRuntime.make_images, engine, images(slow), "first", {"a": SOUP})
+        assert uploading.wait(20)
+        with pg_repo.sessions.begin() as db:
+            db.execute(update(ImageClaim).values(expires_at=0))
+        try:
+            EventRuntime.make_images(engine, images(fast), "second", {"b": SOUP})
+        finally:
+            second_done.set()
+        first.result(20)
+    assert len(slow.files) == len(fast.files) == 1
+    with pg_repo.sessions() as db:
+        assert db.scalars(select(CardImage.s3_key)).all() == [fast.files[0]["Key"]]
+        assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
+
+
+def test_the_card_image_migration_completes_an_older_version(pg_repo):
+    ddl = (Path(__file__).parents[1] / "migrations/012_card_image.sql").read_text(encoding="utf-8")
+    with pg_repo.sessions.begin() as db:
+        schema = db.scalar(text("SELECT current_schema()"))
+        db.add(CardImage(
+            id="kept", recipe_id="R1", scene="S", theme="T", s3_key="k", status="APPROVED",
+            provider="gpu", prompt="p", created_at=1.0,
+        ))
+        db.flush()
+        db.execute(text("DROP TABLE ai_card_image_claim, ai_image_usage"))
+    with pg_repo.sessions.kw["bind"].begin() as db:
+        db.exec_driver_sql(ddl.replace("combination.", f"{schema}."))
+    with pg_repo.sessions() as db:
+        assert db.scalars(select(CardImage.id)).all() == ["kept"]
+        assert db.scalar(select(func.count()).select_from(ImageClaim)) == 0
+        assert db.scalar(select(func.count()).select_from(ImageUsage)) == 0
+
+
+def test_postgres_voice_transcription_openai_and_local_to_shopping_request(pg_repo, monkeypatch):
+    """Real PG18 check: /transcriptions persists nothing; its output persists cleanly via CMB-001."""
+    import json
+    from types import SimpleNamespace
+
+    from app.services import stt_postprocess, stt_service
+    from app.services.stt_service import WhisperSTTService
+    from tests.test_voice_api import _make_fake_openai_pair, wav
+
+    settings = Settings(
+        _env_file=None,
+        db_password="test",
+        trust_gateway=True,
+        llm_mode="mock",
+        stt_enabled=True,
+        stt_backend="openai",
+        openai_api_key="sk-test-pg-mock-key",
+        stt_postprocess_enabled=True,
+    )
+    app = create_app(settings)
+    app.state.generation_repository = pg_repo
+
+    def sessions():
+        with pg_repo.sessions() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = sessions
+
+    post_json = json.dumps(
+        {
+            "corrected_text": "집들이 4명 5만원이고 땅콩 알레르기 있어",
+            "changes": [
+                {"source": "알레르지", "target": "알레르기", "reason": "STT 발음 오인식"}
+            ],
+            "needs_retry": False,
+        },
+        ensure_ascii=False,
+    )
+    fake_stt, fake_chat, stt_calls, chat_calls = _make_fake_openai_pair(
+        "집들이 네 명 오만 원이고 땅콩 알레르지 있어", post_json
+    )
+    monkeypatch.setattr(stt_service, "AsyncOpenAI", fake_stt)
+    monkeypatch.setattr(stt_postprocess, "AsyncOpenAI", fake_chat)
+
+    with TestClient(app, headers={"X-User-Id": "voice-pg-user"}) as client:
+        # 0. LLM_MODE=mock blocks external OpenAI STT even when OPENAI_API_KEY is populated.
+        mock_blocked = client.post(
+            "/api/v1/ai-shopping/transcriptions",
+            files={"file": ("speech.wav", wav(), "audio/wav")},
+        )
+        assert mock_blocked.status_code == 503
+        assert mock_blocked.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+        assert len(stt_calls) == 0 and len(chat_calls) == 0
+
+        # 1. OpenAI production default path (LLM_MODE=live): gpt-4o-mini-transcribe + gpt-5.4-mini postprocess
+        app.state.settings.llm_mode = "live"
+        voice_res = client.post(
+            "/api/v1/ai-shopping/transcriptions",
+            files={"file": ("speech.wav", wav(), "audio/wav")},
+        )
+        assert voice_res.status_code == 200, voice_res.text
+        voice_data = voice_res.json()["data"]
+        assert voice_data == {
+            "inputType": "VOICE",
+            "utterance": "집들이 4명 5만원이고 땅콩 알레르기 있어",
+        }
+        assert len(stt_calls) == 1 and stt_calls[0]["model"] == "gpt-4o-mini-transcribe"
+        assert len(chat_calls) == 1 and chat_calls[0]["model"] == "gpt-5.4-mini"
+
+        # Privacy contract: /transcriptions must not persist any DB rows.
+        with pg_repo.sessions() as db:
+            assert db.query(Shopping).count() == 0
+            assert db.query(AiCallLog).count() == 0
+
+        # 2. Downstream CMB-001 request persists postprocessed utterance & extracted conditions in PG18.
+        app.state.settings.llm_mode = "mock"
+        req_res = client.post(
+            "/api/v1/ai-shopping/requests",
+            json={**voice_data, "cookMode": "COOK"},
+        )
+        assert req_res.status_code == 201, req_res.text
+        req_data = req_res.json()["data"]
+        assert req_data["utterance"] == "집들이 4명 5만원이고 땅콩 알레르기 있어"
+        assert req_data["conditions"]["situation"] == "집들이"
+        assert req_data["conditions"]["headcount"] == 4
+        assert req_data["conditions"]["budget"]["amountKrw"] == 50000
+        assert req_data["conditions"]["allergens"] == ["땅콩"]
+        assert req_data["missingFields"] == []
+
+        fetched = client.get(f"/api/v1/ai-shopping/requests/{req_data['requestId']}")
+        assert fetched.status_code == 200
+        assert fetched.json()["data"]["utterance"] == voice_data["utterance"]
+
+        # 3. Explicit local Whisper baseline path (origin/develop identical signature)
+        app.state.settings.stt_backend = "local"
+        app.state.settings.stt_postprocess_enabled = False
+
+        def local_transcribe(samples, language, vad_filter):
+            assert language == "ko" and vad_filter is True
+            return [SimpleNamespace(text="캠핑 3명 3만원")], None
+
+        monkeypatch.setattr(
+            WhisperSTTService,
+            "_load_model",
+            lambda self: SimpleNamespace(transcribe=local_transcribe),
+        )
+        local_voice = client.post(
+            "/api/v1/ai-shopping/transcriptions",
+            files={"file": ("baseline.wav", wav(), "audio/wav")},
+        )
+        assert local_voice.status_code == 200, local_voice.text
+        local_data = local_voice.json()["data"]
+        assert local_data == {"inputType": "VOICE", "utterance": "캠핑 3명 3만원"}
+
+        local_req = client.post("/api/v1/ai-shopping/requests", json=local_data)
+        assert local_req.status_code == 201, local_req.text
+        assert local_req.json()["data"]["conditions"]["headcount"] == 3
+
+    with pg_repo.sessions() as db:
+        rows = db.scalars(select(Shopping)).all()
+        assert len(rows) == 2
+        assert {row.payload["utterance"] for row in rows} == {
+            "집들이 4명 5만원이고 땅콩 알레르기 있어",
+            "캠핑 3명 3만원",
+        }

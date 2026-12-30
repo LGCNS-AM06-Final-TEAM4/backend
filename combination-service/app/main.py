@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -19,13 +20,17 @@ from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
+from app.schemas.openapi import OPENAPI_DESCRIPTION, OPENAPI_TAGS, install_openapi
+from app.services.card_images import CardImages
 from app.services.combination_detail import DetailAssemblyError
 from app.services.combination_editor import CombinationError
+from app.services.event_consumer import consume_catalog_events
 from app.services.event_publisher import publish_combination_outbox
 from app.services.event_runtime import EventRuntime
 from app.services.generation_sources import recipe_inputs
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
+log = logging.getLogger(__name__)
 
 
 def create_app(app_settings: Settings | None = None) -> FastAPI:
@@ -45,13 +50,56 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             ) from error
         eureka = EurekaClient(settings)
         eureka.start()
-        publisher_task = asyncio.create_task(publish_combination_outbox(settings))
+        publisher_task = asyncio.create_task(
+            publish_combination_outbox(settings), name="combination-outbox-publisher"
+        )
+        consumer_task = (
+            asyncio.create_task(consume_catalog_events(settings), name="evt006-catalog-consumer")
+            if settings.should_start_event_consumer
+            else None
+        )
+        app_instance.state.event_consumer_task = consumer_task
+        app_instance.state.event_consumer_error = None
+        observed_errors: set[int] = set()
+
+        def _record_background_failure(task_name: str, exc: BaseException) -> None:
+            if id(exc) in observed_errors:
+                return
+            observed_errors.add(id(exc))
+            if task_name == "evt006-catalog-consumer":
+                app_instance.state.event_consumer_error = exc
+            log.error(
+                "Background task %s terminated unexpectedly: %s",
+                task_name,
+                type(exc).__name__,
+                exc_info=exc,
+            )
+
+        def _on_task_done(task: asyncio.Task[None]) -> None:
+            if task.cancelled():
+                return
+            exc = task.exception()
+            if exc is not None:
+                _record_background_failure(task.get_name(), exc)
+
+        publisher_task.add_done_callback(_on_task_done)
+        if consumer_task is not None:
+            consumer_task.add_done_callback(_on_task_done)
         try:
             yield
         finally:
             publisher_task.cancel()
+            if consumer_task is not None:
+                consumer_task.cancel()
             await eureka.stop()
-            await asyncio.gather(publisher_task, return_exceptions=True)
+            tasks = [publisher_task] if consumer_task is None else [publisher_task, consumer_task]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for task, result in zip(tasks, results, strict=True):
+                if isinstance(result, BaseException) and not isinstance(
+                    result, asyncio.CancelledError
+                ):
+                    _record_background_failure(task.get_name(), result)
+            app_instance.state.event_consumer_task = None
             engine = getattr(app_instance.state, "engine", None)
             if engine is not None:
                 engine.dispose()
@@ -60,11 +108,16 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="Yorijori Combination Service",
         version=app_settings.app_version if app_settings is not None else APP_VERSION,
+        description=OPENAPI_DESCRIPTION,
+        openapi_tags=OPENAPI_TAGS,
         lifespan=lifespan,
     )
     app.state.settings = app_settings
     app.state.combination_settings = app_settings
-    app.state.shopping_jobs = EventRuntime(lambda: recipe_inputs(app_settings or get_settings()))
+    app.state.shopping_jobs = EventRuntime(
+        lambda: recipe_inputs(app_settings or get_settings()),
+        lambda: CardImages(app.state.settings or get_settings()),
+    )
 
     @app.exception_handler(CombinationError)
     async def combination_error(_: Request, exc: CombinationError):
@@ -87,12 +140,22 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         record_http_request(request.method, path, response.status_code, duration)
         return response
 
-    @app.get("/health", response_model=HealthResponse, tags=["health"])
+    @app.get(
+        "/health",
+        response_model=HealthResponse,
+        tags=["Health"],
+        summary="서비스 기본 헬스 체크",
+    )
     async def health() -> HealthResponse:
         current_settings = app_settings or get_settings()
         return HealthResponse(status="UP", service=current_settings.app_name)
 
-    @app.get("/actuator/health", response_model=HealthResponse, tags=["health"])
+    @app.get(
+        "/actuator/health",
+        response_model=HealthResponse,
+        tags=["Health"],
+        summary="Actuator 호환 헬스 체크",
+    )
     async def actuator_health() -> HealthResponse:
         current_settings = app_settings or get_settings()
         return HealthResponse(status="UP", service=current_settings.app_name)
@@ -112,6 +175,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app.include_router(combination_internal_save_router)
     app.include_router(combination_generation_router)
     install_generation_jobs(app)
+    install_openapi(app)
     return app
 
 

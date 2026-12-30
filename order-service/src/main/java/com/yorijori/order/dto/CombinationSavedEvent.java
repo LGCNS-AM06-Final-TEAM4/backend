@@ -14,7 +14,11 @@ public record CombinationSavedEvent(String eventId, String userId, String combin
 
     public record Item(String productId, String skuId, Integer quantity, String role) {}
 
-    /** 값 확인. 길이는 DDL 컬럼 크기. UNSAVE는 삭제만 해서 구성이 없어도 된다. */
+    /**
+     * 값 확인. 길이는 DDL 컬럼 크기. UNSAVE는 삭제만 해서 구성이 없어도 된다.
+     * 길이는 글자(코드 포인트) 수로 센다: 이모지 🍎는 1자. combination(Python len)·PostgreSQL VARCHAR와 같은 기준이다.
+     * String.length()는 UTF-16 단위라 이모지를 2자로 세어, combination이 통과시킨 이름을 order가 버릴 수 있다.
+     */
     public void validate() {
         text("eventId", eventId, 64);
         text("userId", userId, 64);
@@ -33,7 +37,7 @@ public record CombinationSavedEvent(String eventId, String userId, String combin
         for (Item i : items) {
             check(i != null, "items: 빈 줄");
             text("items.productId", i.productId(), 64);
-            check(i.skuId() == null || i.skuId().length() <= 64, "items.skuId: 64자 이하");
+            check(i.skuId() == null || chars(i.skuId()) <= 64, "items.skuId: 64자 이하");
             check(i.quantity() != null && i.quantity() >= 1, "items.quantity: 1 이상");
             check("MAIN".equals(i.role()) || "SIDE".equals(i.role()), "items.role: MAIN, SIDE 중 하나");
         }
@@ -52,7 +56,12 @@ public record CombinationSavedEvent(String eventId, String userId, String combin
     }
 
     private static void text(String name, String value, int max) {
-        check(value != null && !value.isBlank() && value.length() <= max, name + ": 1~" + max + "자");
+        check(value != null && !value.isBlank() && chars(value) <= max, name + ": 1~" + max + "자");
+    }
+
+    /** 글자 수. 이모지처럼 UTF-16 두 단위로 된 글자도 1자로 센다. */
+    private static int chars(String value) {
+        return value.codePointCount(0, value.length());
     }
 
     private static void check(boolean ok, String message) {

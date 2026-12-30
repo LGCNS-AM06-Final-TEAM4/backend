@@ -83,14 +83,27 @@ scripts/init-env.sh
 | 상태 보기 | `docker compose --profile all ps` |
 | 로그 보기 | `docker compose logs -f identity-service` |
 | 코드 고친 서비스만 다시 빌드 | `docker compose --profile identity up -d --build identity-service` |
+| 지표 화면까지 (4-1절) | `docker compose --profile all --profile monitoring up -d --build` |
 | **내리기** | `docker compose --profile all down` |
 | 내리고 DB · Valkey 데이터까지 지우기 | `docker compose --profile all down -v` |
 
 > ⚠️ 내릴 때도 `--profile all`을 붙여요. 빼면 공통 5개만 꺼지고 업무 서비스는 계속 떠 있어요.
 
-프로필 이름: `identity` · `catalog` · `preference` · `order` · `community` · `combination` · `all`
+프로필 이름: `identity` · `catalog` · `preference` · `order` · `community` · `combination` · `all` · `monitoring`(`all`에 들어 있지 않아요)
 
 레포 맨 위에서 실행하고 싶으면 `-f`로 파일을 지정해요: `docker compose -f infra/local/docker-compose.yml --profile all up -d --build`
+
+### 이미 만든 DB에 `pg_bigm` 넣기 (한 번)
+
+피드 검색에 쓰는 확장이에요. DB를 처음 만들 때는 자동으로 설치되지만, 그 전에 만든 DB에는 없어요. **데이터를 지우지 않고** 아래를 한 번 실행해요. 처음에는 이미지를 만드느라 몇 분 걸릴 수 있어요.
+
+```bash
+docker compose up -d --build --wait postgres
+docker compose exec postgres psql -U postgres -d yorijori -c "CREATE EXTENSION IF NOT EXISTS pg_bigm WITH SCHEMA community"
+docker compose exec postgres psql -U community_svc -d yorijori -c "SELECT show_bigm('김밥')"
+```
+
+마지막 결과에 `김밥`이 있으면 됐어요. `down -v`는 데이터를 지우니 쓰지 않아요.
 
 ## 3-1. IntelliJ로 서비스를 개발할 때
 
@@ -163,6 +176,27 @@ gateway 응답 코드 읽는 법:
 
 호스트 이름을 못 찾은 경우(gateway 로그에 `UnknownHostException`)에는 주소가 나오지 않아요. combination이 그렇다면 컨테이너가 떠 있는지와 `COMBINATION_SERVICE_URI`를 확인해요.
 
+## 4-1. 지표 화면 (Prometheus · Grafana, 선택)
+
+평소 명령으로는 뜨지 않아요. 서비스별 요청 수, 응답 시간 p95, 5xx 오류율, JVM 메모리를 볼 때만 켜요.
+
+```bash
+docker compose --profile all --profile monitoring up -d --build
+```
+
+| 확인 | 주소 |
+|---|---|
+| 대시보드 | http://localhost:3000/d/yorijori-services (로그인 없음) |
+| 지표를 모으는 상태 | http://localhost:9090/targets |
+
+- 서비스가 Eureka에 등록된 뒤 1분쯤 지나야 그래프가 나와요. 요청이 없는 서비스는 비어 있어요.
+- identity-service는 보안 설정이 `/actuator/health`만 열어 두어서 지금은 `401`로 나와요.
+- combination-worker는 포트와 지표 주소가 없어서 화면에 나오지 않아요. 로그로 봐요.
+- 실제 데이터로 취향 기반 간식·음료까지 보려면 preference-service가 상품 추천판을 받아야 해요. `.env`에 `PREFERENCE_HOME_APPROVED_DICTIONARY`(추천판의 `dictionaryVersion`), `PREFERENCE_DICTIONARY_DIR`(검수한 `attribute-dictionary.json`이 있는 레포 밖 폴더), `PREFERENCE_SNAPSHOT_DICTIONARY_SHA256`(그 파일의 해시), `PREFERENCE_SNAPSHOT_ENABLED=true`를 적어요. `PREFERENCE_HOME_APPROVED_SAFETY_METADATA`는 기본값이 catalog와 같아서 사전판이 바뀔 때만 고쳐요. 사전 버전이 비거나 다르면 취향 조회가 503이 되고, 메인 조합만 저장돼요.
+- 모니터링만 끄기: `docker compose --profile monitoring rm -sf prometheus grafana`
+- 전부 내릴 때는 `docker compose --profile all --profile monitoring down`이에요. `--profile monitoring`을 빼면 두 컨테이너가 남아요.
+- 메모리는 Prometheus 256MB, Grafana 384MB까지만 써요. 설정과 대시보드 파일은 `infra/monitoring/`에 있고 AWS도 같은 파일을 써요.
+
 ## 5. 구성
 
 | 서비스 | 포트 (Mac에서) | 스키마 · DB 계정 | 프로필 |
@@ -179,6 +213,8 @@ gateway 응답 코드 읽는 법:
 | combination-worker (Python) | - | `combination` · `combination_svc` | combination |
 | order-service | (안 엶) | `orders` · `orders_svc` | order |
 | community-service | (안 엶) | `community` · `community_svc` | community |
+| prometheus | 9090 | - | monitoring |
+| grafana | 3000 | - | monitoring |
 
 - PostgreSQL · Valkey 이미지 버전은 `versions.env`에 있어요.
 - 포트는 모두 `127.0.0.1`에만 열려 있어서 같은 와이파이의 다른 기기는 접속하지 못해요.
@@ -186,7 +222,7 @@ gateway 응답 코드 읽는 법:
 - 각 DB 계정은 **자기 스키마만** 읽고 쓸 수 있어요. 다른 스키마는 `permission denied`.
 - 시작 순서: postgres · valkey · config · eureka가 healthy → gateway · 업무 서비스. Config를 못 받으면 Java 서비스는 바로 멈춰요(fail-fast).
 - Compose에서는 combination이 Config Server 응답을 받아야 기동해요. Eureka에 등록되지 않으면 백그라운드에서 재시도하고, Gateway의 Eureka 목록에 반영된 뒤 요청을 받을 수 있어요. 기본 `LLM_MODE=mock`이라 OpenAI 키 없이 떠요.
-- combination-worker는 접수된 조합 생성 작업을 처리해요. 이 컨테이너가 없으면 작업이 계속 `RUNNING`이에요. 로컬은 가상 레시피와 상품을 쓰고, 실제 레시피를 쓰는 방법은 [generation-data.md](../../combination-service/docs/generation-data.md)에 있어요. 실제 데이터 없이 `.env`에 `GENERATION_SAMPLE_DATA=false`를 넣으면 접수가 503이 되고 이 컨테이너는 바로 종료돼요(정상). 먼저 `combination-service/migrations/apply.psql`을 적용해야 해요.
+- combination-worker는 접수된 조합 생성 작업을 처리해요. 이 컨테이너가 없으면 작업이 계속 `RUNNING`이에요. 로컬은 가상 레시피와 상품을 쓰고(이때 취향 기반 간식·음료 추천은 꺼져 있어요), 실제 레시피를 쓰는 방법은 [generation-data.md](../../combination-service/docs/generation-data.md)에 있어요. 실제 데이터 없이 `.env`에 `GENERATION_SAMPLE_DATA=false`를 넣으면 접수가 503이 되고 이 컨테이너는 바로 종료돼요(정상). 먼저 `combination-service/migrations/apply.psql`을 적용해야 해요.
 
 ## 6. 파일
 
@@ -194,16 +230,17 @@ gateway 응답 코드 읽는 법:
 |---|---|
 | `docker-compose.yml` | 실행 입구. `versions.env`와 `.env`를 읽어서 `stack.yml`에 넘김 |
 | `stack.yml` | 서비스 정의 |
-| `versions.env` | 이미지 버전 숫자는 여기 한 곳 (Java · Python · PostgreSQL · Valkey). 배포(`deploy.yml`)도 이 파일을 읽어요 |
+| `versions.env` | 이미지 버전 숫자는 여기 한 곳 (Java · Python · PostgreSQL · Valkey · Prometheus · Grafana). 배포(`deploy.yml`)도 이 파일을 읽어요 |
 | `.env.example` → `.env` | 비밀값 이름 (값은 각자, 커밋 금지) |
 | `scripts/init-env.sh` | `.env.example`로 `.env`를 만들고 DB · Valkey 비밀번호와 JWT 서명 키, 내부 API 공유 키, 검색 서명 키를 랜덤으로 채움 (이미 있으면 멈춤) |
-| `db/init/01-schemas.sh` | DB를 **처음** 만들 때 스키마 6개 + 서비스 계정 생성 |
+| `db/init/01-schemas.sh` | DB를 **처음** 만들 때 스키마 6개 + 서비스 계정 생성, `pg_bigm` 설치 |
 
-이미지를 만드는 Dockerfile은 배포에도 쓰여서 이 폴더 밖 `docker/`에 있어요.
+이미지를 만드는 Dockerfile은 배포와 테스트에도 쓰여서 이 폴더 밖 `docker/`에 있어요.
 
 | 파일 (레포 맨 위 기준) | 역할 |
 |---|---|
 | `docker/java/Dockerfile` (+ `Dockerfile.dockerignore`) | Java 서비스 공통 이미지 (Gradle로 빌드 → JRE에서 실행) |
+| `docker/postgres/Dockerfile` | 로컬 DB 이미지 (공식 postgres + `pg_bigm`). 배포에는 쓰지 않아요. AWS는 RDS가 확장을 제공해요 |
 | `docker/python/Dockerfile` (+ `Dockerfile.dockerignore`) | combination 이미지 (빌드할 때 pytest도 돌림) |
 
 Spring Boot · Spring Cloud 버전은 `gradle/libs.versions.toml`, Gradle 버전은 `gradle/wrapper/gradle-wrapper.properties`에 있어요.

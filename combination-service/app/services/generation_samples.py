@@ -113,6 +113,7 @@ class SampleGenerationData:
                 packages[line["productId"]] = self.products[line["productId"]]["package"]
         return {
             "catalogVersion": self.version,
+            "recipeNames": list(selected),
             "recipe": {
                 "recipeId": "SAMPLE:" + "+".join(self.recipes[dish]["id"] for dish in selected),
                 "baseServings": self.base_servings,

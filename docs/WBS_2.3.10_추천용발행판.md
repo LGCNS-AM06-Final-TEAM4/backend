@@ -33,12 +33,25 @@
 | `attributeIds` | 적재 배치 기록의 `preferenceMatchCandidateIds` 중 사전에서 `match_eligible`인 속성. 기록이 없으면 `product_attribute`에서 고른다 |
 | `productTypeId` | 상품 속성과 배치 기록에서 종류가 `product_type`인 속성. 원본의 `product_type_id`에만 종류가 있는 상품(v2.0.3에서 698개)은 PR 216의 적재 SQL이 그 값을 넣지 않아 null이고, 원본에도 종류가 없는 상품이 10개 있다. preference는 이 값이 없으면 '비싸요'를 받지 못한다 |
 | `safetyInfoStatus` | 상품 검색과 같은 규칙으로 알레르기 정보가 모두 검수됐으면 `COMPLETE`, 아니면 `INCOMPLETE`. 재료는 판단하지 않는다 |
-| `ingredientInfoStatus` | 재료 연결을 검수했으면(`SEARCH_INGREDIENT_DATA_READY=true`) `COMPLETE`, 아니면 `INCOMPLETE`. **지금은 모두 `INCOMPLETE`라 못 먹는 재료로 상품을 거를 수 없다** |
-| `ingredientIds` | 검수된 상품과 재료의 연결. `ingredientInfoStatus`가 `INCOMPLETE`면 빈 배열이고, 재료가 없다는 뜻이 아니다 |
+| `ingredientInfoStatus` | `SEARCH_INGREDIENT_DATA_READY=true`이고 상품의 재료를 검수했으면 `COMPLETE`, 아니면 `INCOMPLETE`. 상품마다 정한다. **승인한 재료 파일을 적재하고 설정을 켜기 전에는 모두 `INCOMPLETE`라 못 먹는 재료로 상품을 거를 수 없다** |
+| `ingredientIds` | 검수한 상품과 재료의 연결. `COMPLETE`인데 비어 있으면 사전에 있는 재료가 없음을 확인한 상품이다. `INCOMPLETE`면 항상 빈 배열이고, 재료가 없다는 뜻이 아니다 |
 | `allergenIds` | 들어 있음과 들어 있을 수 있음을 합친 코드 |
 | `allergens` | 알레르기 코드마다 `relationType`(`CONTAINS`, `MAY_CONTAIN`)과 `verificationStatus` |
 
 적재 배치 기록은 PR 216의 적재 SQL이 `catalog_release_item.payload`에 남기는 값이다.
+
+## 재료 확인 상태
+
+마지막 재료 적재 기록([WBS 2.4.11](WBS_2.4.11_재료사전적재.md))과 현재 연결을 대조해 정한다. 확인할 수 없어도 발행은 멈추지 않고 `INCOMPLETE`와 빈 배열로 내보낸다. 멈추면 이전 판의 `COMPLETE`가 계속 나가기 때문이다. 이유는 상품을 읽을 때마다(10분) 로그 한 줄로 남긴다.
+
+| 범위 | `INCOMPLETE`가 되는 경우 |
+| --- | --- |
+| 모든 상품 | 설정이 꺼짐, 적재 기록이 없음, 마지막 기록을 철회함, 기록의 사전·상품 데이터 버전이 현재와 다름, 전체 연결 수가 기록과 다름 |
+| 그 상품만 | 기록에 없거나 검수하지 않음, 재료 ID가 기록한 재료 ID와 다름, 기록에 재료 ID가 없음, 연결 중 하나라도 재료가 비활성이거나 사전 버전·근거가 검수 기록과 다름 |
+
+전체 연결 수와 상품별 재료 ID를 모두 비교한다. 연결이 다른 상품으로 옮겨지거나 같은 상품에서 다른 재료로 바뀌면 전체 수는 같기 때문이다. 상품별 재료 ID를 남기기 전에 적재한 기록은 확인한 상품도 `INCOMPLETE`로 내보낸다. 같은 파일을 다시 적재하면 기록이 채워진다.
+
+상품 데이터 버전이 바뀌면 그 버전으로 검수한 파일을 적재할 때까지 모든 상품이 `INCOMPLETE`다. 상품이 쓰는 속성·재료 사전이 둘 이상이면 아래 조건에 걸려 발행하지 않는다.
 
 ## 발행과 철회
 

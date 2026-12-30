@@ -2,6 +2,7 @@
 
 import json
 import re
+from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from time import monotonic
@@ -81,7 +82,19 @@ COUNT = re.compile(rf"{COUNT_NUMBER}{COUNT_UNIT}")
 
 
 CORRECTION = r"(?:이|가|은|는)?\s*[,，]?\s*(?:말고|아니라|아니고|아니)\s*[,，]?\s*"
-DATE_TOKEN = r"(?:(?:다음|이번)\s*주\s*)?[월화수목금토일]요일|오늘|내일|모레|(?:\d{4}년\s*)?\d{1,2}월\s*\d{1,2}일"
+# "한 달 뒤", "2주 후", "열흘 뒤". "3일 치" and "한 시간 뒤" are no dates, "5월 3일 뒤" is after one.
+DAYS_LATER = {"하루": 1, "이틀": 2, "사흘": 3, "나흘": 4, "일주일": 7, "열흘": 10, "보름": 15}
+LATER = (
+    rf"(?<![\d가-힣])(?<!월\s)(?:(?:한|두|세|네|\d{{1,2}})\s*(?:달|개월|주일?|일)|{'|'.join(DAYS_LATER)})"
+    r"\s*(?:뒤(?!풀|집|척)|후(?!기|추|식|라|루))"
+)
+NEXT_MONTH = r"다음\s*달\s*\d{1,2}\s*일"
+# "수술하고 3일 뒤" counts from a day we do not know.
+PAST_EVENT = re.compile(r"(?:수술|시술|출산|퇴원|발치|뽑|낳|이식)[가-힣]*(?:\s*(?:나서|지))?\s*$")
+DATE_TOKEN = (
+    rf"{LATER}|{NEXT_MONTH}|(?:(?:다음|이번)\s*주\s*)?[월화수목금토일]요일|오늘|내일|모레"
+    r"|(?:\d{4}년\s*)?\d{1,2}월\s*\d{1,2}일"
+)
 COUNT_TOKEN = rf"{RANGE.pattern}|{COUNT.pattern}"
 # "여덟 명이서 하려다가 다섯 명이서 하기로 했어": only the last number is the plan.
 COUNT_CHANGE = re.compile(
@@ -140,7 +153,32 @@ def amount_krw(text):
         )
 
 
+def add_months(day, count):
+    year, month = divmod(day.year * 12 + day.month - 1 + count, 12)
+    return date(year, month + 1, min(day.day, monthrange(year, month + 1)[1]))
+
+
+def later_date(text, today):
+    if m := re.search(NEXT_MONTH, text):
+        first = add_months(today.replace(day=1), 1)
+        day = int(re.findall(r"\d+", m[0])[0])
+        return first.replace(day=day) if 1 <= day <= monthrange(first.year, first.month)[1] else None
+    for m in re.finditer(LATER, text):
+        if PAST_EVENT.search(text[:m.start()]):
+            continue
+        if word := next((word for word in DAYS_LATER if m[0].startswith(word)), None):
+            return today + timedelta(days=DAYS_LATER[word])
+        count, unit = re.match(r"(한|두|세|네|\d+)\s*(달|개월|주|일)", m[0]).groups()
+        count = {"한": 1, "두": 2, "세": 3, "네": 4}.get(count) or int(count)
+        if unit in ("달", "개월"):
+            return add_months(today, count)
+        return today + timedelta(days=count * (7 if unit == "주" else 1))
+    return None
+
+
 def parse_date(text, today):
+    if day := later_date(text, today):
+        return day
     for word, offset in [("모레", 2), ("내일", 1), ("오늘", 0)]:
         if word in text:
             return today + timedelta(days=offset)
@@ -164,7 +202,7 @@ def parse_date(text, today):
 TERM = r"[가-힣a-zA-Z]+"
 GROUP = rf"({TERM}(?:(?:\s*[,/]\s*|와\s+|과\s+|랑\s+){TERM})*)"
 ALLERGY = r"(?:알(?:레르기|레르지|레지|러기|러지|러쥐|로지)|앨러지)"  # also as speech is written down
-NEGATION = r"(?:는|은|가|이)?\s*(?:전혀\s*)?(?:없|아니)[가-힣]*"
+NEGATION = r"(?:는|은|가|이)?\s*(?:전혀\s*)?(?:없|아니(?!면))[가-힣]*"  # "아니면" is "or"
 # Only split fully recognized lists. 과 can also be part of 사과 or 밀과자.
 ALLERGY_NAME = (
     r"(?:우유|아몬드|땅콩|두부|오이|사과|밀가루|밀|대두|콩|달걀|계란|새우|게|호두|잣|복숭아|메밀|"
@@ -361,11 +399,18 @@ def allergy_items(word):
     return re.findall(ALLERGY_NAME, word) if COMPACT_LIST.fullmatch(word) else [word]
 
 
+# Only these endings say for sure that a food is fine. Questions ("괜찮을까요"), conditions ("괜찮으면")
+# and "아니면" keep the allergy, and so does any ending that is not listed.
+SURELY_FINE = (
+    r"(?:괜찮(?:고요?|아요?|은데요?|대요?|다고|습니다|거든요?)|아니(?:고요?|야|라|에요|예요|래요?|거든요?)?)(?![가-힣])"
+)
 # Only right after the allergy, about the same food, and with another allergy instead: "새우 알러지고
-# 나는 새우 괜찮아" is about two people.
+# 나는 새우 괜찮아" is about two people, and "게 알러지는 없어요" names nothing instead.
 TAKEN_BACK = re.compile(
-    rf"(?<![가-힣])({ALLERGY_NAME})\s*{ALLERGY}[^가-힣]*(?:(?:아니|아차|아|참)[^가-힣]+)*"
-    rf"\1(?:은|는)?\s*(?:괜찮|아니)[가-힣]*[^가-힣]*(?={ALLERGY_NAME}\s*{ALLERGY})"
+    rf"(?<![가-힣])({ALLERGY_NAME})\s*{ALLERGY}(?:인데|이?야|이?에요|예요|이?요)?(?![가-힣])[^가-힣]*"
+    r"(?:(?:아니|아차|아|참)[^가-힣]+)*"
+    rf"\1(?:은|는)?\s*{SURELY_FINE}[^가-힣?？]*(?:대신[^가-힣]+)?"
+    rf"(?={ALLERGY_NAME}\s*{ALLERGY}(?!도|일|인가|인지|이?면|{NEGATION}))"
 )
 
 
@@ -563,7 +608,7 @@ def extract_headcount(text):
 def extract_rules(text, today):
     text = corrected_text(text)
     c = Conditions()
-    situation = find_situation(text)
+    situation = find_situation(text, today)
     c.situation = situation.label if situation else None
     c.place = next((v for k, v in PLACES.items() if k in text), None)
     c.date = parse_date(text, today)
@@ -801,7 +846,7 @@ def merge_conditions(text, rules, content, *, today=None):
     # "우리 부부랑 부모님이랑 친구 네 명": four is only a part of them.
     if rules.headcount is None and headcount_of_couples(ageless) == (True, None):
         parsed.headcount = None
-    parsed.situation = choose_situation(text, parsed.situation)
+    parsed.situation = choose_situation(text, parsed.situation, today)
     for key in rules.model_fields_set - {"situation"}:
         value = getattr(rules, key)
         if key in ("excludes", "allergens", "dishes"):

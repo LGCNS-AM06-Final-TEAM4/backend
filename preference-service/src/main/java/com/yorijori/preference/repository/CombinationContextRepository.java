@@ -3,15 +3,20 @@ package com.yorijori.preference.repository;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import tools.jackson.databind.json.JsonMapper;
 
 @Repository
 @RequiredArgsConstructor
 public class CombinationContextRepository {
     private final JdbcTemplate db;
+    private final JsonMapper json;
 
     public record State(long authority, long through, long pantry, long likes, boolean unlocked, String catalog,
             String dictionary, String questionnaire, Instant completed, String contexts, Integer size,
@@ -93,9 +98,15 @@ public class CombinationContextRepository {
     public record Signal(LocalDate date, String product, String type, String id, String attributes,
             String dictionary, String catalog, BigDecimal weight, BigDecimal price, String department, String productType) {}
 
-    // 찜 해제와 이전 epoch를 먼저 제외한다. 같은 날짜의 여러 관측을 잘라내지 않는다.
-    public List<Signal> signals(String user, long epoch) {
-        return db.query("""
+    /** excluded는 사전 불일치로 계산에서 뺀 현재 세대 신호의 행동별 건수다. 0건인 행동은 담지 않는다. */
+    public record Signals(List<Signal> items, Map<String,Long> excluded) {}
+
+    // 찜 해제, 이전 epoch, 적용 사전과 다른 판의 신호를 먼저 제외한 뒤 활동일을 고른다.
+    // 같은 날짜의 여러 관측을 잘라내지 않는다. 적용 사전이 없으면(null) 호환되는 신호도 없다.
+    public Signals signals(String user, long epoch, String dictionary) {
+        var items = new ArrayList<Signal>();
+        var excluded = new TreeMap<String,Long>();
+        db.query("""
                 WITH evidence AS (
                     SELECT activity_date,product_id,action_type,action_id,frozen_attribute_ids,dictionary_version,
                            catalog_version,applied_weight,price_krw,department_id,product_type_id,event_ord
@@ -115,12 +126,25 @@ public class CombinationContextRepository {
                     SELECT *,dense_rank() OVER (
                         PARTITION BY CASE WHEN action_type IN ('PRICE_DISLIKE','GENERAL_MODAL') THEN action_type
                                           ELSE 'GENERAL' END ORDER BY activity_date DESC) AS day_rank
-                    FROM evidence
+                    FROM evidence WHERE dictionary_version=?
+                ), mismatched AS (
+                    SELECT coalesce(jsonb_object_agg(action_type,signals),'{}'::jsonb) AS excluded FROM (
+                        SELECT action_type,count(*) AS signals FROM evidence
+                        WHERE dictionary_version IS DISTINCT FROM ? GROUP BY action_type) counts
                 )
-                SELECT * FROM ranked WHERE day_rank<=7
+                -- 남은 신호가 없어도 제외 건수 한 행은 돌려준다.
+                SELECT ranked.*,mismatched.excluded FROM mismatched LEFT JOIN ranked ON day_rank<=7
                 ORDER BY activity_date,event_ord NULLS LAST,product_id COLLATE "C"
-                """, (r,n) -> new Signal(r.getObject(1,LocalDate.class),r.getString(2),r.getString(3),r.getString(4),
-                r.getString(5),r.getString(6),r.getString(7),r.getBigDecimal(8),r.getBigDecimal(9),
-                r.getString(10),r.getString(11)),user,epoch,user,epoch);
+                """, r -> {
+            if (r.isFirst()) {
+                json.readTree(r.getString("excluded")).properties()
+                        .forEach(e -> excluded.put(e.getKey(),e.getValue().asLong()));
+            }
+            if (r.getString(4) == null) return;
+            items.add(new Signal(r.getObject(1,LocalDate.class),r.getString(2),r.getString(3),r.getString(4),
+                    r.getString(5),r.getString(6),r.getString(7),r.getBigDecimal(8),r.getBigDecimal(9),
+                    r.getString(10),r.getString(11)));
+        },user,epoch,user,epoch,dictionary,dictionary);
+        return new Signals(items,excluded);
     }
 }

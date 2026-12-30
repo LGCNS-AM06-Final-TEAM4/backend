@@ -13,7 +13,7 @@ PR은 인프라와 계약을 검토하는 용도로 먼저 열고, 선행 코드
 | 실제 배치 업로드·후보 검증 | #171의 준비/대조 코드가 현재 브랜치에 없어 선행 반영 필요 |
 | 이미지 생성 | CloudflareImageClient.generate_image가 bytes 반환 |
 | 생성 이미지 S3 저장·재사용 | 아직 구현하지 않음. IAM 부여만으로 자동 저장되지 않음 |
-| AWS SDK 설치 위치 | requirements-integration.txt의 operator 도구 전용. 기본 API 이미지에는 boto3 미설치 |
+| AWS SDK 설치 위치 | requirements.txt. 카드 이미지 저장(3.9.1)에도 쓰므로 API 이미지에 설치한다 |
 | 이미지 S3 환경변수 | 현재 Settings에 관련 필드 없음. 아래 변수는 후속 제안이며 아직 소비되지 않음 |
 | ECS Task Role | 현재 checkout의 Terraform/배포 파일 검색에서는 task_role_arn/taskRoleArn 연결을 확인하지 못함 |
 
@@ -108,7 +108,7 @@ ECS task definition의 taskRoleArn, ecs-tasks.amazonaws.com 신뢰 관계와 계
 CloudFront OAC의 이미지 읽기 권한은 별도의 bucket policy 책임이다.
 이 역할에 catalog/* 읽기·쓰기 권한, 이미지 Delete/List/ACL 변경 권한을 기본으로 주지 않는다.
 
-후속 이미지 코드에서 사용할 설정 제안(현재 Settings에서 아직 읽지 않음):
+카드 이미지 코드가 Settings에서 읽는 설정(3.9.1):
 
 ```text
 AWS_DEFAULT_REGION=ap-northeast-2
@@ -173,8 +173,8 @@ cd C:\yorijori_be\backend
 ```
 
 이 명령은 버킷 설정만 읽는다. 실제 배치 쓰기는 별도 upload 동작이며 기본 실행에서 시작되지 않는다.
-현재 도구는 scripts와 별도 SDK가 필요한 운영자 프로그램이다. 기본 API 최종 Docker 이미지에는 scripts와
-boto3가 없으므로 그 이미지에 IAM만 붙여 operator CLI가 실행된다고 가정하지 않는다.
+현재 도구는 scripts가 필요한 운영자 프로그램이다. 기본 API 최종 Docker 이미지에는
+scripts가 없으므로 그 이미지에 IAM만 붙여 operator CLI가 실행된다고 가정하지 않는다.
 태스크로 실행하려면 후속 operator 이미지/명령·SDK 패키징을 별도로 준비해야 한다.
 
 ## 6. 인프라 검토 시 답변할 항목

@@ -3,7 +3,8 @@
 #   1) community-service가 임시 경로에 올릴 presigned PUT 주소를 만든다 (사진마다 하나, 5분)
 #   2) 브라우저가 그 주소로 S3에 바로 올린다. 다른 주소(origin)로 보내는 요청이라 버킷 CORS가 필요하다
 #   3) 게시할 때 community-service가 임시 사진을 읽어 검사하고, 정식 경로에 올린 뒤 임시 사진을 지운다
-#   4) 게시하지 않은 임시 사진은 1일 규칙(s3.tf expire-photo-tmp)이 지운다
+#   4) 회원이 탈퇴하면 community-service가 그 회원의 게시 사진을 지운다 (FN-MY-013, EVT-001)
+#   5) 게시하지 않은 임시 사진은 1일 규칙(s3.tf expire-photo-tmp)이 지운다
 #
 # 정식 경로는 CloudFront 공개 경로(community) 안이고, 임시 경로는 막혀 있다 (var.cdn_public_prefixes, cdn_blocked_prefixes).
 
@@ -59,8 +60,9 @@ data "aws_iam_policy_document" "community_task" {
   }
 
   statement {
+    # 버전 관리 중이라 지운 사진은 바로 열리지 않게 되고, 이전 버전으로 7일 남았다가 지워진다 (s3.tf expire-noncurrent)
     sid       = "PublishPhotos"
-    actions   = ["s3:PutObject"]
+    actions   = ["s3:PutObject", "s3:DeleteObject"]
     resources = ["${aws_s3_bucket.app.arn}/${local.photo_publish_prefix}/*"]
   }
 }

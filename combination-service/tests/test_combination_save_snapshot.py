@@ -7,6 +7,7 @@ from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.combination_details import current_products
 from app.core.config import Settings
 from app.core.database import get_db
 from app.main import create_app
@@ -16,6 +17,7 @@ from app.models.combination import (
     CombinationSaveCommand,
 )
 from app.schemas.combination_detail import CombinationUpdate, DetailContext
+from app.services.card_images import CardImage
 from app.services.combination_detail import DetailAssemblyError
 from app.services.combination_editor import (
     CombinationError,
@@ -1134,3 +1136,53 @@ async def test_detail_keeps_saved_fallback_on_order_transient_failure(
         assert detail.status_code == 200
         assert detail.json()["data"]["saved"] is True
         assert calls == 2  # retried once before falling back to context.saved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "hidden"), [
+    ("REJECTED", True), ("UNREVIEWED", False), ("APPROVED", False),
+])
+async def test_a_rejected_image_is_hidden_wherever_the_combination_goes(
+    save_api, engine, completed, status, hidden
+):
+    class Products:
+        async def current(self, *_):
+            return completed[2]
+
+    app, path, snapshot_path = save_api
+    app.dependency_overrides[current_products] = Products
+    url = "https://cdn.test/images/combination/dev/soup.png"
+    with Session(engine) as db, db.begin():
+        db.add(CardImage(
+            id="soup", recipe_id="R1", scene="HOME", theme="", status=status, provider="gpu",
+            s3_key="images/combination/dev/soup.png", prompt="p", created_at=1.0,
+        ))
+        row = db.query(Combination).one()
+        row.context = {**row.context, "imageUrl": url}
+    expected = None if hidden else url
+    user = {"X-User-Id": "user-1"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+    ) as client:
+        detail = await client.get(path, headers=user)
+        snapshot = await client.get(
+            snapshot_path, params={"userId": "user-1"},
+            headers={"X-Internal-Key": "internal-test"},
+        )
+        with Session(engine) as db:  # Reading it changes nothing.
+            assert db.query(Combination).one().context["imageUrl"] == url
+        save = await client.put(
+            path + "/saved", json={"saved": True},
+            headers={**user, "Idempotency-Key": str(uuid4()), "If-Match": "1"},
+        )
+        renamed = await client.patch(
+            path, json={"title": "새 이름"}, headers={**user, "If-Match": "1"}
+        )
+    assert [r.status_code for r in (detail, snapshot, save, renamed)] == [200] * 4
+    assert detail.json()["data"]["imageUrl"] == expected
+    assert snapshot.json()["data"]["imageUrl"] == expected
+    with Session(engine) as db:  # Order gets the same from both later events.
+        sent = db.query(CombinationOutbox).order_by(CombinationOutbox.occurred_at).all()
+    later = [e.payload for e in sent if e.payload["action"] == "SAVE" or e.payload["version"] == 2]
+    assert len(later) == 2
+    assert {payload["imageUrl"] for payload in later} == {expected}

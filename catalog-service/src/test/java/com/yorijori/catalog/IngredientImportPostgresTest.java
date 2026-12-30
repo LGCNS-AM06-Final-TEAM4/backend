@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.yorijori.catalog.config.IngredientImportProperties;
+import com.yorijori.catalog.domain.ReviewedIngredients;
 import com.yorijori.catalog.dto.IngredientImportResult;
 import com.yorijori.catalog.exception.IngredientImportException;
 import com.yorijori.catalog.repository.IngredientImportRepository;
@@ -67,8 +68,10 @@ class IngredientImportPostgresTest {
         jdbc.execute("""
                 TRUNCATE catalog.product, catalog.ingredient, catalog.dictionary_release, catalog.category,
                     catalog.catalog_release, catalog.catalog_release_item, catalog.recommendation_publication CASCADE;
-                INSERT INTO catalog.dictionary_release VALUES ('attribute-1',repeat('b',64),'PUBLISHED'),('draft',repeat('c',64),'DRAFT');
-                INSERT INTO catalog.attribute_definition VALUES ('9817','attribute-1','s','ingredient','새우','새우',true,'ingredient');
+                INSERT INTO catalog.dictionary_release VALUES ('attribute-1',repeat('b',64),'PUBLISHED'),('draft',repeat('c',64),'DRAFT'),
+                    ('allergen-1',repeat('a',64),'PUBLISHED'),('attribute-0',repeat('d',64),'PUBLISHED');
+                INSERT INTO catalog.attribute_definition VALUES ('9817','attribute-1','s','ingredient','새우','새우',true,'ingredient'),
+                    ('9817','attribute-0','s','ingredient','새우','새우',true,'ingredient');
                 INSERT INTO catalog.product(product_id,name,catalog_version,deleted_at) VALUES
                     ('001','A','batch-1',null),('01','B','batch-1',null),('1','C','batch-1',null),('x','삭제','batch-1',now());
                 """);
@@ -130,7 +133,8 @@ class IngredientImportPostgresTest {
         assertThat(jdbc.queryForObject("SELECT evidence::text FROM catalog.product_ingredient WHERE semantic_id='SEM-SHRIMP'", String.class))
                 .contains("INGREDIENT_LABEL", "새우(국산)", "reviewer-1", "2026-12-29T00:00:00Z");
         // 추천용 발행판, 조합용 후보 검색이 읽는 값
-        assertThat(source.ingredientIds("attribute-1")).isEqualTo(Map.of("001", List.of("SEM-MILK", "SEM-SHRIMP")));
+        assertThat(source.reviewedIngredients("attribute-1", "batch-1")).isEqualTo(new ReviewedIngredients(
+                Map.of("001", List.of("SEM-MILK", "SEM-SHRIMP"), "01", List.of()), null));
         assertThat(search.ingredientProducts("shrimp", "attribute-1")).containsExactly("001");
         // 연결이 없는 두 상품도 확인된 빈 목록과 미확인으로 구분된다.
         assertThat(status(result.version(), "001")).isEqualTo("COMPLETE");
@@ -159,7 +163,7 @@ class IngredientImportPostgresTest {
         assertThat(repository.currentVersion()).contains(second.version());
         assertThat(jdbc.queryForObject("SELECT active FROM catalog.ingredient WHERE semantic_id='SEM-SHRIMP'", Boolean.class)).isFalse();
         assertThat(search.ingredientProducts("새우", "attribute-1")).isEmpty();
-        assertThat(source.ingredientIds("attribute-1")).isEqualTo(Map.of("001", List.of("SEM-MILK")));
+        assertThat(source.reviewedIngredients("attribute-1", "batch-1").byProduct()).isEqualTo(Map.of("001", List.of("SEM-MILK")));
 
         assertThat(load(full()).changedRows()).isPositive();
         assertThat(repository.currentVersion()).contains(first.version());
@@ -190,6 +194,54 @@ class IngredientImportPostgresTest {
                 .isInstanceOf(IngredientImportException.class).hasMessageContaining("해시");
         jdbc.update("UPDATE catalog.catalog_release SET status='REVOKED' WHERE starts_with(catalog_version,'ingredient-')");
         assertThatThrownBy(() -> load(full())).isInstanceOf(IngredientImportException.class).hasMessageContaining("철회");
+    }
+
+    @Test
+    void dictionaryAndVersionAreCheckedEvenWithoutProducts() throws Exception {
+        load(full());
+        jdbc.update("INSERT INTO catalog.product_attribute VALUES ('001','attribute-1','9817',null)");
+        var before = state();
+        // 알레르기 사전, 상품이 쓰지 않는 이전 속성 사전
+        for (String dictionary : List.of("allergen-1", "attribute-0")) {
+            assertThatThrownBy(() -> load(file(dictionary, List.of(MILK), EMPTY))).as(dictionary)
+                    .isInstanceOf(IngredientImportException.class).hasMessageContaining("속성 사전이 아님");
+        }
+        assertThatThrownBy(() -> load(file("attribute-1", List.of(MILK)).replace("batch-1", "batch-0")))
+                .isInstanceOf(IngredientImportException.class).hasMessageContaining("버전");
+        assertThat(state()).isEqualTo(before);
+        // 버전이 맞으면 전체 상태 파일이라 연결을 지운다.
+        load(file("attribute-1", List.of(MILK)));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM catalog.product_ingredient", Integer.class)).isZero();
+    }
+
+    /** 변경분 조회에 나올 상품. 조회한 뒤 모두 예전 시각으로 되돌린다. */
+    private List<String> touched() {
+        var ids = jdbc.queryForList("SELECT product_id FROM catalog.product WHERE updated_at > '2020-01-01' ORDER BY product_id COLLATE \"C\"", String.class);
+        jdbc.update("UPDATE catalog.product SET updated_at='2020-01-01'");
+        return ids;
+    }
+
+    @Test
+    void onlyProductsWhoseIngredientsChangedAreMarkedUpdated() throws Exception {
+        touched();
+        load(full());
+        assertThat(touched()).containsExactly("001");
+        load(full());
+        assertThat(touched()).isEmpty();
+        // 추가와 삭제
+        String moved = file("attribute-1", List.of(SHRIMP, MILK), product("001", "새우(국산)", "SEM-SHRIMP", "새우(국산)"),
+                product("01", "우유", "SEM-MILK", "우유"));
+        load(moved);
+        assertThat(touched()).containsExactly("001", "01");
+        // 연결은 그대로이고 재료 이름만 바뀌면 그 재료를 쓰는 상품과 대표 재료인 상품이 나온다.
+        jdbc.update("UPDATE catalog.ingredient SET canonical_name='옛 우유' WHERE semantic_id='SEM-MILK'");
+        jdbc.update("UPDATE catalog.product SET semantic_id='SEM-MILK', updated_at='2020-01-01' WHERE product_id='1'");
+        load(moved);
+        assertThat(touched()).containsExactly("01", "1");
+        // 실패한 적재는 바꾸지 않는다.
+        assertThatThrownBy(() -> load(file("draft", List.of(MILK)))).isInstanceOf(IngredientImportException.class);
+        assertThat(touched()).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT max(source_revision) FROM catalog.product", Long.class)).isZero();
     }
 
     @Test

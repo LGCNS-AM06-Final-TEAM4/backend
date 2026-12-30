@@ -16,7 +16,7 @@
 |---|---|---|
 | ① 기초 | VPC · 서브넷 6개 · IGW · 라우트 · S3 Gateway Endpoint · 보안 그룹 · ECR 9개 · Secrets Manager 9개(빈 금고: 공통 1 + JWT 1 + 내부 공유 키 1 + 서비스별 6) · GitHub OIDC 역할 · 앱 S3 버킷 · Cloud Map(이름공간 1개 · 이름 5개) | ✅ 코드 · plan |
 | ② 데이터 | RDS PostgreSQL (db.t4g.small, 관리자 비밀번호는 RDS가 Secrets Manager에 직접 보관 → 10번째 비밀) · ElastiCache Valkey 8 (cache.t4g.micro, TLS + AUTH) · 비밀값 생성 · EventBridge RDS 시작·정지 (휴강일 제외 기간 3개). `data_stage_enabled = true`일 때만 생김 | ✅ 코드 · plan |
-| ③ 실행 | NAT 인스턴스(t4g.micro, 평일 시작·정지) · 비공개 ALB · ECS 클러스터 · 서비스 8개(태스크 0개로 시작) · CloudFront(VPC Origin + S3 OAC). `run_stage_enabled = true`일 때만 생기고 ②단계가 켜져 있어야 함. 상품 적재 작업은 정의만 만들고 사람이 돌림. 모니터링(1월)은 아직 안 만듦 | ✅ 코드 · plan |
+| ③ 실행 | NAT 인스턴스(t4g.micro, 평일 시작·정지) · 비공개 ALB · ECS 클러스터 · 서비스 8개(태스크 0개로 시작) · CloudFront(VPC Origin + S3 OAC). `run_stage_enabled = true`일 때만 생기고 ②단계가 켜져 있어야 함. 상품 적재 작업은 정의만 만들고 사람이 돌림. 모니터링과 CloudWatch 알림은 코드만 있고 꺼져 있음(아래 "모니터링과 알림") | ✅ 코드 · plan |
 
 ## 준비
 
@@ -103,15 +103,16 @@ community-service가 presigned PUT 주소를 만들고 브라우저가 S3에 바
 | 경로 | 쓰임 | community-service 권한 | CloudFront |
 |---|---|---|---|
 | `community/tmp/` | 게시 전 사진. 올린 뒤 1~2일 사이에 지워져요 | 올리기 · 읽기 · 지우기 | 막힘 |
-| `community/feeds/` | 게시한 사진 | 올리기 | 공개 |
+| `community/feeds/` | 게시한 사진 | 올리기 · 지우기 | 공개 |
 
+- 게시 사진을 지워도 CloudFront에 남은 복사본은 하루까지 보일 수 있어요. 올릴 때 `Cache-Control`을 짧게 넣으면 그 시간만큼으로 줄어요. S3에는 이전 버전이 7일 남지만 CloudFront로는 열 수 없어요.
 - S3 업로드는 CloudFront 주소의 화면에서만 돼요 (CORS). 로컬 화면을 열지는 아직 정하지 않았어요.
 - ③단계를 켠 뒤에 이 내용을 `apply`하면 community 태스크 정의가 새 리비전으로 바뀌어서 plan에 `1 to destroy`가 나와요. 그 하나는 정상이고, 다음 community 배포 때 반영돼요.
 
 ### DB 계정 만들기 (③단계 뒤 한 번)
 
-RDS 안에 스키마 6개와 서비스별 계정(`<스키마>_svc`)을 만들어요. `apply`로는 실행되지 않아서 사람이 직접 돌려요.
-다시 돌려도 데이터는 그대로이고 비밀번호만 금고 값에 맞춰요. `secret_generation`을 올린 뒤에는 꼭 다시 돌리고 서비스도 다시 띄워요.
+RDS 안에 스키마 6개와 서비스별 계정(`<스키마>_svc`)을 만들고, 피드 검색용 확장 `pg_bigm`을 `community` 스키마에 설치해요. `apply`로는 실행되지 않아서 사람이 직접 돌려요.
+다시 돌려도 데이터는 그대로이고 비밀번호만 금고 값에 맞춰요. 비밀번호가 바뀌지 않았다면 서비스를 켜 둔 채 돌려도 돼요. `secret_generation`을 올린 뒤에는 꼭 다시 돌리고 서비스도 다시 띄워요.
 
 RDS와 NAT 인스턴스가 켜져 있을 때 실행해요.
 
@@ -130,7 +131,8 @@ aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" \
 aws logs tail /ecs/yorijori-dev/db-init --since 15m
 ```
 
-- 성공: `exitCode`가 `0`이고 로그 마지막 줄이 `완료: 스키마 6개와 서비스 계정이 준비됐어요`예요.
+- 성공: `exitCode`가 `0`이고 로그에 `완료: 스키마 6개와 서비스 계정이 준비됐어요`와 `완료: pg_bigm이 준비됐어요`가 나와요.
+- `실패: pg_bigm을 준비하지 못했어요`가 나와도 계정과 권한은 준비된 상태라 서비스는 쓸 수 있어요. RDS가 `pg_bigm`을 불러오지 않았다고 나오면 RDS를 재시작한 뒤 다시 돌려요. 파라미터 그룹(`yorijori-postgres18`)은 붙이거나 값을 바꾼 뒤 재시작해야 적용돼요. RDS를 새로 만들 때는 처음부터 적용돼 있어요.
 - `exitCode`가 `0`이 아니면 로그에서 이유를 보고, 고친 뒤 같은 명령을 다시 돌려요.
 - `exitCode`가 `null`이면 작업이 시작하지 못한 거예요. `reason`에서 이미지 받기(NAT)나 금고 읽기 오류를 확인해요.
 
@@ -181,6 +183,26 @@ aws logs tail /ecs/yorijori-dev/catalog-load --since 15m --format short
 - `ACTION=undo`는 넣은 상품을 재고, 옵션, 카테고리까지 모두 지워요. **서비스가 상품을 쓰기 시작한 뒤에는 쓰지 않아요.**
 - 로그는 7일 뒤 지워져요. 대조표와 JSON은 그 전에 따로 저장해요.
 - 데이터가 새 버전으로 바뀌면 새 배치를 S3에 올리고 세 값만 바꿔 실행해요. 그래도 코드를 고쳐야 하는 경우는 `base/catalog_load.tf` 맨 위에 있어요.
+
+### 조합 서비스의 OpenAI 연결
+
+조합 서비스는 사용자가 쓴 글에서 장보기 조건을 뽑을 때 OpenAI를 불러요. `combination_llm_mode`(`base/variables.tf`) 하나로 켜고 꺼요.
+
+| 값 | 태스크에 들어가는 것 | 동작 |
+|---|---|---|
+| `live` (기본값) | `LLM_MODE=live`, 금고의 `OPENAI_API_KEY`, 비용 기록용 단가 2개 | OpenAI를 불러요 |
+| `mock` | 없음 | OpenAI 없이 정해진 규칙으로 뽑아요. 금고에 키가 없어도 떠요 |
+
+켜는 순서를 지켜요.
+
+1. `yorijori/dev/combination-service` 금고에 `OPENAI_API_KEY`를 넣어요. 이미 있는 `DB_PASSWORD`는 그대로 두고 함께 저장해요.
+2. PR을 병합하고 `apply`해요. plan에는 combination 태스크 정의 교체(`1 to add, 1 to destroy`)만 나와요. 켜져 있는 태스크는 그대로예요.
+3. deploy.yml을 `combination-service`로 돌려요. 이때부터 OpenAI를 불러요.
+
+- **금고에 키가 없는데 `apply`하고 배포하면** 새 태스크가 시작하지 못해요. 켜져 있던 태스크는 계속 돌고 ECS가 이전 배포로 되돌리지만, 최신 태스크 정의에 연결이 남아서 키를 넣거나 `mock`으로 바꿔 `apply`할 때까지 다음 배포도 실패해요.
+- **되돌리기**: `combination_llm_mode` 기본값을 `mock`으로 바꿔 `apply`하고 combination을 배포해요. 급하면 `-var="combination_llm_mode=mock"`으로 먼저 `apply`하고 기본값도 바로 바꿔요. 안 바꾸면 다음 `apply` 때 `live`로 돌아가요. 금고의 키는 남겨 둬도 돼요.
+- 금고의 키를 바꾸면 combination을 다시 배포해요. 켜져 있는 태스크는 새 값을 읽지 않아요.
+- OpenAI가 실패하면 조건 추출이 502나 504로 끝나요. 규칙으로 자동으로 바뀌지는 않아요.
 
 ### 생성 이미지 저장
 
@@ -251,7 +273,7 @@ aws ecs describe-task-definition --task-definition "$RUNNING" \
 - 빠뜨리면 로컬에서는 되는데 AWS에서만 연결 시간 초과가 나요.
 - Eureka, Config, RDS, Valkey로 가는 길은 이미 모두 열려 있어서 적지 않아요.
 
-예전의 넓은 규칙(서비스끼리 8080~8888 전부)은 `wide_service_rules_enabled`가 `true`인 동안 남아 있어요. **`false`로 바꾸기 전까지는 막히지 않아요.** 모든 태스크가 새 그룹으로 다시 뜬 것을 확인한 뒤 바꿔요. 연결이 안 되면 `true`로 되돌려 `apply`해요.
+예전의 넓은 규칙(서비스끼리 8080~8888 전부)은 `wide_service_rules_enabled = false`로 닫았어요. 목록에 없는 서비스끼리는 연결되지 않아요. 연결이 안 되면 먼저 목록에 빠진 호출이 있는지 봐요. 급하면 `true`로 되돌려 `apply`하면 예전처럼 열려요.
 
 ### 태스크 켜고 끄기
 
@@ -288,9 +310,9 @@ done
 
 세 주소 모두 헤더 4개가 하나씩 나와야 해요. 없는 이미지의 `403`과 로그인하지 않은 API의 `401`은 정상이에요.
 
-### 보안 서비스 (기본 꺼짐)
+### 보안 서비스
 
-사용신청서에 없는 서비스라 **운영자 승인을 받은 뒤에만** 켜요. `base/variables.tf`의 기본값을 바꿔 커밋한 뒤 `plan` · `apply` 해요 (`-var`로만 켜지 않아요).
+WAF(기록만), GuardDuty, Access Analyzer는 승인받아서 켜 두었어요. 스위치를 바꿀 때는 `base/variables.tf`의 기본값을 바꿔 커밋한 뒤 `plan` · `apply` 해요 (`-var`로만 켜지 않아요).
 
 | 스위치 | 만드는 것 | 요금 |
 |---|---|---|
@@ -303,6 +325,29 @@ done
 - **1/27까지 꼭 꺼요**: WAF는 태스크가 0개인 밤과 주말에도 요금이 나가고, GuardDuty는 무료 기간이 끝나면 요금이 시작돼요.
 - **부하 테스트**: `waf_block_enabled`가 `false`면 막지 않으니 그대로 해도 돼요. 이미 차단으로 바꿨다면 `false`로 되돌려 `apply`한 뒤 시작해요.
 - **걸린 요청 보기**: WAF 콘솔(서울) → `yorijori-alb` → 표본 요청. 최근 3시간만 보이고 토큰 · 쿠키 · 검색어 · 본문은 가려져요.
+
+### 모니터링과 알림 (기본 꺼짐)
+
+③단계가 켜져 있을 때만 켤 수 있고, 둘은 따로 켜요. 켤 때는 ②·③단계처럼 `variables.tf`의 기본값을 바꿔 커밋해요.
+
+| 스위치 | 만드는 것 | 요금 (서울, 부가세 제외) |
+|---|---|---|
+| `monitoring_enabled` | Prometheus + Grafana 태스크(1 vCPU / 2GB, 0개로 시작) · 보안 그룹 · 로그 그룹 · 17:55 끄기 예약 | 태스크를 켠 동안 시간당 약 0.057달러 |
+| `alarms_enabled` | CloudWatch 알림 8개 · SNS 주제 · 이메일 구독 | 월 최대 약 0.7달러 (지표 10개까지 무료) |
+
+- **화면 보기**: ECS Exec로 내 컴퓨터의 포트를 Grafana에 연결해요. 밖에서 들어오는 길은 열지 않았고, AWS 권한이 있는 사람만 볼 수 있어요. 컴퓨터에 `session-manager-plugin`이 있어야 해요. 아래를 한 줄씩 실행하고 `http://localhost:3001/d/yorijori-services`를 열어요. 창을 닫거나 20분 동안 쓰지 않으면 끊겨요.
+
+  ```bash
+  TASK=$(aws ecs list-tasks --cluster yorijori-dev --service-name monitoring --query 'taskArns[0]' --output text)
+  RID=$(aws ecs describe-tasks --cluster yorijori-dev --tasks "$TASK" --query "tasks[0].containers[?name=='grafana'].runtimeId | [0]" --output text)
+  aws ssm start-session --target "ecs:yorijori-dev_${TASK##*/}_${RID}" --document-name AWS-StartPortForwardingSession --parameters '{"portNumber":["3000"],"localPortNumber":["3001"]}'
+  ```
+- **화면을 볼 수 있는 권한은 컨테이너 안에 root로 들어갈 수도 있어요.** 필요한 사람에게만 줘요. ECS Exec는 `monitoring` 서비스에만 켜져 있고, 이 태스크에는 비밀값이 없어요.
+- `monitoring_enabled`를 켜면 Java 서비스의 태스크 정의 7개가 새로 등록돼서 plan에 `7 to destroy`가 나와요. 옛 태스크 정의를 새것으로 바꾸는 것이라 정상이에요. 다른 것이 지워지면 멈춰요. `apply` 뒤에 deploy.yml을 `all`로 돌려야 지표 주소가 열려요.
+- 모니터링 태스크는 `morning-up`이 켜지 않아요. 필요한 날 인프라 담당이 ECS 콘솔에서 `monitoring` 서비스를 1로 바꾸고, 17:55에 EventBridge가 꺼요. 켜 둔 채로 `night-down`을 손으로 돌리면 남은 태스크가 있다고 실패하니 먼저 0으로 바꿔요.
+- 알림 이메일은 저장소에 적지 않아요. `base/alarm.auto.tfvars`(git이 무시함)에 `alarm_email = "주소"`를 적어요. 이 파일이 없는 컴퓨터에서 `apply`하면 구독이 지워지니, `apply`하는 사람 모두가 가지고 있어야 해요. 처음 온 확인 메일의 링크를 눌러야 알림을 받아요.
+- `alarms_enabled`와 `guardduty_enabled` 또는 `access_analyzer_enabled`를 함께 켜면 보안 알림도 같은 이메일로 와요 (`base/security_alerts.tf`). GuardDuty는 심각도 4 이상만, Access Analyzer는 새로 찾은 것만 알려요. 알림을 켜기 전에 이미 찾은 것은 메일로 오지 않으니 콘솔에서 한 번 확인해요. GitHub 배포 역할처럼 일부러 연 것은 콘솔에서 보관해요.
+- 밤 알림은 18:20부터 ECS 서비스에 태스크가 남았는지, 18:40부터 RDS와 NAT가 켜져 있는지 봐요. `run-task`로 띄운 1회성 작업은 이 알림에 안 잡혀요.
 
 ## 규칙
 

@@ -55,9 +55,11 @@ class PersonalPlanner {
         }
 
         String dictionary = view.state().dictionary();
-        var signals = activity.signals(q.user(), q.epoch());
-        if (signals.stream().anyMatch(s -> !dictionary.equals(s.dictionary()))) return Optional.empty();
-        var engine = new PersonalRanking(new ContextActivity(signals, new HashSet<>(), json));
+        var signals = activity.signals(q.user(), q.epoch(), dictionary);
+        if (!signals.excluded().isEmpty()) {
+            log.debug("사전 불일치 신호 제외 source=HOME dictionary={} excluded={}", dictionary, signals.excluded());
+        }
+        var engine = new PersonalRanking(new ContextActivity(signals.items(), new HashSet<>(), json));
         var scoring = foodMapping.scoring(view, favorites, state.likes());
         boolean active = scoring.mode() == FoodMapping.Mode.ACTIVE;
         Set<String> mapped = active ? Set.of() : settings.mapped(dictionary, favorites);

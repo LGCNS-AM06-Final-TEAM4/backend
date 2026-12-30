@@ -17,6 +17,12 @@ class Settings(BaseSettings):
 
     stt_timeout_seconds: float = Field(default=30, gt=0, le=120)
     stt_enabled: bool = False
+    stt_backend: Literal["openai", "local"] = "openai"
+    openai_stt_model: str = "gpt-4o-mini-transcribe"
+    stt_postprocess_enabled: bool = True
+    openai_stt_postprocess_model: str = ""
+    stt_postprocess_timeout_seconds: float = Field(default=3.5, gt=0, le=120, allow_inf_nan=False)
+    stt_max_concurrent: int = Field(default=8, ge=1)
     internal_key: str = Field(
         default="", repr=False, validation_alias=AliasChoices("INTERNAL_API_KEY", "internal_key")
     )
@@ -40,6 +46,7 @@ class Settings(BaseSettings):
     eureka_lease_expiration_seconds: int = Field(default=90, ge=30, le=180)
     catalog_service_url: str = "http://catalog-service:8082"
     order_service_url: str = ""
+    preference_service_url: str = ""
     order_save_pending_seconds: int = Field(default=30, ge=0)
     # Local only: accept CMB-010 with fictional recipes and products. Keep off when deployed.
     generation_sample_data: bool = False
@@ -63,6 +70,18 @@ class Settings(BaseSettings):
     event_outbox_stream: str = "combination-events"
     event_outbox_event_type: str = "CombinationSaveRequested"
     event_outbox_poll_seconds: float = 1.0
+    event_consumer_enabled: bool | None = None
+    event_catalog_stream: str = "catalog-events"
+    event_catalog_event_type: str = "ProductChanged"
+    event_consumer_group: str = "combination-service"
+    event_dead_max_len: int = Field(default=1000, ge=1)
+    event_max_attempts: int = Field(default=5, ge=1)
+    event_retry_delay_seconds: float = Field(default=3.0, gt=0)
+    event_claim_idle_ms: int = Field(default=3000, ge=1)
+    event_unknown_hold_seconds: float = Field(default=1800.0, gt=0)
+    event_consumer_block_ms: int = Field(default=1000, ge=1, lt=2000)
+    event_consumer_batch_size: int = Field(default=10, ge=1, le=100)
+    event_ignored_types: str = ""
 
     llm_mode: Literal["mock", "live"] = "mock"
     openai_api_key: str = ""
@@ -76,16 +95,44 @@ class Settings(BaseSettings):
     cloudflare_account_id: str = ""
     cloudflare_api_token: str = ""
     cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
+    cloudflare_daily_limit: int = Field(default=10, ge=0)
+    gpu_api_key: str = Field(default="", repr=False)
+    gpu_base_url: str = ""
+    gpu_daily_limit: int = Field(default=50, ge=0, le=100)
+    # Asked from left to right until one makes the image.
+    image_providers: str = "cloudflare,gpu"
+    image_timeout_seconds: float = Field(default=40, gt=0, le=60)
+
+    # Names set by infra/aws/base/image_upload.tf.
+    aws_default_region: str = "ap-northeast-2"
+    s3_image_bucket: str = ""
+    s3_image_prefix: str = "images/combination/dev/"
+    s3_expected_bucket_owner: str = ""
+    s3_image_public_base_url: str = ""
 
     whisper_model_size: str = "medium"
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
+
+    @field_validator("stt_backend", mode="before")
+    @classmethod
+    def normalize_stt_backend(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
     @field_validator("generation_quantity_policy")
     @classmethod
     def known_quantity_policy(cls, value: str) -> str:
         if value not in POLICIES:
             raise ValueError("GENERATION_QUANTITY_POLICY must be one of " + ", ".join(POLICIES))
+        return value
+
+    @field_validator("image_providers")
+    @classmethod
+    def known_image_providers(cls, value: str) -> str:
+        if not {name.strip() for name in value.split(",")} <= {"cloudflare", "gpu"}:
+            raise ValueError("IMAGE_PROVIDERS may list cloudflare and gpu")
         return value
 
     @model_validator(mode="after")
@@ -109,6 +156,10 @@ class Settings(BaseSettings):
         return self
 
     @property
+    def image_provider_order(self) -> list[str]:
+        return [name.strip() for name in self.image_providers.split(",")]
+
+    @property
     def resolved_extract_model(self) -> str:
         return (self.openai_extract_model or "").strip() or self.openai_model
 
@@ -121,11 +172,43 @@ class Settings(BaseSettings):
         return (self.openai_recommendation_model or "").strip() or self.openai_model
 
     @property
+    def resolved_stt_postprocess_model(self) -> str:
+        return (self.openai_stt_postprocess_model or "").strip() or self.openai_model
+
+    @property
+    def resolved_stt_model(self) -> str:
+        if self.stt_backend == "openai":
+            return (self.openai_stt_model or "").strip() or "gpt-4o-mini-transcribe"
+        return self.whisper_model_size
+
+    @property
     def database_url(self) -> str:
         user = quote(self.db_username, safe="")
         password = quote(self.db_password, safe="")
         return (
             f"postgresql+psycopg://{user}:{password}@{self.db_host}:{self.db_port}/{self.db_name}"
+        )
+
+    @property
+    def should_start_event_consumer(self) -> bool:
+        if self.event_consumer_enabled is not None:
+            return self.event_consumer_enabled
+        return bool(
+            self.redis_url
+            or self.redis_password
+            or self.redis_ssl
+            or self.redis_host != "localhost"
+            or self.redis_port != 6379
+        )
+
+    @property
+    def event_dead_stream(self) -> str:
+        return f"{self.event_catalog_stream}:{self.event_consumer_group}:dead"
+
+    @property
+    def event_ignored_type_set(self) -> frozenset[str]:
+        return frozenset(
+            part.strip() for part in self.event_ignored_types.split(",") if part.strip()
         )
 
     @property

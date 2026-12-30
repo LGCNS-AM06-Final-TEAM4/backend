@@ -36,7 +36,14 @@ from app.services.allergens import (
 from app.services.card_jobs import TYPES
 from app.services.combination_catalog import CatalogCandidateProvider
 from app.services.quantity_policy import CONTAINER, DEFAULT_POLICY, one_unit_allowed
-from app.services.situations import DISH_ENDING, DISH_GROUPS, DISH_KINDS, MADE_OF, find_situation
+from app.services.situations import (
+    CAMPAIGN_FITS,
+    DISH_ENDING,
+    DISH_GROUPS,
+    DISH_KINDS,
+    MADE_OF,
+    find_situation,
+)
 
 ID = Field(min_length=1, pattern=r"^\S(?:.*\S)?$")
 AMOUNT = r"^[0-9]+(?:\.[0-9]+)?$"
@@ -261,6 +268,18 @@ class GenerationData:
         count = min(len(rows) // size, len(TYPES))
         return rows[turn % count :: count][:size] if count else None
 
+    def _for_campaign(self, campaign, situation, recipes):
+        """A dish of the 기획전 that the other three cards do not have, or None."""
+        known = find_situation(situation)
+        if not known or known.label not in CAMPAIGN_FITS:
+            return None
+        others = {
+            compact(recipe.name) for turn in range(len(TYPES) - 1)
+            for recipe in self._for_situation(situation, recipes, turn) or ()
+        }
+        rows = self._distinct(self._from_menus(find_situation(campaign).menus, recipes))
+        return next(([row] for row in rows if compact(row.name) not in others), None)
+
     def _situation_recipes(self, situation, recipes):
         """Recipes that fit the situation, best first."""
         known = find_situation(situation)
@@ -328,7 +347,7 @@ class GenerationData:
         rows = self._distinct(ranked)
         return rows[turn % min(len(rows), len(TYPES))]
 
-    def _selected(self, card_type, conditions, mode):
+    def _selected(self, card_type, conditions, mode, campaign=None):
         """The recipes behind one card and the conditions used, or None."""
         if mode != "COOK":  # Ready meals are not in the recipe data.
             return None
@@ -347,9 +366,15 @@ class GenerationData:
                 for term in dishes_out
             )
         ]
-        turn = TYPES.index(card_type)
+        # The 기획전 card gives its place to the other cards, so they keep the first dishes.
+        order = sorted(TYPES, key=lambda kind: kind == "SEASON") if campaign else TYPES
+        turn = order.index(card_type)
         dishes = list(dict.fromkeys(compact(dish) for dish in conditions["dishes"]))
-        if dishes:
+        if campaign and card_type == "SEASON":  # Never instead of a dish the user asked for.
+            selected = (
+                None if dishes else self._for_campaign(campaign, conditions["situation"], recipes)
+            ) or [None]
+        elif dishes:
             selected = [self._for_dish(dish, recipes, turn) for dish in dishes]
             known = find_situation(conditions["situation"])
             if None in selected and known and known.baking:
@@ -370,13 +395,21 @@ class GenerationData:
             return None
         return selected, excludes, allergens
 
-    def menu(self, card_type, conditions, mode):
+    def menu(self, card_type, conditions, mode, campaign=None):
         """Dish names for the card text. build() picks the same recipes for the same card."""
-        found = self._selected(card_type, conditions, mode)
+        found = self._selected(card_type, conditions, mode, campaign)
         return ", ".join(recipe.name for recipe in found[0]) if found else None
 
+    def dishes(self, card_type, conditions, mode, campaign=None):
+        """(recipe id, name, foods) of the dishes behind a card, for its image."""
+        found = self._selected(card_type, conditions, mode, campaign)
+        return [
+            (recipe.recipeId, recipe.name, [line.name for line in recipe.lines])
+            for recipe in (found[0] if found else ())
+        ]
+
     def build(self, card, conditions, mode):
-        found = self._selected(card.type, conditions, mode)
+        found = self._selected(card.type, conditions, mode, getattr(card, "campaign", None))
         if found is None:
             return None
         selected, excludes, allergens = found
@@ -400,6 +433,7 @@ class GenerationData:
                             linked[key].append(line.semanticId)
         return {
             "catalogVersion": self.source.catalogVersion,
+            "recipeNames": [recipe.name for recipe in selected],
             "recipe": {
                 "recipeId": "+".join(recipe.recipeId for recipe in selected),
                 "baseServings": servings,

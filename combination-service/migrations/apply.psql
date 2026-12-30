@@ -61,4 +61,17 @@ SELECT to_regclass('combination.ai_shopping_command_claim') IS NULL AS needs_sho
 \ir 011_shopping_command_claim.sql
 \endif
 
+SELECT to_regclass('combination.ai_card_image') IS NULL
+    OR to_regclass('combination.ai_card_image_claim') IS NULL
+    OR to_regclass('combination.ai_image_usage') IS NULL AS needs_card_image \gset
+\if :needs_card_image
+\ir 012_card_image.sql
+\endif
+
+SELECT to_regclass('combination.inbox_event') IS NULL
+    OR to_regclass('combination.product_snapshot') IS NULL AS needs_product_snapshot_inbox \gset
+\if :needs_product_snapshot_inbox
+\ir 013_product_snapshot_inbox.sql
+\endif
+
 SELECT pg_advisory_unlock(hashtext('combination.migrations'));

@@ -117,7 +117,8 @@ async def test_remote_openai_settings_reach_recommendation_request(monkeypatch):
     sdk.with_options.return_value.responses.create = create
     monkeypatch.setattr("app.services.llm_client.AsyncOpenAI", lambda **kwargs: sdk)
     candidate = SimpleNamespace(
-        product=SimpleNamespace(productId="p1", name="Snack"), kind="SNACK", categoryLeaf="Snack"
+        product=SimpleNamespace(productId="p1", name="Snack"), kind="SNACK", categoryLeaf="Snack",
+        attributeLabels={},
     )
     profile = SimpleNamespace(situation="lunch", recipeNames=["Recipe"])
 

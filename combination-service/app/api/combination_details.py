@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Path, Request
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -19,6 +19,7 @@ from app.schemas.combination_detail import (
     DetailContext,
     DetailModel,
 )
+from app.schemas.openapi import IF_MATCH_REQUIRED_HEADER, error_response, openapi_extra
 from app.services.combination_editor import (
     CombinationError,
     edit_combination,
@@ -29,7 +30,7 @@ from app.services.combination_editor import (
 from app.services.combination_products import CatalogProducts
 from app.services.generation_samples import SampleProducts
 
-router = APIRouter(prefix="/api/v1/combinations", tags=["combinations"])
+router = APIRouter(prefix="/api/v1/combinations", tags=["Combinations"])
 
 
 def combination_owner(request: Request) -> str:
@@ -205,18 +206,49 @@ Database = Annotated[Session, Depends(get_db)]
 Products = Annotated[CatalogProducts | SampleProducts, Depends(current_products)]
 
 
-@router.get("/{combination_id}", response_model=DetailEnvelope, summary="CMB-011 조합 상세 조회")
+@router.get(
+    "/{combinationId}",
+    response_model=DetailEnvelope,
+    summary="CMB-011 조합 상세 조회",
+    description=(
+        "생성된 조합의 최신 상품 가격·품절·경고 정보, 슬라이더 단계별 구성, 사이드 추천 이유 및 "
+        "저장 여부(`saved`)를 조회합니다."
+    ),
+    responses={
+        401: error_response("인증 필요", "UNAUTHORIZED", "로그인이 필요합니다."),
+        403: error_response(
+            "다른 사용자의 조합 접근 금지",
+            "FORBIDDEN",
+            "다른 사용자의 조합에는 접근할 수 없습니다.",
+        ),
+        404: error_response("조합을 찾을 수 없음", "COMBINATION_NOT_FOUND", "조합을 찾을 수 없습니다."),
+        409: error_response(
+            "저장된 조합 구성 스냅샷 무결성 오류",
+            "SLIDER_SNAPSHOT_INVALID",
+            "slider snapshot invalid",
+        ),
+        503: error_response(
+            "현재 상품 정보 조회 실패 또는 일시적 서비스 장애",
+            "CURRENT_PRODUCT_UNAVAILABLE",
+            "현재 상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
+        ),
+    },
+)
 async def combination_detail(
-    combination_id: str, request: Request, owner: Owner, db: Database, catalog: Products,
+    combinationId: Annotated[str, Path(description="조회할 조합 ID")],
+    request: Request,
+    owner: Owner,
+    db: Database,
+    catalog: Products,
 ):
-    row = await run_in_threadpool(owned_combination_snapshot, db, combination_id, owner)
+    row = await run_in_threadpool(owned_combination_snapshot, db, combinationId, owner)
     context = DetailContext.model_validate(row.context)
     products = await catalog.current(context, owner, row.product_reviews)
     detail = render(row.calculation, context, products)
     saved = await order_saved_status(
         request,
         owner,
-        combination_id,
+        combinationId,
         detail.saved,
         format_utc_seconds(row.last_save_occurred_at),
     )
@@ -232,14 +264,71 @@ def expected_version(request: Request) -> int:
     return int(values[0].strip())
 
 
-@router.patch("/{combination_id}", response_model=UpdateEnvelope,
-              summary="CMB-012 슬라이더 단계·조합 이름 변경")
+@router.patch(
+    "/{combinationId}",
+    response_model=UpdateEnvelope,
+    summary="CMB-012 슬라이더 단계·조합 이름 변경",
+    description=(
+        "조합의 이름(`title`) 또는 슬라이더 단계(`sliderLevel`)를 변경하고 버전을 1 증가시킵니다. "
+        "`If-Match` 헤더에 현재 조합 `version`을 반드시 전달해야 합니다."
+    ),
+    openapi_extra=openapi_extra(
+        headers=[IF_MATCH_REQUIRED_HEADER],
+        examples={
+            "change_slider_level": {
+                "summary": "슬라이더 단계 변경",
+                "value": {"sliderLevel": 1},
+            },
+            "rename_combination": {
+                "summary": "조합 이름 변경",
+                "value": {"title": "주말 집들이 파스타 세트"},
+            },
+            "update_both": {
+                "summary": "조합 이름 및 슬라이더 단계 동시 변경",
+                "value": {"title": "주말 집들이 파스타 풀세트", "sliderLevel": 2},
+            },
+        },
+    ),
+    responses={
+        400: error_response(
+            "변경 값 누락·형식 오류 또는 허용 범위를 벗어난 슬라이더 단계",
+            "INVALID_SLIDER_LEVEL",
+            "슬라이더 범위를 벗어난 단계입니다.",
+        ),
+        401: error_response("인증 필요", "UNAUTHORIZED", "로그인이 필요합니다."),
+        403: error_response(
+            "다른 사용자의 조합 접근 금지",
+            "FORBIDDEN",
+            "다른 사용자의 조합에는 접근할 수 없습니다.",
+        ),
+        404: error_response("조합을 찾을 수 없음", "COMBINATION_NOT_FOUND", "조합을 찾을 수 없습니다."),
+        409: error_response(
+            "If-Match 버전 불일치 (최신 버전 재조회 필요)",
+            "VERSION_CONFLICT",
+            "다른 기기에서 조합이 변경되었습니다. 최신 내용을 불러왔어요.",
+        ),
+        428: error_response(
+            "If-Match 헤더 누락 또는 형식 오류",
+            "PRECONDITION_REQUIRED",
+            "현재 조합 버전을 확인한 뒤 다시 시도해 주세요.",
+        ),
+        503: error_response(
+            "현재 상품 정보 조회 실패 또는 일시적 서비스 장애",
+            "CURRENT_PRODUCT_UNAVAILABLE",
+            "현재 상품 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
+        ),
+    },
+)
 async def update_combination(
-    combination_id: str, request: Request, change: CombinationUpdate,
-    owner: Owner, db: Database, catalog: Products,
+    combinationId: Annotated[str, Path(description="수정할 조합 ID")],
+    request: Request,
+    change: CombinationUpdate,
+    owner: Owner,
+    db: Database,
+    catalog: Products,
 ):
     version = expected_version(request)
-    row = await run_in_threadpool(owned_combination_snapshot, db, combination_id, owner)
+    row = await run_in_threadpool(owned_combination_snapshot, db, combinationId, owner)
     if row.version != version:
         raise CombinationError(409, "VERSION_CONFLICT")
     context = DetailContext.model_validate(row.context)

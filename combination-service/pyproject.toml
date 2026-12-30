@@ -21,6 +21,7 @@ dependencies = [
     "httpx==0.29.0",
     "openai==2.54.0",
     "prometheus-client==0.27.0",
+    "boto3==1.45.6",
 ]
 
 [project.optional-dependencies]

@@ -4,6 +4,7 @@ Extraction and recipe selection share this table, so a situation that is underst
 """
 
 import re
+from datetime import date, timedelta
 from typing import NamedTuple
 
 BAKING = (
@@ -470,13 +471,35 @@ SITUATIONS = (
 )
 # Said about almost any occasion, so a more exact word in the same sentence is kept instead.
 GENERIC = frozenset({"일상 식사", "홈파티", "손님맞이", "술안주"})
-# Days said by their date. 추석, 설날 and 복날 move every year, so they need a calendar (WBS 3.9.6).
+# Days said by their date.
 DAYS = {
     (1, 1): "새해", (2, 14): "발렌타인데이", (3, 3): "삼겹살데이", (3, 14): "화이트데이", (4, 14): "블랙데이",
     (5, 5): "어린이날", (5, 8): "어버이날", (5, 14): "로즈데이",
     (5, 15): "스승의 날", (10, 31): "할로윈", (11, 11): "빼빼로데이", (12, 22): "동지", (12, 24): "크리스마스",
     (12, 25): "크리스마스", (12, 31): "연말",
 }
+# Days that move every year, in Korean time. Add the next years before 2030 ends.
+MOVING_DAYS = {
+    date(year, month, day): name
+    for name, days in {
+        "설날": ((2027, 2, 7), (2028, 1, 27), (2029, 2, 13), (2030, 2, 3)),
+        "정월대보름": ((2027, 2, 21), (2028, 2, 10), (2029, 2, 27), (2030, 2, 17)),
+        "복날": (
+            (2027, 7, 20), (2027, 7, 30), (2027, 8, 9), (2028, 7, 14), (2028, 7, 24), (2028, 8, 13),
+            (2029, 7, 19), (2029, 7, 29), (2029, 8, 8), (2030, 7, 14), (2030, 7, 24), (2030, 8, 13),
+        ),
+        "추석": ((2027, 9, 15), (2028, 10, 3), (2029, 9, 22), (2030, 9, 12)),
+        "동지": ((2028, 12, 21), (2029, 12, 21)),
+    }.items()
+    for year, month, day in days
+}
+CAMPAIGN_DAYS = 14  # A promotion starts this many days before its day.
+# Meals at home that can also be a holiday meal. Food for a camp, a lunch box or an upset stomach cannot,
+# and a day the user names is already what all the cards are about.
+CAMPAIGN_FITS = frozenset({
+    "생일상", "생일", "가정의 달", "부모님 집들이", "집들이", "이사", "귀국", "합격 축하", "퇴사 기념",
+    "가족모임", "손님맞이", "홈파티", "일상 식사",
+})
 SAID_DATE = re.compile(r"(?<!\d)(\d{1,2})(?:월\s*(?:(\d{1,2})\s*일|마지막\s*날)|/(\d{1,2})(?![\d/]|\s*(?:인분|명|컵|큰술)))")
 # We have no food for pets, and a person's birthday cake is not safe for them.
 PET = re.compile(
@@ -488,13 +511,28 @@ PET = re.compile(
 SITUATION_LABELS = ", ".join(row.label for row in SITUATIONS)
 
 
-def find_situation(text: str | None) -> Situation | None:
+def _occasion(day: date) -> str | None:
+    return MOVING_DAYS.get(day) or DAYS.get((day.month, day.day))
+
+
+def campaign_near(day: date) -> tuple[str, date] | None:
+    """The next occasion with a meal of its own, for the 기획전 card. Days for baking are left out."""
+    for ahead in range(CAMPAIGN_DAYS + 1):
+        name = _occasion(on := day + timedelta(days=ahead))
+        found = _first(name) if name else None
+        if found and not found.baking:
+            return name, on
+    return None
+
+
+def find_situation(text: str | None, today: date | None = None) -> Situation | None:
+    """`today` tells which year a said date is in, for the days that move."""
     text = text or ""
     if PET.search(text):
         return None
     found = _first(text)
     vague = found is None or found.label in GENERIC or found.label == "홈베이킹"
-    if vague and (day := said_day(text)):  # "12월 25일에 쿠키" is baking for Christmas.
+    if vague and (day := said_day(text, today)):  # "12월 25일에 쿠키" is baking for Christmas.
         return _first(f"{day} {text}")
     return found
 
@@ -503,20 +541,27 @@ def _first(text):
     return next((row for row in SITUATIONS if re.search(row.pattern, text)), None)
 
 
-def said_day(text: str) -> str | None:
+def said_day(text: str, today: date | None = None) -> str | None:
     for match in SAID_DATE.finditer(text):
         month = int(match[1])
         last = 31 if month in (10, 12) else 0
-        if day := DAYS.get((month, int(match[2] or match[3] or last))):
+        number = int(match[2] or match[3] or last)
+        if day := DAYS.get((month, number)):
             return day
+        if today and (moving := min(
+            (day for day in MOVING_DAYS if day >= today and (day.month, day.day) == (month, number)
+             and day < today + timedelta(days=365)),
+            default=None,
+        )):
+            return MOVING_DAYS[moving]
     return None
 
 
-def choose_situation(text: str, model: str | None) -> str | None:
+def choose_situation(text: str, model: str | None, today: date | None = None) -> str | None:
     """The model reads context better, but the table knows the exact kinds of an occasion."""
     if PET.search(text):
         return None
-    ruled, read = find_situation(text), find_situation(model)
+    ruled, read = find_situation(text, today), find_situation(model)
     if ruled and (
         not model
         or read and read != ruled and read.label in ruled.label

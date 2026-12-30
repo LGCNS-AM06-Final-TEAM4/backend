@@ -10,6 +10,7 @@ import com.yorijori.preference.repository.ProfileRepository.Profile;
 import java.time.Instant;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 @EnableConfigurationProperties(ContextPantryProperties.class)
 public class CombinationContextService {
@@ -57,7 +59,11 @@ public class CombinationContextService {
             return new Wish(id(w.product()), number(w.revision()));
         }).toList();
         var items = seasonings(user, dictionaries);
-        var activity = new ContextActivity(repository.signals(user, p.epoch()), dictionaries, json);
+        var signals = repository.signals(user, p.epoch(), s.dictionary());
+        if (!signals.excluded().isEmpty()) {
+            log.debug("사전 불일치 신호 제외 source=PREF-I01 dictionary={} excluded={}", s.dictionary(), signals.excluded());
+        }
+        var activity = new ContextActivity(signals.items(), dictionaries, json);
         var versions = new Versions(number(p.epoch()), number(s.authority()), number(s.through()),
                 number(p.constraintVersion()), number(s.pantry()), id(s.catalog()), s.dictionary(),
                 dictionaries, "poc-scoring-v1");

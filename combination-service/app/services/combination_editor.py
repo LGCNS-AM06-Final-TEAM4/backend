@@ -24,6 +24,7 @@ from app.schemas.combination_detail import (
     SliderLevel,
     SnapshotItem,
 )
+from app.services.card_images import rejected_urls
 from app.services.combination_detail import DetailAssemblyError, assemble_combination_detail
 
 MAX_SAVE_CLOCK_SKEW_SECONDS = 5
@@ -47,7 +48,7 @@ def slider_context(context: DetailContext) -> DetailContext:
             level=index,
             includedItemIds=main + side[:index],
             totalAmount=0,
-            reasonMessage=("메인 상품을 유지한 기본 구성입니다." if index == 0 else
+            reasonMessage=(None if index == 0 else
                            reasons.get(side[index - 1],
                                        f"메인 상품에 추천 사이드 {index}개를 더한 구성입니다.")),
         )
@@ -210,6 +211,14 @@ def owned_combination(db: Session, combination_id: str, owner: str) -> Combinati
     return row
 
 
+def without_rejected_image(db: Session, context: dict) -> dict:
+    """The stored context, without its image when that did not pass the review."""
+    url = context.get("imageUrl") if isinstance(context, dict) else None
+    if isinstance(url, str) and rejected_urls(db, [url]):
+        return {**context, "imageUrl": None}
+    return context
+
+
 def owned_combination_snapshot(db: Session, combination_id: str, owner: str) -> Combination:
     """Release the read transaction before awaiting Catalog or Order.
 
@@ -217,8 +226,10 @@ def owned_combination_snapshot(db: Session, combination_id: str, owner: str) -> 
     Edits still use the snapshot version in their conditional UPDATE.
     """
     row = owned_combination(db, combination_id, owner)
+    context = without_rejected_image(db, row.context)
     db.expunge(row)
     db.rollback()
+    row.context = context
     return row
 
 
@@ -366,7 +377,7 @@ def save_combination(
         raise CombinationError(409, "VERSION_CONFLICT")
 
     try:
-        context = DetailContext.model_validate(row.context)
+        context = DetailContext.model_validate(without_rejected_image(db, row.context))
     except ValidationError:
         db.rollback()
         raise CombinationError(400, "VALIDATION_ERROR") from None
@@ -430,7 +441,7 @@ def combination_snapshot(
         raise CombinationError(400, "VALIDATION_ERROR")
     row = owned_combination(db, combination_id, owner)
     try:
-        context = DetailContext.model_validate(row.context)
+        context = DetailContext.model_validate(without_rejected_image(db, row.context))
     except ValidationError:
         raise CombinationError(400, "VALIDATION_ERROR") from None
 
