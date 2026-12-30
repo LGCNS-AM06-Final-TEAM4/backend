@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.yorijori.community.FakeIdentityServer;
+import com.yorijori.community.PgBigmPostgres;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.time.Duration;
@@ -52,8 +53,7 @@ class ProfileChangedEventTest {
 
     @Container
     @ServiceConnection
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
-            .withUrlParam("currentSchema", "community");
+    static PostgreSQLContainer postgres = PgBigmPostgres.create();
 
     @Container
     @ServiceConnection(name = "redis")
