@@ -375,6 +375,15 @@ def test_the_search_for_a_set_within_the_budget_ends():
     assert len(cards[0]) == len(set(cards[0])) == len(dishes)
 
 
+def test_a_plant_diet_does_not_hide_that_a_label_is_missing():
+    assert chosen(situation="일상 식사", excludes=["비건"]) == ["식물성 콩 볶음밥"]
+    for more in ({"excludes": ["비건", "땅콩"]}, {"excludes": ["채식", "땅콩"]},
+                 {"excludes": ["비건"], "allergens": ["땅콩"]}):
+        assert chosen(situation="일상 식사", **more) == []
+    # Neither a taste nor a food without an allergen needs a label.
+    assert chosen(situation="일상 식사", excludes=["비건", "매운 음식", "오이"]) == ["식물성 콩 볶음밥"]
+
+
 def test_the_label_of_catalog_counts_for_an_exclusion_too():
     soups = [
         meal(47, "[시험] 맑은 국", "SOUP", contains=["SOY"]),

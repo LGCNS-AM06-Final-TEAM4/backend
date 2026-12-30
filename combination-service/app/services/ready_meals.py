@@ -180,8 +180,10 @@ class ReadyMeals:
             return []  # Nothing tells which meals are free of sesame or kiwi.
         terms, by_label, by_name = self._avoid(conditions)
         plants_only = not PLANT_DIETS.isdisjoint(compact(term) for term in conditions["excludes"])
-        labelled_only = bool(by_label or by_name - {"SPICY"} and not plants_only)
-        avoided = by_label | by_name - {"SPICY"}
+        # The name tells what is fit for a plant diet. The label has to tell about everything else.
+        others = [term for term in conditions["excludes"] if compact(term) not in PLANT_DIETS]
+        _, by_label_left, by_name_left = self._avoid({**conditions, "excludes": others})
+        avoided = by_label_left | by_name_left - {"SPICY"}
 
         def label_tells(row):
             """Some labels only name what the factory also handles. What such a list leaves out may
@@ -191,7 +193,7 @@ class ReadyMeals:
         endings = tuple(end for term in terms for end in DISH_KINDS.get(term, ()))
         return [
             row for row in self.ranked
-            if (not labelled_only or label_tells(row))
+            if (not avoided or label_tells(row))
             and (not plants_only or PLANT_MEAL.search(NOT_VEGAN.sub("", compact(row.name))))
             and not ("SPICY" in by_name and USUALLY_SPICY.search(self.dishes[row.productId]))
             and by_label.isdisjoint(row.containsCodes + row.mayContainCodes)
