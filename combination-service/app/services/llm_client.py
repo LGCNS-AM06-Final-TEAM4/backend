@@ -1,8 +1,10 @@
+import asyncio
 import json
 from copy import deepcopy
+from time import monotonic
 from typing import Literal
 
-from openai import AsyncOpenAI
+from openai import APITimeoutError, AsyncOpenAI
 
 from app.core.config import Settings, get_settings
 
@@ -120,24 +122,44 @@ class OpenAILLMClient:
 
     async def generate_json(
         self, prompt: str, system_prompt: str, schema: dict, *, mock_response: dict,
-        timeout: float = 60.0, max_output_tokens: int = 4000,
+        timeout: float = 60.0, max_output_tokens: int = 4000, metrics: dict | None = None,
     ) -> dict:
-        """One structured Responses request; no automatic retries or live fallback."""
+        """One structured Responses request; no automatic retries or live fallback.
+
+        A live call fills `metrics` with model, tokens, latency and status, never with content.
+        """
         if self._llm_mode == "mock":
             return deepcopy(mock_response)
         client = self._get_client().with_options(max_retries=0, timeout=timeout)
-        response = await client.responses.create(
-            model=self._model, instructions=system_prompt, input=prompt, store=False,
-            max_output_tokens=max_output_tokens,
-            text={"format": {"type": "json_schema", "name": "side_reasons",
-                             "strict": True, "schema": schema}},
-        )
-        if response.status != "completed" or not response.output_text:
-            raise ValueError("Recommendation response incomplete or refused")
-        value = json.loads(response.output_text)
-        if not isinstance(value, dict):
-            raise TypeError("Expected a structured object")
-        return value
+        metrics = {} if metrics is None else metrics
+        metrics.update(model=self._model, status="ERROR")
+        started = monotonic()
+        try:
+            response = await client.responses.create(
+                model=self._model, instructions=system_prompt, input=prompt, store=False,
+                max_output_tokens=max_output_tokens,
+                text={"format": {"type": "json_schema", "name": "side_reasons",
+                                 "strict": True, "schema": schema}},
+            )
+            # Refused and cut-off answers are billed too.
+            usage = getattr(response, "usage", None)
+            if usage is not None:
+                metrics.update(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
+            if response.status != "completed" or not response.output_text:
+                raise ValueError("Recommendation response incomplete or refused")
+            value = json.loads(response.output_text)
+            if not isinstance(value, dict):
+                raise TypeError("Expected a structured object")
+            metrics["status"] = "SUCCESS"
+            return value
+        except APITimeoutError:
+            metrics["status"] = "TIMEOUT"
+            raise
+        except asyncio.CancelledError:  # stopped by the caller's own time limit
+            metrics["status"] = "CANCELED"
+            raise
+        finally:
+            metrics["latency_ms"] = round((monotonic() - started) * 1000)
 
     async def aclose(self) -> None:
         if self._client is not None:

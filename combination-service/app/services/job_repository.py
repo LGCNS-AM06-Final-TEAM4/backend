@@ -1,5 +1,6 @@
 """Short transactions with DB uniqueness, row claims and fencing tokens (PostgreSQL)."""
 
+import logging
 import time
 from datetime import datetime
 from uuid import UUID, uuid4
@@ -10,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.common import Problem
 from app.models.combination import Combination, CombinationOutbox
 from app.models.generation_job import CalculatedCombination, GenerationJob
+from app.models.shopping import AiCallLog
 from app.schemas.combination_detail import (
     CurrentProduct,
     DetailContext,
@@ -38,6 +40,14 @@ class JobRepository:
     def __init__(self, sessions, *, clock=time.time, lease_seconds=60, max_attempts=3):
         self.sessions, self.clock = sessions, clock
         self.lease_seconds, self.max_attempts = lease_seconds, max_attempts
+
+    def record_ai_call(self, metrics):
+        """Usage and cost only, in its own transaction. It must never fail a combination."""
+        try:
+            with self.sessions.begin() as db:
+                db.add(AiCallLog(request_id=str(uuid4()), **metrics))
+        except Exception as error:  # noqa: BLE001 - telemetry
+            logging.getLogger(__name__).warning("ai_call_log write failed: %s", type(error).__name__)
 
     def existing(self, owner_id, key, body):
         with self.sessions() as db:
