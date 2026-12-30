@@ -42,6 +42,14 @@ locals {
     SPRING_CLOUD_INETUTILS_PREFERREDNETWORKS = "${join(".", slice(split(".", var.vpc_cidr), 0, 2))}."
   }
 
+  # 배포로 사라진 태스크에 요청을 보내고 오래 기다리지 않게 한다. 응답 제한 시간은 넣지 않는다:
+  # 업로드하는 시간까지 함께 재서 느린 사진 · 음성 업로드를 끊는다. 응답이 없으면 CloudFront가 30초에 끊는다 (cloudfront.tf)
+  gateway_connection_env = {
+    SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_CONNECTTIMEOUT = "2000" # 밀리초. 기본값은 30초
+    EUREKA_CLIENT_REGISTRYFETCHINTERVALSECONDS                    = "5"    # 기본값은 30초
+    SPRING_CLOUD_LOADBALANCER_CACHE_TTL                           = "5s"   # 기본값은 35초
+  }
+
   # 지표 주소(/actuator/prometheus)를 연다. gateway가 밖에서 오는 /actuator를 막고, 다른 서비스는 VPC 안에서만 닿는다.
   # SLO는 응답 시간을 세는 구간이다. p95 계산에 쓰고, 기본 구간(약 70개)보다 훨씬 적게 쌓인다
   metrics_env = var.monitoring_enabled ? {
@@ -98,7 +106,7 @@ locals {
           # 도메인이 없어 CloudFront 기본 주소를 그대로 쓴다. TODO(team): 도메인을 정하면 바꾼다
           CORS_ALLOWED_ORIGINS    = local.run ? "https://${aws_cloudfront_distribution.main[0].domain_name}" : ""
           COMBINATION_SERVICE_URI = "lb://combination-service"
-          }, local.metrics_env,
+          }, local.gateway_connection_env, local.metrics_env,
           # 8080의 /actuator는 막혀 있어 지표만 따로 여는 포트. infra/monitoring/prometheus.yml과 같은 값
           var.monitoring_enabled ? { GATEWAY_METRICS_PORT = "8089" } : {},
         )
@@ -106,8 +114,12 @@ locals {
         health  = "curl -fsS http://localhost:${var.services["gateway"]}/actuator/health || exit 1"
       }
       "eureka-server" = {
-        # 로컬은 false. AWS에서는 true로 켜라고 eureka-server/application.yml에 적혀 있다
-        env     = merge({ EUREKA_SELF_PRESERVATION = "true" }, local.metrics_env)
+        env = merge({
+          # 로컬은 false. AWS에서는 true로 켜라고 eureka-server/application.yml에 적혀 있다
+          EUREKA_SELF_PRESERVATION = "true"
+          # 바뀐 목록을 3초 안에 내준다 (밀리초). 기본값은 30초
+          EUREKA_SERVER_RESPONSECACHEUPDATEINTERVALMS = "3000"
+        }, local.metrics_env)
         secrets = []
         health  = "curl -fsS http://localhost:${var.services["eureka-server"]}/actuator/health || exit 1"
       }
