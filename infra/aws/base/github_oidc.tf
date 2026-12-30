@@ -101,6 +101,7 @@ data "aws_iam_policy_document" "github_ecs_deploy" {
       aws_iam_role.combination_task[*].arn,
       aws_iam_role.community_task[*].arn,
       aws_iam_role.identity_task[*].arn,
+      aws_iam_role.preference_task[*].arn,
     )
 
     condition {

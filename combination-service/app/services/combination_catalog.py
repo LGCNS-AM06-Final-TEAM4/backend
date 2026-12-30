@@ -1,6 +1,7 @@
-"""CAT-I02 boundary. Query ingredient=name; semantic IDs are checked on the response."""
+"""Catalog product boundary. CAT-I02 and the product batch return the same fields."""
 import re
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Protocol
 
@@ -25,7 +26,10 @@ class CombinationCandidate:
     category_id: str | None = None
     name: str = ''
     allergen_codes: frozenset[str] | None = None  # None: the response had no allergen field
+    contained_codes: frozenset[str] = frozenset()  # of those, without what the factory also handles
     ingredient_names: tuple[str, ...] = ()
+    attribute_values: frozenset[str] = frozenset()
+    image_url: str | None = None
 
 
 class CandidateProvider(Protocol):
@@ -38,13 +42,20 @@ def _identifier(value):
     return value
 
 
-def _allergen_codes(rows):
+def _allergen_codes(rows, leave_out=None):
     if rows is None:
         return None
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise CatalogError('CATALOG_RESPONSE_INVALID')
     # An unknown relation is treated as a conflict instead of being ignored.
-    return frozenset(_identifier(row.get('allergenCode')).upper() for row in rows)
+    return frozenset(
+        _identifier(row.get('allergenCode')).upper() for row in rows
+        if leave_out is None or row.get('relationType') != leave_out
+    )
+
+
+def _first_image(urls):
+    return urls[0] if isinstance(urls, list) and urls and isinstance(urls[0], str) else None
 
 
 def parse_cat_i02_response(http_status, body):
@@ -106,10 +117,30 @@ def parse_cat_i02_response(http_status, body):
             price, _identifier(row['catalogVersion']), revision, category_id=category_id,
             name=row['name'] if isinstance(row.get('name'), str) else '',
             allergen_codes=_allergen_codes(row.get('allergens')),
+            contained_codes=_allergen_codes(row.get('allergens'), leave_out='MAY_CONTAIN') or frozenset(),
             ingredient_names=tuple(
                 i['name'] for i in row['ingredients'] if isinstance(i.get('name'), str)
-            )))
+            ),
+            attribute_values=frozenset(
+                a['value'] for a in row.get('attributes') or ()
+                if isinstance(a, dict) and isinstance(a.get('value'), str)
+            ),
+            image_url=_first_image(row.get('imageUrls'))))
     return tuple(result)
+
+
+def parse_product_batch(response, ids):
+    """Rows of POST /internal/v1/products/batch. Every ID is accounted for once: a product Catalog
+    no longer has is not a candidate."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    rows = parse_cat_i02_response(response.status_code, body)
+    missing = body['data'].get('notFoundIds')
+    if not isinstance(missing, list) or sorted([row.product_id for row in rows] + missing, key=str) != sorted(ids):
+        raise CatalogError('CATALOG_RESPONSE_INVALID')
+    return rows
 
 
 class SampleCandidateProvider:
@@ -127,31 +158,49 @@ class SampleCandidateProvider:
 
 
 class CatalogCandidateProvider:
-    """CAT-I02 over HTTP for the generation worker. Errors are codes only: no key, URL or body."""
-    PAGE_SIZE = 100  # CAT-I02 maximum, and it has no next page
+    """Current facts of the products linked to an ingredient, for the generation worker.
 
-    def __init__(self, client: httpx.AsyncClient, internal_key: str):
+    The links come from the private data file. Catalog is asked only for those product IDs
+    (POST /internal/v1/products/batch), so it needs no ingredient dictionary of its own.
+    Errors are codes only: no key, URL or body.
+    """
+    BATCH_SIZE = 200  # most product IDs in one request
+
+    def __init__(self, client: httpx.AsyncClient, internal_key: str, ingredients):
+        """ingredients: {semantic ID: row with name and productIds}."""
         self.client, self.internal_key = client, internal_key
+        self.ingredient_names = {key: row.name for key, row in ingredients.items()}
+        self.product_ids = {key: list(dict.fromkeys(row.productIds)) for key, row in ingredients.items()}
+        self.links = defaultdict(dict)  # {product ID: {semantic ID: ingredient name}}
+        for semantic_id, row in ingredients.items():
+            for product_id in row.productIds:
+                self.links[product_id][semantic_id] = row.name
 
     async def candidates(self, semantic_id, ingredient_name):
+        ids = self.product_ids.get(semantic_id)
+        if not ids:  # the job was accepted with another data file
+            raise CatalogError('CATALOG_DATA_NOT_READY')
+        return tuple(self._linked(row) for row in await self._batch(ids))
+
+    def _linked(self, row):
+        """Links decide what the product is bought for. Names from both sides can rule it out."""
+        links = self.links[row.product_id]
+        return replace(row, semantic_ids=frozenset(links),
+            ingredient_names=tuple(dict.fromkeys([*links.values(), *row.ingredient_names])))
+
+    async def _batch(self, ids):
         for last in (False, True):
             try:
-                response = await self.client.get(
-                    '/internal/v1/products/candidates',
-                    headers={'X-Internal-Key': self.internal_key},
-                    params={'ingredient': ingredient_name, 'excludeSoldOut': 'true',
-                            'sort': 'PRICE_ASC', 'size': self.PAGE_SIZE},
+                response = await self.client.post(
+                    '/internal/v1/products/batch',
+                    headers={'X-Internal-Key': self.internal_key}, json={'productIds': ids},
                 )
             except httpx.HTTPError:
                 if last:
                     raise CatalogError('CATALOG_UNAVAILABLE') from None
                 continue
             try:
-                body = response.json()
-            except ValueError:
-                body = None
-            try:
-                return parse_cat_i02_response(response.status_code, body)
+                return parse_product_batch(response, ids)
             except CatalogError as error:
                 if last or error.code != 'CATALOG_UNAVAILABLE' or response.status_code < 500:
                     raise

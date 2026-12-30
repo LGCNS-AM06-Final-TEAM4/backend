@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.yorijori.community.FakeIdentityServer;
+import com.yorijori.community.PgBigmPostgres;
 import com.yorijori.community.config.ApiPaths;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -45,8 +46,7 @@ class FeedListTest {
 
     @Container
     @ServiceConnection
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
-            .withUrlParam("currentSchema", "community");
+    static PostgreSQLContainer postgres = PgBigmPostgres.create();
 
     private static final String POPULAR_COMBINATIONS = "/popular-combinations";
 

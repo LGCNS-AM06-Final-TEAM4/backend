@@ -70,8 +70,7 @@ class PersonalPlanner {
             var id = entry.getKey();
             var item = entry.getValue();
             if (seen.contains(id) || safety.products().contains(id)) continue;
-            if (!"COMPLETE".equals(item.path("safetyInfoStatus").asString(""))
-                    || !safety.ingredients().isEmpty() && !"COMPLETE".equals(item.path("ingredientInfoStatus").asString(""))) {
+            if (!safety.verified(item)) {
                 incomplete = true;
                 continue;
             }

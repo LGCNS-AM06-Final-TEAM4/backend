@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from time import sleep, time
 from uuid import UUID, uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import JSON, Double, ForeignKey, String, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -15,7 +16,9 @@ from app.models.shopping import Shopping
 from app.services.card_images import CLAIM_SECONDS, ImageServerError, rejected_urls, subject_of
 from app.services.card_jobs import TYPES, Card, Job, Snapshot
 from app.services.job_completion import publish_if_running
+from app.services.ready_meals import KINDS
 from app.services.situations import campaign_near
+from app.services.withdrawal_guard import is_user_withdrawn, user_withdrawal_lock
 
 log = logging.getLogger(__name__)
 IMAGE_POLL_SECONDS = 1  # How often to look for an image another request is making.
@@ -98,14 +101,44 @@ def with_menus(cards, menu_of):
     )
 
 
+def ready_cards(ready, current, snapshot):
+    """Cards for ready meals. The picture is the one of the product, so none is ever made."""
+    conditions = snapshot.conditions
+    campaign = campaign_near(cooking_day(conditions))
+    picks, facts = ready.choose(
+        conditions, campaign and campaign[0], current, snapshot.utterance
+    )
+    if not any(pick.campaign for pick in picks):
+        campaign = None
+    cards = []
+    for card, pick in zip(generate_cards(snapshot, campaign), picks):
+        card = card.model_copy(update={
+            "title": f"{card.title} · {', '.join(meal.title for meal in pick.meals)}",
+            "description": " / ".join(map(ready_description, pick.meals)),
+            "meals": tuple(meal.productId for meal in pick.meals),
+        })
+        try:
+            card = with_image(card, "READY", facts[pick.meals[0].productId].image_url)
+        except ValidationError:  # No picture, or not a web address. The card is shown without one.
+            log.warning("Ready meal without a usable picture: %s", pick.meals[0].productId)
+        cards.append(card)
+    return tuple(cards)
+
+
+def ready_description(meal):
+    amount = f"{meal.servings}인분 상품 1개" if meal.servings else "상품 1개"
+    return f"{KINDS[meal.kind]} · {amount}"
+
+
 def with_image(card, status, url=None):
     return Card.model_validate({**card.stored(), "imageStatus": status, "imageUrl": url})
 
 
 class EventRuntime:
-    def __init__(self, recipes=lambda: None, images=lambda: None):
+    def __init__(self, recipes=lambda: None, images=lambda: None, products=lambda: None):
         self.recipes = recipes  # Read when cards are made, so startup needs no recipe data.
         self.images = images
+        self.products = products  # Current Catalog facts, for the cards of ready meals.
 
     def start_cards(self, db, snapshot, key):
         job_id = uuid4()
@@ -164,22 +197,29 @@ class EventRuntime:
 
     def execute(self, engine, job_id: UUID, snapshot: Snapshot):
         try:
-            # Without recipe data, and for ready meals until WBS 3.4.7, the text stays general.
-            menu = getattr(self.recipes(), "menu", None) if snapshot.cook_mode == "COOK" else None
+            # Without recipe data or a list of ready meals the text stays general.
+            cooking = snapshot.cook_mode == "COOK"
+            menu = getattr(self.recipes(), "menu", None) if cooking else None
+            ready = None if cooking else getattr(self.recipes(), "ready", None)
             asked = (snapshot.conditions, snapshot.cook_mode)
             campaign = campaign_near(cooking_day(snapshot.conditions)) if menu else None
             if campaign and not menu("SEASON", *asked, campaign[0]):
                 campaign = None  # No dish of that day fits the conditions or the situation.
-            cards = generate_cards(snapshot, campaign)
+            cards = (
+                ready_cards(ready, self.products(), snapshot) if ready
+                else generate_cards(snapshot, campaign)
+            )
             if menu:
                 cards = with_menus(
                     cards, lambda kind: menu(kind, *asked, *([campaign[0]] if campaign else []))
                 )
-            images, missing = self.images(), {}
+            images, missing = self.images() if menu else None, {}
             dishes = getattr(self.recipes(), "dishes", None) if menu else None
             if images and images.can_show and dishes:
                 cards, missing = self.find_images(engine, images, cards, snapshot, dishes)
-            with Session(engine) as db, db.begin():
+            with Session(engine) as db, db.begin(), user_withdrawal_lock(db, snapshot.owner):
+                if is_user_withdrawn(db, snapshot.owner):
+                    return
                 row = db.get(Shopping, snapshot.request_id, with_for_update=True)
                 if (
                     not row
@@ -199,11 +239,12 @@ class EventRuntime:
                 published = publish_if_running(db, self, job_id, snapshot.owner, save_cards)
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).error("Event card generation failed for %s", job_id)
-            with Session(engine) as db, db.begin():
-                self.transition(db, job_id, snapshot.owner, "FAILED")
+            with Session(engine) as db, db.begin(), user_withdrawal_lock(db, snapshot.owner):
+                if not is_user_withdrawn(db, snapshot.owner):
+                    self.transition(db, job_id, snapshot.owner, "FAILED")
             return
         if published and missing:  # The cards are on the screen already. Their images follow.
-            self.make_images(engine, images, job_id, missing)
+            self.make_images(engine, images, job_id, missing, owner=snapshot.owner)
 
     @staticmethod
     def find_images(engine, images, cards, snapshot, dishes):
@@ -225,9 +266,9 @@ class EventRuntime:
         return tuple(found), missing
 
     @staticmethod
-    def make_images(engine, images, job_id, missing):
+    def make_images(engine, images, job_id, missing, *, owner: str | None = None):
         """Fill the images in one by one, so the first does not wait for the last."""
-        ImageWork(engine, images, str(job_id), missing).run()
+        ImageWork(engine, images, str(job_id), missing, owner=owner).run()
 
 
 class ImageWork:
@@ -237,8 +278,8 @@ class ImageWork:
     A database error on one image never stops the others.
     """
 
-    def __init__(self, engine, images, job_id, missing):
-        self.engine, self.images, self.job_id = engine, images, job_id
+    def __init__(self, engine, images, job_id, missing, *, owner: str | None = None):
+        self.engine, self.images, self.job_id, self.owner = engine, images, job_id, owner
         self.cards_of = {}  # Two cards of one job may show the same image too.
         for card_id, subject in missing.items():
             self.cards_of.setdefault(subject.key, (subject, []))[1].append(card_id)
@@ -388,6 +429,18 @@ class ImageWork:
     def set_cards(self, db, subject, status, key):
         card_ids = self.cards_of[subject.key][1]
         url = self.images.url(key) if key else None
+        if self.owner is not None:
+            with user_withdrawal_lock(db, self.owner):
+                if is_user_withdrawn(db, self.owner):
+                    return
+                if run := db.get(CardRun, self.job_id, with_for_update=True):
+                    run.cards = [
+                        (
+                            with_image(card, status, url) if card.eventCardId in card_ids else card
+                        ).stored()
+                        for card in map(Card.model_validate, run.cards)
+                    ]
+            return
         # The request may be gone by now.
         if run := db.get(CardRun, self.job_id, with_for_update=True):
             run.cards = [

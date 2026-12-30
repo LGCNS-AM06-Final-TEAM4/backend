@@ -62,7 +62,7 @@ class CardSnapshots:
                 "catalogVersion": built["catalogVersion"],
                 "headcount": conditions["headcount"],
                 "recipe": built["recipe"],
-                # Preference is not connected yet, so nothing is assumed to be at home.
+                # The worker adds what the user has at home, read when the job runs.
                 "pantrySemanticIds": [],
                 "packageSpecs": built["packageSpecs"],
                 **{key: built[key] for key in ("quantityPolicy", "avoid") if key in built},

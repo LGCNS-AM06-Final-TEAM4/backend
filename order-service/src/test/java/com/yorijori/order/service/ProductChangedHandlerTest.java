@@ -6,6 +6,7 @@ import com.yorijori.order.repository.InboxRepository;
 import com.yorijori.order.repository.ProductSnapshotRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -20,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -98,5 +100,32 @@ class ProductChangedHandlerTest {
         assertThatThrownBy(() -> handler.handle(event))
                 .isInstanceOf(InvalidEventException.class)
                 .hasMessageContaining("changeType");
+    }
+
+    @Test
+    void 상품_ID_오름차순으로_반영하고_같은_상품은_이벤트_순서를_지킨다() {
+        // 장바구니 조회(ProductLookup)와 같은 순서로 잠가야 서로 교착이 나지 않는다
+        ProductChangedEvent.Product later1 = updatedProduct("5059807", 1L);
+        ProductChangedEvent.Product first = new ProductChangedEvent.Product(
+                "5059790", "DELETED", 2L, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null);
+        ProductChangedEvent.Product later2 = updatedProduct("5059807", 3L);
+        ProductChangedEvent event = new ProductChangedEvent(
+                "evt_order", "batch_1", "cat-v2", List.of(later1, first, later2), "2026-12-19T14:00:00+09:00");
+        when(inbox.markProcessed(anyString(), eq("evt_order"), anyString(), anyString(), anyLong())).thenReturn(true);
+
+        handler.handle(event);
+
+        InOrder order = inOrder(snapshots);
+        order.verify(snapshots).markDeleted(eq(first), any(), any(), any());
+        order.verify(snapshots).applyCatalogChange(eq(later1), any(), any(), any());
+        order.verify(snapshots).applyCatalogChange(eq(later2), any(), any(), any());
+    }
+
+    private static ProductChangedEvent.Product updatedProduct(String id, long revision) {
+        return new ProductChangedEvent.Product(
+                id, "UPDATED", revision, "상품 " + id, null, null, null, null,
+                null, null, null, new BigDecimal("1000"), null,
+                false, true, null, null, null, null, null, null);
     }
 }

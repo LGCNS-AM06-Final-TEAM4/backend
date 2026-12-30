@@ -29,6 +29,7 @@ from app.services.job_contracts import (
     validate_snapshot,
 )
 from app.services.job_repository import JobRepository
+from app.services.withdrawal_guard import ensure_user_not_withdrawn, user_withdrawal_lock
 
 router = APIRouter()
 
@@ -216,8 +217,10 @@ def cancel_job(
 ):
     # Same lookup order as the status query: combination jobs first, then event-card jobs.
     if not repo.cancel(user, str(jobId)):
-        cancel(db, card_jobs, jobId, user)
-        commit(db)
+        with user_withdrawal_lock(db, user):
+            ensure_user_not_withdrawn(db, user)
+            cancel(db, card_jobs, jobId, user)
+            commit(db)
     return Response(status_code=204)
 
 

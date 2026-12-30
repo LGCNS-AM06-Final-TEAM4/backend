@@ -1186,3 +1186,33 @@ async def test_a_rejected_image_is_hidden_wherever_the_combination_goes(
     later = [e.payload for e in sent if e.payload["action"] == "SAVE" or e.payload["version"] == 2]
     assert len(later) == 2
     assert {payload["imageUrl"] for payload in later} == {expected}
+
+
+@pytest.mark.parametrize("include_allergy_names", [True, False])
+def test_snapshot_compat_with_allergy_names_and_legacy_reviews(
+    engine, completed, include_allergy_names
+):
+    cid = completed[1].combinationId
+    with Session(engine) as db:
+        row = store_completed_combination(db, "user-1", *completed)
+        updated_reviews = []
+        for review in row.product_reviews:
+            item = {k: v for k, v in review.items() if k != "allergyNames"}
+            if review["productId"] == "0001002":
+                item["warnings"] = ["ALLERGY", "CANNOT_EAT"]
+                if include_allergy_names:
+                    item["allergyNames"] = ["땅콩", "우유"]
+            elif review["productId"] == "0002001":
+                item["warnings"] = ["CANNOT_EAT"]
+                if include_allergy_names:
+                    item["allergyNames"] = []
+            elif include_allergy_names:
+                item["allergyNames"] = []
+            updated_reviews.append(item)
+        row.product_reviews = updated_reviews
+        db.commit()
+
+        snapshot = combination_snapshot(db, cid, "user-1")
+        assert len(snapshot.items) == 3
+        assert snapshot.allergyWarningCount == 1
+        assert snapshot.cannotEatWarningCount == 2

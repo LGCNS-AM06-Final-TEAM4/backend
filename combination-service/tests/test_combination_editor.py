@@ -108,3 +108,43 @@ def test_concurrent_stale_snapshot_cannot_overwrite(engine, completed):
         row = owned_combination(db, completed[1].combinationId, "user-1")
         assert row.context["title"] == "먼저 저장"
         assert row.context["sliderLevel"] == 1 and row.version == 2
+
+
+def test_store_and_edit_persist_allergy_names_and_tolerate_legacy_reviews(engine, completed):
+    calculation, context, products = completed
+    products = [
+        products[0].model_copy(
+            update={"warnings": ["ALLERGY", "CANNOT_EAT"], "allergyNames": ["땅콩", "우유", "땅콩"]}
+        ),
+        products[1].model_copy(
+            update={"warnings": ["CANNOT_EAT"], "allergyNames": ["땅콩"]}
+        ),
+        products[2],
+    ]
+    with Session(engine) as db:
+        row = store_completed_combination(db, "user-1", calculation, context, products)
+        db.commit()
+        by_pid = {r["productId"]: r for r in row.product_reviews}
+        assert by_pid["0001002"]["warnings"] == ["ALLERGY", "CANNOT_EAT"]
+        assert by_pid["0001002"]["allergyNames"] == ["땅콩", "우유"]
+        # Stale allergyNames are stripped when ALLERGY warning is absent
+        assert by_pid["0002001"]["warnings"] == ["CANNOT_EAT"]
+        assert by_pid["0002001"]["allergyNames"] == []
+        assert by_pid["0003001"]["allergyNames"] == []
+
+        # Simulate legacy JSONB row without allergyNames key, then edit title via CMB-012 path
+        row.product_reviews = [
+            {k: v for k, v in review.items() if k != "allergyNames"}
+            for review in row.product_reviews
+        ]
+        db.commit()
+
+        changed = edit_combination(
+            db, row, CombinationUpdate(title="레거시 호환 편집"), products, 1
+        )
+        assert changed.mainItems[0].allergyNames == ["땅콩", "우유"]
+        assert changed.mainItems[1].allergyNames == []
+        refreshed = owned_combination(db, context.combinationId, "user-1")
+        refreshed_by_pid = {r["productId"]: r for r in refreshed.product_reviews}
+        assert refreshed_by_pid["0001002"]["allergyNames"] == ["땅콩", "우유"]
+        assert refreshed_by_pid["0002001"]["allergyNames"] == []

@@ -354,7 +354,7 @@ class ProductChangedStreamConsumer:
                 await self._ack(msg_id)
                 return True
 
-            attempt = await self._record_failure_attempt(msg_id)
+            attempt = self._record_failure_attempt(msg_id)
             if attempt >= self.max_attempts:
                 await self._move_to_dead(msg_id, fields, exc)
                 await self._ack(msg_id)
@@ -389,26 +389,13 @@ class ProductChangedStreamConsumer:
         since = self._held_since.setdefault(msg_id, now)
         return (now - since) >= self.unknown_hold_seconds
 
-    async def _record_failure_attempt(self, msg_id: str) -> int:
+    def _record_failure_attempt(self, msg_id: str) -> int:
+        # Count only non-outage failures in memory so Redis XPENDING times_delivered
+        # accumulated during DB/Redis outages never prematurely dead-letter a message
+        # on the first non-outage error.
         in_memory = self._attempts.get(msg_id, 0) + 1
-        times_delivered = 0
-        try:
-            pending = await self.redis.xpending_range(
-                self.stream,
-                self.group,
-                min=msg_id,
-                max=msg_id,
-                count=1,
-            )
-            if pending:
-                times_delivered = int(pending[0].get("times_delivered", 0))
-        except RedisError:
-            times_delivered = 0
-        # XPENDING times_delivered already counts the delivery that placed this entry in PEL;
-        # avoid adding +1 on restart recovery so 4 deliveries is not inflated to 5.
-        effective = max(in_memory, times_delivered)
-        self._attempts[msg_id] = effective
-        return effective
+        self._attempts[msg_id] = in_memory
+        return in_memory
 
     async def _move_to_dead(
         self,

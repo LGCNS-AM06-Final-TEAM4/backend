@@ -208,7 +208,8 @@ public class CartService {
             insertLines(entryId, lines, found);
             long version = repository.bumpVersion(cartId);
             outbox.cartItemsAdded(cartId, version, userId, entryId, entryKind, lines.size());
-            lines.keySet().forEach(id -> snapshots.upsert(found.get(id)));
+            // 상품 ID 오름차순으로 갱신한다 (교착 방지, ProductSnapshotRepository 설명 참고)
+            lines.keySet().stream().sorted().forEach(id -> snapshots.upsert(found.get(id)));
             return new CartDto.AddCombinationResponse(entryId, composition.title(), lines.size(),
                     repository.countEntries(cartId));
         });

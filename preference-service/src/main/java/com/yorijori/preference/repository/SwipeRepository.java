@@ -94,7 +94,7 @@ public class SwipeRepository {
                 rs.getBoolean(9), rs.getBoolean(10), rs.getBoolean(11), rs.getString(12)), s.id(), no, s.epoch()).stream().findFirst();
     }
 
-    // PREF-026 최초 노출용 근거다. 재개·복귀 시 기존 근거를 덮어쓰지 않는다.
+    // PREF-026 최초 노출용 근거다. 재개·복귀 시 기존 근거를 덮어쓰지 않는다. 회원별 안전 검사는 호출 전에 끝낸다.
     public Optional<JsonNode> exposureEvidence(String product, String catalog) {
         return jdbc.query("""
                 SELECT jsonb_build_object(
@@ -111,7 +111,7 @@ public class SwipeRepository {
                   CROSS JOIN LATERAL (SELECT p.source_payload->'recommendationV2' AS item) v
                  WHERE p.product_id=? AND r.catalog_version=? AND p.deleted_at IS NULL
                    AND item->>'productVersion'=p.source_revision::text
-                   AND item->>'productId'=p.product_id AND item->>'safetyInfoStatus'='COMPLETE'
+                   AND item->>'productId'=p.product_id
                 """, (rs, i) -> json.readTree(rs.getString(1)), product, catalog).stream().findFirst();
     }
 

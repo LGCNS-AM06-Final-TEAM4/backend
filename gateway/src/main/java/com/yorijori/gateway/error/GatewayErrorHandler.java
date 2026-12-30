@@ -1,6 +1,7 @@
 package com.yorijori.gateway.error;
 
 import com.yorijori.common.exception.CommonErrorCode;
+import com.yorijori.common.exception.ErrorCode;
 import com.yorijori.common.response.ApiResponse;
 import java.io.IOException;
 import org.slf4j.Logger;
@@ -34,6 +35,7 @@ import tools.jackson.databind.json.JsonMapper;
  * <ul>
  *   <li>서비스가 등록되지 않았거나 연결하지 못함, 응답 전에 연결이 끊김: 503 SERVICE_UNAVAILABLE</li>
  *   <li>이미 상태가 정해진 오류(없는 경로 404, 405 등): 상태를 유지하고 같은 상태의 공통 코드를 쓴다</li>
+ *   <li>요청이 너무 큼(RequestSizeFilter): 413 PAYLOAD_TOO_LARGE</li>
  *   <li>공통 코드가 없는 상태(504 등): Spring 기본 응답을 그대로 둔다 (common의 CommonExceptionHandler와 같은 기준)</li>
  *   <li>그 밖의 예외: 500 INTERNAL_ERROR</li>
  * </ul>
@@ -74,7 +76,7 @@ class GatewayErrorHandler implements WebExceptionHandler, Ordered {
             // 이미 나간 본문에 덧붙이지 않고 연결을 끊어, 받는 쪽이 끝까지 받은 것으로 알지 않게 한다
             return Mono.error(new ResponseAbortedException());
         }
-        CommonErrorCode errorCode = errorCodeOf(status);
+        ErrorCode errorCode = errorCodeOf(status);
         return errorCode == null ? Mono.error(thrown) : write(exchange, errorCode, error);
     }
 
@@ -97,13 +99,14 @@ class GatewayErrorHandler implements WebExceptionHandler, Ordered {
     }
 
     // 409 · 422는 공통 코드의 뜻이 따로 정해져 있어(멱등 키 · 버전) 상태만 보고 고르지 않는다
-    private static CommonErrorCode errorCodeOf(int status) {
+    private static ErrorCode errorCodeOf(int status) {
         return switch (status) {
             case 400 -> CommonErrorCode.VALIDATION_ERROR;
             case 401 -> CommonErrorCode.UNAUTHORIZED;
             case 403 -> CommonErrorCode.FORBIDDEN;
             case 404 -> CommonErrorCode.ENDPOINT_NOT_FOUND;
             case 405 -> CommonErrorCode.METHOD_NOT_ALLOWED;
+            case 413 -> GatewayErrorCode.PAYLOAD_TOO_LARGE;
             case 415 -> CommonErrorCode.UNSUPPORTED_MEDIA_TYPE;
             case 428 -> CommonErrorCode.PRECONDITION_REQUIRED;
             case 500 -> CommonErrorCode.INTERNAL_ERROR;
@@ -112,7 +115,7 @@ class GatewayErrorHandler implements WebExceptionHandler, Ordered {
         };
     }
 
-    private Mono<Void> write(ServerWebExchange exchange, CommonErrorCode errorCode, Throwable error) {
+    private Mono<Void> write(ServerWebExchange exchange, ErrorCode errorCode, Throwable error) {
         ServerHttpResponse response = exchange.getResponse();
         HttpHeaders headers = response.getHeaders();
         // 헤더만 받고 끊긴 경우 서비스가 보낸 ETag · Set-Cookie 등이 남아 있다

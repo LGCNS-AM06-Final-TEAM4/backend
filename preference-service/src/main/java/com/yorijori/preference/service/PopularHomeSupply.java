@@ -79,8 +79,7 @@ class PopularHomeSupply implements HomeSupply {
             var item=candidates.get(i);
             String id=item.get("productId").asString();
             if (excluded.contains(id)) continue;
-            if (!"COMPLETE".equals(item.path("safetyInfoStatus").asString(""))
-                    || !safety.ingredients().isEmpty() && !"COMPLETE".equals(item.path("ingredientInfoStatus").asString(""))) {
+            if (!safety.verified(item)) {
                 incomplete=true;
                 continue;
             }

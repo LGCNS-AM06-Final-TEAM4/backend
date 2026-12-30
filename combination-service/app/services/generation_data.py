@@ -35,7 +35,13 @@ from app.services.allergens import (
 )
 from app.services.card_jobs import TYPES
 from app.services.combination_catalog import CatalogCandidateProvider
-from app.services.quantity_policy import CONTAINER, DEFAULT_POLICY, one_unit_allowed
+from app.services.quantity_policy import (
+    CONTAINER,
+    DEFAULT_POLICY,
+    one_unit_allowed,
+    pantry_eligible,
+)
+from app.services.ready_meals import ReadyMeal, ReadyMeals
 from app.services.situations import (
     CAMPAIGN_FITS,
     DISH_ENDING,
@@ -82,8 +88,8 @@ class Recipe(Strict):
 class Ingredient(Strict):
     name: str = ID
     words: list[str]
-    # CAT-I02 returns at most 100 products and has no next page: more could hide the best package.
-    productIds: list[str] = Field(min_length=1, max_length=CatalogCandidateProvider.PAGE_SIZE)
+    # Catalog is asked for all of them in one request.
+    productIds: list[str] = Field(min_length=1, max_length=CatalogCandidateProvider.BATCH_SIZE)
 
 
 class Product(Strict):
@@ -113,6 +119,8 @@ class Source(Strict):
     situations: list[Situation]
     sourceRecipes: int
     excludedRecipes: dict[str, int]
+    # Meal kits and prepared food for 조리모드. Files made before WBS 3.4.7 have none.
+    readyMeals: list[ReadyMeal] = []
 
     @model_validator(mode="after")
     def references_exist(self):
@@ -123,6 +131,7 @@ class Source(Strict):
             or any(x.semanticId not in self.ingredients for r in self.recipes for x in r.lines)
             or any(p not in self.products for i in self.ingredients.values() for p in i.productIds)
             or any(r not in ids for s in self.situations for r in s.recipeIds)
+            or len({meal.productId for meal in self.readyMeals}) != len(self.readyMeals)
         ):
             raise ValueError("duplicate or unknown reference")
         return self
@@ -133,6 +142,9 @@ class GenerationData:
 
     def __init__(self, source: Source, policy: str = DEFAULT_POLICY):
         self.source, self.policy = source, policy
+        self.ready = (
+            ReadyMeals(source.readyMeals, source.catalogVersion, policy) if source.readyMeals else None
+        )
         units = self.package_units(frozenset())
         self.recipes = [recipe for recipe in source.recipes if self.countable(recipe.lines, units)]
         self.by_id = {recipe.recipeId: recipe for recipe in self.recipes}
@@ -159,6 +171,10 @@ class GenerationData:
         for row in source.ingredients.values():
             for key in row.productIds:
                 self.linked[key].append(row.name)
+
+    def purchases(self):
+        """{semantic ID: row with name and productIds} of everything a job can ask Catalog for."""
+        return self.source.ingredients | (self.ready.links() if self.ready else {})
 
     def labeled(self, product_ids):
         """Allergens on at least half of the product labels."""
@@ -349,7 +365,7 @@ class GenerationData:
 
     def _selected(self, card_type, conditions, mode, campaign=None):
         """The recipes behind one card and the conditions used, or None."""
-        if mode != "COOK":  # Ready meals are not in the recipe data.
+        if mode != "COOK":  # A ready meal is chosen when its card is made (ReadyMeals).
             return None
         excludes = {compact(term) for term in conditions["excludes"]}
         allergens = {compact(term) for term in conditions["allergens"]}
@@ -409,6 +425,8 @@ class GenerationData:
         ]
 
     def build(self, card, conditions, mode):
+        if mode == "PREPARED":
+            return self.ready.build(getattr(card, "meals", ()), conditions) if self.ready else None
         found = self._selected(card.type, conditions, mode, getattr(card, "campaign", None))
         if found is None:
             return None
@@ -421,11 +439,11 @@ class GenerationData:
             for line in recipe.lines:
                 ingredients.append({
                     "lineId": f"{recipe.recipeId}:{line.lineId}",
-                    # CAT-I02 looks the ingredient up by its reviewed name.
                     "name": self.source.ingredients[line.semanticId].name,
                     "semanticId": line.semanticId,
                     "quantity": line.quantity and format(Decimal(line.quantity) * scale, "f"),
-                    "unit": line.unit, "pantryEligible": False, "tags": sorted(line.tags),
+                    "unit": line.unit, "pantryEligible": pantry_eligible(line.tags),
+                    "tags": sorted(line.tags),
                 })
                 if line.unit and CONTAINER not in line.tags:
                     for key in self.source.ingredients[line.semanticId].productIds:

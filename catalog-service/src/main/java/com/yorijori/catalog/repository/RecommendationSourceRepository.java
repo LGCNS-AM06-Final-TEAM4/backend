@@ -27,8 +27,8 @@ public class RecommendationSourceRepository {
     public record Attribute(String kind, boolean matchEligible) {}
 
     /** matchCandidateIds가 null이면 적재 배치가 취향용 속성을 따로 정하지 않은 상품이다. */
-    public record Product(String productId, String catalogVersion, String department, String categoryId, String categoryName,
-            BigDecimal priceKrw, Boolean soldOut, Boolean recommendable,
+    public record Product(String productId, String catalogVersion, String department, List<String> categoryPath,
+            String categoryId, String categoryName, BigDecimal priceKrw, Boolean soldOut, Boolean recommendable,
             List<String> matchCandidateIds, Double popularityScore, long sourceRevision) {}
 
     public boolean publishedDictionary(String version) {
@@ -58,6 +58,8 @@ public class RecommendationSourceRepository {
         return jdbc.sql("""
                 SELECT p.product_id, p.catalog_version, p.department, p.category_id, c.name AS category_name, p.price_krw,
                        p.is_sold_out, p.recommendable, p.popularity_score, p.source_revision,
+                       CASE WHEN jsonb_typeof(p.category_path) = 'array' THEN
+                           ARRAY(SELECT v FROM jsonb_array_elements_text(p.category_path) WITH ORDINALITY AS e(v, n) ORDER BY n) END AS path,
                        CASE WHEN jsonb_typeof(r.payload->'preferenceMatchCandidateIds') = 'array' THEN
                            ARRAY(SELECT jsonb_array_elements_text(r.payload->'preferenceMatchCandidateIds')) END AS match_ids
                   FROM catalog.product p
@@ -67,7 +69,9 @@ public class RecommendationSourceRepository {
                  WHERE p.deleted_at IS NULL
                  ORDER BY p.product_id COLLATE "C"
                 """).query((rs, row) -> new Product(rs.getString("product_id"), rs.getString("catalog_version"),
-                        rs.getString("department"), rs.getString("category_id"), rs.getString("category_name"),
+                        rs.getString("department"),
+                        rs.getArray("path") == null ? null : Arrays.asList((String[]) rs.getArray("path").getArray()),
+                        rs.getString("category_id"), rs.getString("category_name"),
                         rs.getBigDecimal("price_krw"), rs.getObject("is_sold_out", Boolean.class),
                         rs.getObject("recommendable", Boolean.class),
                         rs.getArray("match_ids") == null ? null : List.of((String[]) rs.getArray("match_ids").getArray()),

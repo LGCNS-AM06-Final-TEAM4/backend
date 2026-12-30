@@ -10,6 +10,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.OffsetDateTime;
+import java.util.Comparator;
+import java.util.List;
 
 /**
  * EVT-006 처리: catalog-service 상품 변경 이벤트를 product_snapshot에 반영한다.
@@ -47,7 +49,12 @@ public class ProductChangedHandler {
             }
             int applied = 0;
             int ignored = 0;
-            for (ProductChangedEvent.Product p : event.products()) {
+            // 상품 ID 오름차순으로 갱신한다 (교착 방지, ProductSnapshotRepository 설명 참고).
+            // 안정 정렬이라 같은 상품이 여러 번 오면 이벤트 안의 순서를 지킨다
+            List<ProductChangedEvent.Product> sorted = event.products().stream()
+                    .sorted(Comparator.comparing(ProductChangedEvent.Product::productId))
+                    .toList();
+            for (ProductChangedEvent.Product p : sorted) {
                 String sourcePayload = json.writeValueAsString(p);
                 boolean updated;
                 if (ProductChangedEvent.DELETED.equals(p.changeType())) {

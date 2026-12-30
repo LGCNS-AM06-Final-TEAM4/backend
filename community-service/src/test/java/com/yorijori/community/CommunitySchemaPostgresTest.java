@@ -35,9 +35,7 @@ class CommunitySchemaPostgresTest {
 
     @Container
     @ServiceConnection
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
-            // 운영 설정(application.yml)의 datasource URL과 같이 community 스키마를 기본 경로로 둔다
-            .withUrlParam("currentSchema", "community");
+    static PostgreSQLContainer postgres = PgBigmPostgres.create();
 
     @Autowired
     private Flyway flyway;
@@ -53,7 +51,7 @@ class CommunitySchemaPostgresTest {
                 .filter(java.util.Objects::nonNull)
                 .map(Object::toString)
                 .toList();
-        assertThat(versions).containsExactly("1", "2", "3");
+        assertThat(versions).containsExactly("1", "2", "3", "4");
     }
 
     @Test

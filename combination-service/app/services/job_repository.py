@@ -21,6 +21,11 @@ from app.services.card_jobs import Jobs
 from app.services.combination_editor import slider_context
 from app.services.combination_generation import compose_sides
 from app.services.job_contracts import JobClaim, JobError
+from app.services.withdrawal_guard import (
+    ensure_user_not_withdrawn,
+    is_user_withdrawn,
+    user_withdrawal_lock,
+)
 
 
 def public_job(job):
@@ -51,6 +56,9 @@ class JobRepository:
 
     def existing(self, owner_id, key, body):
         with self.sessions() as db:
+            ensure_user_not_withdrawn(
+                db, owner_id, error_factory=lambda: JobError(401, "UNAUTHORIZED")
+            )
             job = db.scalar(
                 select(GenerationJob).where(
                     GenerationJob.owner_id == owner_id,
@@ -70,7 +78,13 @@ class JobRepository:
     def accept_from(self, owner_id, key, body, resolve):
         """Resolve the card snapshot and insert the job in one transaction."""
         try:
-            with self.sessions.begin() as db:
+            with self.sessions.begin() as db, user_withdrawal_lock(db, owner_id):
+                ensure_user_not_withdrawn(
+                    db,
+                    owner_id,
+                    error_factory=lambda: JobError(401, "UNAUTHORIZED"),
+                    rollback_on_block=False,
+                )
                 snapshot = resolve(db)
                 job = GenerationJob(
                     id=str(uuid4()),
@@ -105,6 +119,9 @@ class JobRepository:
         except ValueError:
             card_job_id = None
         with self.sessions() as db:
+            ensure_user_not_withdrawn(
+                db, owner_id, error_factory=lambda: JobError(401, "UNAUTHORIZED")
+            )
             job = db.get(GenerationJob, job_id)
             if job is not None and job.owner_id == owner_id:
                 return public_job(job)
@@ -131,7 +148,13 @@ class JobRepository:
 
     def cancel(self, owner_id, job_id):
         """Cancel a RUNNING combination job. False means it is not this owner's combination job."""
-        with self.sessions.begin() as db:
+        with self.sessions.begin() as db, user_withdrawal_lock(db, owner_id):
+            ensure_user_not_withdrawn(
+                db,
+                owner_id,
+                error_factory=lambda: JobError(401, "UNAUTHORIZED"),
+                rollback_on_block=False,
+            )
             # Same row lock as claim/complete/fail: whoever commits first decides the outcome.
             job = db.scalar(
                 select(GenerationJob)
@@ -166,6 +189,10 @@ class JobRepository:
                 )
                 if job is None:
                     return None
+                if is_user_withdrawn(db, job.owner_id):
+                    job.status, job.token, job.lease_until = "CANCELED", None, None
+                    db.flush()
+                    continue
                 if job.attempts >= self.max_attempts:
                     job.status, job.error_code = "FAILED", "EXECUTION_RETRY_EXHAUSTED"
                     job.token, job.lease_until = None, None
@@ -190,7 +217,9 @@ class JobRepository:
         return job
 
     def renew(self, claim):
-        with self.sessions.begin() as db:
+        with self.sessions.begin() as db, user_withdrawal_lock(db, claim.owner_id):
+            if is_user_withdrawn(db, claim.owner_id):
+                return False
             job = self._locked(db, claim)
             if job is None:
                 return False
@@ -198,7 +227,9 @@ class JobRepository:
             return True
 
     def fail(self, claim, code, diagnostics=None):
-        with self.sessions.begin() as db:
+        with self.sessions.begin() as db, user_withdrawal_lock(db, claim.owner_id):
+            if is_user_withdrawn(db, claim.owner_id):
+                return False
             job = self._locked(db, claim)
             if job is None:
                 return False
@@ -208,7 +239,9 @@ class JobRepository:
 
     def complete(self, claim, calculation, payload, sides=None):
         # Result, DRAFT intent and success are a single commit, never a broker call here.
-        with self.sessions.begin() as db:
+        with self.sessions.begin() as db, user_withdrawal_lock(db, claim.owner_id):
+            if is_user_withdrawn(db, claim.owner_id):
+                return False
             job = self._locked(db, claim)
             if job is None:
                 return False
@@ -269,7 +302,7 @@ class JobRepository:
             reviews = [{
                 "productId": item["productId"],
                 "skuId": context.get("skuByProductId", {}).get(item["productId"]),
-                "warnings": [], "allergyChecked": False,
+                "warnings": [], "allergyNames": [], "allergyChecked": False,
                 "name": item["productId"], "imageUrl": None,
                 "price": item["unitPrice"], "discountPrice": item["unitPrice"],
                 "saleStatus": "ON_SALE", "soldOut": False,

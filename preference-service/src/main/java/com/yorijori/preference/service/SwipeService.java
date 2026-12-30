@@ -285,8 +285,7 @@ public class SwipeService {
                 && metadata.equals(item.path("safetyMetadataVersion").asString(""))
                 && product.equals(item.path("productId").asString(""))
                 && item.path("recommendable").asBoolean(false) && "ON_SALE".equals(item.path("saleStatus").asString(""))
-                && "COMPLETE".equals(item.path("safetyInfoStatus").asString(""))
-                && (safety.ingredients().isEmpty() || "COMPLETE".equals(item.path("ingredientInfoStatus").asString("")))
+                && safety.verified(item)
                 && !safety.products().contains(product) && clear(item.path("ingredientIds"), safety.ingredients())
                 && clear(item.path("allergenIds"), safety.codes());
     }

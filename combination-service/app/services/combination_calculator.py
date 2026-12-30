@@ -2,7 +2,7 @@
 from collections import defaultdict
 from fractions import Fraction
 
-from app.services.allergens import compact, product_has
+from app.services.allergens import compact, labelled_spicy, product_has
 from app.services.combination_catalog import CandidateProvider, CatalogError
 from app.services.combination_models import CalculationInput
 from app.services.quantity_policy import CONTAINER, ESTIMATED, one_unit_allowed
@@ -43,10 +43,14 @@ def avoid_exclusions(candidate, request):
         elif candidate.allergen_codes & request.avoid_allergen_codes:
             reasons.append('ALLERGEN_CONFLICT')
     terms = {compact(term) for term in request.avoid_terms}
-    if product_has(
+    # A ready meal does not name all that is in it. What the factory also handles is not in it.
+    contained = not getattr(candidate, 'contained_codes', frozenset()).isdisjoint(
+        getattr(request, 'avoid_contained_codes', frozenset())
+    )
+    if contained or product_has(
         candidate.name, candidate.ingredient_names, terms, request.avoid_name_codes,
         getattr(candidate, 'allergen_codes', None),
-    ):
+    ) or labelled_spicy(getattr(candidate, 'attribute_values', ()), request.avoid_name_codes):
         reasons.append('EXCLUDED_TERM')
     return reasons
 

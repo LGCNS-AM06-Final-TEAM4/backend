@@ -315,6 +315,45 @@ class CatalogSyncPostgresTest {
         assertThat(recovered.get("cards").size()).isEqualTo(3);
     }
 
+    private void unverifiedAllergens() {
+        item.put("safetyInfoStatus","INCOMPLETE").putArray("allergenIds");
+        item.putArray("allergens");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"POPULAR","PERSONAL"})
+    void unverifiedAllergenProductsAreShownAndSwipedOnlyWithoutAllergy(String mode) throws Exception {
+        unverifiedAllergens();
+        sixProducts();
+        var deck=new Deck(mode);
+        deck.show(0);
+        assertThat(deck.move(0,false).get("pendingActionId").asString()).isNotBlank();
+        deck.show(1);
+
+        // 알레르기를 등록하면 확인되지 않은 예약 카드를 바로 막고 새 카드로도 내지 않는다.
+        long version=db.queryForObject("SELECT revision FROM preference.onboarding WHERE user_id=?",Long.class,deck.user);
+        profiles.patch(deck.user,UUID.randomUUID(),version,new ProfilePatch("THREE_FOUR","WEEKLY_3_5",
+                new OnboardingRequest.Allergy(false,List.of("EGG"),List.of()),null));
+        assertThat(db.queryForList("SELECT DISTINCT slot_state FROM preference.swipe_slot WHERE session_id=? AND exposed_at IS NULL",
+                String.class,deck.session)).containsExactly("INVALIDATED");
+        assertThatThrownBy(() -> homeService.command(deck.user,"SCOPE",new HomeCommand.Scope(UUID.randomUUID().toString(),
+                null,null,null,null,mode,null,"CARD",null,null,null,null))).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void excludingIngredientKeepsUnverifiedCardsWithoutAllergy() throws Exception {
+        unverifiedAllergens();
+        sixProducts();
+        var deck=new Deck("POPULAR");
+        deck.show(0);
+        // 못 먹어요로 예약 카드를 다시 심사해도 알레르기가 없으면 미확인 상품을 남긴다.
+        deck.move(0,true);
+        assertThat(db.queryForList("""
+                SELECT product_id FROM preference.swipe_slot
+                 WHERE session_id=? AND exposed_at IS NULL AND slot_state<>'INVALIDATED' ORDER BY slot_no
+                """,String.class,deck.session)).containsExactly("2","4","6");
+    }
+
     @Test
     void readyCardsSurviveDisplayFailureAndSummaryWaitsForLastExposure() throws Exception {
         sixProducts();
@@ -734,6 +773,17 @@ class CatalogSyncPostgresTest {
         assertThat(swipe.eligible("001","d1",item,limited)).isTrue();
         item.putArray("ingredientIds").add("i");
         assertThat(swipe.eligible("001","d1",item,limited)).isFalse();
+    }
+
+    @Test
+    void requiresVerifiedAllergensOnlyForUsersWithAllergies() {
+        unverifiedAllergens();
+        assertThat(swipe.eligible("001","d1",item,new ProfileService.Safety(true,Set.of(),Set.of(),Set.of()))).isTrue();
+        assertThat(swipe.eligible("001","d1",item,new ProfileService.Safety(true,Set.of("EGG"),Set.of(),Set.of()))).isFalse();
+        // 알레르기 응답을 해석하지 못한 회원은 알레르기 없음으로 보지 않는다.
+        assertThat(swipe.eligible("001","d1",item,new ProfileService.Safety(false,Set.of(),Set.of(),Set.of()))).isFalse();
+        // 재료 제약은 알레르기 여부와 따로 본다.
+        assertThat(swipe.eligible("001","d1",item,new ProfileService.Safety(true,Set.of(),Set.of("i"),Set.of()))).isFalse();
     }
 
     @Test

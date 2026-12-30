@@ -27,7 +27,10 @@ from app.services.combination_editor import CombinationError
 from app.services.event_consumer import consume_catalog_events
 from app.services.event_publisher import publish_combination_outbox
 from app.services.event_runtime import EventRuntime
+from app.services.generation_download import start_download
 from app.services.generation_sources import recipe_inputs
+from app.services.ready_meals import CurrentProducts
+from app.services.withdrawal_consumer import consume_withdrawal_events
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
 log = logging.getLogger(__name__)
@@ -48,6 +51,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 f"Ingredient dictionary load failed at {dictionary_path()}: {error}. "
                 "Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT."
             ) from error
+        download_task = await start_download(settings)
         eureka = EurekaClient(settings)
         eureka.start()
         publisher_task = asyncio.create_task(
@@ -58,8 +62,17 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             if settings.should_start_event_consumer
             else None
         )
+        withdrawal_task = (
+            asyncio.create_task(
+                consume_withdrawal_events(settings), name="evt001-withdrawal-consumer"
+            )
+            if settings.should_start_withdrawal_consumer
+            else None
+        )
         app_instance.state.event_consumer_task = consumer_task
         app_instance.state.event_consumer_error = None
+        app_instance.state.withdrawal_consumer_task = withdrawal_task
+        app_instance.state.withdrawal_consumer_error = None
         observed_errors: set[int] = set()
 
         def _record_background_failure(task_name: str, exc: BaseException) -> None:
@@ -68,6 +81,8 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             observed_errors.add(id(exc))
             if task_name == "evt006-catalog-consumer":
                 app_instance.state.event_consumer_error = exc
+            elif task_name == "evt001-withdrawal-consumer":
+                app_instance.state.withdrawal_consumer_error = exc
             log.error(
                 "Background task %s terminated unexpectedly: %s",
                 task_name,
@@ -82,24 +97,27 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             if exc is not None:
                 _record_background_failure(task.get_name(), exc)
 
-        publisher_task.add_done_callback(_on_task_done)
-        if consumer_task is not None:
-            consumer_task.add_done_callback(_on_task_done)
+        background_tasks = [
+            task
+            for task in (download_task, publisher_task, consumer_task, withdrawal_task)
+            if task is not None
+        ]
+        for task in background_tasks:
+            task.add_done_callback(_on_task_done)
         try:
             yield
         finally:
-            publisher_task.cancel()
-            if consumer_task is not None:
-                consumer_task.cancel()
+            for task in background_tasks:
+                task.cancel()
             await eureka.stop()
-            tasks = [publisher_task] if consumer_task is None else [publisher_task, consumer_task]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for task, result in zip(tasks, results, strict=True):
+            results = await asyncio.gather(*background_tasks, return_exceptions=True)
+            for task, result in zip(background_tasks, results, strict=True):
                 if isinstance(result, BaseException) and not isinstance(
                     result, asyncio.CancelledError
                 ):
                     _record_background_failure(task.get_name(), result)
             app_instance.state.event_consumer_task = None
+            app_instance.state.withdrawal_consumer_task = None
             engine = getattr(app_instance.state, "engine", None)
             if engine is not None:
                 engine.dispose()
@@ -117,6 +135,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app.state.shopping_jobs = EventRuntime(
         lambda: recipe_inputs(app_settings or get_settings()),
         lambda: CardImages(app.state.settings or get_settings()),
+        lambda: CurrentProducts(app.state.settings or get_settings()),
     )
 
     @app.exception_handler(CombinationError)

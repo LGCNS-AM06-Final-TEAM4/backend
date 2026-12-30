@@ -307,3 +307,72 @@ async def test_sku_detail_404_second_item_does_not_inherit_first_item_category(
     assert result[1].soldOut is True
     assert result[1].saleStatus == "SOLD_OUT"
     assert result[1].categoryId == second_review_category
+
+
+@pytest.mark.asyncio
+async def test_catalog_current_preserves_and_normalizes_allergy_names_and_legacy_reviews(completed):
+    _, context, products = completed
+    reviews = [
+        {
+            "productId": products[0].productId,
+            "skuId": None,
+            "warnings": ["ALLERGY", "CANNOT_EAT", "ALLERGY"],
+            "allergyNames": ["땅콩", "우유", "땅콩"],
+            "allergyChecked": False,
+        },
+        # Legacy JSONB review without allergyNames key
+        {
+            "productId": products[1].productId,
+            "skuId": None,
+            "warnings": ["ALLERGY"],
+            "allergyChecked": False,
+        },
+        # Explicit None allergyNames and non-allergy warning
+        {
+            "productId": products[2].productId,
+            "skuId": None,
+            "warnings": ["CANNOT_EAT"],
+            "allergyNames": None,
+            "allergyChecked": True,
+        },
+    ]
+
+    def respond(request):
+        return httpx.Response(200, json=batch_payload(products))
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), base_url="http://catalog"
+    ) as client:
+        result = await CatalogProducts(client, "test-key").current(context, "user-1", reviews)
+
+    assert result[0].warnings == ["ALLERGY", "CANNOT_EAT"]
+    assert result[0].allergyNames == ["땅콩", "우유"]
+    assert result[1].warnings == ["ALLERGY"]
+    assert result[1].allergyNames == []
+    assert result[2].warnings == ["CANNOT_EAT"]
+    assert result[2].allergyNames == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_names", ["땅콩", [123], ["  "]])
+async def test_catalog_current_rejects_malformed_allergy_names(completed, bad_names):
+    _, context, products = completed
+    reviews = [
+        {
+            "productId": p.productId,
+            "skuId": None,
+            "warnings": ["ALLERGY"],
+            "allergyNames": bad_names,
+            "allergyChecked": False,
+        }
+        for p in products
+    ]
+
+    def respond(request):
+        return httpx.Response(200, json=batch_payload(products))
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond), base_url="http://catalog"
+    ) as client:
+        with pytest.raises(CombinationError, match="CURRENT_PRODUCT_UNAVAILABLE"):
+            await CatalogProducts(client, "test-key").current(context, "user-1", reviews)
