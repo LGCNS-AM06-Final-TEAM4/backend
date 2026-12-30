@@ -159,6 +159,7 @@ locals {
           svc == "catalog-service" ? local.catalog_search_env : {},
           svc == "community-service" ? local.photo_env : {},
           svc == "identity-service" ? local.profile_image_env : {},
+          svc == "preference-service" ? local.preference_home_env : {},
           lookup(var.service_extra_env, svc, {}), # 값이 정해지면 variables.tf에 적는다
         )
         secrets = concat(
@@ -340,6 +341,7 @@ resource "aws_ecs_task_definition" "service" {
     "combination-service" = one(aws_iam_role.combination_task[*].arn)
     "community-service"   = one(aws_iam_role.community_task[*].arn)
     "identity-service"    = one(aws_iam_role.identity_task[*].arn)
+    "preference-service"  = one(aws_iam_role.preference_task[*].arn)
   }, each.key, null)
 
   # 이미지를 GitHub의 x86 러너에서 만들고, 사용신청서 금액도 x86 Fargate 단가 기준
@@ -387,6 +389,7 @@ resource "aws_ecs_task_definition" "service" {
       },
       # 컨테이너가 둘인 태스크만 컨테이너별 cpu · memory를 적는다
       { for k, v in { cpu = lookup(local.container_cpu, name, null), memory = lookup(local.container_memory, name, null) } : k => v if v != null },
+      { for c, start in local.container_entry_point : "entryPoint" => start if c == name },
     )
   ])
 
