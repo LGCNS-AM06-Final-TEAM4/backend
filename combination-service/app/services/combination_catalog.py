@@ -26,6 +26,7 @@ class CombinationCandidate:
     name: str = ''
     allergen_codes: frozenset[str] | None = None  # None: the response had no allergen field
     ingredient_names: tuple[str, ...] = ()
+    attribute_values: frozenset[str] = frozenset()
 
 
 class CandidateProvider(Protocol):
@@ -108,6 +109,10 @@ def parse_cat_i02_response(http_status, body):
             allergen_codes=_allergen_codes(row.get('allergens')),
             ingredient_names=tuple(
                 i['name'] for i in row['ingredients'] if isinstance(i.get('name'), str)
+            ),
+            attribute_values=frozenset(
+                a['value'] for a in row.get('attributes') or ()
+                if isinstance(a, dict) and isinstance(a.get('value'), str)
             )))
     return tuple(result)
 

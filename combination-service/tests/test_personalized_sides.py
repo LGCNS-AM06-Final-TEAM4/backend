@@ -661,3 +661,22 @@ def test_evidence_words_need_their_own_context(matched, message):
     assert _problem(draft, row, payload)
     lead = "달콤한 걸 좋아하시는 회원님께 맞는 " if matched else "매콤하거나 기름진 메뉴에 곁들이기 좋은 "
     assert _problem(draft.model_copy(update={"reasonMessage": lead + "가상 생수예요."}), row, payload) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "labels"), [("가상 매운맛 과자", {}), ("가상 과자", {"hot": "매콤"})])
+async def test_no_spicy_snack_when_the_user_refuses_spicy_food(
+    prepared, preferences, generation, monkeypatch, name, labels,
+):
+    base = candidates_with_versions(generation)[0]
+    snack = base.model_copy(update={"product": base.product.model_copy(update={"name": name}),
+                                    "ingredientNames": [], "attributeLabels": labels})
+
+    async def pool(client, preference):
+        return [snack]
+
+    source = prepared()
+    monkeypatch.setattr(source, "pool", pool)
+    for excludes, count in (((), 1), (("매운 음식",), 0)):
+        result = await source.prepare(side_claim(excludes), {"items": []}, preferences)
+        assert len(result.selected) == count

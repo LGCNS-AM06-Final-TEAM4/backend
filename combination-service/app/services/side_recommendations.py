@@ -14,7 +14,7 @@ from pydantic import Field, ValidationError
 from app.core.config import Settings
 from app.schemas.combination_detail import DetailModel, SideReason
 from app.schemas.combination_generation import RecommendationProfile, SideCandidate
-from app.services.allergens import compact, product_has
+from app.services.allergens import compact, labelled_spicy, product_has
 from app.services.combination_editor import CombinationError
 from app.services.llm_client import OpenAILLMClient
 
@@ -156,7 +156,7 @@ def select_sides(candidates: list[SideCandidate], profile: RecommendationProfile
         if excluded & set(candidate.allergenCodes) or product_has(
             product.name, candidate.ingredientNames, {compact(t) for t in profile.exclusions},
             excluded, candidate.allergenCodes,
-        ):
+        ) or labelled_spicy(candidate.attributeLabels.values(), excluded):
             continue
         if re.search("논알콜|무알콜|알코올|맥주|와인|골라|택1|낱개|에너지|선물세트", text):
             continue
