@@ -146,20 +146,24 @@ public class ProfileService {
     }
 
     /**
-     * 화면은 적용판의 유효 ID를 보여 주므로 재매핑된 원본은 그 ID로 대조한다.
-     * 미해결 원본과 같은 ID를 다시 고르면 이름까지 같을 때만 재확인으로 보고, 이름이 다르면 원본을 남겨 둔다.
+     * 보내온 ID가 지금 화면에 보이는 ID와 같으면 바꾸지 않은 것으로 보고 원본을 그대로 둔다.
+     * 다시 고른 것과 그대로 보낸 것을 구분할 수 없어 미해결 원본도 확인된 것으로 처리하지 않는다.
+     * 미해결 원본과 ID는 같고 이름이 다르면 새로 고른 재료로 추가하고 원본도 남겨 둔다.
+     * 화면에 없는 ID만 선택지의 재료판에서 적용판으로 옮겨 대조한다.
      */
     private boolean retainIngredients(String user, List<Row> rows, List<OnboardingConstraint> additions) {
         boolean modified = false;
         String release = rows.isEmpty() ? null : rows.get(0).release();
-        var kept = new ArrayList<OnboardingConstraint>();
-        for (var row : rows) {
+        var direct = rows.stream().filter(row -> row.source().equals("DIRECT") && row.ingredient()).toList();
+        var kept = new ArrayList<>(additions.stream().filter(a -> direct.stream().anyMatch(row -> shown(row, a))).toList());
+        // 화면의 ID와 맞은 항목을 선택지의 ID로 다시 읽으면 다른 재료가 된다.
+        var others = additions.stream().filter(a -> a.type().equals("INGREDIENT") && !kept.contains(a)).toList();
+        for (var row : direct) {
+            if (kept.stream().anyMatch(a -> shown(row, a))) continue;
             var c = row.value();
-            if (!row.source().equals("DIRECT") || !row.ingredient()) continue;
             String effective = row.effective();
-            var same = additions.stream().filter(a -> a.type().equals("INGREDIENT") && (
-                    a.id().equals(c.id()) && Objects.equals(a.dictionary(), c.dictionary())
-                    || effective != null && effective.equals(effective(a, release)))).findFirst();
+            var same = others.stream().filter(a -> a.id().equals(c.id()) && Objects.equals(a.dictionary(), c.dictionary())
+                    || effective != null && effective.equals(effective(a, release))).findFirst();
             if (same.isPresent()) {
                 kept.add(same.get());
                 continue;
@@ -171,6 +175,13 @@ public class ProfileService {
         }
         additions.removeAll(kept);
         return modified;
+    }
+
+    private static boolean shown(Row row, OnboardingConstraint addition) {
+        if (!addition.type().equals("INGREDIENT")) return false;
+        String effective = row.effective();
+        return effective != null ? effective.equals(addition.id())
+                : addition.id().equals(row.value().id()) && addition.name().equals(row.value().name());
     }
 
     /** 재확인할 제약. 원본 ID와 이름, 자동으로 바꾸지 못한 이유를 담는다. */

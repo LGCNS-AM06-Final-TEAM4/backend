@@ -67,7 +67,7 @@
 | 방법 | 동작 |
 | --- | --- |
 | 같은 재료판의 대응표 보완 | 새 파일과 해시로 다시 시작하면 첫 동기화에서 미해결 사용자만 풀린다. 이미 옮긴 제약과 그 사용자의 버전은 그대로다 |
-| 프로필 수정(PREF-005) | 새 판의 선택지에서 다시 고르면 직접 등록 제약이 바뀐다 |
+| 프로필 수정(PREF-005) | 화면에 보이던 재료와 다른 재료를 고르면 직접 등록 제약이 바뀐다. 보이던 ID와 이름을 그대로 보내면 바꾸지 않은 것으로 보고 계속 멈춘다 |
 | 재확인 | `ProfileService.unresolved`, `reconfirm`. 스와이프 제약도 된다. **공개 API는 승인 전이라 내부 코드만 있다** |
 | Reset | 스와이프 제약이 없어진다. 직접 등록 제약은 남는다 |
 
@@ -81,7 +81,9 @@
 파일을 빼거나 이전 파일로 되돌려도 이미 옮긴 결과는 남는다. 다음 전환용 파일로 바꾸면 지금 판의 미해결은 더 풀리지 않으므로 보완을 먼저 끝낸다. 읽을 수 없는 파일이 설정된 채 추천판이 철회되면 새 추천판도 적용되지 않으니 바로 파일을 고치거나 설정을 비운다.
 
 - d1→d2에서 풀리지 않은 제약은 d2→d3 대응표로 풀리지 않는다. d2에서 정한 재료가 없기 때문이다. d1→d3 대응표나 재확인이 필요하다.
-- 보완한 대응표의 결과가 이미 적용한 결과와 다르면 덮어쓰지 않고 `EVIDENCE_CONFLICT`로 멈춘다. 파일 설정을 빼도 멈춘 상태가 유지된다.
+- 보완한 대응표의 결과가 이미 적용한 결과와 다르면 덮어쓰지 않고 `EVIDENCE_CONFLICT`로 멈춘다. 파일 설정을 빼거나 다음 판의 대응표로 바꿔도 멈춘 상태가 유지된다.
+- 이미 적용한 결과가 부정돼 멈춘 제약(`EVIDENCE_CONFLICT`, 나중에 `SPLIT`으로 바뀐 경우 등)은 같은 두 판의 대응표로 다시 판정해 결과가 맞거나, 등록 당시 재료판으로 돌아갈 때만 풀린다.
+- 프로필 수정에서 보내온 ID가 조회 화면에 보이는 ID와 같으면 원본을 바꾸지 않는다. 선택지가 이전 판이어도 그 ID를 다른 재료로 옮겨 읽지 않는다. 나뉜 재료의 ID와 이름이 그대로면 사용자가 다시 골라도 구분할 수 없으므로 재확인 API나 대응표 보완이 있어야 풀린다.
 - 이전 재료판으로 돌아가면 원래 쓰던 ID로 복원한다. 병합된 재료도 다시 나뉜다. 새 판에서 등록한 제약은 역방향 대응표를 따로 승인받아야 옮긴다.
 
 ### 승인이 필요한 공개 API 제안 (미구현)
@@ -156,10 +158,14 @@ Java 17, PostgreSQL 18(Testcontainers), `./gradlew build --max-workers=2`
 | 철회와 재적용 | `revokedReleaseStopsSupplyAndReturnsWithTheSameResult` |
 | d1→d2→d3 | `unresolvedAtSecondReleaseIsNotSolvedByTheNextMapping` |
 | 같은 판 보완, 충돌, 이전 판 복구 | `supplementedMapping…`, `conflictingRevision…`, `rollbackRestoresOldIds…` |
+| 부정된 결과를 다음 대응표나 복구 중 충돌 뒤에 다시 쓰지 않음 | `stoppedConstraint…`, `conflictFoundWhileRollingBack…` |
+| 조회한 목록을 그대로 저장(나뉜 재료, 이전 판 선택지) | `savingTheShownList…` |
 | 재확인, 프로필 저장, 온보딩, 늦은 등록, 스와이프 | `patchAndReconfirm…`, `savingTheShownProfile…`, `onboardingRecords…`, `lateRegistration…`, `swipeExclusion…` |
 | 카드 폐기와 체크포인트 보존 | `switchDiscardsPreparedCardsButKeepsExposureAndBehaviour` |
 | 탈퇴·Reset 제외, 등록·수정·Reset·탈퇴와 동시 전환 | `withdrawnUsers…`, `switchWaitsForRegistration…`, `profileResetWithdrawalAndSwitch…` |
 
 같은 판 대응표 대조를 보완한 뒤 취향서비스 `build`를 다시 실행해 329건이 모두 통과했다. 다른 모듈은 다시 실행하지 않았다.
 
-보완 전 2026-12-30 전체 결과(Java XML 기준): 취향서비스 323건, 상품서비스 235건 모두 통과했고 두 모듈의 `build`가 성공했다. **전체 `build`는 실패했다.** 10개 Java 모듈 1,347건 중 이 작업에서 바꾸지 않은 회원서비스의 `WithdrawalResultTest` 6건이 실패했고 오류와 생략은 없다. 같은 테스트를 단독 실행하면 통과하기도 하고 실패하기도 한다. 테스트가 DB 컨테이너 시각으로 재시도 시각을 정하고 서비스는 호스트 시각으로 비교해서, 두 시계의 차이가 원인으로 보인다. 확정한 원인은 아니다.
+리뷰에서 재현한 세 경우(나뉜 재료의 저장, 부정된 결과의 재사용, 이전 판 선택지)를 고친 뒤 취향서비스 `build`를 다시 실행해 335건이 실패와 생략 없이 통과했다. 새 테스트 5건은 고치기 전 코드에서 실패한다.
+
+보완 전 2026-12-30 전체 결과(Java XML 기준): 취향서비스 323건, 상품서비스 235건 모두 통과했고 두 모듈의 `build`가 성공했다. **전체 `build`는 실패했다.** 10개 Java 모듈 1,347건 중 이 작업에서 바꾸지 않은 회원서비스의 `WithdrawalResultTest` 6건이 실패했고 오류와 생략은 없다. 같은 테스트를 단독 실행하면 통과하기도 하고 실패하기도 한다. 테스트가 DB 컨테이너 시각으로 재시도 시각을 정하고 서비스는 호스트 시각으로 비교해서, 두 시계의 차이가 원인이다. 이후 두 시계가 1초 안팎으로 어긋나는 것을 재고, 테스트의 재시도 시각을 5초 앞당기면 통과하는 것을 확인했다.

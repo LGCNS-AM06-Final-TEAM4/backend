@@ -781,6 +781,89 @@ class IngredientRemapPostgresTest {
         assertServed(old, "MA", "MB");
     }
 
+    /** 이미 옮긴 결과를 부정하는 보완표. 결과가 달라진 것과 나뉜 것 모두 앞의 결과를 다시 쓰면 안 된다. */
+    private ObjectNode contradicting(String reason) {
+        var root = standard();
+        var entry = (ObjectNode) root.at("/entries/1");
+        if ("SPLIT".equals(reason)) entry.put("relation", "SPLIT").putArray("targetIds").add("S1").add("S2");
+        else entry.putArray("targetIds").add("MISS");
+        return root;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"EVIDENCE_CONFLICT", "SPLIT"})
+    void stoppedConstraintIsNotSolvedByTheNextMapping(String reason) throws Exception {
+        apply("rec-a", D1, "OLD");
+        String user = user(), moved = user();
+        register(user, "DIRECT", D1, "OLD");
+        register(moved, "DIRECT", D1, "KEEP");
+        use(standard(), null);
+        apply("rec-b", D2, "NEW");
+        use(contradicting(reason), null);
+        apply("rec-b", D2, "NEW");
+        assertThat(reason(user)).isEqualTo(reason);
+
+        var next = mapping(D2, IDS2, D3, List.of("LAST", "KEEP"));
+        entry(next, "SAME_MEANING", "NEW", "LAST");
+        entry(next, "SAME_MEANING", "KEEP", "KEEP");
+        use(next, null);
+        apply("rec-b", D2, "NEW");
+        assertBlocked(user);
+        apply("rec-c", D3, "LAST");
+        assertBlocked(user);
+        assertThat(reason(user)).isEqualTo(reason);
+        assertServed(moved, "KEEP");
+        apply("rec-d", D2, "NEW");
+        assertBlocked(user);
+
+        // 멈춘 판의 대응표로 다시 판정해 앞의 결과와 맞을 때만 풀린다.
+        use(standard(), null);
+        apply("rec-d", D2, "NEW");
+        assertServed(user, "NEW");
+    }
+
+    @Test
+    void stoppedConstraintReturnsToTheRegisteredRelease() throws Exception {
+        apply("rec-a", D1, "OLD");
+        String user = user();
+        register(user, "DIRECT", D1, "OLD");
+        use(standard(), null);
+        apply("rec-b", D2, "NEW");
+        use(contradicting("EVIDENCE_CONFLICT"), null);
+        apply("rec-b", D2, "NEW");
+        assertBlocked(user);
+        apply("rec-c", D1, "OLD");
+        assertServed(user, "OLD");
+    }
+
+    @Test
+    void conflictFoundWhileRollingBackIsNotForgotten() throws Exception {
+        apply("rec-a", D1, "OLD");
+        String user = user();
+        register(user, "DIRECT", D1, "OLD");
+        use(standard(), null);
+        apply("rec-b", D2, "NEW");
+        var ids3 = List.of("LAST", "OTHER");
+        var next = mapping(D2, IDS2, D3, ids3);
+        entry(next, "SAME_MEANING", "NEW", "LAST");
+        use(next, null);
+        apply("rec-c", D3, "LAST");
+        assertServed(user, "LAST");
+
+        var changed = mapping(D2, IDS2, D3, ids3);
+        entry(changed, "SAME_MEANING", "NEW", "OTHER");
+        use(changed, null);
+        apply("rec-d", D2, "NEW");
+        assertBlocked(user);
+        assertThat(reason(user)).isEqualTo("EVIDENCE_CONFLICT");
+        use(null, null);
+        apply("rec-e", D3, "LAST");
+        assertBlocked(user);
+        use(next, null);
+        apply("rec-e", D3, "LAST");
+        assertServed(user, "LAST");
+    }
+
     // ---- 재확인과 등록 ----
 
     @Test
@@ -825,6 +908,64 @@ class IngredientRemapPostgresTest {
         profile.patch(user, UUID.randomUUID(), 1, new ProfilePatch("TWO", null, null, List.of("NEW")));
         assertThat(originals()).isEqualTo(before);
         assertThat(version(user)).isEqualTo(version);
+    }
+
+    @Test
+    void savingTheShownListDoesNotConfirmASplitIngredient() throws Exception {
+        apply("rec-a", D1, "OLD");
+        String same = user(), renamed = user();
+        db.update("UPDATE preference.user_constraint SET display_name='유지' WHERE constraint_id=?",
+                register(same, "DIRECT", D1, "KEEP"));
+        register(renamed, "DIRECT", D1, "KEEP");
+        var root = mapping(D1, IDS1, D2, IDS2);
+        entry(root, "SPLIT", "KEEP", "KEEP", "S2");
+        use(root, null);
+        apply("rec-b", D2, "S2");
+        ReflectionTestUtils.setField(options, "ingredientRelease", D2);
+        var before = originals();
+
+        // 가족 수만 바꾸면서 조회한 목록을 그대로 보낸다. 다시 고른 것과 구분할 수 없으므로 확인으로 보지 않는다.
+        var shown = profile.get(same).body().cannotEatIngredients().stream().map(i -> i.semanticId()).toList();
+        assertThat(shown).containsExactly("KEEP");
+        profile.patch(same, UUID.randomUUID(), 1, new ProfilePatch("TWO", null, null, shown));
+        assertThat(originals()).isEqualTo(before);
+        assertBlocked(same);
+        assertThat(reason(same)).isEqualTo("SPLIT");
+
+        // 이름이 다르면 새로 고른 재료다. 추가하되 확인하지 못한 원본도 남긴다.
+        profile.patch(renamed, UUID.randomUUID(), 1, new ProfilePatch(null, null, null, List.of("KEEP")));
+        assertThat(safety(renamed).ingredients()).containsExactly("KEEP");
+        assertBlocked(renamed);
+
+        // 다른 재료로 다시 고르면 바뀐다.
+        profile.patch(same, UUID.randomUUID(), 2, new ProfilePatch(null, null, null, List.of("S1")));
+        assertServed(same, "S1");
+    }
+
+    @Test
+    void savingTheShownListWithOlderOptionsKeepsTheSameIngredient() throws Exception {
+        apply("rec-a", D1, "OLD");
+        String user = user(), both = user();
+        register(user, "DIRECT", D1, "OLD");
+        register(both, "DIRECT", D1, "OLD");
+        register(both, "DIRECT", D1, "NEW");
+        // 선택지는 D1에 남아 있다. D1의 NEW는 D2에서 M이고, 화면의 NEW는 D1의 OLD다.
+        var root = mapping(D1, List.of("OLD", "NEW"), D2, List.of("NEW", "M"));
+        entry(root, "SAME_MEANING", "OLD", "NEW");
+        entry(root, "SAME_MEANING", "NEW", "M");
+        use(root, null);
+        apply("rec-b", D2, "NEW");
+        var before = originals();
+        assertThat(profile.get(user).body().cannotEatIngredients()).extracting(i -> i.semanticId()).containsExactly("NEW");
+
+        profile.patch(user, UUID.randomUUID(), 1, new ProfilePatch("TWO", null, null, List.of("NEW")));
+        assertThat(originals()).isEqualTo(before);
+        assertServed(user, "NEW");
+
+        // 화면에서 M만 뺐다. 같은 요청의 NEW를 M으로 읽어 남기지 않는다.
+        assertThat(safety(both).ingredients()).containsExactly("M", "NEW");
+        profile.patch(both, UUID.randomUUID(), 1, new ProfilePatch(null, null, null, List.of("NEW")));
+        assertServed(both, "NEW");
     }
 
     @Test

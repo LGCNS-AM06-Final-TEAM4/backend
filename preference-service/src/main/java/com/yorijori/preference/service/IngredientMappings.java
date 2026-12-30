@@ -7,6 +7,7 @@ import com.yorijori.preference.ingredient.IngredientMapping;
 import com.yorijori.preference.ingredient.IngredientMapping.Applied;
 import com.yorijori.preference.ingredient.IngredientMapping.Constraint;
 import com.yorijori.preference.ingredient.IngredientMapping.Outcome;
+import com.yorijori.preference.ingredient.IngredientMapping.Reason;
 import com.yorijori.preference.ingredient.IngredientMapping.Ref;
 import com.yorijori.preference.ingredient.IngredientMapping.State;
 import com.yorijori.preference.ingredient.IngredientMapping.UserResult;
@@ -115,26 +116,41 @@ class IngredientMappings {
             linked.forEach(row -> result.put(row.key(), withoutMapping(row, target)));
             return result;
         }
+        var judgeable = linked.stream().filter(row -> !stopped(row, target)).toList();
+        linked.stream().filter(row -> stopped(row, target))
+                .forEach(row -> result.put(row.key(), new Verdict(null, row.blocked(), false)));
         try {
-            var constraints = linked.stream().map(row -> new Constraint(row.key(),
+            var constraints = judgeable.stream().map(row -> new Constraint(row.key(),
                     row.action() == null ? State.DIRECT : State.valueOf(row.action()), original(row), row.applied())).toList();
             UserResult judged = ahead ? forward.judge(constraints) : forward.rollback(constraints, reverse);
-            for (int i = 0; i < linked.size(); i++) {
-                var row = linked.get(i);
+            for (int i = 0; i < judgeable.size(); i++) {
+                var row = judgeable.get(i);
                 var decision = judged.decisions().get(i);
                 boolean unresolved = decision.outcome() == Outcome.UNRESOLVED;
                 String reason = unresolved ? decision.reason().name() : null;
-                boolean write = unresolved ? row.appliedTo(target) && !reason.equals(row.blocked())
+                // 이전 판으로 돌아가다 찾은 충돌도 남겨야 다른 대응표로 바꿨을 때 앞의 결과를 다시 쓰지 않는다.
+                boolean write = unresolved ? (row.appliedTo(target) || decision.reason() == Reason.EVIDENCE_CONFLICT)
+                        && !reason.equals(row.blocked())
                         : decision.outcome() == Outcome.APPLY || row.blocked() != null;
                 result.put(row.key(), new Verdict(decision.applied(), reason, write));
             }
         } catch (RuntimeException e) {
             // 한 사용자의 데이터 이상이 다른 사용자의 전환을 막지 않게 한다. 예외 메시지에는 입력값이 있을 수 있다.
             log.warn("재료 제약 판정 실패 ({})", e.getClass().getSimpleName());
-            linked.forEach(row -> result.put(row.key(), new Verdict(null, FAILED,
+            judgeable.forEach(row -> result.put(row.key(), new Verdict(null, FAILED,
                     row.appliedTo(target) && !FAILED.equals(row.blocked()))));
         }
         return result;
+    }
+
+    /**
+     * 적용 결과가 부정돼 멈춘 제약은 그 결과를 다음 판정의 근거로 쓸 수 없다.
+     * 같은 두 판의 대응표로 다시 판정하거나 등록 당시 판으로 돌아갈 때만 풀 수 있다.
+     */
+    private boolean stopped(Row row, String target) {
+        if (row.blocked() == null || target.equals(row.value().dictionary())) return false;
+        return !forward.targetRelease().equals(row.applied().target().releaseVersion())
+                || !forward.sourceRelease().equals(row.applied().source().releaseVersion());
     }
 
     private static Ref original(Row row) {
