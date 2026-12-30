@@ -41,7 +41,7 @@
 | Payload 필드 | `requestId`, `serviceName`, `status` (`DONE`\|`FAILED`), `errorCode` (`null` 또는 `[A-Za-z0-9_.-]{1,100}`), `processedAt` (UTC `Z`) | 정확히 5필드 일치 (`errorCode`: `None` \| `DATA_INTEGRITY_ERROR` \| `WITHDRAWAL_PROCESS_FAILED`) |
 | Tx-1 (차단 영속화) | 삭제 전 `withdrawn_user(status='BLOCKED')` 먼저 커밋하여 후속/동시 접근 즉시 차단 | `_block_user()`에서 배타 락 획득 후 `BLOCKED` 선커밋 |
 | Tx-2 (삭제 + `DONE` + `EVT-007`) | 10개 테이블 삭제 + `withdrawn_user='DONE'` + `inbox_event` + `EVT-007(DONE, rev=2)` 단일 트랜잭션 커밋 | `_cleanup_and_complete()`에서 원자 커밋 |
-| Tx-2 인프라 장애 | `BLOCKED` 유지, `FAILED` 미발행, `inbox_event` 미기록, 소비기 pending 무한 재시도 후 복구 | `is_outage_error()`(`OperationalError`, `RedisError`, SQLSTATE `08/40/53/57/58/55P03`) 예외 전파 |
+| Tx-2 인프라 장애 | `BLOCKED` 유지, `FAILED` 미발행, `inbox_event` 미기록, 소비기 pending 무한 재시도 후 복구 | `is_outage_error()`(`OperationalError`, `RedisError`, SQLSTATE `08/40/53/57/58/55P03`) 예외 전파; 소비기 `_record_failure_attempt()`는 비장애 실패만 `in_memory`로 집계해 장애 누적 `XPENDING times_delivered`로 인한 조기 `:dead` 격리 방지 |
 | Tx-2 비장애 처리 실패 (Tx-3) | Tx-2 전체 롤백, `BLOCKED` 유지한 채 `status='FAILED'` + `EVT-007(FAILED, rev=1, errorCode)` 기록, `inbox_event` 미기록 → `identity` 재시도 시 동일 `eventId`로 `DONE` 완료 | `_record_failure()` (`DATA_INTEGRITY_ERROR` / `WITHDRAWAL_PROCESS_FAILED`), `DONE`은 절대 `FAILED`로 되돌리지 않음 |
 | 이미 `DONE` 재수신 멱등성 | 재삭제 없음, `completed_at` 유지, 기존 `EVT-007(DONE)` outbox 행을 동일 `event_id`로 `requeueLatest` (`published_at=NULL, attempt_count=0`) | `requeue_latest_outbox()`로 중복 outbox 행 생성 없이 동일 `event_id` 재전송 |
 
@@ -110,6 +110,7 @@
 | `tests/test_generation_postgres.py` | PASS (`41 passed`, 0 skipped) | `013`+`014` 포함 PG 18.7 동시성·락 회귀 확인 |
 | **합계** | **166 passed, 0 failed, 0 skipped** | 전수 통과 |
 | 임시 컨테이너 및 Docker 정리 | PASS | `evt001-pg-tmp`, `evt001-valkey-tmp` 삭제(`leftover_evt001_containers=[]`), `docker desktop stop` 정상 종료 (`rc=0`) |
+| PR #376 리뷰 수정 대상 검증 (Docker 미기동) | PASS (`63 passed, 9 skipped`) | `ruff check` 0건, `git diff --check` 0건, `test_evt001_user_withdrawal.py`(35 passed, 5 skipped) + `test_evt006_product_snapshot.py`(28 passed, 4 skipped) — 장애 6회 후 비장애 오류 1회 미격리·복구 및 5회 지속 실패 `:dead` 격리 회귀 통과 |
 
 ---
 

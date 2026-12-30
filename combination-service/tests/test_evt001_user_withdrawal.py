@@ -1197,7 +1197,7 @@ async def test_consumer_xpending_does_not_double_count_deliveries(sqlite_session
     _, sessions = sqlite_sessions
     handler = UserWithdrawnHandler(sessions)
     redis = AsyncMock()
-    redis.xpending_range.return_value = [{"times_delivered": 4}]
+    redis.xpending_range.return_value = [{"times_delivered": 10}]
 
     def raise_unexpected(_envelope):
         raise RuntimeError("transient bug")
@@ -1206,19 +1206,110 @@ async def test_consumer_xpending_does_not_double_count_deliveries(sqlite_session
     consumer = UserWithdrawnStreamConsumer(redis, handler, max_attempts=5)
     fields = make_evt001_fields()
 
-    # 4th delivery on restart must stay 4 (< 5), NOT inflated to 5.
-    can_continue = await consumer._process_message("30-0", fields)
-    assert can_continue is False
-    assert consumer._attempts["30-0"] == 4
-    assert redis.xadd.await_count == 0
-    assert redis.xack.await_count == 0
+    # In-memory failure counting ignores Redis XPENDING times_delivered:
+    # attempts 1..4 stay pending without dead-lettering, and attempt 5 dead-letters + ACKs.
+    for expected in range(1, 5):
+        can_continue = await consumer._process_message("30-0", fields)
+        assert can_continue is False
+        assert consumer._attempts["30-0"] == expected
+        assert redis.xadd.await_count == 0
+        assert redis.xack.await_count == 0
 
-    # 5th delivery hits max_attempts=5 -> dead-letter + ACK.
-    redis.xpending_range.return_value = [{"times_delivered": 5}]
     can_continue = await consumer._process_message("30-0", fields)
     assert can_continue is True
     assert redis.xadd.await_count == 1
     assert redis.xack.await_count == 1
+    redis.xpending_range.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_consumer_outages_then_single_non_outage_error_recovers_done_and_evt007(
+    sqlite_sessions,
+) -> None:
+    """Outage retries (6x) + 1 non-outage error must NOT dead-letter; recovery completes DONE+EVT-007."""
+    _, sessions = sqlite_sessions
+    with sessions() as db:
+        ids = seed_user_universe(db, "user-outage-mix", "om1")
+        db.commit()
+
+    real_handler = UserWithdrawnHandler(sessions)
+    redis = AsyncMock()
+    redis.xpending_range.return_value = [{"times_delivered": 7}]
+
+    stage = {"mode": "outage"}
+
+    class FlakyWithdrawalHandler:
+        expected_event_type = EVENT_TYPE
+
+        def handle_envelope(self, envelope):
+            if stage["mode"] == "outage":
+                raise OperationalError("SELECT 1", {}, Exception("db unreachable"))
+            if stage["mode"] == "non_outage":
+                raise RuntimeError("transient app failure")
+            return real_handler.handle_envelope(envelope)
+
+    consumer = UserWithdrawnStreamConsumer(
+        redis,
+        FlakyWithdrawalHandler(),  # type: ignore[arg-type]
+        max_attempts=5,
+    )
+    event_id = "evt-outage-mix-1"
+    request_id = "req-outage-mix-1"
+    fields = make_evt001_fields(
+        event_id=event_id,
+        request_id=request_id,
+        user_id="user-outage-mix",
+    )
+
+    # 1. Six consecutive infrastructure outages (> max_attempts=5) do not increment attempts.
+    for _ in range(6):
+        with pytest.raises(OperationalError):
+            await consumer._process_message("40-0", fields)
+    assert consumer._attempts == {}
+    assert redis.xadd.await_count == 0
+    assert redis.xack.await_count == 0
+
+    # 2. A single non-outage error afterwards counts as 1/5 (NOT dead-lettered despite 6 outages).
+    stage["mode"] = "non_outage"
+    assert await consumer._process_message("40-0", fields) is False
+    assert consumer._attempts["40-0"] == 1
+    assert redis.xadd.await_count == 0
+    assert redis.xack.await_count == 0
+
+    # 3. Recovery completes cleanup, marks DONE, writes EVT-007 outbox, and ACKs.
+    stage["mode"] = "ok"
+    assert await consumer._process_message("40-0", fields) is True
+    assert redis.xadd.await_count == 0
+    redis.xack.assert_awaited_once_with("identity-events", "combination-service", "40-0")
+    with sessions() as db:
+        assert all(v == 0 for v in count_user_rows(db, "user-outage-mix", ids).values())
+        assert db.get(WithdrawnUser, "user-outage-mix").status == RESULT_STATUS_DONE
+        assert db.get(InboxEvent, (CONSUMER_NAME, event_id)) is not None
+        evt007 = db.scalars(
+            select(CombinationOutbox).where(
+                CombinationOutbox.event_type == RESULT_EVENT_TYPE,
+                CombinationOutbox.aggregate_id == request_id,
+            )
+        ).one()
+        assert evt007.payload["status"] == RESULT_STATUS_DONE
+
+    # 4. A persistently failing non-outage event still dead-letters on max_attempts (5th failure).
+    redis.reset_mock()
+    stage["mode"] = "non_outage"
+    bad_fields = make_evt001_fields(
+        event_id="evt-persist-fail",
+        request_id="req-persist-fail",
+        user_id="user-persist-fail",
+    )
+    for expected in range(1, 5):
+        assert await consumer._process_message("41-0", bad_fields) is False
+        assert consumer._attempts["41-0"] == expected
+        assert redis.xadd.await_count == 0
+        assert redis.xack.await_count == 0
+    assert await consumer._process_message("41-0", bad_fields) is True
+    assert redis.xadd.await_count == 1
+    redis.xack.assert_awaited_once_with("identity-events", "combination-service", "41-0")
+    redis.xpending_range.assert_not_awaited()
 
 
 @pytest.mark.asyncio
