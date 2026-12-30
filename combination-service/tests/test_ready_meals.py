@@ -53,6 +53,27 @@ MEALS = [
     meal(14, "[시험] 초코스틱 만들기세트", "SWEET", autoPick=False, contains=["MILK"]),
     meal(15, "[시험] 쌀 가래떡 500g", "SWEET", autoPick=False),
 ]
+# Only for the tests that name them, so that the choices above stay easy to read.
+MORE = [
+    meal(21, "[시험] 등심 탕수육", contains=["PORK"]),
+    meal(22, "[시험] 막걸리 보쌈", contains=["PORK"]),
+    meal(23, "[시험] LA 양념 갈비 500g", autoPick=False, contains=["BEEF"]),
+    meal(24, "[시험] 모듬 소시지 410g", "SIDE", autoPick=False, contains=["PORK"]),
+    meal(25, "[시험] 새우 소금구이 500g", autoPick=False, contains=["SHRIMP"]),
+    meal(26, "[시험] 모듬 꼬치", autoPick=False, contains=["CHICKEN"]),
+    meal(27, "[시험] 애호박 감자채전", "SIDE", contains=["WHEAT"]),
+    meal(28, "[시험] 쇠고기 야채죽", "SOUP", contains=["BEEF"]),
+    meal(29, "[시험] 큐브스테이크", contains=["BEEF"]),
+    meal(30, "[시험] 매콤 떡볶이", "SNACK", contains=["WHEAT"]),
+    meal(31, "[시험] 곤약 떡볶이", "SNACK", contains=["WHEAT"]),
+    meal(32, "[시험] 당근케이크믹스 380g", "SWEET", autoPick=False, contains=["WHEAT"]),
+    meal(33, "[시험] 핫케이크믹스 1kg", "SWEET", autoPick=False, contains=["WHEAT"]),
+    meal(34, "[시험] 크리스마스 쿠키 만들기 세트", "SWEET", autoPick=False, contains=["WHEAT"]),
+    meal(35, "[시험] 토이쿠키 만들기", "SWEET", autoPick=False, contains=["WHEAT"]),
+    meal(36, "[시험] 버터 쿠키", "SWEET", autoPick=False, contains=["WHEAT"]),
+    meal(37, "[시험] 호박찰떡", "SWEET", autoPick=False),
+    meal(38, "[시험] 식물성 두부텐더", "SIDE", autoPick=False),
+]
 PRICES = {row["productId"]: 10000 for row in MEALS} | {"9003": 4000}
 
 
@@ -201,6 +222,53 @@ def test_a_vegan_only_gets_products_that_say_so():
 
 def ready_of(meals):
     return GenerationData(Source.model_validate(source() | {"readyMeals": meals})).ready
+
+
+def lists_of(said="", **conditions):
+    """The meals in order, before Catalog is asked."""
+    lists, _ = ready_of(MEALS + MORE)._lists(asked(**conditions), None, said)
+    return [[row.dish for row in rows] for rows in lists]
+
+
+@pytest.mark.parametrize(("dish", "found"), [
+    ("수육", ["막걸리 보쌈"]),  # Never 탕수육.
+    ("감자전", ["애호박 감자채전"]),
+    ("소고기죽", ["쇠고기 야채죽"]),
+    ("빼빼로", ["초코스틱 만들기"]),
+    ("호박 디저트", ["호박찰떡"]),
+    ("스테이크", ["큐브스테이크", "함박스테이크"]),
+    ("고기구이", ["LA 양념 갈비", "모듬 소시지", "모듬 꼬치"]),
+    ("바베큐", ["LA 양념 갈비", "모듬 소시지", "새우 소금구이", "모듬 꼬치"]),
+    ("연어 포케", []),
+])
+def test_a_dish_is_found_by_the_name_it_is_sold_under(dish, found):
+    assert lists_of(dishes=[dish]) == [found]
+
+
+def test_who_bakes_gets_something_to_bake():
+    cake = {"situation": "생일 홈베이킹", "dishes": ["케이크"]}
+    assert lists_of("케이크를 만들고 싶어", **cake) == [["당근케이크믹스", "생크림 케이크"]]
+    cookies = lists_of("쿠키 구울래", situation="생일 홈베이킹", dishes=["쿠키"])[0]
+    assert cookies == ["토이쿠키", "버터 쿠키"]
+    cookies = lists_of("쿠키 구울래", situation="크리스마스 홈베이킹", dishes=["쿠키"])[0]
+    assert cookies[:2] == ["크리스마스 쿠키 만들기", "토이쿠키"]
+    assert lists_of(dishes=["쿠키"])[0][-1] == "버터 쿠키"
+    assert lists_of("구워 줄래", situation="생일 홈베이킹")[0][:2] == ["당근케이크믹스", "토이쿠키"]
+
+
+def test_year_end_snacks_leave_out_dried_raw_fish_when_told_so():
+    year_end = find_situation("연말 모임")
+    assert ("과메기초무침",) in year_end.menus_for("PREPARED", "해넘이 안주")
+    assert ("과메기초무침",) not in year_end.menus_for("PREPARED", "해넘이 안주, 날생선은 빼줘")
+
+
+def test_low_calorie_products_come_first_when_asked_for():
+    assert lists_of(dishes=["떡볶이"])[0][0] == "매콤 떡볶이"
+    assert lists_of("칼로리 낮은 떡볶이", dishes=["떡볶이"])[0][0] == "곤약 떡볶이"
+
+
+def test_a_vegan_is_also_offered_side_dishes():
+    assert lists_of(situation="일상 식사", excludes=["비건"]) == [["식물성 콩 볶음밥", "식물성 두부텐더"]]
 
 
 def test_a_label_about_the_factory_only_does_not_clear_other_foods():

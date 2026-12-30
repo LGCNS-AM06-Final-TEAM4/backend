@@ -32,7 +32,15 @@ from app.services.combination_catalog import (
     parse_product_batch,
 )
 from app.services.quantity_policy import CORE, one_unit_allowed
-from app.services.situations import CAMPAIGN_FITS, DISH_GROUPS, DISH_KINDS, find_situation
+from app.services.situations import (
+    BAKING,
+    CAKE,
+    CAMPAIGN_FITS,
+    DISH_GROUPS,
+    DISH_KINDS,
+    READY_GROUPS,
+    find_situation,
+)
 
 # Kinds in the order a request without a situation of its own is offered them.
 KINDS = {
@@ -48,6 +56,35 @@ PLANT_MEAL = re.compile("비건|식물성|채식")
 USUALLY_SPICY = re.compile(
     r"닭발|아[귀구]찜|똠얌|비빔국수|해장국|감자탕|(?:낙지|오징어|[주쭈]꾸미|순대|곱창|막창)볶음"
 )
+# Products that say the dish in other words, as endings of their names and best first.
+OTHER_NAMES = {
+    "짜장면": ("짜장면", "자장면"),
+    "수육": ("수육", "보쌈"),
+    "삼겹살": ("삼겹살", "통삼겹"),
+    "비빔국수": ("비빔국수", "비빔막국수", "비빔면"),
+    "장어구이": ("장어구이", "양념장어", "민물장어"),
+    "장어": ("장어구이", "양념장어", "민물장어"),
+    "냉이된장국": ("냉이된장국", "냉이된장찌개"),
+    "빼빼로": ("초코스틱", "초코스틱만들기"),
+}
+# "감자전" is also "감자채전", and "소고기죽" is also "소고기야채죽".
+FOOD_AND_KIND = re.compile(r"(..+)(죽|전|밥|국|탕|찌개|구이)")
+SWEETS_OF = re.compile(r"(.+)(?:디저트|간식)")
+# Another dish that ends the same.
+NOT_THIS = {"수육": re.compile("탕수육")}
+# Offered after the plain ones when the dish or the situation only says how the name ends.
+UNUSUAL = {
+    "스테이크": re.compile("함박"),
+    "불고기": re.compile("오삼|오리|돼지"),
+    "갈비찜": re.compile("매운|치즈"),
+    "잡채": re.compile("어묵|중화풍|매콤|떡잡채"),
+    "짬뽕": re.compile("크림"),
+}
+# To bake at home rather than to eat as it is.
+DIY = re.compile("만들기|생지|믹스")
+PANCAKE_MIX = re.compile("핫케[이익]|팬케[이익]|와플|호떡")
+WANTS_LIGHT = re.compile(r"칼로리|다이어트|저당|혈당|설탕")
+LIGHT = re.compile(r"곤약|저당|저칼로리|라이틀리|무가당|무설탕|설탕을넣지않은|\d+kcal", re.IGNORECASE)
 AMOUNT_ON = re.compile(
     r"\s*(?<![\d.+])\d+(?:\.\d+)?\s*(?:kg|g|ml|l|인분|인|종|개입|개|입|팩|봉지|봉|세트|포|구|매)(?:(?=x\d)|(?![가-힣a-z])).*$",
     re.IGNORECASE,
@@ -104,7 +141,9 @@ class ReadyMeals:
     def __init__(self, rows, catalog_version, policy):
         self.catalog_version, self.policy = catalog_version, policy
         self.by_id = {row.productId: row for row in rows if one_unit_allowed(policy, [CORE])}
-        self.dishes = {key: compact(row.dish) for key, row in self.by_id.items()}
+        self.dishes = {
+            key: compact(row.dish).replace("쇠고기", "소고기") for key, row in self.by_id.items()
+        }
         self.ranked = sorted(
             self.by_id.values(),
             key=lambda r: (not r.autoPick, r.hasOptions, -r.popularity, r.productId),
@@ -159,29 +198,83 @@ class ReadyMeals:
         ]
 
     def _ending(self, word, meals):
-        return [row for row in meals if self.dishes[row.productId].endswith(word)]
+        other, unusual = NOT_THIS.get(word), UNUSUAL.get(word)
+        rows = [
+            row for row in meals
+            if (name := self.dishes[row.productId]).endswith(word)
+            and not (other and other.search(name))
+        ]
+        if unusual:
+            rows.sort(key=lambda row: bool(unusual.search(self.dishes[row.productId])))
+        return rows
 
     def _from_menus(self, menus, meals):
         """One meal per entry first, then the next best of the same entries."""
         options = [[row for word in menu for row in self._ending(word, meals)] for menu in menus]
         return [row for place in zip_longest(*options) for row in place if row is not None]
 
-    def _for_dish(self, dish, meals):
+    def _to_bake(self, word, meals, christmas):
+        """Mixes, dough and kits for it. A pancake mix makes no cake."""
+        return [
+            row for row in meals
+            if row.kind == "SWEET" and DIY.search(row.name) and word in compact(row.name)
+            and not (word in CAKE and PANCAKE_MIX.search(compact(row.name)))
+            and (christmas or "크리스마스" not in row.name)
+        ]
+
+    def _for_dish(self, dish, meals, bake_for=None):
+        """`bake_for`: the situation, when the user wants to bake the dish."""
+        if dish in READY_GROUPS:
+            return self._distinct(self._from_menus(READY_GROUPS[dish], meals))
+        if sweets := SWEETS_OF.fullmatch(dish):
+            found = [
+                row for row in meals
+                if row.kind == "SWEET" and sweets[1] in self.dishes[row.productId]
+            ]
+            if found:
+                return self._distinct(found)
         if dish in DISH_GROUPS:
             return self._distinct(self._from_menus(DISH_GROUPS[dish], meals))
+        dish = dish.replace("쇠고기", "소고기")
         if len(dish) > 3 and dish.endswith("요리"):
             dish = dish.removesuffix("요리")
-        named = [row for row in meals if len(dish) > 1 and dish in self.dishes[row.productId]]
-        return self._distinct(self._ending(dish, meals) or named)
+        rows = [row for word in OTHER_NAMES.get(dish, (dish,)) for row in self._ending(word, meals)]
+        if parts := FOOD_AND_KIND.fullmatch(dish):
+            food, kind = parts.groups()
+            rows += [row for row in self._ending(kind, meals) if food in self.dishes[row.productId]]
+        if bake_for:
+            rows = self._to_bake(dish, meals, "크리스마스" in bake_for.label) + rows
+            if dish in CAKE:
+                meals = [row for row in meals if not PANCAKE_MIX.search(compact(row.name))]
+        other = NOT_THIS.get(dish)
+        named = [
+            row for row in meals
+            if len(dish) > 1 and dish in (name := self.dishes[row.productId])
+            and not (other and other.search(name))
+        ]
+        return self._distinct(rows or named)
 
-    def _for_situation(self, situation, meals, said):
+    @staticmethod
+    def _bakes(known, said):
+        return bool(known and known.baking and ("베이킹" in known.label or re.search(BAKING, said)))
+
+    def _for_situation(self, situation, meals, said, plants_only=False):
         known = find_situation(situation)
         baking = bool(known and known.baking)
         if baking:  # A meal is no answer to "I want something sweet", nor is 닭강정 to 강정.
             meals = [row for row in meals if row.kind == "SWEET"]
-        rows = self._from_menus(known.menus_for("PREPARED", said) if known else (), meals)
+        menus = known.menus_for("PREPARED", said) if known else ()
+        rows = self._from_menus(menus, meals)
+        if self._bakes(known, said):
+            christmas = "크리스마스" in known.label
+            to_bake = [
+                [row for word in menu for row in self._to_bake(word, meals, christmas)]
+                for menu in menus
+            ]
+            to_bake = [row for place in zip_longest(*to_bake) for row in place if row]
+            rows = to_bake[:2] + rows + to_bake[2:]  # Leave room for what the situation is known for.
         if not baking:
-            automatic = [row for row in meals if row.autoPick]
+            automatic = [row for row in meals if row.autoPick or plants_only and row.kind != "SWEET"]
             by_kind = [[row for row in automatic if row.kind == kind] for kind in KINDS]
             rows += [row for place in zip_longest(*by_kind) for row in place if row is not None]
         return self._distinct(rows)
@@ -195,15 +288,20 @@ class ReadyMeals:
     def _lists(self, conditions, campaign, said, only=None):
         """(meals for each requested dish or for the situation, meals of the 기획전)"""
         meals = [r for r in self._allowed(conditions) if only is None or r.productId in only]
+        if WANTS_LIGHT.search(said):
+            meals.sort(key=lambda row: not LIGHT.search(compact(row.name)))
         dishes = dict.fromkeys(compact(dish) for dish in conditions["dishes"])
         dishes = [dish for dish in dishes if dish not in ANY_READY_MEAL]
-        if dishes:
-            return [self._for_dish(dish, meals) for dish in dishes], []
         known, special = find_situation(conditions["situation"]), []
+        if dishes:
+            bake_for = known if self._bakes(known, said) else None
+            return [self._for_dish(dish, meals, bake_for) for dish in dishes], []
+        # Few products say that they are vegan, so for a plant diet side dishes count as well.
+        plants_only = not PLANT_DIETS.isdisjoint(compact(term) for term in conditions["excludes"])
         if campaign and known and known.label in CAMPAIGN_FITS:
             menus = find_situation(campaign).menus_for("PREPARED")
             special = self._distinct(self._from_menus(menus, meals))
-        return [self._for_situation(conditions["situation"], meals, said)], special
+        return [self._for_situation(conditions["situation"], meals, said, plants_only)], special
 
     def _picks(self, conditions, campaign, said, only):
         """At most four different cards. Fewer when fewer meals are left, and never a repeat."""
