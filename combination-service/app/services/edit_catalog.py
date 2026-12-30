@@ -77,6 +77,7 @@ class Candidate(BaseModel):
     semanticId: str | None = None
     allergens: list[dict] = Field(default_factory=list)
     ingredients: list[dict] = Field(default_factory=list)
+    attributes: list[dict] = Field(default_factory=list)
     catalogVersion: str | None = None
     sourceRevision: str | None = None
 
@@ -103,6 +104,7 @@ class Candidate(BaseModel):
             semantic_id=self.semanticId,
             allergies=allergies,
             exclusions=exclusions,
+            attribute_values=[a.get("value") for a in self.attributes],
         )
         return {
             "productId": self.productId,

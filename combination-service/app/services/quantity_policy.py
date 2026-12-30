@@ -22,5 +22,11 @@ _ONE_UNIT_ALLOWED = {
 POLICIES = tuple(_ONE_UNIT_ALLOWED)
 
 
+def pantry_eligible(tags):
+    """Whether owning the ingredient means not buying it. The pantry holds seasonings only; this keeps
+    a wrong ID there from ever removing the meat or the vegetable the dish is named after."""
+    return CONTAINER in tags or CORE not in tags
+
+
 def one_unit_allowed(policy, tags):
     return CONTAINER in tags or _ONE_UNIT_ALLOWED[policy](tags)

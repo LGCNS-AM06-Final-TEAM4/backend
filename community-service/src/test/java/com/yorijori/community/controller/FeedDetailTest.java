@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.yorijori.community.FakeIdentityServer;
+import com.yorijori.community.PgBigmPostgres;
 import com.yorijori.community.config.ApiPaths;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
@@ -44,8 +45,7 @@ class FeedDetailTest {
 
     @Container
     @ServiceConnection
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine")
-            .withUrlParam("currentSchema", "community");
+    static PostgreSQLContainer postgres = PgBigmPostgres.create();
 
     private static final FakeIdentityServer identity = new FakeIdentityServer();
 

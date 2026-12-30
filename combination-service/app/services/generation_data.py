@@ -35,7 +35,12 @@ from app.services.allergens import (
 )
 from app.services.card_jobs import TYPES
 from app.services.combination_catalog import CatalogCandidateProvider
-from app.services.quantity_policy import CONTAINER, DEFAULT_POLICY, one_unit_allowed
+from app.services.quantity_policy import (
+    CONTAINER,
+    DEFAULT_POLICY,
+    one_unit_allowed,
+    pantry_eligible,
+)
 from app.services.situations import (
     CAMPAIGN_FITS,
     DISH_ENDING,
@@ -424,7 +429,8 @@ class GenerationData:
                     "name": self.source.ingredients[line.semanticId].name,
                     "semanticId": line.semanticId,
                     "quantity": line.quantity and format(Decimal(line.quantity) * scale, "f"),
-                    "unit": line.unit, "pantryEligible": False, "tags": sorted(line.tags),
+                    "unit": line.unit, "pantryEligible": pantry_eligible(line.tags),
+                    "tags": sorted(line.tags),
                 })
                 if line.unit and CONTAINER not in line.tags:
                     for key in self.source.ingredients[line.semanticId].productIds:

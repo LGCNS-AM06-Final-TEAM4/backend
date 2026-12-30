@@ -27,6 +27,7 @@ from app.services.combination_editor import CombinationError
 from app.services.event_consumer import consume_catalog_events
 from app.services.event_publisher import publish_combination_outbox
 from app.services.event_runtime import EventRuntime
+from app.services.generation_download import start_download
 from app.services.generation_sources import recipe_inputs
 from app.services.withdrawal_consumer import consume_withdrawal_events
 
@@ -49,6 +50,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 f"Ingredient dictionary load failed at {dictionary_path()}: {error}. "
                 "Check the packaged data or INGREDIENT_SYNONYMS_PATH/COMBINATION_DATA_ROOT."
             ) from error
+        download_task = await start_download(settings)
         eureka = EurekaClient(settings)
         eureka.start()
         publisher_task = asyncio.create_task(
@@ -95,7 +97,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 _record_background_failure(task.get_name(), exc)
 
         background_tasks = [
-            task for task in (publisher_task, consumer_task, withdrawal_task) if task is not None
+            task
+            for task in (download_task, publisher_task, consumer_task, withdrawal_task)
+            if task is not None
         ]
         for task in background_tasks:
             task.add_done_callback(_on_task_done)

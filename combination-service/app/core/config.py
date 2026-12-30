@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     generation_sample_data: bool = False
     # Private recipe file for real generation (docs/generation-data.md). Used before the samples.
     generation_data_path: str = ""
+    # When a bucket is set, the API and the worker copy the file from S3 to the path above (generation_download.py).
+    generation_data_bucket: str = ""
+    generation_data_key: str = ""
+    generation_data_sha256: str = ""
     # Experiments only: the service uses the default (docs/quantity-policy.md).
     generation_quantity_policy: str = DEFAULT_POLICY
 
