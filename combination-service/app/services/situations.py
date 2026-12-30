@@ -24,10 +24,15 @@ class Situation(NamedTuple):
     dishes_per_card: int = 1
     # A day for sweets: a meal is no answer to it, as for the baking rows.
     sweets: bool = False
+    # Endings of product names for ready meals, where they differ from the dishes to cook.
+    ready_menus: tuple[tuple[str, ...], ...] = ()
 
     @property
     def baking(self) -> bool:
         return self.sweets or "베이킹" in self.label
+
+    def menus_for(self, mode):
+        return self.ready_menus if mode == "PREPARED" and self.ready_menus else self.menus
 
 
 def both(first, second):
@@ -217,6 +222,7 @@ SITUATIONS = (
     Situation(
         "추석", r"추석|한가위",
         (("잡채",), ("갈비찜",), PANCAKE, ("송편", "나물"), ("탕국",), ("산적", "육전"), ("불고기",)),
+        ready_menus=(("송편",), ("잡채",), ("갈비찜",), PANCAKE, ("산적", "육전"), ("나물",)),
     ),
     Situation(
         "설날", r"설날|구정|새해|설\s*(?:명절|연휴|음식|상차림)",
@@ -425,10 +431,11 @@ SITUATIONS = (
         "이사", r"(?<![가-힣])이사(?:한|하|했|온|왔|갔|를|날|\s*(?:후|끝|첫|가[는서면]|간|갔|온|왔|와서|오[는면]|짐|기념)|$)",
         (("김치찌개",), ("짜장면",), ("계란말이", "달걀말이"), ("볶음밥",)),
     ),
-    # Nobody bakes 붕어빵 at home without the mould. It belongs to ready meals (WBS 3.4.7).
+    # Nobody bakes 붕어빵 at home without the mould, so only ready meals have it.
     Situation(
         "겨울 간식", r"겨울\s*간식|붕어빵|호빵|군고구마",
         (("어묵탕",), ("호떡",), ("고구마맛탕",), ("팥죽",)),
+        ready_menus=(("붕어빵",), ("호빵", "찐빵"), ("호떡",), ("어묵탕",), ("팥죽",)),
     ),
     Situation(
         "제철 해산물", r"제철\s*(?:해산물|수산물|생선)|전어|(?<![가-힣])대하(?=\s*(?:구이|철|축제|를|랑|$))",

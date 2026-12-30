@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from time import sleep, time
 from uuid import UUID, uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import JSON, Double, ForeignKey, String, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -15,6 +16,7 @@ from app.models.shopping import Shopping
 from app.services.card_images import CLAIM_SECONDS, ImageServerError, rejected_urls, subject_of
 from app.services.card_jobs import TYPES, Card, Job, Snapshot
 from app.services.job_completion import publish_if_running
+from app.services.ready_meals import KINDS
 from app.services.situations import campaign_near
 
 log = logging.getLogger(__name__)
@@ -98,14 +100,50 @@ def with_menus(cards, menu_of):
     )
 
 
+def ready_cards(ready, current, snapshot):
+    """Cards for ready meals. The picture is the one of the product, so none is ever made."""
+    conditions = snapshot.conditions
+    campaign = campaign_near(cooking_day(conditions))
+    picks, facts = ready.choose(conditions, campaign and campaign[0], current)
+    if not any(pick.campaign for pick in picks):
+        campaign = None
+    cards = []
+    for card, pick in zip(generate_cards(snapshot, campaign), picks):
+        card = card.model_copy(update={
+            "title": f"{card.title} · {', '.join(meal.title for meal in pick.meals)}",
+            "description": " / ".join(
+                ready_description(meal, conditions["headcount"]) for meal in pick.meals
+            ),
+            "meals": tuple(meal.productId for meal in pick.meals),
+        })
+        try:
+            card = with_image(card, "READY", facts[pick.meals[0].productId].image_url)
+        except ValidationError:  # No picture, or not a web address. The card is shown without one.
+            log.warning("Ready meal without a usable picture: %s", pick.meals[0].productId)
+        cards.append(card)
+    return tuple(cards)
+
+
+def ready_description(meal, headcount):
+    count = meal.packages(headcount)
+    if meal.servingsBasis == "SOURCE":
+        amount = f"{meal.servings}인분 상품 {count}개로 {headcount}인분 준비"
+    elif meal.servingsBasis == "ESTIMATED":
+        amount = f"무게로 어림해 {headcount}인분에 {count}개"
+    else:
+        amount = f"{count}개 구성"
+    return f"{KINDS[meal.kind]} · {amount}"
+
+
 def with_image(card, status, url=None):
     return Card.model_validate({**card.stored(), "imageStatus": status, "imageUrl": url})
 
 
 class EventRuntime:
-    def __init__(self, recipes=lambda: None, images=lambda: None):
+    def __init__(self, recipes=lambda: None, images=lambda: None, products=lambda: None):
         self.recipes = recipes  # Read when cards are made, so startup needs no recipe data.
         self.images = images
+        self.products = products  # Current Catalog facts, for the cards of ready meals.
 
     def start_cards(self, db, snapshot, key):
         job_id = uuid4()
@@ -164,18 +202,23 @@ class EventRuntime:
 
     def execute(self, engine, job_id: UUID, snapshot: Snapshot):
         try:
-            # Without recipe data, and for ready meals until WBS 3.4.7, the text stays general.
-            menu = getattr(self.recipes(), "menu", None) if snapshot.cook_mode == "COOK" else None
+            # Without recipe data or a list of ready meals the text stays general.
+            cooking = snapshot.cook_mode == "COOK"
+            menu = getattr(self.recipes(), "menu", None) if cooking else None
+            ready = None if cooking else getattr(self.recipes(), "ready", None)
             asked = (snapshot.conditions, snapshot.cook_mode)
             campaign = campaign_near(cooking_day(snapshot.conditions)) if menu else None
             if campaign and not menu("SEASON", *asked, campaign[0]):
                 campaign = None  # No dish of that day fits the conditions or the situation.
-            cards = generate_cards(snapshot, campaign)
+            cards = (
+                ready_cards(ready, self.products(), snapshot) if ready
+                else generate_cards(snapshot, campaign)
+            )
             if menu:
                 cards = with_menus(
                     cards, lambda kind: menu(kind, *asked, *([campaign[0]] if campaign else []))
                 )
-            images, missing = self.images(), {}
+            images, missing = self.images() if menu else None, {}
             dishes = getattr(self.recipes(), "dishes", None) if menu else None
             if images and images.can_show and dishes:
                 cards, missing = self.find_images(engine, images, cards, snapshot, dishes)

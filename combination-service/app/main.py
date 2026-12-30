@@ -28,6 +28,7 @@ from app.services.event_consumer import consume_catalog_events
 from app.services.event_publisher import publish_combination_outbox
 from app.services.event_runtime import EventRuntime
 from app.services.generation_sources import recipe_inputs
+from app.services.ready_meals import CurrentProducts
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
 log = logging.getLogger(__name__)
@@ -117,6 +118,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app.state.shopping_jobs = EventRuntime(
         lambda: recipe_inputs(app_settings or get_settings()),
         lambda: CardImages(app.state.settings or get_settings()),
+        lambda: CurrentProducts(app.state.settings or get_settings()),
     )
 
     @app.exception_handler(CombinationError)

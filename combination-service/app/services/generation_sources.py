@@ -37,7 +37,7 @@ def create_candidates(settings: Settings | None = None):
                 base_url=settings.catalog_service_url, timeout=10, trust_env=False
             ),
             settings.internal_key,
-            data.source.ingredients,
+            data.purchases(),
         )
     if settings.generation_sample_data:
         return generation_samples.create_candidates(settings)
