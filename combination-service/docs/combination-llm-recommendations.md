@@ -67,7 +67,7 @@ LLM 설명은 알레르기 검증을 대신하지 않는다.
       "addedAtLevel": 1,
       "basis": "PREFERENCE",
       "matchedPreferences": ["바삭"],
-      "reasonMessage": "가상 바삭 크래커, 가상 주먹밥에 곁들여 보세요. 선호하시는 특징(바삭)에 맞는 상품이에요.",
+      "reasonMessage": "가상 바삭 크래커, 가상 주먹밥에 곁들여 보세요. 바삭한 걸 좋아하시는 회원님께 맞는 상품이에요.",
       "item": {"productId": "0003001", "name": "가상 바삭 크래커", "quantity": 1, "amount": 500}
     }
   ],

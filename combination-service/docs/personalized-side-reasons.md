@@ -60,7 +60,12 @@ LLM에는 선정된 상품 이름·종류·카테고리와 일치한 선호 **�
 찜 근거가 있는데 찜을 말하지 않았거나, 일치한 속성을 상품명 밖에서 하나도 말하지 않았거나, 근거가 없는 상품에서 레시피·상황·궁합 이유가 빠졌거나,
 상품명 누락·빈 문구·여러 줄·160자 초과이거나, 근거 값이 다르거나, 그 상품의 답이 아예 없으면
 그 상품만 같은 근거의 로컬 문구로 대체하고 원인을 로그에 남긴다. 단어 검사이므로 의미 전체를
-증명하는 장치는 아니다. 선정하지 않은 상품·중복 답·API 오류·거절·미완료·구조 오류는
+증명하는 장치는 아니다.
+
+로컬 문구는 "달콤한 걸 좋아하시는 회원님께 맞는 상품이에요"처럼 쓴다. 문구는 생성할 때 저장되고
+닉네임은 나중에 바뀔 수 있으며 이 서비스가 갖고 있지도 않으므로, 이름 대신 "회원님"으로 부른다.
+
+선정하지 않은 상품·중복 답·API 오류·거절·미완료·구조 오류는
 `RECOMMENDATION_GENERATION_FAILED`로 실패시킨다.
 
 `recommendationGeneration`의 optional `preferenceEpoch`, `preferenceRevision`, `catalogVersion`,
@@ -100,7 +105,7 @@ AWS 환경변수와 combination → preference 포트 접근을 Terraform에 추
 
 실 서비스 PREF/Catalog/OpenAI, AWS 배포와 PostgreSQL 동시성 검증은 이 로컬 테스트와 구분한다.
 
-2026-12-30 PR 리뷰 반영 후 로컬 검증(Python 3.11.9): 전체 pytest **1,963 통과·43 건너뜀**, subtest 138 통과.
+2026-12-30 PR 리뷰 반영 후 로컬 검증(Python 3.11.9): 전체 pytest **1,966 통과·43 건너뜀**, subtest 138 통과.
 `docker compose config -q`가 `combination`·`all` 프로필에서 통과했다. 아래 나머지는 2026-12-29 확인 결과다.
 변경 Python 파일 Ruff 검사, Node 출력 발행 테스트 7개, 외부 호출 없는 mock 프리뷰가 통과했다.
 `terraform fmt -check -recursive infra/aws` 및 base의 `terraform validate`도 통과했다.

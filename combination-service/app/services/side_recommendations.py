@@ -32,6 +32,8 @@ reasonMessage는 상품마다 구체적인 1~2문장으로 작성하세요. 빈 
 속성 이름이 여러 개면 추천 이유로 가장 자연스러운 것을 하나 이상 상품 name과 별도로 쓰세요.
 "찜한 상품"은 "찜해 두신"처럼 쓰고, 이 값이 있을 때만 찜을 말하세요.
 "취향·선호·좋아하시는"은 "찜한 상품"이 아닌 속성 이름이 있을 때, 그 속성에만 쓰세요.
+"선호하시는 특징"처럼 딱딱하게 쓰지 말고 "달콤한 걸 좋아하시는 회원님께"처럼 말하듯 쓰세요.
+사용자는 "회원님"으로만 부르고 이름을 지어내지 마세요.
 용량·수량·보관 방법은 추천 이유로 쓰지 마세요. 상품 name에 들어 있을 때만 name 그대로 쓰세요.
 """
 WISH = "찜한 상품"
@@ -51,6 +53,8 @@ PACKAGE = re.compile(
 WISH_CLAIM = re.compile(r"찜|위시|담아\s?두|담으신|관심\s?상품|눈여겨")
 WISH_STATED = re.compile(r"찜(?:하|한|해|했)")
 TASTE_CLAIM = re.compile(r"취향|선호|입맛|기호(?!식품)|좋아하|좋아해|좋아할|최애")
+# Every flavour value in the attribute dictionary; each becomes an adjective with "한".
+TASTES = {"달콤", "새콤", "매콤", "고소", "구수", "담백", "바삭"}
 # Tokens found in any recommendation sentence; they do not explain why.
 GENERIC = {"곁들", "음료", "간식", "메뉴", "함께", "추천", "가상"}
 
@@ -172,16 +176,25 @@ def select_sides(candidates: list[SideCandidate], profile: RecommendationProfile
     return selected
 
 
+def _liking(labels: list[str]) -> str:
+    """Attribute values are bare words ("달콤", "딸기", "유기농 표기"); say them as a person would."""
+    tastes = [label for label in labels if label in TASTES]
+    if tastes:  # a flavour is the most natural reason, so it speaks for the brand or type too
+        return "하고 ".join(tastes) + "한 걸 좋아하시는"
+    words = dict.fromkeys(label.removesuffix(" 표기") for label in labels)
+    return ", ".join(words) + " 상품을 좋아하시는"
+
+
 def _fallback(name: str, evidence: dict, recipe: str) -> str:
     """Local sentence from the same evidence. No Korean particle follows a product name."""
     likes = [term for term in evidence["matchedPreferences"] if term != WISH]
     wished = WISH in evidence["matchedPreferences"]
     if wished and likes:
-        lead = f"찜해 두신 상품이고, 선호하시는 특징({', '.join(likes)})에도 맞아요."
+        lead = f"찜해 두신 상품이고, {_liking(likes)} 회원님께도 잘 맞아요."
     elif wished:
         lead = "찜해 두신 상품이에요."
     elif likes:
-        lead = f"선호하시는 특징({', '.join(likes)})에 맞는 상품이에요."
+        lead = f"{_liking(likes)} 회원님께 맞는 상품이에요."
     else:
         lead = f"{evidence['pairingEvidence'][0]}입니다."
     return f"{name}, {recipe}에 곁들여 보세요. {lead}"

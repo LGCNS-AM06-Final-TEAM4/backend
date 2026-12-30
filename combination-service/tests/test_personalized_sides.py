@@ -334,9 +334,14 @@ async def test_missing_item_or_wrong_evidence_falls_back_for_that_item(generatio
 @pytest.mark.parametrize(("matched", "expected"), [
     ([], f"{NAME}, 떡볶이에 곁들여 보세요. 식사와 곁들이는 음료입니다."),
     ([WISH], f"{NAME}, 떡볶이에 곁들여 보세요. 찜해 두신 상품이에요."),
-    ([CRISP, "단맛"], f"{NAME}, 떡볶이에 곁들여 보세요. 선호하시는 특징(바삭한 식감, 단맛)에 맞는 상품이에요."),
-    ([WISH, CRISP], (f"{NAME}, 떡볶이에 곁들여 보세요. "
-                     "찜해 두신 상품이고, 선호하시는 특징(바삭한 식감)에도 맞아요.")),
+    (["달콤"], f"{NAME}, 떡볶이에 곁들여 보세요. 달콤한 걸 좋아하시는 회원님께 맞는 상품이에요."),
+    (["오리온", "달콤", "고소"],
+     f"{NAME}, 떡볶이에 곁들여 보세요. 달콤하고 고소한 걸 좋아하시는 회원님께 맞는 상품이에요."),
+    (["딸기"], f"{NAME}, 떡볶이에 곁들여 보세요. 딸기 상품을 좋아하시는 회원님께 맞는 상품이에요."),
+    (["유기농", "유기농 표기", "어린이"],
+     f"{NAME}, 떡볶이에 곁들여 보세요. 유기농, 어린이 상품을 좋아하시는 회원님께 맞는 상품이에요."),
+    ([WISH, "달콤"], (f"{NAME}, 떡볶이에 곁들여 보세요. "
+                     "찜해 두신 상품이고, 달콤한 걸 좋아하시는 회원님께도 잘 맞아요.")),
 ])
 def test_local_sentence_reads_naturally_and_passes_the_same_check(matched, expected):
     from app.services.side_recommendations import DraftReason, _fallback, _problem
