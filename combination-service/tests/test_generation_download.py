@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import logging
+import time
 from pathlib import Path
 
 import pytest
@@ -102,6 +103,19 @@ def test_the_api_starts_and_stops_without_the_file(tmp_path, s3, monkeypatch):
         assert recipe_inputs(config) is None
 
 
+def test_the_api_reads_a_file_that_arrives_late(tmp_path, s3, monkeypatch):
+    s3(AccessDenied(), DATA)
+    monkeypatch.setattr(generation_download, "STARTUP_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(generation_download, "RETRY_SECONDS", (0.5,))
+    config = settings(tmp_path, event_consumer_enabled=False)
+    with TestClient(create_app(config)):
+        assert recipe_inputs(config) is None  # asked too early; this must not be remembered
+        deadline = time.monotonic() + 5
+        while recipe_inputs(config) is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert recipe_inputs(config).source.catalogVersion == "catalog-test"
+
+
 def test_the_file_is_there_when_the_api_starts(tmp_path, s3):
     s3(DATA)
     config = settings(tmp_path, event_consumer_enabled=False)
@@ -114,9 +128,13 @@ def test_the_worker_has_the_file_before_it_takes_a_job(tmp_path, s3, monkeypatch
     client = s3(AccessDenied(), DATA)
     monkeypatch.setattr(generation_download, "RETRY_SECONDS", (0,))
     config, seen = settings(tmp_path, generation_data_bucket=bucket), []
+    if not bucket:  # local Compose mounts the file instead
+        path = Path(config.generation_data_path)
+        path.parent.mkdir()
+        path.write_bytes(DATA)
 
-    async def run_one(*args):
-        seen.append(Path(config.generation_data_path).exists())
+    async def run_one(repository, candidates, sides):
+        seen.append(candidates.product_ids)
 
     monkeypatch.setattr(worker, "get_settings", lambda: config)
     monkeypatch.setattr("app.services.generation_sources.get_settings", lambda: config)
@@ -125,7 +143,7 @@ def test_the_worker_has_the_file_before_it_takes_a_job(tmp_path, s3, monkeypatch
     monkeypatch.setattr("sys.argv", [
         "generation", "--once", "--candidate-factory", "app.services.generation_sources:create_candidates"])
     asyncio.run(worker.main())
-    assert seen == [bool(bucket)]
+    assert seen == [{key: row["productIds"] for key, row in source()["ingredients"].items()}]
     assert len(client.calls) == (2 if bucket else 0)
 
 
