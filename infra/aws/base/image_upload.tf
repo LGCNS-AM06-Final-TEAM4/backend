@@ -21,7 +21,7 @@ locals {
 }
 
 # ---------- 태스크 역할: combination-service 컨테이너 안의 AWS SDK가 쓴다 ----------
-# 올리기만 된다. 목록 보기 · 읽기 · 지우기가 없어서 파일이 있는지는 S3에 묻지 말고 DB에 저장한 key로 판단한다.
+# 이미지는 올리기만 된다 (비공개 레시피 파일 하나를 읽는 권한은 generation_worker.tf에서 켤 때만 붙는다). 목록 보기 · 읽기 · 지우기가 없어서 파일이 있는지는 S3에 묻지 말고 DB에 저장한 key로 판단한다.
 resource "aws_iam_role" "combination_task" {
   count = local.run ? 1 : 0
 

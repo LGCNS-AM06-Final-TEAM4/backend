@@ -86,7 +86,7 @@ output "ecs_services" {
 }
 
 output "ecs_capacity" {
-  description = "ECS 합계 (모니터링 몫 포함, 사용신청서: 서비스 9 · 컨테이너 11 · 8 vCPU · 16GB)"
+  description = "ECS 합계 (모니터링 몫 포함, 한도: 서비스 9 · 컨테이너 12 · 8 vCPU · 16GB)"
   value       = var.run_stage_enabled ? local.ecs_total : null
 }
 
