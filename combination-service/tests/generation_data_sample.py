@@ -93,3 +93,15 @@ def catalog_items(ingredient):
         if codes & set(linked)
     ]
     return sorted(rows, key=lambda row: (row["discountPrice"], row["productId"]))
+
+
+def catalog_batch(ids):
+    """What Catalog returns for product IDs. It has no ingredient links: those are in the file."""
+    rows = {
+        row["productId"]: {**row, "ingredients": []}
+        for name, _ in NAMES.values() for row in catalog_items(name)
+    }
+    return {
+        "items": [rows[key] for key in ids if key in rows],
+        "notFoundIds": [key for key in ids if key not in rows],
+    }
