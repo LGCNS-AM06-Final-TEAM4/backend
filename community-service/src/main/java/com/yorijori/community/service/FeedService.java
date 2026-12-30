@@ -7,6 +7,8 @@ import com.yorijori.community.dto.FeedCursor;
 import com.yorijori.community.dto.FeedDetail;
 import com.yorijori.community.dto.FeedDetailResponse;
 import com.yorijori.community.dto.FeedListResponse;
+import com.yorijori.community.dto.FeedSearch;
+import com.yorijori.community.dto.FeedSearchResponse;
 import com.yorijori.community.dto.FeedSort;
 import com.yorijori.community.dto.PopularCombinationsResponse;
 import com.yorijori.community.exception.CommunityErrorCode;
@@ -21,14 +23,28 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class FeedService {
 
+    private static final int RELATED_HASHTAG_LIMIT = 5;
+
     private final PostRepository posts;
     private final PostBookmarkRepository bookmarks;
     private final IdentityClient identityClient;
 
     public FeedListResponse getFeeds(FeedSort sort, String cursor, int size) {
+        return findPage(FeedSearch.NONE, sort, cursor, size);
+    }
+
+    public FeedSearchResponse search(FeedSearch search, FeedSort sort, String cursor, int size) {
+        FeedListResponse page = findPage(search, sort, cursor, size);
+        List<String> relatedHashtags = search.hasText()
+                ? posts.findRelatedHashtags(search.withoutFilters(), RELATED_HASHTAG_LIMIT) : List.of();
+        return new FeedSearchResponse(posts.countPublished(search), page.items(), relatedHashtags,
+                page.nextCursor(), page.hasNext());
+    }
+
+    private FeedListResponse findPage(FeedSearch search, FeedSort sort, String cursor, int size) {
         FeedCursor after = cursor == null || cursor.isBlank() ? null : FeedCursor.decode(cursor, sort);
         // 하나 더 읽어서 다음 묶음이 있는지 확인한다
-        List<FeedRow> rows = posts.findPublishedPage(sort, after, size + 1);
+        List<FeedRow> rows = posts.findPublishedPage(search, sort, after, size + 1);
         boolean hasNext = rows.size() > size;
         return new FeedListResponse(
                 rows.stream().limit(size).map(FeedRow::feed).toList(),
@@ -37,7 +53,8 @@ public class FeedService {
     }
 
     public PopularCombinationsResponse getPopularCombinations(int size) {
-        return new PopularCombinationsResponse(posts.findPublishedPage(FeedSort.POPULAR, null, size).stream()
+        return new PopularCombinationsResponse(posts.findPublishedPage(
+                        FeedSearch.NONE, FeedSort.POPULAR, null, size).stream()
                 .map(row -> PopularCombinationsResponse.Item.of(row.feed())).toList());
     }
 

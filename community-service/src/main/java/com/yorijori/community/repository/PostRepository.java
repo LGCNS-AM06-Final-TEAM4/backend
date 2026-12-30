@@ -3,11 +3,15 @@ package com.yorijori.community.repository;
 import com.yorijori.community.dto.FeedComposition;
 import com.yorijori.community.dto.FeedCursor;
 import com.yorijori.community.dto.FeedDetail;
+import com.yorijori.community.dto.FeedSearch;
 import com.yorijori.community.dto.FeedSort;
 import com.yorijori.community.dto.FeedSummary;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -20,6 +24,35 @@ public class PostRepository {
     private static final String SOLD_OUT =
             "COALESCE(s.deleted_at IS NOT NULL OR s.price_krw IS NULL OR s.is_sold_out, TRUE)";
 
+    // 품절을 뺀 판매가 × 수량 합계. 목록의 금액과 금액대 필터가 같은 식을 쓴다
+    private static final String TOTAL_AMOUNT = "COALESCE(SUM(CAST(s.price_krw AS BIGINT) * pp.quantity), 0)";
+
+    // 피드마다 따로 계산하면 전체 개수를 셀 때 느려서 한 번에 묶어 계산한다. 살 수 있는 상품이 없는 피드는 0원이다
+    private static final String PRICE_MATCHES = """
+            p.post_id IN (SELECT priced.post_id
+                            FROM post priced LEFT JOIN post_product pp ON pp.post_id = priced.post_id
+                                 LEFT JOIN product_snapshot s ON s.product_id = pp.product_id AND NOT %s
+                           GROUP BY priced.post_id
+                          HAVING %s BETWEEN :minAmount AND :maxAmount)""".formatted(SOLD_OUT, TOTAL_AMOUNT);
+
+    // 검색 식은 V4의 색인 식과 같아야 색인을 쓴다. 표마다 따로 찾아 합쳐야(UNION) 다섯 색인을 모두 쓴다
+    private static final String KEYWORD_MATCHES = """
+            p.post_id IN (
+                SELECT post_id FROM post WHERE lower(normalize(title, NFKC)) LIKE :keyword
+                UNION SELECT post_id FROM post WHERE lower(normalize(introduction, NFKC)) LIKE :keyword
+                UNION SELECT post_id FROM post_product WHERE lower(normalize(product_name_snapshot, NFKC)) LIKE :keyword
+                UNION SELECT pt.post_id FROM post_hashtag pt JOIN hashtag h ON h.hashtag_id = pt.hashtag_id
+                       WHERE h.normalized_name LIKE :keyword
+                UNION SELECT pp.post_id FROM post_product pp JOIN product_snapshot s ON s.product_id = pp.product_id
+                       WHERE lower(normalize(s.brand, NFKC)) LIKE :keyword)""";
+    private static final String HASHTAG_MATCHES = """
+            p.post_id IN (SELECT pt.post_id FROM post_hashtag pt JOIN hashtag h ON h.hashtag_id = pt.hashtag_id
+                           WHERE h.normalized_name = :hashtag)""";
+    // 와일드카드가 없는 LIKE는 전체 일치이고, =와 달리 pg_bigm 색인을 쓴다
+    private static final String BRAND_MATCHES = """
+            p.post_id IN (SELECT pp.post_id FROM post_product pp JOIN product_snapshot s ON s.product_id = pp.product_id
+                           WHERE lower(normalize(s.brand, NFKC)) LIKE :brand)""";
+
     private final JdbcClient jdbc;
 
     public PostRepository(JdbcClient jdbc) {
@@ -30,8 +63,8 @@ public class PostRepository {
     public record FeedRow(FeedSummary feed, FeedCursor cursor) {
     }
 
-    /** 게시 상태인 피드를 after 다음부터 limit개 조회한다. after가 null이면 처음부터다. */
-    public List<FeedRow> findPublishedPage(FeedSort sort, FeedCursor after, int limit) {
+    /** 조건에 맞는 게시 상태의 피드를 after 다음부터 limit개 조회한다. after가 null이면 처음부터다. */
+    public List<FeedRow> findPublishedPage(FeedSearch search, FeedSort sort, FeedCursor after, int limit) {
         // 정렬 순서는 ix_post__popular, ix_post__feed 인덱스와 같다
         String keys = switch (sort) {
             case POPULAR -> "p.like_count, p.published_at, p.post_id";
@@ -41,6 +74,13 @@ public class PostRepository {
             case POPULAR -> ":likeCount, :publishedAt, :feedId";
             case LATEST -> ":publishedAt, :feedId";
         };
+        Where where = where(search);
+        if (after != null) {
+            where.and("(" + keys + ") < (" + afterKeys + ")", Map.of(
+                    "likeCount", after.likeCount(),
+                    "publishedAt", after.publishedAt().atOffset(ZoneOffset.UTC),
+                    "feedId", after.feedId()));
+        }
         JdbcClient.StatementSpec query = jdbc.sql("""
                         SELECT p.post_id, p.title, p.author_nickname_snapshot, p.like_count, p.published_at,
                                (SELECT ph.image_url FROM post_photo ph
@@ -49,22 +89,16 @@ public class PostRepository {
                                        FROM post_hashtag pt JOIN hashtag h ON h.hashtag_id = pt.hashtag_id
                                       WHERE pt.post_id = p.post_id ORDER BY pt.position) AS hashtags,
                                (SELECT COUNT(*) FROM post_product pp WHERE pp.post_id = p.post_id) AS item_count,
-                               (SELECT COALESCE(SUM(CAST(s.price_krw AS BIGINT) * pp.quantity), 0)
+                               (SELECT %s
                                   FROM post_product pp JOIN product_snapshot s ON s.product_id = pp.product_id
                                  WHERE pp.post_id = p.post_id AND NOT %s) AS total_amount
                           FROM post p
-                         WHERE p.status = 'PUBLISHED' %s
+                         WHERE %s
                          ORDER BY %s DESC
                          LIMIT :limit
-                        """.formatted(SOLD_OUT,
-                        after == null ? "" : "AND (" + keys + ") < (" + afterKeys + ")",
-                        keys.replace(",", " DESC,")))
+                        """.formatted(TOTAL_AMOUNT, SOLD_OUT, where.sql(), keys.replace(",", " DESC,")))
+                .params(where.params())
                 .param("limit", limit);
-        if (after != null) {
-            query = query.param("likeCount", after.likeCount())
-                    .param("publishedAt", after.publishedAt().atOffset(ZoneOffset.UTC))
-                    .param("feedId", after.feedId());
-        }
         return query.query((rs, rowNum) -> {
             FeedSummary feed = new FeedSummary(
                     rs.getString("post_id"),
@@ -78,6 +112,34 @@ public class PostRepository {
             return new FeedRow(feed, new FeedCursor(sort, feed.likeCount(),
                     rs.getObject("published_at", OffsetDateTime.class).toInstant(), feed.feedId()));
         }).list();
+    }
+
+    /** 조건에 맞는 게시 상태의 피드 수. */
+    public long countPublished(FeedSearch search) {
+        Where where = where(search);
+        return jdbc.sql("SELECT COUNT(*) FROM post p WHERE " + where.sql())
+                .params(where.params())
+                .query(Long.class).single();
+    }
+
+    /** 검색된 피드에 많이 붙은 해시태그. 검색한 태그 자신은 뺀다. 개수가 같으면 가나다순이다. */
+    public List<String> findRelatedHashtags(FeedSearch search, int limit) {
+        Where where = where(search);
+        return jdbc.sql("""
+                        SELECT h.name
+                          FROM post p JOIN post_hashtag pt ON pt.post_id = p.post_id
+                               JOIN hashtag h ON h.hashtag_id = pt.hashtag_id
+                         WHERE %s AND h.normalized_name NOT IN (:searched)
+                         GROUP BY h.hashtag_id
+                         ORDER BY COUNT(*) DESC, h.normalized_name COLLATE "C"
+                         LIMIT :limit
+                        """.formatted(where.sql()))
+                .params(where.params())
+                .param("searched", List.of(
+                        search.keyword() == null ? "" : search.keyword(),
+                        search.hashtag() == null ? "" : search.hashtag()))
+                .param("limit", limit)
+                .query(String.class).list();
     }
 
     /** 없거나 게시 상태가 아니면 비어 있다. 좋아요·저장 여부는 userId 기준이다. */
@@ -126,6 +188,51 @@ public class PostRepository {
                 .param("nickname", nickname)
                 .param("authorUserId", authorUserId)
                 .update();
+    }
+
+    private static Where where(FeedSearch search) {
+        Where where = new Where();
+        where.and("p.status = 'PUBLISHED'", Map.of());
+        if (search.keyword() != null) {
+            where.and(KEYWORD_MATCHES, Map.of("keyword", "%" + escapeLike(search.keyword()) + "%"));
+        }
+        if (search.hashtag() != null) {
+            where.and(HASHTAG_MATCHES, Map.of("hashtag", search.hashtag()));
+        }
+        if (search.brand() != null) {
+            where.and(BRAND_MATCHES, Map.of("brand", escapeLike(search.brand())));
+        }
+        if (search.headcount() != null) {
+            where.and("p.servings BETWEEN :minServings AND :maxServings", Map.of(
+                    "minServings", search.headcount().min(), "maxServings", search.headcount().max()));
+        }
+        if (search.priceRange() != null) {
+            where.and(PRICE_MATCHES, Map.of(
+                    "minAmount", search.priceRange().min(), "maxAmount", search.priceRange().max()));
+        }
+        return where;
+    }
+
+    /** %와 _를 글자 그대로 찾는다. */
+    private static String escapeLike(String text) {
+        return text.replaceAll("[\\\\%_]", "\\\\$0");
+    }
+
+    /** AND로 잇는 조건과 그 값. */
+    private record Where(List<String> conditions, Map<String, Object> params) {
+
+        Where() {
+            this(new ArrayList<>(), new HashMap<>());
+        }
+
+        void and(String condition, Map<String, ?> values) {
+            conditions.add(condition);
+            params.putAll(values);
+        }
+
+        String sql() {
+            return String.join(" AND ", conditions);
+        }
     }
 
     private Optional<FeedDetail.Post> findPost(String feedId, String userId) {

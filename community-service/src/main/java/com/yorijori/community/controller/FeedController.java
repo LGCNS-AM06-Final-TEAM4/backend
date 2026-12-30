@@ -6,7 +6,10 @@ import com.yorijori.community.config.LoginInterceptor;
 import com.yorijori.community.dto.BookmarkResponse;
 import com.yorijori.community.dto.FeedDetailResponse;
 import com.yorijori.community.dto.FeedListResponse;
+import com.yorijori.community.dto.FeedSearch;
+import com.yorijori.community.dto.FeedSearchResponse;
 import com.yorijori.community.dto.FeedSort;
+import com.yorijori.community.dto.Headcount;
 import com.yorijori.community.dto.PopularCombinationsResponse;
 import com.yorijori.community.service.FeedService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -26,7 +29,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "피드", description = "피드 목록·상세 조회, 저장·해제")
+@Tag(name = "피드", description = "피드 목록·검색·상세 조회, 저장·해제")
 @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "성공")
 @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "UNAUTHORIZED (로그인 필요)",
         content = @Content(schema = @Schema(implementation = ApiResponse.class)))
@@ -50,6 +53,35 @@ public class FeedController {
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size) {
         return ApiResponse.ok(feedService.getFeeds(sort, cursor, size));
+    }
+
+    @Operation(summary = "API-COM-007 커뮤니티 검색",
+            description = "조건은 모두 선택이고, 여러 개를 보내면 모두 만족하는 피드만 줍니다. 모두 비우면 API-COM-001과 같습니다. "
+                    + "items의 값과 순서 기준도 API-COM-001과 같습니다. totalCount는 조건에 맞는 전체 피드 수입니다. "
+                    + "relatedHashtags는 검색된 피드에 많이 붙은 해시태그(최대 5개)이며, 필터를 바꿔도 같고 검색어가 없으면 빈 배열입니다.")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400",
+            description = "VALIDATION_ERROR (정렬·필터·size·cursor 값 오류, keyword 30자 초과)",
+            content = @Content(schema = @Schema(implementation = ApiResponse.class)))
+    @GetMapping("/search")
+    public ApiResponse<FeedSearchResponse> search(
+            @Parameter(description = "제목, 한 줄 소개, 해시태그, 상품명, 브랜드에서 찾습니다(최대 30자). 맨 앞의 #은 뗍니다.")
+            @RequestParam(required = false) String keyword,
+            @Parameter(description = "해시태그 전체 일치. #은 있어도 없어도 됩니다.")
+            @RequestParam(required = false) String hashtag,
+            @Parameter(description = "구성 상품의 브랜드 전체 일치")
+            @RequestParam(required = false) String brand,
+            @RequestParam(defaultValue = "POPULAR") FeedSort sort,
+            @Parameter(description = "totalAmount 기준. UNDER_10K 1만원 이하, 10K_30K 1만원 초과~3만원, "
+                    + "30K_50K 3만원 초과~5만원 미만, OVER_50K 5만원 이상",
+                    schema = @Schema(allowableValues = {"UNDER_10K", "10K_30K", "30K_50K", "OVER_50K"}))
+            @RequestParam(required = false) String priceRange,
+            @Parameter(description = "인원 정보가 없는 피드는 이 필터를 걸면 빠집니다.")
+            @RequestParam(required = false) Headcount headcount,
+            @Parameter(description = "이전 응답의 nextCursor. 첫 묶음이면 보내지 않습니다. 같은 조건과 sort에서만 씁니다.")
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(50) int size) {
+        return ApiResponse.ok(feedService.search(
+                FeedSearch.of(keyword, hashtag, brand, priceRange, headcount), sort, cursor, size));
     }
 
     @Operation(summary = "API-COM-017 AI 장보기 인기 조합 조회",
