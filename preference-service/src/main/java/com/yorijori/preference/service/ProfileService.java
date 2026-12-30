@@ -156,6 +156,7 @@ public class ProfileService {
         boolean modified = false;
         String release = rows.isEmpty() ? null : rows.get(0).release();
         var direct = rows.stream().filter(row -> row.source().equals("DIRECT") && row.ingredient()).toList();
+        requireClear(direct, additions, release);
         var kept = new ArrayList<>(additions.stream().filter(a -> direct.stream().anyMatch(row -> shown(row, a))).toList());
         // 화면의 ID와 맞은 항목을 선택지의 ID로 다시 읽으면 다른 재료가 된다.
         var others = additions.stream().filter(a -> a.type().equals("INGREDIENT") && !kept.contains(a)).toList();
@@ -176,6 +177,24 @@ public class ProfileService {
         }
         additions.removeAll(kept);
         return modified;
+    }
+
+    /**
+     * 보이던 목록과 똑같이 보냈으면 바꾸지 않은 것이다. 목록이 달라졌는데 선택지와 화면의 재료판이 달라
+     * 같은 ID가 두 재료를 뜻하면, 한쪽으로 짐작해 다른 재료의 제외를 빠뜨리지 않고 저장을 거절한다.
+     */
+    private void requireClear(List<Row> direct, List<OnboardingConstraint> additions, String release) {
+        var chosen = additions.stream().filter(a -> a.type().equals("INGREDIENT")).toList();
+        var sent = new TreeSet<>(chosen.stream().map(OnboardingConstraint::id).toList());
+        var shown = new TreeSet<>(direct.stream()
+                .map(row -> row.effective() == null ? row.value().id() : row.effective()).toList());
+        if (sent.equals(shown)) return;
+        // 재료판이 철회된 동안에는 옮긴 재료가 원본 ID로 보인다. 그 전에 연 화면의 ID와 대조할 수 없다.
+        boolean hidden = release == null && direct.stream().anyMatch(row -> row.applied() != null
+                && !row.applied().target().semanticId().equals(row.value().id()));
+        boolean ambiguous = chosen.stream().anyMatch(a -> direct.stream().anyMatch(row -> a.id().equals(row.effective()))
+                && !a.id().equals(effective(a, release)));
+        if (hidden || ambiguous) throw new BusinessException(OnboardingErrorCode.SAFETY_CONTEXT_NOT_READY);
     }
 
     private static boolean shown(Row row, OnboardingConstraint addition) {
@@ -221,6 +240,7 @@ public class ProfileService {
             settlement.settle(user, profile.epoch());
             var after = safety(profile, profiles.constraints(user, profile.epoch()));
             profiles.advanceSafety(user);
+            profiles.advanceProfile(user);
             recommendations.changed(user, true);
             profiles.invalidateSlots(user, after.ready(), after.codes(), after.ingredients(), after.products());
             profiles.publishSafety(user, after.codes(), after.retainedIngredients());

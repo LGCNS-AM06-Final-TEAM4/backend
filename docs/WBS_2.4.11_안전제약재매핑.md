@@ -51,7 +51,7 @@
 2. 대응표가 추천판 상품의 재료를 모두 활성으로 담고 있는지 대조한다(`verifyTarget`, 이전 판으로 돌아갈 때는 `verifySource`). 재료판이 바뀌는데 틀리면 여기서 끝난다. 재료판이 그대로면 이미 옮긴 재료까지 함께 대조하고, 틀리면 그 대응표만 쓰지 않는다.
 3. 한 트랜잭션에서 상품 사본을 저장하고, 재료 제약이 있는 사용자 행을 ID 순서로 잠근 뒤 적용판 행을 잠근다.
 4. 사용자마다 활성 제약 전부를 한 번에 판정한다(`judge`, 이전 판으로 돌아갈 때는 `rollback`).
-5. 유효 결과가 달라진 사용자만 `constraint_version`과 `authority_revision`을 올리고, 아직 보여 주지 않은 카드를 버리고, EVT-003을 남긴다.
+5. 유효 결과가 달라진 사용자만 `constraint_version`, `authority_revision`과 프로필 버전(`onboarding.revision`)을 올리고, 아직 보여 주지 않은 카드를 버리고, EVT-003을 남긴다.
 6. 적용판을 바꾸고 커밋한다. 메모리 색인은 커밋 뒤에 바꾼다.
 
 철회 뒤 첫 적용과 속성 사전 변경에서는 재료 제약이 있는 모든 사용자의 버전을 올린다. 이미 보여 준 카드, 행동 신호, 취향 집계와 체크포인트는 바꾸지 않는다.
@@ -83,7 +83,9 @@
 - d1→d2에서 풀리지 않은 제약은 d2→d3 대응표로 풀리지 않는다. d2에서 정한 재료가 없기 때문이다. d1→d3 대응표나 재확인이 필요하다.
 - 보완한 대응표의 결과가 이미 적용한 결과와 다르면 덮어쓰지 않고 `EVIDENCE_CONFLICT`로 멈춘다. 파일 설정을 빼거나 다음 판의 대응표로 바꿔도 멈춘 상태가 유지된다.
 - 이미 적용한 결과가 부정돼 멈춘 제약(`EVIDENCE_CONFLICT`, 나중에 `SPLIT`으로 바뀐 경우 등)은 같은 두 판의 대응표로 다시 판정해 결과가 맞거나, 등록 당시 재료판으로 돌아갈 때만 풀린다.
-- 프로필 수정에서 보내온 ID가 조회 화면에 보이는 ID와 같으면 원본을 바꾸지 않는다. 선택지가 이전 판이어도 그 ID를 다른 재료로 옮겨 읽지 않는다. 나뉜 재료의 ID와 이름이 그대로면 사용자가 다시 골라도 구분할 수 없으므로 재확인 API나 대응표 보완이 있어야 풀린다.
+- 재료 표시나 유효성이 바뀌면 프로필 버전도 오른다. 그 전에 연 화면으로 저장하면 409 `VERSION_CONFLICT`이고, 다시 조회한 뒤 저장해야 한다.
+- 선택지와 적용판의 재료판이 달라 보낸 ID가 화면의 재료와 선택지의 다른 재료를 함께 뜻하면, 보이던 목록을 그대로 보낸 경우만 받고 나머지는 503 `SAFETY_CONTEXT_NOT_READY`로 거절한다. 재료판이 철회된 동안 옮긴 재료가 있는 사용자의 재료 변경도 같다. **재료판을 바꾸면 온보딩 선택지도 바로 같은 판으로 맞춘다.**
+- 프로필 수정에서 보내온 목록이 조회 화면과 같으면 원본을 바꾸지 않는다. 선택지가 이전 판이어도 그 ID를 다른 재료로 옮겨 읽지 않는다. 나뉜 재료의 ID와 이름이 그대로면 사용자가 다시 골라도 구분할 수 없으므로 재확인 API나 대응표 보완이 있어야 풀린다.
 - 이전 재료판으로 돌아가면 원래 쓰던 ID로 복원한다. 병합된 재료도 다시 나뉜다. 새 판에서 등록한 제약은 역방향 대응표를 따로 승인받아야 옮긴다.
 
 ### 승인이 필요한 공개 API 제안 (미구현)
@@ -160,6 +162,7 @@ Java 17, PostgreSQL 18(Testcontainers), `./gradlew build --max-workers=2`
 | 같은 판 보완, 충돌, 이전 판 복구 | `supplementedMapping…`, `conflictingRevision…`, `rollbackRestoresOldIds…` |
 | 부정된 결과를 다음 대응표나 복구 중 충돌 뒤에 다시 쓰지 않음 | `stoppedConstraint…`, `conflictFoundWhileRollingBack…` |
 | 조회한 목록을 그대로 저장(나뉜 재료, 이전 판 선택지) | `savingTheShownList…` |
+| 이전 판 선택지의 모호한 추가, 전환 전에 연 화면, 철회 중 저장 | `addingAnIngredient…`, `screenOpenedBefore…`, `ingredientChangeWaits…` |
 | 재확인, 프로필 저장, 온보딩, 늦은 등록, 스와이프 | `patchAndReconfirm…`, `savingTheShownProfile…`, `onboardingRecords…`, `lateRegistration…`, `swipeExclusion…` |
 | 카드 폐기와 체크포인트 보존 | `switchDiscardsPreparedCardsButKeepsExposureAndBehaviour` |
 | 탈퇴·Reset 제외, 등록·수정·Reset·탈퇴와 동시 전환 | `withdrawnUsers…`, `switchWaitsForRegistration…`, `profileResetWithdrawalAndSwitch…` |
@@ -167,5 +170,7 @@ Java 17, PostgreSQL 18(Testcontainers), `./gradlew build --max-workers=2`
 같은 판 대응표 대조를 보완한 뒤 취향서비스 `build`를 다시 실행해 329건이 모두 통과했다. 다른 모듈은 다시 실행하지 않았다.
 
 리뷰에서 재현한 세 경우(나뉜 재료의 저장, 부정된 결과의 재사용, 이전 판 선택지)를 고친 뒤 취향서비스 `build`를 다시 실행해 335건이 실패와 생략 없이 통과했다. 새 테스트 5건은 고치기 전 코드에서 실패한다.
+
+develop을 합치고 두 번째 리뷰(이전 판 선택지의 모호한 추가, 전환 전에 연 화면)를 고친 뒤 취향서비스 342건과 상품서비스 238건이 실패와 생략 없이 통과했다.
 
 보완 전 2026-12-30 전체 결과(Java XML 기준): 취향서비스 323건, 상품서비스 235건 모두 통과했고 두 모듈의 `build`가 성공했다. **전체 `build`는 실패했다.** 10개 Java 모듈 1,347건 중 이 작업에서 바꾸지 않은 회원서비스의 `WithdrawalResultTest` 6건이 실패했고 오류와 생략은 없다. 같은 테스트를 단독 실행하면 통과하기도 하고 실패하기도 한다. 테스트가 DB 컨테이너 시각으로 재시도 시각을 정하고 서비스는 호스트 시각으로 비교해서, 두 시계의 차이가 원인이다. 이후 두 시계가 1초 안팎으로 어긋나는 것을 재고, 테스트의 재시도 시각을 5초 앞당기면 통과하는 것을 확인했다.

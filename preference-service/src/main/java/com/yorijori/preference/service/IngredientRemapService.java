@@ -108,7 +108,9 @@ public class IngredientRemapService {
             // 잠그는 동안 탈퇴했거나 제약을 모두 해제한 사용자다.
             if (rows == null) continue;
             settlement.save(rows, verdicts.get(user));
-            if (unknown || differs(rows, verdicts.get(user))) {
+            boolean differs = differs(rows, verdicts.get(user));
+            if (differs) profiles.advanceProfile(user);
+            if (unknown || differs) {
                 change(user, target);
                 changed++;
             }

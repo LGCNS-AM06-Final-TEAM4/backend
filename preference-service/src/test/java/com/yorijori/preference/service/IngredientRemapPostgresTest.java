@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.yorijori.common.exception.BusinessException;
+import com.yorijori.common.exception.CommonErrorCode;
 import com.yorijori.common.response.ApiResponse;
 import com.yorijori.preference.client.CatalogReader;
 import com.yorijori.preference.client.CatalogSnapshotApi;
@@ -297,6 +298,10 @@ class IngredientRemapPostgresTest {
 
     private long version(String user) {
         return profiles.find(user).orElseThrow().constraintVersion();
+    }
+
+    private long revision(String user) {
+        return profiles.find(user).orElseThrow().version();
     }
 
     private String reason(String user) {
@@ -879,7 +884,7 @@ class IngredientRemapPostgresTest {
         assertUnavailable(() -> profile.reconfirm(swiped, key, "S1"));
         ReflectionTestUtils.setField(options, "ingredientRelease", D2);
 
-        profile.patch(direct, UUID.randomUUID(), 1, new ProfilePatch(null, null, null, List.of("S1")));
+        profile.patch(direct, UUID.randomUUID(), revision(direct), new ProfilePatch(null, null, null, List.of("S1")));
         assertServed(direct, "S1");
         var ledger = db.queryForList("SELECT * FROM preference.swipe_action WHERE action_id=?", key);
         long before = version(swiped);
@@ -905,7 +910,7 @@ class IngredientRemapPostgresTest {
                 .containsExactly("NEW새이름");
         var before = originals();
         long version = version(user);
-        profile.patch(user, UUID.randomUUID(), 1, new ProfilePatch("TWO", null, null, List.of("NEW")));
+        profile.patch(user, UUID.randomUUID(), revision(user), new ProfilePatch("TWO", null, null, List.of("NEW")));
         assertThat(originals()).isEqualTo(before);
         assertThat(version(user)).isEqualTo(version);
     }
@@ -927,18 +932,18 @@ class IngredientRemapPostgresTest {
         // 가족 수만 바꾸면서 조회한 목록을 그대로 보낸다. 다시 고른 것과 구분할 수 없으므로 확인으로 보지 않는다.
         var shown = profile.get(same).body().cannotEatIngredients().stream().map(i -> i.semanticId()).toList();
         assertThat(shown).containsExactly("KEEP");
-        profile.patch(same, UUID.randomUUID(), 1, new ProfilePatch("TWO", null, null, shown));
+        profile.patch(same, UUID.randomUUID(), revision(same), new ProfilePatch("TWO", null, null, shown));
         assertThat(originals()).isEqualTo(before);
         assertBlocked(same);
         assertThat(reason(same)).isEqualTo("SPLIT");
 
         // 이름이 다르면 새로 고른 재료다. 추가하되 확인하지 못한 원본도 남긴다.
-        profile.patch(renamed, UUID.randomUUID(), 1, new ProfilePatch(null, null, null, List.of("KEEP")));
+        profile.patch(renamed, UUID.randomUUID(), revision(renamed), new ProfilePatch(null, null, null, List.of("KEEP")));
         assertThat(safety(renamed).ingredients()).containsExactly("KEEP");
         assertBlocked(renamed);
 
         // 다른 재료로 다시 고르면 바뀐다.
-        profile.patch(same, UUID.randomUUID(), 2, new ProfilePatch(null, null, null, List.of("S1")));
+        profile.patch(same, UUID.randomUUID(), revision(same), new ProfilePatch(null, null, null, List.of("S1")));
         assertServed(same, "S1");
     }
 
@@ -958,14 +963,89 @@ class IngredientRemapPostgresTest {
         var before = originals();
         assertThat(profile.get(user).body().cannotEatIngredients()).extracting(i -> i.semanticId()).containsExactly("NEW");
 
-        profile.patch(user, UUID.randomUUID(), 1, new ProfilePatch("TWO", null, null, List.of("NEW")));
+        profile.patch(user, UUID.randomUUID(), revision(user), new ProfilePatch("TWO", null, null, List.of("NEW")));
         assertThat(originals()).isEqualTo(before);
         assertServed(user, "NEW");
 
-        // 화면에서 M만 뺐다. 같은 요청의 NEW를 M으로 읽어 남기지 않는다.
+        // M을 뺀 것인지 D1의 NEW(M)를 남긴 것인지 알 수 없으므로 어느 쪽으로도 저장하지 않는다.
         assertThat(safety(both).ingredients()).containsExactly("M", "NEW");
-        profile.patch(both, UUID.randomUUID(), 1, new ProfilePatch(null, null, null, List.of("NEW")));
-        assertServed(both, "NEW");
+        assertUnavailable(() -> profile.patch(both, UUID.randomUUID(), revision(both),
+                new ProfilePatch(null, null, null, List.of("NEW"))));
+        assertThat(originals()).isEqualTo(before);
+        assertServed(both, "M", "NEW");
+    }
+
+    /** D1의 KEEP은 D2에서 NEW, D1의 NEW는 D2에서 M이다. 선택지는 아직 D1이라 NEW가 두 가지 뜻을 가진다. */
+    @Test
+    void addingAnIngredientWithOlderOptionsNeverDropsIt() throws Exception {
+        apply("rec-a", D1, "KEEP");
+        String user = user();
+        register(user, "DIRECT", D1, "KEEP");
+        var root = mapping(D1, List.of("KEEP", "NEW"), D2, List.of("NEW", "M"));
+        entry(root, "SAME_MEANING", "KEEP", "NEW");
+        entry(root, "SAME_MEANING", "NEW", "M");
+        use(root, null);
+        apply("rec-b", D2, "NEW");
+        var before = originals();
+
+        assertUnavailable(() -> profile.patch(user, UUID.randomUUID(), revision(user),
+                new ProfilePatch("TWO", null, null, List.of("KEEP", "NEW"))));
+        assertThat(originals()).isEqualTo(before);
+        assertThat(profiles.find(user).orElseThrow().band()).isEqualTo("ONE");
+        // 재료를 건드리지 않는 수정은 막지 않는다.
+        profile.patch(user, UUID.randomUUID(), revision(user), new ProfilePatch("TWO", null, null, null));
+        assertServed(user, "NEW");
+    }
+
+    @Test
+    void screenOpenedBeforeTheSwitchCannotOverwriteAStoppedIngredient() throws Exception {
+        apply("rec-a", D1, "OLD");
+        String user = user(), same = user();
+        register(user, "DIRECT", D1, "OLD");
+        register(same, "DIRECT", D1, "KEEP");
+        long unchanged = revision(same);
+        use(standard(), null);
+        apply("rec-b", D2, "NEW");
+        long opened = revision(user);
+        var shown = profile.get(user).body().cannotEatIngredients().stream().map(i -> i.semanticId()).toList();
+        assertThat(shown).containsExactly("NEW");
+
+        var next = mapping(D2, IDS2, D3, List.of("KEEP", "NEW", "S2"));
+        entry(next, "SPLIT", "NEW", "NEW", "S2");
+        entry(next, "SAME_MEANING", "KEEP", "KEEP");
+        use(next, null);
+        apply("rec-c", D3, "S2");
+        ReflectionTestUtils.setField(options, "ingredientRelease", D3);
+        var before = originals();
+        assertThatThrownBy(() -> profile.patch(user, UUID.randomUUID(), opened, new ProfilePatch("TWO", null, null, shown)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.VERSION_CONFLICT));
+        assertThat(originals()).isEqualTo(before);
+        assertBlocked(user);
+        // 보이는 재료가 그대로인 사용자의 화면은 계속 쓸 수 있고, 같은 판을 다시 적용해도 버전은 오르지 않는다.
+        assertThat(revision(same)).isEqualTo(unchanged);
+        long current = revision(user);
+        use(next, null);
+        apply("rec-c", D3, "S2");
+        assertThat(revision(user)).isEqualTo(current);
+    }
+
+    @Test
+    void ingredientChangeWaitsWhileTheReleaseIsRevoked() throws Exception {
+        apply("rec-a", D1, "OLD");
+        String user = user();
+        register(user, "DIRECT", D1, "OLD");
+        use(standard(), null);
+        apply("rec-b", D2, "NEW");
+        var before = originals();
+        // 철회하면 화면의 NEW가 원본 OLD로 바뀌어 보인다. 그 전에 연 화면의 NEW를 새 선택으로 읽지 않는다.
+        replicas.revoke("rec-b");
+        index.publish(null);
+        assertUnavailable(() -> profile.patch(user, UUID.randomUUID(), revision(user),
+                new ProfilePatch(null, null, null, List.of("NEW"))));
+        assertThat(originals()).isEqualTo(before);
+        apply("rec-c", D2, "NEW");
+        assertServed(user, "NEW");
     }
 
     @Test
@@ -1119,6 +1199,17 @@ class IngredientRemapPostgresTest {
         }
     }
 
+    /** 전환이 먼저 끝나 버전이 올랐으면 화면처럼 다시 조회해 저장한다. */
+    private void chooseKeep(String user) {
+        var change = new ProfilePatch(null, null, null, List.of("KEEP"));
+        try {
+            profile.patch(user, UUID.randomUUID(), 1, change);
+        } catch (BusinessException e) {
+            assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.VERSION_CONFLICT);
+            profile.patch(user, UUID.randomUUID(), revision(user), change);
+        }
+    }
+
     /** 순서를 정하지 않고 겹쳐도 끝난 뒤에는 모두 적용판 기준이어야 한다. */
     @RepeatedTest(3)
     void profileResetWithdrawalAndSwitchLeaveNoOldId() throws Exception {
@@ -1128,8 +1219,7 @@ class IngredientRemapPostgresTest {
         var users = new TreeMap<String, Consumer<String>>();
         for (int i = 0; i < 3; i++) {
             users.put(user(), user -> register(user, "STAGED_SAFETY", D1, "MA"));
-            users.put(user(), user -> profile.patch(user, UUID.randomUUID(), 1,
-                    new ProfilePatch(null, null, null, List.of("KEEP"))));
+            users.put(user(), this::chooseKeep);
             users.put(user(), user -> resets.reset(user, new ResetRequest(UUID.randomUUID().toString(), "0")));
             users.put(user(), user -> transactions.executeWithoutResult(tx -> {
                 db.queryForList("SELECT user_id FROM preference.user_preference WHERE user_id=? FOR UPDATE", user);

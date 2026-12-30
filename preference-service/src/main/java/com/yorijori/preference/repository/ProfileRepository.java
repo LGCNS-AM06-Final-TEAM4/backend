@@ -195,6 +195,12 @@ public class ProfileRepository {
                 """, user);
     }
 
+    /** 화면에 보이는 재료나 유효성이 바뀌었을 때 올린다. 그 전에 연 화면의 저장을 버전 충돌로 거절한다. */
+    public void advanceProfile(String user) {
+        jdbc.update("UPDATE preference.onboarding SET revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+                user);
+    }
+
     /** 재확인한 재료를 같은 출처·행동·세대의 새 행으로 남기고 원본은 이력으로 보존한다. */
     public void reconfirm(String user, String key, OnboardingConstraint value) {
         jdbc.update("""
