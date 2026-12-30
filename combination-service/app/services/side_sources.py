@@ -4,6 +4,8 @@ The immutable release is cached by version in the worker. Display facts and pric
 always refreshed through CAT-I01. No service's database is accessed here.
 """
 
+import asyncio
+import logging
 from dataclasses import dataclass
 
 import httpx
@@ -14,10 +16,13 @@ from app.schemas.combination_generation import RecommendationProfile, SideCandid
 from app.services.combination_editor import CombinationError
 from app.services.edit_catalog import _send_with_retry
 from app.services.preference_context import load_context
-from app.services.side_recommendations import explain_sides, select_sides
+from app.services.side_recommendations import explain_sides, local_reasons, select_sides
 
 # People do not choose a snack by its size, pack count or storage, so these are not tastes.
 PACKAGE_KINDS = {"volume", "count", "storage"}
+BATCH = 200  # CAT-I01 limit
+
+log = logging.getLogger(__name__)
 
 
 def envelope(response):
@@ -36,10 +41,43 @@ class PreparedSides:
 
 
 class SideSource:
-    def __init__(self, settings):
+    def __init__(self, settings, record_call=None):
         self.settings = settings
+        self.record_call = record_call  # stores the usage of one live AI call
         self.version = None
         self.rows = []
+        self.package_ids = None
+
+    @staticmethod
+    async def batch(client, headers, rows):
+        """Current facts of up to BATCH products, each accounted for exactly once."""
+        ids = [row["productId"] for row in rows]
+        data = envelope(await _send_with_retry(client, "POST", "/internal/v1/products/batch", headers,
+                                               json={"productIds": ids}))
+        found = [row["productId"] for row in data["items"]] + data["notFoundIds"]
+        if len(found) != len(set(found)) or set(found) != set(ids):
+            raise ValueError("invalid catalog batch coverage")
+        return data["items"]
+
+    async def find_package_ids(self, client, headers, rows):
+        """Attribute IDs that mean a size, count or storage; the release lists IDs without a kind.
+
+        Asked once per release, with only the products needed to see every attribute. A product may
+        be gone by now, so its attributes are asked again through others; one never seen is ignored.
+        """
+        wanted, kinds, rest = {key for row in rows for key in row["attributeIds"]}, {}, list(rows)
+        while True:
+            missing, sample, later = wanted - kinds.keys(), [], []
+            for row in rest:
+                new = missing.intersection(row["attributeIds"])
+                (sample if new else later).append(row)
+                missing -= new
+            if not sample:
+                return {key for key in wanted if kinds.get(key) in PACKAGE_KINDS or key not in kinds}
+            for start in range(0, len(sample), BATCH):
+                for row in await self.batch(client, headers, sample[start:start + BATCH]):
+                    kinds.update({a["attributeId"]: a["kind"] for a in row["attributes"]})
+            rest = later
 
     async def pool(self, client, preference):
         version = preference.versions.catalogVersion
@@ -67,7 +105,7 @@ class SideSource:
             ids = [row["productId"] for row in rows]
             if len(ids) != len(set(ids)):
                 raise ValueError("duplicate catalog product")
-            self.version, self.rows = (version, dictionary), rows
+            self.version, self.rows, self.package_ids = (version, dictionary), rows, None
 
         wishes = {w.productId for w in preference.wishlist.items}
         weights = {w.attributeId: float(w.weight) for w in preference.generalPreference.attributeWeights}
@@ -76,6 +114,10 @@ class SideSource:
             and row["recommendable"] is True and row["saleStatus"] == "ON_SALE"
             and row["safetyInfoStatus"] == row["ingredientInfoStatus"] == "COMPLETE"
         )]
+        if len(eligible) > BATCH:
+            if self.package_ids is None:
+                self.package_ids = await self.find_package_ids(client, headers, eligible)
+            weights = {key: value for key, value in weights.items() if key not in self.package_ids}
         # Bound CAT-I01 to its 200-ID contract while retaining strongest known matches first.
         eligible.sort(key=lambda row: (
             row["productId"] not in wishes,
@@ -83,19 +125,12 @@ class SideSource:
             if preference.personalization.personalizationUnlocked else 0,
             row["productId"],
         ))
-        eligible = eligible[:200]
+        eligible = eligible[:BATCH]
         if not eligible:
             return []
         by_id = {row["productId"]: row for row in eligible}
-        data = envelope(await _send_with_retry(client, "POST", "/internal/v1/products/batch", headers,
-                                               json={"productIds": list(by_id)}))
-        found = [row["productId"] for row in data["items"]]
-        missing = data["notFoundIds"]
-        if (len(found + missing) != len(set(found + missing))
-                or set(found + missing) != set(by_id)):
-            raise ValueError("invalid catalog batch coverage")
         candidates = []
-        for row in data["items"]:
+        for row in await self.batch(client, headers, eligible):
             frozen = by_id[row["productId"]]
             if (row["dictionaryVersion"] != dictionary
                     or row["sourceRevision"] != frozen["productVersion"]
@@ -140,17 +175,27 @@ class SideSource:
         except (httpx.HTTPError, ValueError, TypeError, KeyError, ValidationError):
             raise CombinationError(503, "CURRENT_PRODUCT_UNAVAILABLE") from None
         event = claim.snapshot["eventContext"]
+        avoid = claim.snapshot["calculationInput"].get("avoid", {})
         profile = RecommendationProfile(
             situation=event["situationKey"], recipeNames=event.get("recipeNames") or [event["title"]],
-            allergyCodes=claim.snapshot["calculationInput"].get("avoid", {}).get("allergenCodes", []),
-            exclusions=claim.snapshot["calculationInput"].get("avoid", {}).get("terms", []),
+            allergyCodes=avoid.get("allergenCodes", []), exclusions=avoid.get("terms", []),
+            excludedFoodCodes=avoid.get("nameCodes", []),
         )
         # An optional side shortage must not turn a valid main meal into a failed job.
         selected = select_sides(pool, profile, {row["productId"] for row in calculation["items"]},
                                 preference, require_counts=False)
-        reasons = await explain_sides(selected, profile, self.settings)
+        provider, metrics = "OPENAI" if self.settings.llm_mode == "live" else "MOCK", {}
+        try:
+            reasons = await explain_sides(selected, profile, self.settings, metrics)
+        except CombinationError as error:
+            # The products are already checked, so only the model's wording is missing.
+            log.warning("Using local side reasons job=%s cause=%s", claim.job_id, error.code)
+            provider, reasons = "MOCK", local_reasons(selected, profile)
+        finally:
+            if metrics and self.record_call is not None:
+                await asyncio.to_thread(self.record_call, metrics)
         generation = RecommendationGeneration(
-            provider="OPENAI" if self.settings.llm_mode == "live" else "MOCK",
+            provider=provider,
             model=self.settings.resolved_recommendation_model, promptVersion=PROMPT_VERSION,
             preferenceEpoch=preference.versions.preferenceEpoch,
             preferenceRevision=preference.versions.authorityRevision,

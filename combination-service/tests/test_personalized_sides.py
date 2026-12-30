@@ -1,6 +1,8 @@
+import asyncio
 import json
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -9,6 +11,7 @@ from sqlalchemy import select
 from app.core.config import Settings
 from app.models.combination import Combination, CombinationOutbox
 from app.models.generation_job import CalculatedCombination
+from app.models.shopping import AiCallLog
 from app.schemas.combination_detail import DetailContext
 from app.schemas.combination_generation import CombinationGenerationInput
 from app.services.combination_editor import combination_snapshot, edit_combination, render
@@ -179,19 +182,31 @@ async def test_worker_stores_explanations_and_slider_never_calls_sources(
 
 
 @pytest.mark.asyncio
-async def test_context_failure_does_not_publish_partial_combination(repo):
+@pytest.mark.parametrize("failure", ["preference", "unexpected", "hang"])
+async def test_side_failure_still_saves_the_main_combination(repo, monkeypatch, failure):
     from app.services.combination_editor import CombinationError
 
     class Unavailable:
         async def prepare(self, *args):
+            if failure == "hang":
+                await asyncio.sleep(30)
+            if failure == "unexpected":
+                raise KeyError("private value")
             raise CombinationError(503, "PREFERENCE_CONTEXT_UNAVAILABLE")
 
+    if failure == "hang":
+        monkeypatch.setattr("app.services.job_worker.EXECUTION_TIMEOUT_SECONDS", 1)
     job = accept_sample(repo)
     assert await run_one(repo, provider(), Unavailable())
-    assert repo.status("test-user", job["jobId"])["errorCode"] == "PREFERENCE_CONTEXT_UNAVAILABLE"
+    status = repo.status("test-user", job["jobId"])
+    assert status["status"] == "SUCCEEDED" and status["errorCode"] is None
     with repo.sessions() as db:
-        assert db.scalar(select(Combination)) is None
-        assert db.scalar(select(CombinationOutbox)) is None
+        row = db.scalar(select(Combination))
+        assert row.calculation["totalAmount"] == 7500
+        assert row.context["sideRecommendations"] == []
+        assert row.context["recommendationGeneration"] is None
+        assert [level["level"] for level in row.context["sliderLevels"]] == [0]
+        assert len(db.scalars(select(CombinationOutbox)).all()) == 1
 
 
 @pytest.mark.asyncio
@@ -273,6 +288,18 @@ async def explain_one(generation, monkeypatch, matched, change, *, recipe="가�
     ([], f"{NAME}, 소풍에 들고 가기 좋은 용량이에요."),
     ([CRISP], f"바삭한 식감의 {NAME}, 6개입이라 넉넉해요."),
     ([WISH], f"찜해 두신 {NAME}, 실온에 두고 드세요."),
+    # What a product contains or lacks, nutrition, popularity and price are not in the input.
+    ([], f"우유가 들어 있지 않은 {NAME}, 소풍 도시락에 어울려요."),
+    ([], f"우유 없는 {NAME}, 소풍 도시락에 어울려요."),
+    ([], f"계란을 넣지 않은 {NAME}, 소풍 도시락에 어울려요."),
+    ([], f"우유가 든 {NAME}, 소풍 도시락에 어울려요."),
+    ([], f"비건도 먹을 수 있는 {NAME}, 소풍 도시락에 어울려요."),
+    ([WISH], f"찜하신 {NAME}, 글루텐프리 상품이에요."),
+    ([CRISP], f"바삭한 식감의 {NAME}, 혈당이 오르지 않아요."),
+    ([], f"소풍 도시락에 가장 많이 팔린 {NAME}예요."),
+    ([], f"소풍 도시락에 인기 있는 {NAME}, 저렴해요."),
+    (["단백질"], f"단백질 상품을 좋아하시는 회원님께 맞는 {NAME}, 단백질이 풍부해요."),
+    (["비건 표기"], f"비건 표기 상품인 {NAME}, 비건도 안심하세요."),
     # The reason itself is missing.
     ([], f"{NAME}를 추천해요."),
     ([], "   "),
@@ -300,6 +327,9 @@ async def test_claims_without_their_own_evidence_use_the_local_sentence(
     ([WISH, CRISP], "가상 주먹밥", f"찜하신 {NAME}는 좋아하시는 바삭한 식감도 갖췄어요."),
     # The brand is already in the name; naming one matched attribute is enough.
     (["가상", CRISP], "가상 주먹밥", f"선호하시는 바삭한 식감의 {NAME}, 도시락에 잘 어울려요."),
+    # A label on the product may be said when it is the matched attribute.
+    (["비건 표기"], "가상 주먹밥", f"비건 표기 상품을 좋아하시는 회원님께 맞는 {NAME}예요."),
+    ([], "가상 주먹밥", f"소풍에서 부담 없이 먹기 좋은 {NAME}예요."),
     # "찜" in a dish name is not a wishlist claim.
     ([], "가상 갈비찜", f"가상 갈비찜을 드신 뒤 곁들이기 쉬운 {NAME}예요."),
 ])
@@ -353,3 +383,219 @@ def test_local_sentence_reads_naturally_and_passes_the_same_check(matched, expec
     draft = DraftReason(itemId="side-1", kind="DRINK", reasonMessage=message,
                         basis="PREFERENCE" if matched else "PAIRING", matchedPreferences=matched)
     assert _problem(draft, row, {"recipeNames": ["떡볶이"], "situation": "저녁"}, set()) is None
+
+
+def side_claim(excludes=(), allergens=()):
+    """A job whose "avoid" is built like a real one from the words of the sentence."""
+    from app.services.allergens import label_codes
+    from app.services.generation_data import GenerationData
+
+    said, codes = GenerationData._in_names(frozenset(excludes), frozenset(allergens))
+    return SimpleNamespace(owner_id="user-1", job_id="job-1", snapshot={
+        "eventContext": {"situationKey": "소풍 도시락", "title": "가상 주먹밥"},
+        "calculationInput": {"avoid": {
+            "allergenCodes": sorted(label_codes(excludes, allergens)),
+            "terms": sorted(said), "nameCodes": sorted(codes),
+        }},
+    })
+
+
+@pytest.fixture
+def prepared(generation, preference_body, monkeypatch):
+    """SideSource with a fixed pool: a butter cookie, a chocolate snack labelled MILK, and a jelly."""
+    from app.services import side_sources
+
+    async def context(settings, owner):
+        return PreferenceContext.model_validate(preference_body)
+
+    def snack(product_id, name, ingredients, allergens):
+        base = candidates_with_versions(generation)[0]
+        return base.model_copy(update={
+            "product": base.product.model_copy(update={"productId": product_id, "name": name}),
+            "ingredientNames": ingredients, "allergenCodes": allergens, "attributeLabels": {}})
+
+    snacks = [snack("s1", "가상 버터 쿠키", [], ["MILK", "EGG"]),
+              snack("s2", "가상 초코 과자", [], ["MILK"]),
+              snack("s3", "가상 딸기 젤리", ["딸기"], ["PEACH"])]
+
+    async def pool(client, preference):
+        return snacks
+
+    def build(record=None, **settings):
+        source = SideSource(Settings(_env_file=None, db_password="test", **settings), record)
+        monkeypatch.setattr(source, "pool", pool)
+        return source
+
+    monkeypatch.setattr(side_sources, "load_context", context)
+    return build
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("excludes", "allergens", "expected"), [
+    ((), (), "s1"),
+    (("비건",), (), "s3"),
+    (("우유",), (), "s3"),
+    (("유제품",), (), "s3"),
+    ((), ("우유",), "s3"),
+    (("계란",), (), "s2"),
+    (("딸기", "우유"), (), None),
+])
+async def test_sentence_exclusions_apply_to_sides_like_the_main(prepared, excludes, allergens, expected):
+    result = await prepared().prepare(side_claim(excludes, allergens), {"items": []})
+    assert [c.product.productId for c, _ in result.selected] == ([expected] if expected else [])
+
+
+def fake_openai(monkeypatch, respond):
+    from app.services import llm_client
+
+    async def create(**kwargs):
+        return respond(kwargs)
+
+    async def close():
+        pass
+
+    responses = SimpleNamespace(create=create)
+    sdk = SimpleNamespace(with_options=lambda **kwargs: SimpleNamespace(responses=responses), close=close)
+    monkeypatch.setattr(llm_client, "AsyncOpenAI", lambda **kwargs: sdk)
+
+
+LIVE = {"llm_mode": "live", "openai_api_key": "test-only", "openai_model": "test-model",
+        "openai_recommendation_model": None, "openai_extract_model": None,
+        "extract_input_usd_per_million": 1.0, "extract_output_usd_per_million": 10.0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["ok", "refused", "timeout"])
+async def test_live_call_is_logged_and_failure_uses_local_sentences(prepared, repo, monkeypatch, case):
+    from openai import APITimeoutError
+
+    message = "소풍 도시락 뒤에 먹기 좋은 가상 버터 쿠키예요."
+
+    def respond(kwargs):
+        if case == "timeout":
+            raise APITimeoutError(request=httpx.Request("POST", "http://openai.test"))
+        return SimpleNamespace(
+            status="completed" if case == "ok" else "incomplete",
+            usage=SimpleNamespace(input_tokens=1000, output_tokens=100),
+            output_text=json.dumps({"reasons": [{
+                "itemId": "side-s1", "kind": "SNACK", "reasonMessage": message,
+                "basis": "PAIRING", "matchedPreferences": []}]}))
+
+    fake_openai(monkeypatch, respond)
+    result = await prepared(repo.record_ai_call, **LIVE).prepare(side_claim(), {"items": []})
+    if case == "ok":
+        assert result.reasons[0].reasonMessage == message
+        assert result.generation.provider == "OPENAI"
+    else:
+        assert result.reasons[0].reasonMessage.startswith("가상 버터 쿠키, 가상 주먹밥에 곁들여 보세요.")
+        assert result.generation.provider == "MOCK"  # not model output
+    with repo.sessions() as db:
+        call = db.scalars(select(AiCallLog)).one()
+    assert (call.model, call.status) == (
+        "test-model", {"ok": "SUCCESS", "refused": "ERROR", "timeout": "TIMEOUT"}[case])
+    assert call.latency_ms >= 0
+    if case == "timeout":
+        assert call.input_tokens is call.output_tokens is call.cost_usd is None
+    else:
+        assert (call.input_tokens, call.output_tokens) == (1000, 100)
+        assert call.cost_usd == pytest.approx(0.002)
+
+
+@pytest.mark.asyncio
+async def test_mock_mode_logs_no_ai_call_and_another_model_has_no_cost(prepared, repo, monkeypatch):
+    await prepared(repo.record_ai_call, llm_mode="mock").prepare(side_claim(), {"items": []})
+    with repo.sessions() as db:
+        assert db.scalars(select(AiCallLog)).all() == []
+    fake_openai(monkeypatch, lambda kwargs: SimpleNamespace(
+        status="incomplete", output_text="", usage=SimpleNamespace(input_tokens=5, output_tokens=5)))
+    settings = {**LIVE, "openai_recommendation_model": "another-model"}
+    await prepared(repo.record_ai_call, **settings).prepare(side_claim(), {"items": []})
+    with repo.sessions() as db:
+        assert db.scalars(select(AiCallLog)).one().cost_usd is None
+
+
+@pytest.mark.asyncio
+async def test_call_stopped_by_the_job_limit_is_logged_as_canceled(prepared, repo, monkeypatch):
+    from app.services import llm_client
+
+    async def create(**kwargs):
+        await asyncio.sleep(30)
+
+    fake_openai(monkeypatch, None)
+    sdk = llm_client.AsyncOpenAI()
+    sdk.with_options = lambda **kwargs: SimpleNamespace(responses=SimpleNamespace(create=create))
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.2):
+            await prepared(repo.record_ai_call, **LIVE).prepare(side_claim(), {"items": []})
+    with repo.sessions() as db:
+        assert db.scalars(select(AiCallLog)).one().status == "CANCELED"
+
+
+@pytest.mark.asyncio
+async def test_sides_that_cannot_be_stored_still_save_the_main(repo, generation):
+    """The stored composition allows product IDs of up to 64 characters."""
+    from app.services.side_sources import PreparedSides
+
+    class Broken:
+        async def prepare(self, claim, result):
+            candidate = candidates_with_versions(generation)[0]
+            evidence = {"matchedPreferences": [], "pairingEvidence": ["간식"], "expectedSides": []}
+            broken = candidate.model_copy(update={"product": candidate.product.model_copy(
+                update={"productId": "x" * 65})})
+            return PreparedSides([(broken, evidence)], [], None)
+
+    job = accept_sample(repo)
+    assert await run_one(repo, provider(), Broken())
+    assert repo.status("test-user", job["jobId"])["status"] == "SUCCEEDED"
+    with repo.sessions() as db:
+        row = db.scalars(select(Combination)).one()
+        assert row.calculation["totalAmount"] == 7500 and row.context["sideRecommendations"] == []
+        assert len(db.scalars(select(CombinationOutbox)).all()) == 1
+
+
+def test_ai_call_log_failure_is_not_raised(repo):
+    repo.record_ai_call({"unknown_column": 1})
+
+
+@pytest.mark.asyncio
+async def test_liked_size_does_not_decide_which_products_reach_the_batch(preference_body):
+    """More products than one batch: only the taste may move a product into the first 200."""
+    preference_body["generalPreference"]["attributeWeights"] = [
+        {"attributeId": "size", "weight": "0.9"}, {"attributeId": "crisp", "weight": "0.1"}]
+    context = PreferenceContext.model_validate(preference_body)
+    source = SideSource(Settings(_env_file=None, db_password="test", internal_key="test"))
+    kinds = {"size": "volume", "crisp": "taste"}
+    rows = [{
+        "productId": f"p{number:03}", "productVersion": "1", "departmentId": "03-간식",
+        "recommendable": True, "saleStatus": "ON_SALE", "safetyInfoStatus": "COMPLETE",
+        "ingredientInfoStatus": "COMPLETE", "ingredientIds": [], "allergenIds": [],
+        "safetyMetadataVersion": "allergen-dict-1",
+        "attributeIds": ["crisp"] if number == 299 else ["size"] if number >= 250 else [],
+    } for number in range(300)]
+    asked, gone = [], {"p250"}
+
+    def respond(request):
+        if request.method == "GET":
+            data = {"status": "AVAILABLE", "catalogVersion": "sample-catalog-v1",
+                    "manifest": {"dictionaryVersion": "dict-1"}, "items": rows, "nextCursor": None}
+        else:
+            ids = json.loads(request.content)["productIds"]
+            assert len(ids) <= 200
+            asked.append(ids)
+            attributes = {row["productId"]: row["attributeIds"] for row in rows}
+            data = {"notFoundIds": [k for k in ids if k in gone], "items": [{
+                "productId": key, "sourceRevision": "1", "dictionaryVersion": "dict-1",
+                "saleStatus": "ON_SALE", "soldOut": False, "categoryId": "snack",
+                "categoryPath": ["간식", "젤리"], "name": key, "imageUrls": [], "price": 1000,
+                "discountPrice": 900, "ingredients": [],
+                "attributes": [{"attributeId": a, "kind": kinds[a], "value": a} for a in attributes[key]],
+            } for key in ids if key not in gone]}
+        return httpx.Response(200, json={"success": True, "data": data, "error": None})
+
+    async with httpx.AsyncClient(base_url="http://catalog", transport=httpx.MockTransport(respond)) as client:
+        await source.pool(client, context)
+        assert asked[0] == ["p250", "p299"]  # just enough products to learn both attributes
+        assert asked[1] == ["p251"]  # p250 is gone, so its attribute is learned from another
+        assert asked[2][0] == "p299" and asked[2][1:] == [f"p{n:03}" for n in range(199)]
+        await source.pool(client, context)
+    assert len(asked) == 4 and asked[3] == asked[2]  # learned once per release

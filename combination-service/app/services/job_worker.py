@@ -71,6 +71,19 @@ async def renew_while_running(repository, claim):
             log.warning("Generation lease renewal failed: %s", type(error).__name__)
 
 
+async def prepare_sides(side_source, claim, result, deadline):
+    """Snacks and drinks are optional: whatever goes wrong here, the finished main meal is saved."""
+    if side_source is None or result["status"] != "SUCCEEDED" or not result["items"]:
+        return None
+    try:
+        async with asyncio.timeout_at(deadline):
+            return await side_source.prepare(claim, result)
+    except Exception as error:  # noqa: BLE001 - see docstring
+        log.warning("Side recommendations skipped job=%s cause=%s",
+                    claim.job_id, getattr(error, "code", type(error).__name__))
+        return None
+
+
 async def run_one(repository, candidates, side_source=None):
     claim = await asyncio.to_thread(repository.claim)
     if claim is None:
@@ -78,15 +91,14 @@ async def run_one(repository, candidates, side_source=None):
     heartbeat = asyncio.create_task(renew_while_running(repository, claim))
     try:
         calculation = parse_calculation_input(claim.snapshot["calculationInput"])
+        deadline = asyncio.get_running_loop().time() + EXECUTION_TIMEOUT_SECONDS
         try:
-            async with asyncio.timeout(EXECUTION_TIMEOUT_SECONDS):
+            async with asyncio.timeout_at(deadline):
                 result = await calculate_combination(calculation, candidates)
-                sides = (await side_source.prepare(claim, result)
-                         if side_source is not None and result["status"] == "SUCCEEDED"
-                         and result["items"] else None)
         except TimeoutError:
             await asyncio.to_thread(repository.fail, claim, "COMBINATION_EXECUTION_TIMEOUT")
             return True
+        sides = await prepare_sides(side_source, claim, result, deadline)
         if result["status"] != "SUCCEEDED":
             code = (result.get("error") or {}).get("code") or "COMBINATION_INCOMPLETE"
             await asyncio.to_thread(repository.fail, claim, code, result)
@@ -98,10 +110,15 @@ async def run_one(repository, candidates, side_source=None):
             except (KeyError, TypeError, ValueError):
                 await asyncio.to_thread(repository.fail, claim, "DRAFT_CONTEXT_INVALID", result)
                 return True
-            if sides is None:
-                await asyncio.to_thread(repository.complete, claim, result, payload)
-            else:
-                await asyncio.to_thread(repository.complete, claim, result, payload, sides)
+            if sides is not None:
+                try:
+                    await asyncio.to_thread(repository.complete, claim, result, payload, sides)
+                    return True
+                except (CombinationError, ValueError) as error:
+                    # Rolled back as a whole; the same claim can still save the main meal.
+                    log.warning("Side recommendations not saved job=%s cause=%s",
+                                claim.job_id, getattr(error, "code", type(error).__name__))
+            await asyncio.to_thread(repository.complete, claim, result, payload)
     except CombinationError as error:
         await asyncio.to_thread(repository.fail, claim, error.code)
     except Exception as error:  # noqa: BLE001 - persist unexpected worker failures.
