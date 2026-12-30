@@ -302,7 +302,7 @@ class JobRepository:
             reviews = [{
                 "productId": item["productId"],
                 "skuId": context.get("skuByProductId", {}).get(item["productId"]),
-                "warnings": [], "allergyChecked": False,
+                "warnings": [], "allergyNames": [], "allergyChecked": False,
                 "name": item["productId"], "imageUrl": None,
                 "price": item["unitPrice"], "discountPrice": item["unitPrice"],
                 "saleStatus": "ON_SALE", "soldOut": False,

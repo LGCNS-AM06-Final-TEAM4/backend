@@ -29,11 +29,15 @@ def create_candidates(settings: Settings | None = None):
     """--candidate-factory target. Refuses to start without a source, so no job is wasted."""
     settings = settings or get_settings()
     if settings.generation_data_path:
+        data = recipe_inputs(settings)
+        if data is None:
+            raise RuntimeError("GENERATION_DATA_PATH cannot be read")
         return CatalogCandidateProvider(
             httpx.AsyncClient(
                 base_url=settings.catalog_service_url, timeout=10, trust_env=False
             ),
             settings.internal_key,
+            data.source.ingredients,
         )
     if settings.generation_sample_data:
         return generation_samples.create_candidates(settings)

@@ -292,6 +292,7 @@ def test_reads(shop):
 
     data = c.get(url + "/addable-products?keyword=milk&section=SIDE&size=1").json()["data"]
     assert data["items"][0]["warnings"] == ["ALLERGY", "CANNOT_EAT"]
+    assert data["items"][0]["allergyNames"] == ["우유"]
     assert data["nextCursor"] is not None and data["hasNext"] is True
     page2 = c.get(
         url + f"/addable-products?keyword=milk&section=SIDE&size=1&cursor={data['nextCursor']}"
@@ -450,6 +451,7 @@ def test_warning_resolution_and_recalculation_from_profile_and_conditions(
         )
         assert r.status_code == 200, r.text
         assert r.json()["data"]["item"]["warnings"] == ["ALLERGY"]
+        assert r.json()["data"]["item"]["allergyNames"] == ["땅콩"]
         assert r.json()["data"]["remainingWarningCount"] == 1
 
         # 2. Replace with relationType=FREE product -> allergy warning resolved (0 warnings)
@@ -460,9 +462,11 @@ def test_warning_resolution_and_recalculation_from_profile_and_conditions(
         )
         assert r.status_code == 200, r.text
         assert r.json()["data"]["item"]["warnings"] == []
+        assert r.json()["data"]["item"]["allergyNames"] == []
         assert r.json()["data"]["remainingWarningCount"] == 0
         detail = c.get(url).json()["data"]
         assert all(i["warnings"] == [] for i in detail["mainItems"] + detail["sideItems"])
+        assert all(i["allergyNames"] == [] for i in detail["mainItems"] + detail["sideItems"])
 
         # 3. Add product matching profile.exclusions ("고수") -> CANNOT_EAT warning counted
         r = c.post(
@@ -473,6 +477,7 @@ def test_warning_resolution_and_recalculation_from_profile_and_conditions(
         assert r.status_code == 201, r.text
         added = r.json()["data"]
         assert added["item"]["warnings"] == ["CANNOT_EAT"]
+        assert added["item"]["allergyNames"] == []
         assert added["remainingWarningCount"] == 1
 
         # 4. Exclude warned item -> remainingWarningCount drops to 0; restore -> returns to 1
@@ -1614,13 +1619,17 @@ def test_korean_allergen_conditions_match_catalog_codes_across_all_edit_apis(
         alts = c.get(url + "/items/item-rice/alternatives").json()["data"]["candidates"]
         by_id = {row["productId"]: row for row in alts}
         assert by_id["cheddar_cheese"]["warnings"] == ["ALLERGY"]
+        assert by_id["cheddar_cheese"]["allergyNames"] == ["우유"]
         assert by_id["vegan_cheese"]["warnings"] == []
+        assert by_id["vegan_cheese"]["allergyNames"] == []
 
         # CMB-015 search
         found = c.get(url + "/addable-products?keyword=체다").json()["data"]["items"]
         found_by_id = {row["productId"]: row for row in found}
         assert found_by_id["cheddar_cheese"]["warnings"] == ["ALLERGY"]
+        assert found_by_id["cheddar_cheese"]["allergyNames"] == ["우유"]
         assert found_by_id["vegan_cheese"]["warnings"] == []
+        assert found_by_id["vegan_cheese"]["allergyNames"] == []
 
         # CMB-014 replace with cheddar_cheese -> ALLERGY warning triggered
         rep_allergic = c.put(
@@ -1630,6 +1639,7 @@ def test_korean_allergen_conditions_match_catalog_codes_across_all_edit_apis(
         )
         assert rep_allergic.status_code == 200, rep_allergic.text
         assert rep_allergic.json()["data"]["item"]["warnings"] == ["ALLERGY"]
+        assert rep_allergic.json()["data"]["item"]["allergyNames"] == ["우유"]
         assert rep_allergic.json()["data"]["remainingWarningCount"] == 1
 
         # CMB-014 replace allergic cheddar_cheese with safe vegan_cheese -> warning cleared
@@ -1640,9 +1650,11 @@ def test_korean_allergen_conditions_match_catalog_codes_across_all_edit_apis(
         )
         assert rep_safe.status_code == 200, rep_safe.text
         assert rep_safe.json()["data"]["item"]["warnings"] == []
+        assert rep_safe.json()["data"]["item"]["allergyNames"] == []
         assert rep_safe.json()["data"]["remainingWarningCount"] == 0
         detail = c.get(url).json()["data"]
         assert all(i["warnings"] == [] for i in detail["mainItems"] + detail["sideItems"])
+        assert all(i["allergyNames"] == [] for i in detail["mainItems"] + detail["sideItems"])
 
         # CMB-016 add cheddar_snack -> ALLERGY warning triggered
         added = c.post(
@@ -1652,6 +1664,7 @@ def test_korean_allergen_conditions_match_catalog_codes_across_all_edit_apis(
         )
         assert added.status_code == 201, added.text
         assert added.json()["data"]["item"]["warnings"] == ["ALLERGY"]
+        assert added.json()["data"]["item"]["allergyNames"] == ["우유"]
         assert added.json()["data"]["remainingWarningCount"] == 1
 
 
@@ -2143,3 +2156,279 @@ def test_non_retryable_4xx_and_ingredient_not_ready_never_retry(
         else:
             assert res.json()["error"]["code"] == expected_code
     assert target_calls == 1
+
+
+def test_allergy_names_end_to_end_across_detail_slider_alternatives_replace_search_add_exclude(
+    engine, completed, monkeypatch
+):
+    extra = {
+        "multi_allergy_main": product(
+            "multi_allergy_main",
+            category="rice",
+            discount_price=1100,
+            name="고수 땅콩 치즈 볶음밥",
+            allergens=[
+                {"allergenCode": "WHEAT", "relationType": "CONTAINS"},
+                {"allergenCode": "PEANUT", "relationType": "CONTAINS"},
+                {"allergenCode": "MILK", "relationType": "MAY_CONTAIN"},
+                {"allergenCode": "PEANUT", "relationType": "MAY_CONTAIN"},
+                {"allergenCode": "SOY", "relationType": "FREE"},
+            ],
+        ),
+        "single_allergy_side": product(
+            "single_allergy_side",
+            category="snack",
+            category_path=["간식"],
+            discount_price=900,
+            name="피넛 크래커",
+            allergens=[
+                {"allergenCode": "PEANUT", "relationType": "CONTAINS"},
+                {"allergenCode": "WHEAT", "relationType": "CONTAINS"},
+            ],
+        ),
+        "only_exclusion_main": product(
+            "only_exclusion_main",
+            category="rice",
+            discount_price=1050,
+            name="고수 비빔밥",
+            allergens=[{"allergenCode": "WHEAT", "relationType": "CONTAINS"}],
+        ),
+        "no_match_main": product(
+            "no_match_main",
+            category="rice",
+            discount_price=950,
+            name="순수 현미밥",
+            allergens=[{"allergenCode": "WHEAT", "relationType": "CONTAINS"}],
+        ),
+    }
+
+    def custom(rows, calls, default_handle):
+        def handle(request):
+            path = request.url.path
+            if path.endswith("/candidates") and "categoryId" in request.url.params:
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "data": {
+                            "items": [
+                                rows["multi_allergy_main"],
+                                rows["only_exclusion_main"],
+                                rows["no_match_main"],
+                            ]
+                        },
+                    },
+                )
+            if path.endswith("/search") and request.url.params.get("keyword") == "알레르기":
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "data": {
+                            "items": [
+                                rows["multi_allergy_main"],
+                                rows["single_allergy_side"],
+                                rows["only_exclusion_main"],
+                                rows["no_match_main"],
+                            ],
+                            "nextCursor": None,
+                            "hasNext": False,
+                        },
+                    },
+                )
+            if path.endswith("/purchased-products/check"):
+                req_ids = json.loads(request.content)["productIds"]
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "data": {
+                            "items": [
+                                {"productId": pid, "purchased": False, "lastPurchasedAt": None}
+                                for pid in req_ids
+                            ]
+                        },
+                    },
+                )
+            return default_handle(request)
+
+        return handle
+
+    app, url, _, _ = make_shop(
+        engine,
+        completed,
+        monkeypatch,
+        extra_rows=extra,
+        generation_profile={"allergyCodes": ["PEANUT", "MILK"], "exclusions": ["고수"]},
+        shopping_payload={"conditions": {"allergens": ["우유"], "excludes": []}},
+        custom_handler=custom,
+    )
+
+    # Simulate legacy JSONB product_reviews (missing allergyNames key) before first read/edit
+    with Session(engine) as db:
+        row = db.scalar(select(Combination))
+        row.product_reviews = [
+            {k: v for k, v in review.items() if k != "allergyNames"}
+            for review in row.product_reviews
+        ]
+        db.commit()
+
+    with TestClient(app, headers={"X-User-Id": "me"}) as c:
+        # CMB-011 on legacy JSONB succeeds without error and defaults allergyNames to []
+        legacy_detail = c.get(url)
+        assert legacy_detail.status_code == 200, legacy_detail.text
+        legacy_main = legacy_detail.json()["data"]["mainItems"]
+        assert legacy_main[0]["warnings"] == ["ALLERGY"]
+        assert legacy_main[0]["allergyNames"] == []
+
+        # CMB-013 alternatives: multi-match dedup+order, non-allergy exclusion, no-match
+        alt_res = c.get(url + "/items/item-rice/alternatives")
+        assert alt_res.status_code == 200, alt_res.text
+        alts = {row["productId"]: row for row in alt_res.json()["data"]["candidates"]}
+        assert alts["multi_allergy_main"]["warnings"] == ["ALLERGY", "CANNOT_EAT"]
+        assert alts["multi_allergy_main"]["allergyNames"] == ["땅콩", "우유"]
+        assert alts["only_exclusion_main"]["warnings"] == ["CANNOT_EAT"]
+        assert alts["only_exclusion_main"]["allergyNames"] == []
+        assert alts["no_match_main"]["warnings"] == []
+        assert alts["no_match_main"]["allergyNames"] == []
+
+        # CMB-015 search: consistent warnings & allergyNames
+        search_res = c.get(url + "/addable-products?keyword=알레르기")
+        assert search_res.status_code == 200, search_res.text
+        found = {row["productId"]: row for row in search_res.json()["data"]["items"]}
+        assert found["multi_allergy_main"]["warnings"] == ["ALLERGY", "CANNOT_EAT"]
+        assert found["multi_allergy_main"]["allergyNames"] == ["땅콩", "우유"]
+        assert found["single_allergy_side"]["warnings"] == ["ALLERGY"]
+        assert found["single_allergy_side"]["allergyNames"] == ["땅콩"]
+        assert found["only_exclusion_main"]["warnings"] == ["CANNOT_EAT"]
+        assert found["only_exclusion_main"]["allergyNames"] == []
+        assert found["no_match_main"]["warnings"] == []
+        assert found["no_match_main"]["allergyNames"] == []
+
+        # CMB-014 replace item-rice with multi_allergy_main -> persisted to CMB-011
+        rep = c.put(
+            url + "/items/item-rice/product",
+            headers={"If-Match": "1"},
+            json={"productId": "multi_allergy_main"},
+        )
+        assert rep.status_code == 200, rep.text
+        assert rep.json()["data"]["item"]["warnings"] == ["ALLERGY", "CANNOT_EAT"]
+        assert rep.json()["data"]["item"]["allergyNames"] == ["땅콩", "우유"]
+
+        # CMB-016 add single_allergy_side -> returned & persisted
+        added = c.post(
+            url + "/items",
+            headers={"If-Match": "2"},
+            json={"productId": "single_allergy_side", "section": "SIDE", "quantity": 1},
+        )
+        assert added.status_code == 201, added.text
+        added_item = added.json()["data"]["item"]
+        assert added_item["warnings"] == ["ALLERGY"]
+        assert added_item["allergyNames"] == ["땅콩"]
+
+        # CMB-012 title/slider patch preserves allergyNames in DB and subsequent CMB-011
+        patched = c.patch(
+            url,
+            headers={"If-Match": "3"},
+            json={"title": "알레르기 테스트 조합", "sliderLevel": 0},
+        )
+        assert patched.status_code == 200, patched.text
+
+        detail_after_patch = c.get(url).json()["data"]
+        main_by_id = {i["itemId"]: i for i in detail_after_patch["mainItems"]}
+        side_by_id = {i["itemId"]: i for i in detail_after_patch["sideItems"]}
+        assert main_by_id["item-rice"]["warnings"] == ["ALLERGY", "CANNOT_EAT"]
+        assert main_by_id["item-rice"]["allergyNames"] == ["땅콩", "우유"]
+        assert side_by_id[added_item["itemId"]]["warnings"] == ["ALLERGY"]
+        assert side_by_id[added_item["itemId"]]["allergyNames"] == ["땅콩"]
+
+        # CMB-017 exclude & restore preserve allergyNames
+        excluded = c.patch(
+            f"{url}/items/{added_item['itemId']}",
+            headers={"If-Match": "4"},
+            json={"excluded": True},
+        )
+        assert excluded.status_code == 200, excluded.text
+        assert excluded.json()["data"]["item"]["warnings"] == ["ALLERGY"]
+        assert excluded.json()["data"]["item"]["allergyNames"] == ["땅콩"]
+
+        restored = c.patch(
+            f"{url}/items/{added_item['itemId']}",
+            headers={"If-Match": "5"},
+            json={"excluded": False},
+        )
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["data"]["item"]["warnings"] == ["ALLERGY"]
+        assert restored.json()["data"]["item"]["allergyNames"] == ["땅콩"]
+
+
+def test_user_without_allergies_returns_empty_allergy_names_across_alternatives_and_search(
+    engine, completed, monkeypatch
+):
+    extra = {
+        "peanut_snack": product(
+            "peanut_snack",
+            category="rice",
+            discount_price=900,
+            name="땅콩 우유 쿠키",
+            allergens=[
+                {"allergenCode": "PEANUT", "relationType": "CONTAINS"},
+                {"allergenCode": "MILK", "relationType": "CONTAINS"},
+            ],
+        )
+    }
+
+    def custom(rows, calls, default_handle):
+        def handle(request):
+            path = request.url.path
+            if path.endswith("/candidates") and "categoryId" in request.url.params:
+                return httpx.Response(
+                    200, json={"success": True, "data": {"items": [rows["peanut_snack"]]}}
+                )
+            if path.endswith("/search"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "data": {
+                            "items": [rows["peanut_snack"]],
+                            "nextCursor": None,
+                            "hasNext": False,
+                        },
+                    },
+                )
+            if path.endswith("/purchased-products/check"):
+                req_ids = json.loads(request.content)["productIds"]
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "data": {
+                            "items": [
+                                {"productId": pid, "purchased": False, "lastPurchasedAt": None}
+                                for pid in req_ids
+                            ]
+                        },
+                    },
+                )
+            return default_handle(request)
+
+        return handle
+
+    app, url, _, _ = make_shop(
+        engine,
+        completed,
+        monkeypatch,
+        extra_rows=extra,
+        generation_profile={"allergyCodes": [], "exclusions": []},
+        shopping_payload={"conditions": {"allergens": [], "excludes": []}},
+        custom_handler=custom,
+    )
+    with TestClient(app, headers={"X-User-Id": "me"}) as c:
+        alt = c.get(url + "/items/item-rice/alternatives").json()["data"]["candidates"]
+        assert alt[0]["warnings"] == []
+        assert alt[0]["allergyNames"] == []
+
+        found = c.get(url + "/addable-products?keyword=땅콩").json()["data"]["items"]
+        assert found[0]["warnings"] == []
+        assert found[0]["allergyNames"] == []

@@ -522,3 +522,123 @@ def test_gluten_free_leaves_out_products_named_after_barley(product, sold):
     codes = label_codes(["글루텐"], [])
     assert product_has(product, (), {"글루텐"}, codes) is not sold
     assert not product_has(product, (), {"밀"}, normalize_allergy_codes(["밀"]))  # barley is no wheat
+
+
+def test_evaluate_product_warnings_allergy_names_single_multiple_unset_and_coexistence():
+    from app.services.allergens import evaluate_product_warnings, normalize_warning_state
+
+    # 1. Single label match (non-matching product allergen excluded)
+    w, names = evaluate_product_warnings(
+        name="허니 땅콩 과자",
+        allergens=[
+            {"allergenCode": "WHEAT", "relationType": "CONTAINS"},
+            {"allergenCode": "PEANUT", "relationType": "CONTAINS"},
+            {"allergenCode": "MILK", "relationType": "FREE"},
+        ],
+        allergies={"PEANUT", "MILK"},
+        exclusions=set(),
+    )
+    assert w == ["ALLERGY"]
+    assert names == ["땅콩"]
+
+    # 2. Multiple matches: deduplicated and deterministic order (product label order + alias dedup)
+    w_multi, names_multi = evaluate_product_warnings(
+        name="땅콩 우유 두부 쿠키",
+        allergens=[
+            {"allergenCode": "MILK", "relationType": "CONTAINS"},
+            {"allergenCode": "PEANUT", "relationType": "MAY_CONTAIN"},
+            {"allergenCode": "MILK", "relationType": "MAY_CONTAIN"},
+            {"allergenCode": "SOY", "relationType": "CONTAINS"},
+            {"allergenCode": "SOYBEAN", "relationType": "CONTAINS"},
+        ],
+        allergies={"대두", "땅콩", "우유"},
+        exclusions=set(),
+    )
+    assert w_multi == ["ALLERGY"]
+    assert names_multi == ["우유", "땅콩", "대두"]
+
+    # 3. No match -> []
+    w_none, names_none = evaluate_product_warnings(
+        name="순수 쌀과자",
+        allergens=[{"allergenCode": "PEANUT", "relationType": "FREE"}],
+        allergies={"PEANUT", "MILK"},
+        exclusions=set(),
+    )
+    assert w_none == []
+    assert names_none == []
+
+    # 4. User allergy unset -> []
+    w_unset, names_unset = evaluate_product_warnings(
+        name="땅콩 우유 쿠키",
+        allergens=[
+            {"allergenCode": "PEANUT", "relationType": "CONTAINS"},
+            {"allergenCode": "MILK", "relationType": "CONTAINS"},
+        ],
+        allergies=set(),
+        exclusions=set(),
+    )
+    assert w_unset == []
+    assert names_unset == []
+
+    # 5. Non-allergy warning (CANNOT_EAT) alone vs coexisting with ALLERGY
+    w_only_excl, names_only_excl = evaluate_product_warnings(
+        name="고수 볶음밥",
+        allergens=[],
+        allergies={"PEANUT"},
+        exclusions={"고수"},
+    )
+    assert w_only_excl == ["CANNOT_EAT"]
+    assert names_only_excl == []
+
+    w_both, names_both = evaluate_product_warnings(
+        name="고수 땅콩 샐러드",
+        allergens=[{"allergenCode": "PEANUT", "relationType": "CONTAINS"}],
+        allergies={"PEANUT"},
+        exclusions={"고수"},
+    )
+    assert w_both == ["ALLERGY", "CANNOT_EAT"]
+    assert names_both == ["땅콩"]
+
+    # 6. Name/linked-ingredient inference and group collapse (no spurious member explosion)
+    assert evaluate_product_warnings(
+        name="흰다리살 500g", linked_ingredients=["새우"], allergies={"갑각류"}
+    ) == (["ALLERGY"], ["새우"])
+    assert evaluate_product_warnings(
+        name="견과류 믹스", allergies={"견과류"}
+    ) == (["ALLERGY"], ["견과류"])
+    assert evaluate_product_warnings(
+        name="생굴 200g", allergies={"굴"}
+    ) == (["ALLERGY"], ["굴"])
+    assert evaluate_product_warnings(
+        name="노르웨이 연어 200g", allergies={"생선"}
+    ) == (["ALLERGY"], ["생선"])
+    assert evaluate_product_warnings(
+        name="들깨 미역국", allergies={"들깨"}
+    ) == (["ALLERGY"], ["들깨"])
+    assert evaluate_product_warnings(
+        name="비건 치즈소스", allergies={"치즈"}
+    ) == (["ALLERGY"], ["치즈"])
+
+    # 7. Deterministic order when inferred only from names with unordered set input
+    w_set1, names_set1 = evaluate_product_warnings(
+        name="땅콩 우유 쿠키", allergies={"우유", "땅콩"}
+    )
+    w_set2, names_set2 = evaluate_product_warnings(
+        name="땅콩 우유 쿠키", allergies=["땅콩", "우유"]
+    )
+    assert w_set1 == w_set2 == ["ALLERGY"]
+    assert names_set1 == names_set2 == ["우유", "땅콩"]
+
+    # 8. Unknown allergen code fallback uses allergenName when present, else code
+    assert evaluate_product_warnings(
+        name="수입 과자",
+        allergens=[{"allergenCode": "LUPIN", "allergenName": "루핀", "relationType": "CONTAINS"}],
+        allergies={"LUPIN"},
+    ) == (["ALLERGY"], ["루핀"])
+
+    # 9. normalize_warning_state invariant
+    assert normalize_warning_state(["ALLERGY", "ALLERGY"], ["땅콩", "우유", "땅콩"]) == (
+        ["ALLERGY"],
+        ["땅콩", "우유"],
+    )
+    assert normalize_warning_state(["CANNOT_EAT"], ["땅콩"]) == (["CANNOT_EAT"], [])
