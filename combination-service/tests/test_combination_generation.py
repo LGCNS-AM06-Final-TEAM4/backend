@@ -196,8 +196,24 @@ async def test_simultaneous_retries_only_call_once(live_generation, generation_r
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["invented", "missing", "invented-preference", "refusal",
-                                  "incomplete", "timeout", "server-error"])
+@pytest.mark.parametrize("case", ["missing", "invented-preference"])
+async def test_one_bad_reason_uses_the_local_sentence_and_is_saved(live_generation, generation_request, case):
+    app, calls, control, _ = live_generation
+    control["case"] = case
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        response = await c.post("/internal/v1/combinations", json=generation_request.model_dump(mode="json"),
+                                headers={"X-Internal-Key": "internal-test"})
+    assert response.status_code == 200, response.text
+    snack, drink = response.json()["data"]["sideRecommendations"]
+    assert "추천했어요" in snack["reasonMessage"]  # the good model sentence is kept
+    assert drink["basis"] == "PAIRING" and drink["matchedPreferences"] == []
+    assert drink["reasonMessage"] == (
+        "가상 보리차 250ml, 가상 주먹밥에 곁들여 보세요. 가벼운 한 끼에 곁들이는 과일·차 음료입니다.")
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["invented", "refusal", "incomplete", "timeout", "server-error"])
 async def test_bad_llm_results_are_not_saved_or_retried(live_generation, generation_request, engine, case):
     app, calls, control, _ = live_generation
     control["case"] = case

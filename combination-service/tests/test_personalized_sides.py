@@ -214,3 +214,127 @@ async def test_other_member_cannot_read_or_regenerate_original_reasons(
         own = await client.get(path, headers={"X-User-Id": "user-1"})
         assert own.status_code == 200
         assert len(calls) == 1
+
+
+NAME = "가상 바삭 크래커"
+WISH, CRISP = "찜한 상품", "바삭한 식감"
+
+
+async def explain_one(generation, monkeypatch, matched, change, *, recipe="가상 주먹밥", labels=None):
+    """Run the real checker on one selected snack, with `change` applied to the model answer."""
+    from app.services.llm_client import OpenAILLMClient
+
+    calls = []
+
+    async def generate(self, *args, **kwargs):
+        calls.append(1)
+        result = deepcopy(kwargs["mock_response"])
+        calls.append(result["reasons"][0]["reasonMessage"])
+        change(result["reasons"])
+        return result
+
+    monkeypatch.setattr(OpenAILLMClient, "generate_json", generate)
+    profile = generation.profile.model_copy(update={"recipeNames": [recipe]})
+    selected = [(candidate.model_copy(update={"attributeLabels": labels or {}}),
+                 {"matchedPreferences": matched if candidate.kind == "SNACK" else [],
+                  "pairingEvidence": ["도시락에 곁들이기 쉬운 간식"], "expectedSides": []})
+                for candidate in generation.sideCandidates]
+    reasons = await explain_sides(selected, profile, Settings(_env_file=None, db_password="test"))
+    assert calls.count(1) == 1  # never asks the model again
+    assert [r.kind for r in reasons] == ["SNACK", "DRINK"]
+    assert reasons[0].matchedPreferences == matched
+    return reasons[0].reasonMessage, calls[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("matched", "message"), [
+    # Purchase, history, frequency and health are never evidence, whatever else matched.
+    ([], f"{NAME}를 지난번에 사셨어요. 소풍 도시락에 어울려요."),
+    ([WISH], f"찜하신 {NAME}, 전에 구입하신 상품이에요."),
+    ([CRISP], f"평소 드시던 바삭한 식감의 {NAME}예요."),
+    ([CRISP], f"바삭한 식감의 {NAME}를 세 번 고르셨어요."),
+    ([WISH, CRISP], f"찜하신 {NAME}는 바삭한 식감이라 건강에 좋아요."),
+    # A wish needs wish evidence.
+    ([], f"찜하신 {NAME}, 소풍 도시락에 어울려요."),
+    ([CRISP], f"찜하신 {NAME}, 바삭한 식감이에요."),
+    ([CRISP], f"담아 두신 {NAME}, 바삭한 식감이에요."),
+    # A taste needs attribute evidence; a wish alone does not prove one.
+    ([], f"취향에 맞는 {NAME}, 소풍 도시락에 어울려요."),
+    ([], f"좋아하시는 {NAME}, 소풍 도시락에 어울려요."),
+    ([WISH], f"찜하신 {NAME}, 선호하시는 맛이에요."),
+    ([CRISP], f"선호하시는 바삭한 식감과 단맛의 {NAME}예요."),
+    # The reason itself is missing.
+    ([], f"{NAME}를 추천해요."),
+    ([], "   "),
+    ([WISH], f"{NAME}, 소풍 도시락에 어울려요."),
+    ([CRISP], f"{NAME}를 선호하실 것 같아요."),
+    ([WISH, CRISP], f"찜해 두신 {NAME}예요."),
+    ([], "소풍 도시락에 어울리는 크래커예요."),
+])
+async def test_claims_without_their_own_evidence_use_the_local_sentence(
+    generation, monkeypatch, matched, message,
+):
+    def change(reasons):
+        reasons[0]["reasonMessage"] = message
+
+    shown, local = await explain_one(generation, monkeypatch, matched, change,
+                                     labels={"crisp": CRISP, "sweet": "단맛"})
+    assert shown == local != message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("matched", "recipe", "message"), [
+    ([], "가상 주먹밥", f"소풍에서 주먹밥과 함께 먹기 좋은 {NAME}예요."),
+    ([WISH], "가상 주먹밥", f"찜해 두신 {NAME}를 주먹밥과 함께 준비해 보세요."),
+    ([CRISP], "가상 주먹밥", f"선호하시는 바삭한 식감의 {NAME}, 오늘 도시락에 잘 어울려요."),
+    ([WISH, CRISP], "가상 주먹밥", f"찜하신 {NAME}는 좋아하시는 바삭한 식감도 갖췄어요."),
+    # The brand is already in the name; naming one matched attribute is enough.
+    (["가상", CRISP], "가상 주먹밥", f"선호하시는 바삭한 식감의 {NAME}, 도시락에 잘 어울려요."),
+    # "찜" in a dish name is not a wishlist claim.
+    ([], "가상 갈비찜", f"가상 갈비찜을 드신 뒤 곁들이기 쉬운 {NAME}예요."),
+])
+async def test_grounded_model_sentences_are_kept(generation, monkeypatch, matched, recipe, message):
+    def change(reasons):
+        reasons[0]["reasonMessage"] = message
+
+    shown, _ = await explain_one(generation, monkeypatch, matched, change, recipe=recipe)
+    assert shown == message
+
+
+@pytest.mark.asyncio
+async def test_dish_name_does_not_count_as_wish_wording(generation, monkeypatch):
+    def change(reasons):
+        reasons[0]["reasonMessage"] = f"가상 갈비찜에 어울리는 {NAME}예요."
+
+    shown, local = await explain_one(generation, monkeypatch, [WISH], change, recipe="가상 갈비찜")
+    assert shown == local
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [
+    lambda reasons: reasons.pop(0),
+    lambda reasons: reasons[0].update(basis="PAIRING", matchedPreferences=[]),
+    lambda reasons: reasons[0].update(matchedPreferences=[CRISP, "없는 취향"]),
+])
+async def test_missing_item_or_wrong_evidence_falls_back_for_that_item(generation, monkeypatch, change):
+    shown, local = await explain_one(generation, monkeypatch, [CRISP], change)
+    assert shown == local
+
+
+@pytest.mark.parametrize(("matched", "expected"), [
+    ([], f"{NAME}, 떡볶이에 곁들여 보세요. 식사와 곁들이는 음료입니다."),
+    ([WISH], f"{NAME}, 떡볶이에 곁들여 보세요. 찜해 두신 상품이에요."),
+    ([CRISP, "단맛"], f"{NAME}, 떡볶이에 곁들여 보세요. 선호하시는 특징(바삭한 식감, 단맛)에 맞는 상품이에요."),
+    ([WISH, CRISP], (f"{NAME}, 떡볶이에 곁들여 보세요. "
+                     "찜해 두신 상품이고, 선호하시는 특징(바삭한 식감)에도 맞아요.")),
+])
+def test_local_sentence_reads_naturally_and_passes_the_same_check(matched, expected):
+    from app.services.side_recommendations import DraftReason, _fallback, _problem
+
+    evidence = {"matchedPreferences": matched, "pairingEvidence": ["식사와 곁들이는 음료"]}
+    message = _fallback(NAME, evidence, "떡볶이")
+    assert message == expected
+    row = {"itemId": "side-1", "kind": "DRINK", "name": NAME, "category": "생수", **evidence}
+    draft = DraftReason(itemId="side-1", kind="DRINK", reasonMessage=message,
+                        basis="PREFERENCE" if matched else "PAIRING", matchedPreferences=matched)
+    assert _problem(draft, row, {"recipeNames": ["떡볶이"], "situation": "저녁"}, set()) is None
