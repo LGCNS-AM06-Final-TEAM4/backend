@@ -1,5 +1,6 @@
 import logging
 import re
+from collections.abc import Callable, Iterable
 from uuid import UUID
 
 from fastapi import Request
@@ -7,8 +8,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import get_settings
+
+DEFAULT_MAX_REQUEST_BODY_BYTES = 1024 * 1024
+VOICE_TRANSCRIPTIONS_PATH = "/api/v1/ai-shopping/transcriptions"
 
 ERROR_MESSAGES = {
     "ITEM_NOT_FOUND": "조합 상품을 찾을 수 없습니다.",
@@ -23,6 +28,7 @@ ERROR_MESSAGES = {
     "VERSION_CONFLICT": "다른 기기에서 조합이 변경되었습니다. 최신 내용을 불러왔어요.",
     "INVALID_SLIDER_LEVEL": "슬라이더 범위를 벗어난 단계입니다.",
     "VALIDATION_ERROR": "입력값을 확인해 주세요.",
+    "PAYLOAD_TOO_LARGE": "보낸 내용이 너무 큽니다.",
     "STALE_CURSOR": "검색 조건이 변경되었습니다. 처음부터 다시 검색해 주세요.",
     "SEARCH_QUERY_EXPIRED": "검색이 만료되었습니다. 다시 검색해 주세요.",
     "COMBINATION_NOT_FOUND": "조합을 찾을 수 없습니다.",
@@ -69,6 +75,97 @@ class Problem(Exception):
         self.details = details
 
 
+class _RequestBodyTooLarge(Problem):
+    def __init__(self) -> None:
+        super().__init__(413, "PAYLOAD_TOO_LARGE")
+
+
+def exceeds_declared_content_length(headers: Iterable[tuple[bytes, bytes]], limit: int) -> bool:
+    for name, value in headers:
+        if name.lower() != b"content-length":
+            continue
+        for part in value.split(b","):
+            raw = part.strip()
+            if not raw or not raw.isdigit():
+                continue
+            digits = raw.lstrip(b"0")
+            if len(digits) > 20 or int(digits or b"0") > limit:
+                return True
+    return False
+
+
+class RequestBodySizeLimitMiddleware:
+    """Pure ASGI body size guard aligned with Gateway RequestSizeFilter (1 MiB default)."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        max_bytes: int | None = None,
+        get_limit: Callable[[], int] | None = None,
+    ) -> None:
+        self.app = app
+        if get_limit is not None:
+            self._get_limit = get_limit
+        elif max_bytes is not None:
+            self._get_limit = lambda: max_bytes
+        else:
+            self._get_limit = lambda: DEFAULT_MAX_REQUEST_BODY_BYTES
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = scope.get("method", "").upper()
+        path = scope.get("path", "")
+        if method == "POST" and path == VOICE_TRANSCRIPTIONS_PATH:
+            await self.app(scope, receive, send)
+            return
+
+        limit = self._get_limit()
+        if exceeds_declared_content_length(scope.get("headers", ()), limit):
+            await failure(413, "PAYLOAD_TOO_LARGE")(scope, receive, send)
+            return
+
+        received_bytes = 0
+        exceeded = False
+        response_started = False
+
+        async def guarded_receive() -> Message:
+            nonlocal received_bytes, exceeded
+            if exceeded:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            if message["type"] == "http.request":
+                body = message.get("body", b"")
+                received_bytes += len(body)
+                if received_bytes > limit:
+                    exceeded = True
+                    raise _RequestBodyTooLarge()
+            return message
+
+        async def guarded_send(message: Message) -> None:
+            nonlocal response_started
+            if exceeded:
+                return
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, guarded_receive, guarded_send)
+        except _RequestBodyTooLarge:
+            pass
+        except ExceptionGroup as exc_group:
+            _, rest = exc_group.split(_RequestBodyTooLarge)
+            if rest is not None:
+                raise
+
+        if exceeded and not response_started:
+            await failure(413, "PAYLOAD_TOO_LARGE")(scope, receive, send)
+
+
 def settings(request: Request):
     return request.app.state.settings or get_settings()
 
@@ -105,9 +202,12 @@ def install(app):
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):
+        if isinstance(exc.__cause__, _RequestBodyTooLarge):
+            return await problem(request, exc.__cause__)
         codes = {
             404: "ENDPOINT_NOT_FOUND",
             405: "METHOD_NOT_ALLOWED",
+            413: "PAYLOAD_TOO_LARGE",
             415: "UNSUPPORTED_MEDIA_TYPE",
         }
         return await problem(
