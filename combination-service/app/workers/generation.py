@@ -7,6 +7,7 @@ import logging
 
 from app.core.config import get_settings
 from app.core.database import get_session_local
+from app.core.tracing import setup_logging
 from app.services.generation_download import download_until_ready
 from app.services.job_repository import JobRepository
 from app.services.job_worker import run_one
@@ -20,7 +21,7 @@ async def main():
     parser.add_argument("--candidate-factory", required=True)
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    setup_logging()
     settings = get_settings()
     if settings.generation_data_bucket:
         await download_until_ready(settings)

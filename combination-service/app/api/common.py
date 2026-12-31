@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
 from app.core.config import get_settings
+from app.core.tracing import HEADER, current_trace_id
 
 ERROR_MESSAGES = {
     "ITEM_NOT_FOUND": "조합 상품을 찾을 수 없습니다.",
@@ -136,7 +137,11 @@ def install(app):
 
     @app.exception_handler(Exception)
     async def failed(request, exc):
-        return await problem(request, Problem(500, "INTERNAL_ERROR"))
+        # The server logs the whole error without a trace ID, so this line links the two.
+        logging.getLogger(__name__).error("Unexpected failure type=%s", type(exc).__name__)
+        # Answered outside the middleware that adds this header to the other responses.
+        headers = {HEADER: current_trace_id()}
+        return await problem(request, Problem(500, "INTERNAL_ERROR", headers=headers))
 
     @app.get("/actuator/health/readiness", include_in_schema=False)
     def readiness(request: Request):

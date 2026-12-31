@@ -18,6 +18,7 @@ from app.api.routes import router as combinations_router
 from app.core.cloud_discovery import EurekaClient, settings_with_config
 from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
+from app.core.tracing import TraceMiddleware, setup_logging
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
 from app.schemas.openapi import OPENAPI_DESCRIPTION, OPENAPI_TAGS, install_openapi
@@ -39,6 +40,7 @@ log = logging.getLogger(__name__)
 def create_app(app_settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+        setup_logging()
         settings = app_settings or get_settings()
         if app_settings is None:
             settings = await asyncio.to_thread(settings_with_config, settings)
@@ -152,12 +154,20 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         start = time.perf_counter()
-        response = await call_next(request)
-        duration = time.perf_counter() - start
-        route = request.scope.get("route")
-        path = getattr(route, "path", "unmatched")
-        record_http_request(request.method, path, response.status_code, duration)
+
+        def record(status: int) -> None:
+            path = getattr(request.scope.get("route"), "path", "unmatched")
+            record_http_request(request.method, path, status, time.perf_counter() - start)
+
+        try:
+            response = await call_next(request)
+        except Exception:
+            record(500)  # An unexpected error is answered outside this middleware.
+            raise
+        record(response.status_code)
         return response
+
+    app.add_middleware(TraceMiddleware)  # Added last, so it runs first.
 
     @app.get(
         "/health",
