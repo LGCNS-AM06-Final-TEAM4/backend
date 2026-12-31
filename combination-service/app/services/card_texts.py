@@ -27,6 +27,7 @@ CLAIMS = re.compile(
     r"알레르기|알러지|비건|채식|무첨가|유기농|저염|저당|저칼로리|다이어트|건강|면역|효능|효과|치료|예방|회복"
     r"|할인|무료|특가|최저가|배송|인분|만\s?원|천\s?원|얼큰|매콤|매운|맵"
     r"|보장|무조건|숙취|해독|쿠폰|적립"
+    r"|금방|뚝딱|후다닥|초간단|순식간|단숨|재빨|빠르|빠른|빨리|빨라|짧은\s?시간"
 )
 
 TEXT_RULES = f"""You write short Korean texts for the recipe cards of a grocery app. Return JSON

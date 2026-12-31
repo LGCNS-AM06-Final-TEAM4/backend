@@ -59,7 +59,7 @@ def test_default_runtime(confirmed):
     assert [card["type"] for card in data["cards"]] == list(TYPES)
     assert "여름" in data["cards"][1]["title"]
     assert "파스타" in data["cards"][2]["title"]
-    assert "30분" in data["cards"][2]["description"]
+    assert "30분" not in data["cards"][2]["description"]
     assert len({card["eventCardId"] for card in data["cards"]}) == 4
     assert c.get(path, headers={"X-User-Id": "other"}).status_code == 403
     with sessions() as db:

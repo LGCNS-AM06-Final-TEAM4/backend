@@ -58,8 +58,8 @@ def snapshot(**changes):
     )
 
 
-def write(writer, campaign=None, change=lambda cards: cards, **options):
-    snap = snapshot()
+def write(writer, campaign=None, change=lambda cards: cards, conditions=None, **options):
+    snap = snapshot(**(conditions or {}))
     fixed = change(with_menus(generate_cards(snap, campaign), DISHES.get))
     texts = CardTexts(settings(**options), openai=writer)
     return fixed, texts.write(fixed, snap, "가을", card_facts(snap, campaign))
@@ -75,7 +75,30 @@ def test_the_ai_writes_and_the_code_keeps_the_facts():
             text["sentence"].rstrip(".")
         )
         assert new.eventCardId == old.eventCardId
-    assert "30,000원 이내" in cards[2].description and "30분" in cards[2].description
+    assert "예산 30,000원 참고" in cards[2].description
+
+
+@pytest.mark.parametrize("cooking_time", ["ANY", "WITHIN_30M", "WITHIN_1H"])
+@pytest.mark.parametrize(
+    ("amount", "said", "fixed_said"),
+    [
+        (30000, "4인분 · 예산 30,000원 참고", "예산 30,000원 참고"),
+        (None, "4인분", "4인분에 맞춘 분량"),
+    ],
+)
+def test_the_time_and_the_budget_are_not_promised(cooking_time, amount, said, fixed_said):
+    asked = {"cookingTime": cooking_time, "budget": {"amountKrw": amount}, "allergens": []}
+    fixed, cards = write(Writer(), conditions=asked)
+    assert fixed[2].description == fixed_said
+    assert cards[2].description == said + SEPARATOR + GOOD[2]["sentence"].rstrip(".")
+    for card in (*fixed, *cards):
+        assert not any(word in card.title + card.description for word in ("이내", "30분", "1시간"))
+
+
+def test_a_quick_meal_is_not_promised():
+    text = {"title": "금방 차리는 한 상", "sentence": "짧은 시간에 뚝딱 차리기 좋아요."}
+    fixed, cards = write(Writer([*GOOD[:2], text, GOOD[3]]))
+    assert cards[2] == fixed[2]
 
 
 def test_the_ai_is_not_told_what_it_does_not_need():
@@ -180,7 +203,10 @@ def test_allowed():
     assert not allowed("삼만 원으로 차리는 상", 18)
 
 
-@pytest.mark.parametrize("word", ["보장", "무조건", "숙취", "해독", "쿠폰", "적립"])
+@pytest.mark.parametrize("word", [
+    "보장", "무조건", "숙취", "해독", "쿠폰", "적립", "금방", "뚝딱", "후다닥", "초간단", "순식간에",
+    "단숨에", "재빨리", "빠르게", "빠른", "빨리", "빨라", "짧은 시간",
+])
 def test_an_unchecked_promise_is_not_allowed(word):
     assert not allowed(f"{word} 담은 한 상", 18)
 

@@ -53,10 +53,13 @@ def season_of(day: date) -> tuple[str, str]:
 
 
 def asked_for(c) -> list[str]:
-    """What the user asked for, as the PERSONAL card says it."""
+    """What the user asked for, as the PERSONAL card says it.
+
+    Recipes and products have no cooking time, and a recipe is not chosen by the budget. So the time
+    is left out and the budget is no promise.
+    """
     budget = c["budget"]["amountKrw"]
-    time_limit = {"WITHIN_30M": "30분 이내", "WITHIN_1H": "1시간 이내"}.get(c["cookingTime"])
-    preferences = [x for x in (time_limit, f"{budget:,}원 이내" if budget else None) if x]
+    preferences = [f"예산 {budget:,}원 참고"] if budget else []
     if c["excludes"] or c["allergens"]:
         preferences.append("제외 재료와 알레르기 조건 반영 요청")
     return preferences
