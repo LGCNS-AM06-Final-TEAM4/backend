@@ -16,6 +16,7 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -47,38 +48,51 @@ public class ProductChangePublisher {
     private final EventOutbox outbox;
     private final JsonMapper json;
 
+    /** @return 다른 서버가 같은 작업을 하고 있어 확인하지 못했으면 false */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
-    public void publish() {
+    public boolean publish() {
         if (!changes.tryLock()) {
-            return;
+            return false;
         }
         var states = changes.states();
         // 이벤트마다 catalogVersion이 하나라 버전별로 모은다.
         Map<String, List<Product>> changed = new TreeMap<>();
         List<State> updated = new ArrayList<>();
+        Map<String, Long> revisions = new HashMap<>();
         var sources = changes.products();
         for (int from = 0; from < sources.size(); from += READ_SIZE) {
-            compare(sources.subList(from, Math.min(from + READ_SIZE, sources.size())), states, changed, updated);
+            compare(sources.subList(from, Math.min(from + READ_SIZE, sources.size())), states, changed, updated, revisions);
         }
         // compare가 지금 있는 상품을 빼고 남긴 것은 행이 사라진 상품이다.
         states.values().stream().filter(state -> state.contentSha256() != null)
                 .forEach(state -> delete(state.productId(), state.catalogVersion(), state.sourceRevision() + 1,
                         changed, updated));
+        // 추천판(API-CAT-I05)·사본(I01·I03)·홈 표시(I06)의 상품 판이 이벤트의 판과 같아야 받는 쪽이 서로 비교할 수 있다.
+        updated.forEach(state -> revisions.put(state.productId(), state.sourceRevision()));
+        if (!revisions.isEmpty()) {
+            changes.raiseProductRevisions(revisions);
+        }
         if (updated.isEmpty()) {
-            return;
+            return true;
         }
         changes.saveStates(updated);
         changed.forEach(this::append);
-        log.info("상품 변경 이벤트를 남겼습니다. 상품 {}개", updated.size());
+        if (!changed.isEmpty()) {
+            log.info("상품 변경 이벤트를 남겼습니다. 상품 {}개", changed.values().stream().mapToInt(List::size).sum());
+        }
+        return true;
     }
 
     private void compare(List<Source> sources, Map<String, State> states, Map<String, List<Product>> changed,
-            List<State> updated) {
+            List<State> updated, Map<String, Long> revisions) {
         var items = products.findIncludingDeleted(sources.stream().map(Source::productId).toList());
         for (Source source : sources) {
             State state = states.remove(source.productId());
-            // 받는 쪽은 저장한 판보다 커야 반영한다. 주문 서비스가 API-CAT-I01로 저장한 사본의 판은 상품의 판과 같으므로
-            // 그보다도 크게 보낸다. 적재 SQL이 판을 올리지 않아(항상 0) 상품의 판만으로는 순서를 가릴 수 없다.
+            // 적재 SQL은 판을 0으로 넣는다. 다시 적재해 작아진 판은 내용이 같아 알리지 않더라도 마지막으로 알린 판으로 되돌린다.
+            if (state != null && source.sourceRevision() < state.sourceRevision()) {
+                revisions.put(source.productId(), state.sourceRevision());
+            }
+            // 받는 쪽은 저장한 판보다 커야 반영한다.
             long revision = Math.max(source.sourceRevision(), state == null ? 0 : state.sourceRevision()) + 1;
             if (source.deleted()) {
                 if (state == null || state.contentSha256() != null) {
@@ -93,6 +107,10 @@ public class ProductChangePublisher {
             }
             String hash = sha256(json.writeValueAsString(product));
             if (state != null && hash.equals(state.contentSha256())) {
+                if (source.sourceRevision() > state.sourceRevision()) {
+                    // 사람이 올린 판이다. 추천판으로 이미 나갈 수 있어 다시 적재해도 이보다 작아지지 않게 기억한다.
+                    updated.add(new State(source.productId(), source.sourceRevision(), hash, source.catalogVersion()));
+                }
                 continue;
             }
             var type = state == null || state.contentSha256() == null ? ChangeType.CREATED : ChangeType.UPDATED;
