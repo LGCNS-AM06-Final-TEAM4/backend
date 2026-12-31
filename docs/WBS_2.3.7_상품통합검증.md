@@ -97,11 +97,12 @@ Docker가 없으면 생략되므로 결과 XML의 skipped를 확인한다.
 
 1. **품절이 바뀐 상품이 있으면 새 추천판이 취향 서비스에 적용되지 않는다.** 취향 서비스는 상품 버전이 같은데 품절 여부가 다르거나 추천 불가에서 추천 가능으로 바뀐 사본을 거부하고(`CatalogReplicaRepository.applyProducts`), 상품 하나라도 거부되면 추천판 전체를 적용하지 않는다. 상품 서비스는 `product.source_revision`을 올리지 않아 버전이 모두 0이다.
    - 재현: 상품 1개를 품절로 바꾸고 추천판을 다시 발행하면 동기화가 계속 실패한다. 취향 서비스는 이전 추천판을 쓰고, 이때 다시 시작하면 홈 전체가 503이다.
+   - 이때 취향 서비스 로그에는 `Catalog recommendation unavailable: InvalidDataAccessApiUsageException`만 나온다. 실제 원인인 `missing or stale product copy`는 로그에 나오지 않는다.
    - 그 상품의 `source_revision`을 1 올리고 다시 발행하면 적용되고 홈이 돌아온다.
    - 지금은 첫 적재 뒤에 상품의 품절을 바꾸는 코드가 없어, 상품 데이터를 갱신할 때 나타난다. `docs/WBS_3.2.1_상품변경이벤트.md`의 "preference 구독 전에 정할 것"과 함께 정해야 한다.
 2. 상품 1개의 표시값이 추천판과 달라지면 그 상품이 낀 묶음 전체가 503이다. 인기 1위 상품이면 홈을 새로 여는 회원이 카드를 받지 못한다. 추천판 발행은 10분, 취향 서비스 확인은 1분 간격이다.
-3. 취향 서비스는 추천판 관련 설정 5개(`infra/local/.env.example`)가 모두 있어야 홈 카드를 준다. AWS 설정(`infra/aws/base`)에는 아직 없다. `variables.tf`의 안내에는 그중 2개만 있고, 속성 사전 파일을 컨테이너에 넣는 방법도 정해지지 않았다.
-4. 홈은 알레르기가 없는 회원에게도 알레르기 검수가 끝난 상품만 보여 준다. dataset v2.0.3에서는 추천 후보 13,332개 중 5,343개다. 검색은 알레르기가 없는 회원에게 전부 보여 준다. 의도한 차이인지 확인이 필요하다.
+3. 취향 서비스는 추천판 관련 설정 5개(`infra/local/.env.example`)가 모두 있어야 홈 카드를 준다. AWS 설정은 [PR #405](https://github.com/LGCNS-AM06-Final-TEAM4/backend/pull/405)로 준비됐고, 아직 켜기 전이다(`preference_home` 기본값 `null`).
+4. 검증한 `dc303eb`에서는 홈이 알레르기가 없는 회원에게도 알레르기 검수가 끝난 상품만 보여 줬다. dataset v2.0.3 추천 후보 13,332개 중 5,343개였다. [PR #411](https://github.com/LGCNS-AM06-Final-TEAM4/backend/pull/411)이 병합되어 알레르기가 없는 회원에게는 검수되지 않은 상품도 보여 주도록 바뀌었다. 바뀐 뒤의 홈 순서는 다시 확인하지 않았다.
 5. 장바구니 요청에 SKU가 없으면 주문 서비스는 상품 ID를 SKU로 대신 쓴다(`ProductInfo.skuOrProductId()`). CAT-I01 응답과 명세에 `skuId`가 없기 때문이다. 이때 실제 SKU가 상품 ID와 다르면 PR #180의 재고 예약은 재고가 있어도 404 `PRODUCT_NOT_FOUND`다. 위 대조는 두 값을 같게 맞춰 실행했다. CAT-I04는 `inventory-test` 프로필 전용이므로 공개 주문에는 영향이 없다.
 
 1차에서 적은 문제 중 로컬 검색 설정 누락, 알레르기 검수 상품 없음, 판매 상태 모름은 해결됐다. `infra/local/stack.yml`에 검색 설정이 들어갔고, dataset v2.0.3에는 검수 완료 상품이 5,792개 있으며 판매 상태를 모르는 상품은 없다.
