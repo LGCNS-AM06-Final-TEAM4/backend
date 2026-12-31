@@ -132,6 +132,12 @@ BIRTHDAY = "생일|생신"
 CHRISTMAS = "크리스마스|성탄"
 HALLOWEEN = "할로윈|핼러윈|핼로윈|할러윈"
 TEACHERS_DAY = r"스승의\s*날"
+TEACHERS_GIFT = (("쿠키",), ("스콘", "머핀"), ("타르트",), ("강정",), *NO_OVEN)
+# Without one of these the day is about a gift for the teacher, not a meal.
+TEACHERS_MEAL = (
+    r"식사|아침|점심|저녁|(?<!김)밥|대접|한\s*상|상차림|코스|도시락|회식|모임|파티|손님|안주|집밥|끼니|퇴근|한식"
+    r"|갈비|불고기|잡채|고기|스테이크|파스타"
+)
 VALENTINE = "[발밸][렌런]타인"
 WHITE_DAY = r"화이트\s*데이"
 SWEET_GIFT = (("쿠키",), CAKE, ("타르트",), ("스콘", "머핀"), *(menu for menu in NO_OVEN if "빵" not in menu))
@@ -258,9 +264,12 @@ SITUATIONS = (
     ),
     Situation(
         "스승의 날 홈베이킹", both(TEACHERS_DAY, rf"{BAKING}|선물"),
-        (("쿠키",), ("스콘", "머핀"), ("타르트",), ("강정",), *NO_OVEN),
+        TEACHERS_GIFT,
     ),
-    Situation("스승의 날", TEACHERS_DAY, (("불고기",), ("잡채",), ("샐러드",), PANCAKE)),
+    Situation(
+        "스승의 날 식사", both(TEACHERS_DAY, TEACHERS_MEAL), (("불고기",), ("잡채",), ("샐러드",)),
+    ),
+    Situation("스승의 날", TEACHERS_DAY, TEACHERS_GIFT, sweets=True),
     Situation(
         "빼빼로데이 홈베이킹", r"빼빼로\s*데이", (("빼빼로",), ("쿠키",), ("강정",), ("푸딩",), *NO_OVEN),
     ),

@@ -49,6 +49,8 @@ SCENES = {
     "CAMPING": ("캠핑", "캠핑 국물 요리", "백패킹"),
     "WATERSIDE_OUTING": ("계곡 물놀이",),
     "WINTER_OUTING": ("스키장",),
+    # Both offer the same gifts, so they share their photos.
+    "스승의 날": ("스승의 날", "스승의 날 홈베이킹"),
 }
 SCENE_OF = {label: scene for scene, labels in SCENES.items() for label in labels}
 PLACE_SCENES = {"PARK": "PICNIC", "CAMPING": "CAMPING", "OFFICE": "OFFICE_MEAL"}
