@@ -314,10 +314,10 @@ SITUATIONS = (
         "정월대보름", r"대보름|오곡밥", (("오곡밥", "찰밥", "비빔밥"), ("나물",), ("된장국",), ("된장무침",)),
     ),
     # 떡국 is for 설날, never for 추석.
-    # 나물 takes the card when no 송편 fits. The other 추석 dishes are spares.
+    # 송편 comes first, also as the 기획전 dish. 나물 is the first spare when it does not fit.
     Situation(
         "추석", r"추석|한가위",
-        (("잡채",), ("갈비찜",), PANCAKE, ("송편", "나물"), ("탕국",), ("산적", "육전"), ("불고기",)),
+        (("송편",), ("잡채",), ("갈비찜",), PANCAKE, ("나물",), ("탕국",), ("산적", "육전"), ("불고기",)),
     ),
     Situation(
         "설날", r"설날|구정|새해|설\s*(?:명절|연휴|음식|상차림)",

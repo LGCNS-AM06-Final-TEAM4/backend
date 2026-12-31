@@ -303,8 +303,12 @@ def test_an_excluded_dish_is_not_offered_but_its_ingredients_are():
 def test_chuseok_offers_other_dishes_without_songpyeon():
     dishes = [("잡채", ["당면"], {}), ("소갈비찜", ["소고기"], {}), ("육전", ["달걀"], {}), ("나물", ["시금치"], {})]
     assert cards("추석", kitchen=kitchen(*dishes)) == ["잡채", "소갈비찜", "육전", "나물"]
-    # It takes its card as soon as a recipe exists.
-    assert "송편" in cards("추석", kitchen=kitchen(*dishes[:3], ("송편", ["쌀가루"], {})))
+    with_songpyeon = kitchen(*dishes, ("송편", ["쌀가루"], {}))
+    assert cards("추석", kitchen=with_songpyeon) == ["송편", "잡채", "소갈비찜", "육전"]
+    asked = {"situation": "집들이", "excludes": [], "allergens": [], "dishes": []}
+    others = [(name, ["감자"], {"popularity": 9.0}) for name in ("감자조림", "감자볶음", "감자샐러드")]
+    party = kitchen(*dishes, ("송편", ["쌀가루"], {}), *others)
+    assert party.menu("SEASON", asked, "COOK", "추석") == "송편"
 
 
 @pytest.mark.parametrize("dishes", [[], ["케이크"]])
