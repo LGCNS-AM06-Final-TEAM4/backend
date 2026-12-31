@@ -160,6 +160,9 @@ READY_GROUPS = {
     "바베큐": READY_BARBECUE, "바비큐": READY_BARBECUE, "고기구이": READY_GRILLED_MEAT,
 }
 READY_FIRST = {
+    # Two kinds of the sweet of the day, then a cookie and a cake.
+    "발렌타인데이": (("초콜릿컬렉션",), ("생초콜릿", "초콜릿", "초콜렛"), ("쿠키",), (*CAKE, "타르트")),
+    "화이트데이": (("사탕",), ("캔디틴케이스", "캔디"), ("쿠키",), (*CAKE, "타르트")),
     "생일상": (("미역국",), BEEF_BULGOGI, ("갈비찜",), ("잡채",)),
     "부모님 집들이": (BEEF_BULGOGI, ("갈비찜",), ("잡채",), ("전골",)),
     "삼겹살데이": (("삼겹살",), ("통삼겹",), ("통삼겹보쌈",)),
@@ -294,8 +297,8 @@ SITUATIONS = (
         "가정의 달", not_baking(r"가정의\s*달"),
         (("갈비찜",), ("불고기",), ("잡채",), ("장어구이", "전복구이")),
     ),
-    Situation("발렌타인데이", sweet_day(VALENTINE), SWEET_GIFT, sweets=True),
-    Situation("화이트데이", sweet_day(WHITE_DAY), SWEET_GIFT, sweets=True),
+    Situation("발렌타인데이", sweet_day(VALENTINE), (("초콜릿",), *SWEET_GIFT), sweets=True),
+    Situation("화이트데이", sweet_day(WHITE_DAY), (("수제사탕", "사탕"), *SWEET_GIFT), sweets=True),
     # Exam food comes before "도시락" and "합격", which are said of the same day.
     Situation(
         "수능", not_baking(r"수능(?![^.!?]{0,6}?(?:끝|마치|마친|봤))|수험생"),

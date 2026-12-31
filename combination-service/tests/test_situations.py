@@ -484,6 +484,16 @@ def test_teachers_day_offers_gifts_unless_a_meal_is_said():
     assert not any("전" in menu for menu in find_situation("스승의 날 식사").menus)
 
 
+def test_chocolate_and_candy_come_first_on_their_days():
+    sweets = kitchen(
+        ("시험초콜릿", ["다크초콜릿"], {"auto": False}), ("딸기사탕", ["딸기"], {"popularity": 9.0}),
+        ("수제사탕", ["설탕"], {"auto": False}), ("쿠키", ["박력분"], {"auto": False}),
+    )
+    assert cards("발렌타인데이", kitchen=sweets)[:2] == ["시험초콜릿", "쿠키"]
+    assert cards("화이트데이", kitchen=sweets)[:2] == ["수제사탕", "쿠키"]
+    assert cards("화이트데이")[0] == "쿠키"  # nothing changes without such a recipe
+
+
 def test_teachers_day_is_no_campaign():
     assert campaign_near(date(2027, 5, 14))[0] == "로즈데이"
     assert campaign_near(date(2027, 5, 15)) is None
