@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.config import Settings
+from app.core.metrics import AI_FALLBACKS_TOTAL
 from app.models.combination import Combination, CombinationOutbox
 from app.models.generation_job import CalculatedCombination
 from app.models.shopping import AiCallLog
@@ -506,7 +507,14 @@ async def test_live_call_is_logged_and_failure_uses_local_sentences(prepared, pr
                 "basis": "PAIRING", "matchedPreferences": []}]}))
 
     fake_openai(monkeypatch, respond)
+
+    def replaced():
+        return sum(sample.value for metric in AI_FALLBACKS_TOTAL.collect() for sample in metric.samples
+                   if sample.name.endswith("_total") and sample.labels["stage"] == "side_reasons")
+
+    before = replaced()
     result = await prepared(repo.record_ai_call, **LIVE).prepare(side_claim(), {"items": []}, preferences)
+    assert replaced() == before + (case != "ok")
     if case == "ok":
         assert result.reasons[0].reasonMessage == message
         assert result.generation.provider == "OPENAI"
