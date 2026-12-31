@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 from openai import APIError, APITimeoutError, AsyncOpenAI
 from prometheus_client import REGISTRY
 
+from app.api import voice
 from app.core.config import Settings
 from app.core.tracing import TraceFilter, current_trace_id, setup_logging, start_trace, trace
 from app.main import create_app
@@ -23,9 +25,11 @@ from app.models.generation_job import GenerationJob
 from app.services import shopping_extract
 from app.services.job_worker import run_one
 from app.services.llm_client import OpenAILLMClient
-from app.services.stt_postprocess import postprocess_transcript
+from app.services.stt_postprocess import PostProcessResult
 from app.services.stt_service import OpenAISTTService, STTFailedError, STTTimeoutError
 from tests.test_generation_jobs import accept_sample, provider, repo  # noqa: F401
+from tests.test_voice_api import URL as VOICE_URL
+from tests.test_voice_api import wav
 
 URL = "/api/v1/ai-shopping/requests"
 TRACE = "test-trace-0001"
@@ -46,15 +50,20 @@ def fallbacks(stage, reason):
 
 @pytest.fixture
 def ai_server(monkeypatch):
-    """A local stand-in for the OpenAI API. `mode` is ok, late or broken."""
+    """A local stand-in for the OpenAI API. `mode` is ok, late or broken.
+
+    `chat_mode` is for the calls after speech recognition only.
+    """
     released = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
-        mode, content = "ok", "{}"
+        mode, chat_mode, content = "ok", None, "{}"
 
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
-            if Handler.mode == "late":
+            chat = "chat" in self.path
+            mode = Handler.chat_mode if chat and Handler.chat_mode else Handler.mode
+            if mode == "late":
                 released.wait(10)
                 return
             answer = {
@@ -66,7 +75,7 @@ def ai_server(monkeypatch):
                 }],
             }
             data = json.dumps(answer).encode()
-            self.send_response(200 if Handler.mode == "ok" else 500)
+            self.send_response(200 if mode == "ok" else 500)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -85,11 +94,12 @@ def ai_server(monkeypatch):
     server.server_close()
 
 
-def live():
-    return Settings(
-        _env_file=None, db_password="test", llm_mode="live", openai_api_key="test-only-key",
-        stt_postprocess_enabled=True, stt_postprocess_timeout_seconds=0.3,
-    )
+def live(shopping):
+    client, _ = shopping
+    settings = client.app.state.settings
+    settings.llm_mode, settings.openai_api_key = "live", "test-only-key"
+    settings.stt_backend, settings.stt_postprocess_enabled = "openai", True
+    return client
 
 
 @pytest.mark.parametrize(
@@ -98,9 +108,7 @@ def live():
 def test_extraction_failure_is_answered_and_counted(
     shopping, ai_server, monkeypatch, mode, http, status
 ):
-    client, _ = shopping
-    client.app.state.settings.llm_mode = "live"
-    client.app.state.settings.openai_api_key = "test-only-key"
+    client = live(shopping)
     ai_server.mode = mode
 
     def with_short_limit(**options):
@@ -114,9 +122,7 @@ def test_extraction_failure_is_answered_and_counted(
 
 
 def test_extraction_counts_tokens_and_time(shopping, ai_server):
-    client, _ = shopping
-    client.app.state.settings.llm_mode = "live"
-    client.app.state.settings.openai_api_key = "test-only-key"
+    client = live(shopping)
     tokens = partial(value, "combination_ai_tokens_total", stage="extract", provider="openai")
     seconds = partial(
         value, "combination_ai_call_duration_seconds_count", stage="extract", provider="openai"
@@ -154,17 +160,37 @@ async def test_speech_recognition_is_counted(ai_server, mode, error, status):
      ("ok", "not json", "SUCCESS", "invalid_response"),
      ("ok", '{"corrected_text": "집들이 아홉 명"}', "SUCCESS", "guardrail")],
 )
-async def test_postprocess_failure_keeps_the_raw_text(ai_server, mode, content, status, reason):
-    ai_server.mode, ai_server.content = mode, content
-    settings = live()
-    if mode != "late":
-        settings.stt_postprocess_timeout_seconds = 10
+def test_postprocess_failure_keeps_the_raw_text(shopping, ai_server, mode, content, status, reason):
+    ai_server.chat_mode, ai_server.content = mode, content
+    client = live(shopping)
+    client.app.state.settings.stt_postprocess_timeout_seconds = 0.3 if mode == "late" else 10
     before = calls("stt_postprocess", status), fallbacks("stt_postprocess", reason)
-    result = await postprocess_transcript("집들이 네 명", settings)
-    assert result.corrected_text == "집들이 네 명"
-    assert (calls("stt_postprocess", status), fallbacks("stt_postprocess", reason)) == (
-        before[0] + 1, before[1] + 1
-    )
+    response = client.post(VOICE_URL, files={"file": ("a.wav", wav(), "audio/wav")})
+    assert response.json()["data"]["utterance"] == "집들이 네 명"
+    assert fallbacks("stt_postprocess", reason) == before[1] + 1
+    # A call that was too late may be counted just after the answer.
+    until = time.monotonic() + 5
+    while calls("stt_postprocess", status) == before[0] and time.monotonic() < until:
+        time.sleep(0.02)
+    assert calls("stt_postprocess", status) == before[0] + 1
+
+
+def test_a_correction_that_comes_after_the_answer_is_a_fallback(shopping, ai_server, monkeypatch):
+    done = threading.Event()
+
+    async def just_too_late(raw_text, cfg, *, timeout_seconds_override):
+        await asyncio.sleep(timeout_seconds_override + 0.3)
+        done.set()
+        return PostProcessResult("늦은 답", "APPLIED", "test-model")
+
+    monkeypatch.setattr(voice, "postprocess_transcript", just_too_late)
+    client = live(shopping)
+    client.app.state.settings.stt_postprocess_timeout_seconds = 0.2
+    before = fallbacks("stt_postprocess", "timeout")
+    response = client.post(VOICE_URL, files={"file": ("a.wav", wav(), "audio/wav")})
+    assert response.json()["data"]["utterance"] == "집들이 네 명"
+    assert done.wait(5)
+    assert fallbacks("stt_postprocess", "timeout") == before + 1
 
 
 @pytest.mark.parametrize(

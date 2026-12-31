@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from openai import APITimeoutError, AsyncOpenAI, OpenAIError
 
-from app.core.metrics import ai_call, record_ai_fallback
+from app.core.metrics import ai_call
 
 logger = logging.getLogger(__name__)
 
@@ -1238,21 +1238,6 @@ def _build_chat_kwargs(model: str, raw_text: str, timeout_seconds: float) -> dic
 
 
 async def postprocess_transcript(
-    raw_text: str,
-    cfg: Any,
-    *,
-    timeout_seconds_override: float | None = None,
-) -> PostProcessResult:
-    """Apply stage-2 post-processing and count the times the raw text is used instead."""
-    result = await _postprocess(raw_text, cfg, timeout_seconds_override=timeout_seconds_override)
-    if result.status == "GUARDRAIL_FALLBACK":
-        record_ai_fallback("stt_postprocess", "guardrail")
-    elif result.status == "FALLBACK":
-        record_ai_fallback("stt_postprocess", result.reason or "unknown")
-    return result
-
-
-async def _postprocess(
     raw_text: str,
     cfg: Any,
     *,

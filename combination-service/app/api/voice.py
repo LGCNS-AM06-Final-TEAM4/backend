@@ -258,12 +258,17 @@ async def _run_pipeline_with_slot(audio: bytes, cfg, release_slot) -> str:
     try:
         post = await asyncio.wait_for(asyncio.shield(stage2_task), timeout=post_timeout)
     except TimeoutError:
-        # The task has the same time limit and counts this fallback itself.
+        # Counted here and not in the task, which may still get its answer a moment later.
+        record_ai_fallback("stt_postprocess", "timeout")
         logger.warning(
             "stt_postprocess_fallback reason=deadline_timeout model=%s",
             cfg.resolved_stt_postprocess_model,
         )
         return raw_text
+    if post.status == "GUARDRAIL_FALLBACK":
+        record_ai_fallback("stt_postprocess", "guardrail")
+    elif post.status == "FALLBACK":
+        record_ai_fallback("stt_postprocess", post.reason or "unknown")
     return post.corrected_text.strip()
 
 
