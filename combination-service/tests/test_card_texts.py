@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.services import card_texts
 from app.services.card_jobs import TYPES, Snapshot
 from app.services.card_texts import SEPARATOR, CardTexts, allowed
 from app.services.event_runtime import EventRuntime, card_facts, generate_cards, with_menus
@@ -155,9 +156,33 @@ def test_a_ready_meal_keeps_its_description():
     assert cards[0].title.startswith(GOOD[0]["title"]) and cards[0].meals == ("P1",)
 
 
+def test_every_job_uses_the_same_client(monkeypatch):
+    made = []
+
+    def client(**options):
+        made.append(options)
+        return Writer()
+
+    monkeypatch.setattr(card_texts, "OpenAI", client)
+    card_texts.shared_client.cache_clear()
+    try:
+        for _ in range(3):
+            fixed, cards = write(None)
+            assert cards != fixed
+    finally:
+        card_texts.shared_client.cache_clear()
+    assert len(made) == 1
+    assert made[0]["timeout"] == card_texts.TIMEOUT_SECONDS and made[0]["max_retries"] == 0
+
+
 def test_allowed():
     assert allowed("비 오는 날, 생각나는 맛!", 18)
     assert not allowed("삼만 원으로 차리는 상", 18)
+
+
+@pytest.mark.parametrize("word", ["보장", "무조건", "숙취", "해독", "쿠폰", "적립"])
+def test_an_unchecked_promise_is_not_allowed(word):
+    assert not allowed(f"{word} 담은 한 상", 18)
 
 
 def test_the_screen_gets_the_ai_texts(shopping):
