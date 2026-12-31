@@ -28,11 +28,14 @@ KITCHEN = kitchen(
     (date(2027, 1, 23), None),
     (date(2027, 1, 24), ("설날", date(2027, 2, 7))),
     (date(2027, 2, 7), ("설날", date(2027, 2, 7))),
-    (date(2027, 2, 8), ("정월대보름", date(2027, 2, 21))),  # 발렌타인데이 is for baking
+    (date(2027, 2, 8), ("발렌타인데이", date(2027, 2, 14))),
+    (date(2027, 2, 15), ("정월대보름", date(2027, 2, 21))),
+    (date(2027, 3, 4), ("화이트데이", date(2027, 3, 14))),
     (date(2027, 9, 10), ("추석", date(2027, 9, 15))),
     (date(2027, 12, 21), ("동지", date(2027, 12, 22))),
     (date(2026, 12, 29), ("연말", date(2026, 12, 31))),
-    (date(2027, 11, 5), None),
+    (date(2027, 11, 5), ("가래떡데이", date(2027, 11, 11))),  # not 빼빼로데이
+    (date(2027, 11, 12), None),
     (date(2035, 9, 15), None),  # the table has ended
 ])
 def test_the_campaign_is_the_next_occasion_within_two_weeks(day, expected):
@@ -102,6 +105,12 @@ def test_the_combination_has_the_dish_of_its_card():
 def test_no_campaign_where_a_holiday_meal_does_not_fit(conditions):
     asked = snapshot().conditions | conditions
     assert KITCHEN.menu("SEASON", asked, "COOK", "설날") is None
+
+
+def test_a_day_for_sweets_gives_one_sweet_card():
+    asked = snapshot().conditions | {"situation": "가족모임"}
+    shown = [KITCHEN.menu(kind, asked, "COOK", "발렌타인데이") for kind in TYPES]
+    assert shown == ["불고기", "케이크", "잡채", "버섯전골"]
 
 
 def test_cards_without_a_campaign_are_as_before():

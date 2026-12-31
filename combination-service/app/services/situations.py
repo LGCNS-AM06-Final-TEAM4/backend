@@ -270,6 +270,10 @@ SITUATIONS = (
         "스승의 날 식사", both(TEACHERS_DAY, TEACHERS_MEAL), (("불고기",), ("잡채",), ("샐러드",)),
     ),
     Situation("스승의 날", TEACHERS_DAY, TEACHERS_GIFT, sweets=True),
+    # The same day as 빼빼로데이. 떡볶이 is made of 가래떡, which has no recipe of its own yet.
+    Situation(
+        "가래떡데이", r"가래떡\s*데이", (("가래떡", "가래떡구이"), ("떡볶이",), ("떡꼬치",), ("떡국",)),
+    ),
     Situation(
         "빼빼로데이 홈베이킹", r"빼빼로\s*데이", (("빼빼로",), ("쿠키",), ("강정",), ("푸딩",), *NO_OVEN),
     ),
@@ -594,6 +598,10 @@ MOVING_DAYS = {
     }.items()
     for year, month, day in days
 }
+# Days for sweets that still get the one 기획전 card. The other days for baking get none.
+CAMPAIGN_SWEETS = frozenset({"발렌타인데이", "화이트데이"})
+# What the 기획전 calls a day with two names: 떡볶이 goes with a meal, 빼빼로 does not.
+CAMPAIGN_NAMES = {"빼빼로데이": "가래떡데이"}
 CAMPAIGN_DAYS = 14  # A promotion starts this many days before its day.
 # Meals at home that can also be a holiday meal. Food for a camp, a lunch box or an upset stomach cannot,
 # and a day the user names is already what all the cards are about.
@@ -617,11 +625,12 @@ def _occasion(day: date) -> str | None:
 
 
 def campaign_near(day: date) -> tuple[str, date] | None:
-    """The next occasion with a meal of its own, for the 기획전 card. Days for baking are left out."""
+    """The next occasion for the 기획전 card. Days for baking are left out, except CAMPAIGN_SWEETS."""
     for ahead in range(CAMPAIGN_DAYS + 1):
         name = _occasion(on := day + timedelta(days=ahead))
+        name = CAMPAIGN_NAMES.get(name, name)
         found = _first(name) if name else None
-        if found and not found.baking:
+        if found and (name in CAMPAIGN_SWEETS or not found.baking):
             return name, on
     return None
 
