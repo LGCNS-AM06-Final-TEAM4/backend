@@ -182,6 +182,82 @@ class ProductChangedEventPostgresTest {
     }
 
     @Test
+    void productRevisionIsTheSameAsTheAnnouncedOne() {
+        publisher.publish();
+        assertThat(productRevisions()).containsExactly("A 1", "B 1");
+
+        jdbc.update("UPDATE catalog.product SET is_sold_out = true WHERE product_id = 'A'");
+        jdbc.update("UPDATE catalog.product SET deleted_at = now() WHERE product_id = 'B'");
+        clearOutbox();
+        publisher.publish();
+
+        assertThat(summaries()).containsExactly("A UPDATED 2", "B DELETED 2");
+        assertThat(productRevisions()).containsExactly("A 2", "B 2");
+    }
+
+    @Test
+    void onlyProductsWhoseRevisionChangedAppearInTheIncrementalCopy() {
+        // 변경분 조회(API-CAT-I03 updatedSince)는 updated_at으로 고른다.
+        publisher.publish();
+        jdbc.update("UPDATE catalog.product SET updated_at = '2026-01-01T00:00:00Z'");
+        jdbc.update("UPDATE catalog.product SET price_krw = 7900 WHERE product_id = 'A'");
+        publisher.publish();
+
+        assertThat(jdbc.queryForList("SELECT product_id FROM catalog.product WHERE updated_at > '2026-01-01T00:00:00Z'",
+                String.class)).containsExactly("A");
+    }
+
+    @Test
+    void lowerRevisionIsRestoredWithoutAnEventWhenTheContentIsTheSame() {
+        // 번호를 통일하기 전에 알린 상품이거나, 같은 내용을 다시 적재해 0으로 돌아간 상품이다.
+        publisher.publish();
+        clearOutbox();
+        jdbc.update("UPDATE catalog.product SET source_revision = 0 WHERE product_id = 'A'");
+        publisher.publish();
+
+        assertThat(events()).isEmpty();
+        assertThat(productRevisions()).containsExactly("A 1", "B 1");
+    }
+
+    @Test
+    void revisionRaisedByHandIsNotLoweredByAReload() {
+        publisher.publish();
+        clearOutbox();
+        jdbc.update("UPDATE catalog.product SET source_revision = 7 WHERE product_id = 'A'");
+        publisher.publish();
+        jdbc.update("UPDATE catalog.product SET source_revision = 0 WHERE product_id = 'A'");
+        publisher.publish();
+
+        assertThat(events()).isEmpty();
+        assertThat(productRevisions()).containsExactly("A 7", "B 1");
+    }
+
+    @Test
+    void lowerRevisionOfADeletedProductIsRestoredToo() {
+        jdbc.update("UPDATE catalog.product SET deleted_at = now() WHERE product_id = 'A'");
+        publisher.publish();
+        clearOutbox();
+        jdbc.update("UPDATE catalog.product SET source_revision = 0 WHERE product_id = 'A'");
+        publisher.publish();
+
+        assertThat(events()).isEmpty();
+        assertThat(productRevisions()).containsExactly("A 1", "B 1");
+    }
+
+    @Test
+    void reloadedProductContinuesFromTheLastAnnouncedRevision() {
+        publisher.publish();
+        jdbc.update("DELETE FROM catalog.product WHERE product_id = 'B'");
+        publisher.publish();
+        clearOutbox();
+        jdbc.update("INSERT INTO catalog.product(product_id,name,price_krw,catalog_version) VALUES ('B','두부',1500,'catalog-b1')");
+        publisher.publish();
+
+        assertThat(summaries()).containsExactly("B CREATED 3");
+        assertThat(productRevisions()).containsExactly("A 1", "B 3");
+    }
+
+    @Test
     void valuesReceiversRejectAreNotSent(CapturedOutput output) {
         // 한 상품의 잘못된 값 때문에 같이 묶인 상품까지 받는 쪽에서 격리되면 안 된다.
         jdbc.update("""
@@ -226,6 +302,7 @@ class ProductChangedEventPostgresTest {
             status.setRollbackOnly();
         });
         assertThat(events()).isEmpty();
+        assertThat(productRevisions()).containsExactly("A 0", "B 0");
 
         publisher.publish();
         assertThat(summaries()).containsExactly("A CREATED 1", "B CREATED 1");
@@ -236,7 +313,7 @@ class ProductChangedEventPostgresTest {
         try (var other = jdbc.getDataSource().getConnection()) {
             other.setAutoCommit(false);
             other.createStatement().execute("SELECT pg_advisory_xact_lock(hashtext('catalog.product-change-publish'))");
-            publisher.publish();
+            assertThat(publisher.publish()).isFalse();
             other.rollback();
         }
         assertThat(events()).isEmpty();
@@ -257,6 +334,10 @@ class ProductChangedEventPostgresTest {
         assertThat(fields).containsEntry("eventType", "ProductChanged").containsEntry("aggregateType", "Catalog")
                 .containsEntry("aggregateId", "catalog-b1").containsEntry("schemaVersion", "1");
         assertThat(JSON.readTree((String) fields.get("payload")).path("products")).hasSize(2);
+    }
+
+    private List<String> productRevisions() {
+        return jdbc.queryForList("SELECT product_id || ' ' || source_revision FROM catalog.product ORDER BY 1", String.class);
     }
 
     private void clearOutbox() {

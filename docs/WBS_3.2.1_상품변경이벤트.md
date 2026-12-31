@@ -26,9 +26,19 @@
 
 ## 순서를 가리는 번호
 
-- **상품별 `sourceRevision`**: 받는 쪽은 저장한 값보다 클 때만 반영한다. 보낼 때마다 `product.source_revision`과 마지막으로 보낸 값 중 큰 값에 1을 더한다. 적재 SQL이 `product.source_revision`을 올리지 않아 모두 0이기 때문이다. 따라서 이벤트의 `sourceRevision`은 API-CAT-I01·I03의 `sourceRevision`이나 I05·I06의 `productVersion`과 같은 번호가 아니다.
-  - **preference 구독(3.3.5) 전에 정할 것**: preference는 사본의 `source_revision`이 추천판의 `productVersion`과 같을 때만 홈에 상품을 보여 주고, 추천판을 적용할 때 사본의 값이 더 크면 거부한다. 이벤트의 `sourceRevision`을 그 열에 그대로 저장하면 상품이 홈에서 빠지고 추천판 적용도 실패한다. catalog가 알릴 때 `product.source_revision`도 함께 올려 번호를 하나로 맞출지, preference가 이벤트 번호를 따로 저장할지 정해야 한다.
+- **상품별 `sourceRevision`**: 받는 쪽은 저장한 값보다 클 때만 반영한다. 보낼 때마다 `product.source_revision`과 마지막으로 보낸 값 중 큰 값에 1을 더하고, 이벤트를 남기는 트랜잭션에서 `product.source_revision`도 같은 값으로 올린다. 그래서 API-CAT-I01·I03의 `sourceRevision`, I05·I06의 `productVersion`과 같은 번호다. (2026-12-30 김예준·류지범 합의)
+  - `updated_at`도 함께 바꿔 변경분 조회(I03 `updatedSince`)에 나온다.
+  - **번호는 작아지지 않는다.** 적재 SQL은 번호를 0으로 넣는다. 상품을 지우고 다시 적재하거나 번호를 통일하기 전에 알린 상품은, 내용이 같으면 이벤트 없이 마지막 번호로 되돌리고 내용이 다르면 그다음 번호로 알린다.
 - **봉투의 `aggregateRevision`**: 이벤트마다 1씩 커지는 발행 번호다. 상품의 판이 아니므로 이 값으로 이벤트를 통째로 버리면 안 된다. `aggregateId`는 `catalogVersion`(최대 64자)이다.
+
+## 추천판을 이어서 발행한다
+
+번호를 올리면 홈 표시(I06)의 번호가 바로 바뀐다. 취향 서비스는 자기 사본과 번호가 다른 상품이 낀 카드 묶음을 내보내지 않으므로(503), 새 추천판(I05)이 빨리 나와야 한다. 그래서 `CatalogPublishScheduler`가 한 작업에서 이벤트를 남긴 뒤 추천판을 발행한다.
+
+- 이벤트 단계가 실패하거나 다른 서버가 실행 중이면 이번에는 추천판을 발행하지 않는다. 옛 번호로 만든 추천판을 내지 않기 위해서다. 10분 뒤 다시 확인한다.
+- 추천판을 발행할 수 없는 데이터여도 이벤트는 나간다. 이때 바뀐 상품이 낀 묶음은 데이터를 고쳐 추천판이 나올 때까지 503이다. 로그 `추천용 발행판을 만들 수 없습니다`를 확인한다.
+- 두 단계 사이에 상품이 바뀌거나 여러 서버가 겹쳐 추천판 발행을 건너뛰면 다음 확인 때(최대 10분) 맞춰진다.
+- 두 작업은 `PRODUCT_CHANGED_PUBLISH_SCHEDULE_ENABLED`, `RECOMMENDATION_PUBLISH_SCHEDULE_ENABLED`로 따로 끌 수 있다. 추천판만 끄면 번호가 바뀐 상품이 홈에 나오지 못하므로 함께 켜거나 끈다.
 
 ## 이벤트를 놓쳤을 때
 
@@ -44,7 +54,7 @@ UPDATE outbox_event SET published_at = NULL, attempt_count = 0 WHERE event_id = 
 
 | 상황 | order | community | combination | preference |
 |---|---|---|---|---|
-| 첫 발행 14,431개(이벤트 145건) | 일치 | 일치 | 일치 | 구독 코드 없음 |
+| 첫 발행 14,431개(이벤트 145건) | 일치 | 일치 | 일치 | 아래 표 |
 | 가격 100개, 품절 50개 변경, 15개 삭제 | 일치 | 일치 | 일치 | 〃 |
 | 중복: 같은 이벤트 145건 다시 보냄 | 모두 무시 | 모두 무시 | 모두 무시 | 〃 |
 | 역순: 예전 내용 145건을 새 `eventId`로 보냄 | 되돌아간 값 없음 | 되돌아간 값 없음 | 되돌아간 값 없음 | 〃 |
@@ -52,8 +62,23 @@ UPDATE outbox_event SET published_at = NULL, attempt_count = 0 WHERE event_id = 
 | 받는 쪽이 꺼진 동안 100개 변경 | 켜진 뒤 일치 | 켜진 뒤 일치 | 켜진 뒤 일치 | 〃 |
 | 누락: 스트림에서 이벤트 1건(20개)을 지움 | 20개 어긋남, 다시 보내면 일치 | 같음 | 같음 | 〃 |
 
+### preference (번호 통일 뒤)
+
+2026-12-31, 이 변경의 catalog와 PR #430의 preference를 실제로 띄워 상품 데이터 v2.0.3(14,430개)으로 확인했다. 구독과 추천판 수신을 켜고 추천판 확인 간격은 5초로 줄였다(기본 60초). 단계마다 번호, 판매가, 품절, 삭제 여부를 원본과 비교했다.
+
+| 상황 | 원본과 차이 | 홈 |
+|---|---|---|
+| 첫 발행(모두 0 → 1) | 0개 | 번호를 올리고 약 13초 뒤부터 나옴 |
+| 바뀐 것 없음 | 0개, 새 이벤트 없음 | 계속 나옴 |
+| 인기 1~3위의 품절, 가격 변경, 삭제 | 0개 | 바꾼 때부터 다음 확인까지 503, 그 뒤 바로 나옴 |
+| 모든 번호를 0으로 되돌림(같은 내용 재적재) | 0개, 새 이벤트 없음, 추천판 그대로 | 되돌린 때부터 다음 확인까지 503, 그 뒤 바로 나옴 |
+| preference 재시작 | 0개 | 나옴 |
+| 재입고, 삭제 복구 | 0개 | 계속 나옴 |
+
+중복·역순·누락은 preference로 실행하지 않았다.
+
 누락을 자동으로 찾는 기능은 없다. AWS에서는 아직 확인하지 않았다.
 
 ## 확인
 
-`./gradlew :catalog-service:test --tests "*ProductChangedEventPostgresTest"` (Docker 필요)
+`./gradlew :catalog-service:test --tests "*ProductChangedEventPostgresTest" --tests "*CatalogPublishSchedulerTest"` (Docker 필요)

@@ -8,7 +8,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.yorijori.catalog.config.SearchProperties;
 import com.yorijori.catalog.repository.RecommendationReleaseRepository;
 import com.yorijori.catalog.repository.RecommendationSourceRepository;
+import com.yorijori.catalog.service.CatalogPublishScheduler;
 import com.yorijori.catalog.service.IngredientImporter;
+import com.yorijori.catalog.service.ProductChangePublisher;
 import com.yorijori.catalog.service.RecommendationPublisher;
 import com.yorijori.catalog.service.SubcategoryMapper;
 import java.nio.charset.StandardCharsets;
@@ -58,6 +60,7 @@ class RecommendationSnapshotPostgresTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @Autowired RecommendationPublisher publisher;
+    @Autowired ProductChangePublisher changes;
     @Autowired IngredientImporter importer;
     @Autowired RecommendationSourceRepository source;
     @Autowired RecommendationReleaseRepository releases;
@@ -113,6 +116,26 @@ class RecommendationSnapshotPostgresTest {
     private JsonNode publish() throws Exception {
         publisher.publish();
         return data();
+    }
+
+    @Test
+    void scheduledReleaseUsesTheRevisionRaisedInTheSameRun() throws Exception {
+        jdbc.execute("TRUNCATE catalog.product_change_state, catalog.outbox_event");
+        var scheduler = new CatalogPublishScheduler(changes, publisher, true, true);
+        scheduler.publish();
+        assertThat(data().get("items").findValuesAsString("productVersion")).containsExactly("4", "1", "1", "1");
+
+        // 취향 서비스는 품절이 바뀌었는데 상품 판이 그대로인 추천판을 거부한다.
+        jdbc.update("UPDATE catalog.product SET is_sold_out = true WHERE product_id = '001'");
+        scheduler.publish();
+        assertThat(data().at("/items/0/saleStatus").asString()).isEqualTo("SOLD_OUT");
+        assertThat(data().at("/items/0/productVersion").asString()).isEqualTo("5");
+        String version = data().get("catalogVersion").asString();
+
+        // 같은 내용을 다시 적재해 판이 0으로 돌아가도 더 작은 판의 추천판을 내지 않는다.
+        jdbc.update("UPDATE catalog.product SET source_revision = 0");
+        scheduler.publish();
+        assertThat(data().get("catalogVersion").asString()).isEqualTo(version);
     }
 
     @Test

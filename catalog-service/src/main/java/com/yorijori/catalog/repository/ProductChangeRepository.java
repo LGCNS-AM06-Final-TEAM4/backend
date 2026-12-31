@@ -59,6 +59,15 @@ public class ProductChangeRepository {
                 """).param("states", json.writeValueAsString(states)).update();
     }
 
+    /** 상품의 판을 올린다. 작아지게 바꾸지 않으며, 변경분 조회(API-CAT-I03 updatedSince)에도 나오게 한다. */
+    public void raiseProductRevisions(Map<String, Long> revisions) {
+        jdbc.sql("""
+                UPDATE catalog.product p SET source_revision = r.value::bigint, updated_at = clock_timestamp()
+                  FROM jsonb_each_text(:revisions::jsonb) r
+                 WHERE p.product_id = r.key AND p.source_revision < r.value::bigint
+                """).param("revisions", json.writeValueAsString(revisions)).update();
+    }
+
     /** 이 상품 데이터 버전을 넣은 적재 배치 번호. */
     public Optional<String> batchId(String catalogVersion) {
         return jdbc.sql("""
