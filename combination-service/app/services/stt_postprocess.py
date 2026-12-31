@@ -15,6 +15,8 @@ from typing import Any, Literal
 
 from openai import APITimeoutError, AsyncOpenAI, OpenAIError
 
+from app.core.metrics import ai_call, record_ai_fallback
+
 logger = logging.getLogger(__name__)
 
 VOICE_POSTPROCESS_SYSTEM_PROMPT = (
@@ -1241,6 +1243,21 @@ async def postprocess_transcript(
     *,
     timeout_seconds_override: float | None = None,
 ) -> PostProcessResult:
+    """Apply stage-2 post-processing and count the times the raw text is used instead."""
+    result = await _postprocess(raw_text, cfg, timeout_seconds_override=timeout_seconds_override)
+    if result.status == "GUARDRAIL_FALLBACK":
+        record_ai_fallback("stt_postprocess", "guardrail")
+    elif result.status == "FALLBACK":
+        record_ai_fallback("stt_postprocess", result.reason or "unknown")
+    return result
+
+
+async def _postprocess(
+    raw_text: str,
+    cfg: Any,
+    *,
+    timeout_seconds_override: float | None = None,
+) -> PostProcessResult:
     """Apply stage-2 OpenAI post-processing with guardrails and safe raw fallback."""
     clean_raw = raw_text.strip()
     model = cfg.resolved_stt_postprocess_model
@@ -1289,15 +1306,19 @@ async def postprocess_transcript(
         timeout_seconds = configured_timeout
     chat_kwargs = _build_chat_kwargs(model, clean_raw, timeout_seconds)
     try:
-        async with AsyncOpenAI(
-            api_key=cfg.openai_api_key.strip(),
-            timeout=timeout_seconds,
-            max_retries=0,
-        ) as client:
-            response = await asyncio.wait_for(
-                client.chat.completions.create(**chat_kwargs),
+        with ai_call("stt_postprocess") as call:
+            async with AsyncOpenAI(
+                api_key=cfg.openai_api_key.strip(),
                 timeout=timeout_seconds,
-            )
+                max_retries=0,
+            ) as client:
+                response = await asyncio.wait_for(
+                    client.chat.completions.create(**chat_kwargs),
+                    timeout=timeout_seconds,
+                )
+            usage = getattr(response, "usage", None)
+            call["input_tokens"] = getattr(usage, "prompt_tokens", None)
+            call["output_tokens"] = getattr(usage, "completion_tokens", None)
         raw_content = str(response.choices[0].message.content or "")
         parsed = json.loads(_strip_json_fences(raw_content))
         if not isinstance(parsed, dict):

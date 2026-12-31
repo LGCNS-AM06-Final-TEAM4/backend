@@ -7,6 +7,7 @@ from typing import Literal
 from openai import APITimeoutError, AsyncOpenAI
 
 from app.core.config import Settings, get_settings
+from app.core.metrics import record_ai_call
 
 LLMMode = Literal["mock", "live"]
 LLMTask = Literal["default", "extract", "concept", "recommendation"]
@@ -160,6 +161,7 @@ class OpenAILLMClient:
             raise
         finally:
             metrics["latency_ms"] = round((monotonic() - started) * 1000)
+            record_ai_call("side_reasons", metrics)
 
     async def aclose(self) -> None:
         if self._client is not None:
