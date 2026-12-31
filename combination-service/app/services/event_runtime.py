@@ -43,23 +43,43 @@ def cooking_day(conditions) -> date:
     return datetime.now(timezone(timedelta(hours=9))).date()
 
 
-def generate_cards(snapshot: Snapshot, campaign: tuple[str, date] | None = None) -> tuple[Card, ...]:
-    c = snapshot.conditions
-    day = cooking_day(c)
-    season, theme = (
+def season_of(day: date) -> tuple[str, str]:
+    return (
         ("겨울", "따뜻한 국물 중심"),
         ("봄", "산뜻한 제철 채소 중심"),
         ("여름", "불 사용을 줄인 시원한"),
         ("가을", "수확철 재료 중심"),
     )[day.month % 12 // 3]
-    occasion = c["situation"]
-    servings = f"{c['headcount']}인분"
-    dishes = ", ".join(c["dishes"][:2]) or occasion
+
+
+def asked_for(c) -> list[str]:
+    """What the user asked for, as the PERSONAL card says it."""
     budget = c["budget"]["amountKrw"]
     time_limit = {"WITHIN_30M": "30분 이내", "WITHIN_1H": "1시간 이내"}.get(c["cookingTime"])
     preferences = [x for x in (time_limit, f"{budget:,}원 이내" if budget else None) if x]
     if c["excludes"] or c["allergens"]:
         preferences.append("제외 재료와 알레르기 조건 반영 요청")
+    return preferences
+
+
+def card_facts(snapshot: Snapshot, campaign: tuple[str, date] | None = None) -> dict[str, str]:
+    """What is certain about each kind of card. An AI sentence follows it."""
+    servings = f"{snapshot.conditions['headcount']}인분"
+    facts = dict.fromkeys(TYPES, servings)
+    facts["PERSONAL"] = " · ".join([servings, *asked_for(snapshot.conditions)])
+    if campaign:
+        name, day = campaign
+        facts["SEASON"] = f"{day.month}월 {day.day}일 {name} · {servings}"
+    return facts
+
+
+def generate_cards(snapshot: Snapshot, campaign: tuple[str, date] | None = None) -> tuple[Card, ...]:
+    c = snapshot.conditions
+    season, theme = season_of(cooking_day(c))
+    occasion = c["situation"]
+    servings = f"{c['headcount']}인분"
+    dishes = ", ".join(c["dishes"][:2]) or occasion
+    preferences = asked_for(c)
     focus = " · ".join(preferences) or f"{servings}에 맞춘 분량"
     style = "바로 차리는" if snapshot.cook_mode == "PREPARED" else "함께 만드는"
     concepts = (
@@ -135,10 +155,13 @@ def with_image(card, status, url=None):
 
 
 class EventRuntime:
-    def __init__(self, recipes=lambda: None, images=lambda: None, products=lambda: None):
+    def __init__(
+        self, recipes=lambda: None, images=lambda: None, products=lambda: None, texts=lambda: None
+    ):
         self.recipes = recipes  # Read when cards are made, so startup needs no recipe data.
         self.images = images
         self.products = products  # Current Catalog facts, for the cards of ready meals.
+        self.texts = texts  # Writes the card texts. Without it the fixed texts stay.
 
     def start_cards(self, db, snapshot, key):
         job_id = uuid4()
@@ -212,6 +235,11 @@ class EventRuntime:
             if menu:
                 cards = with_menus(
                     cards, lambda kind: menu(kind, *asked, *([campaign[0]] if campaign else []))
+                )
+            if texts := self.texts():
+                cards = texts.write(
+                    cards, snapshot, season_of(cooking_day(snapshot.conditions))[0],
+                    card_facts(snapshot, campaign),
                 )
             images, missing = self.images() if menu else None, {}
             dishes = getattr(self.recipes(), "dishes", None) if menu else None
