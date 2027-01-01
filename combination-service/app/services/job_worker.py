@@ -2,12 +2,14 @@
 
 import asyncio
 import logging
+import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.tracing import trace
 from app.services.combination_calculator import calculate_combination
 from app.services.combination_editor import CombinationError
 from app.services.combination_models import parse_calculation_input
@@ -123,6 +125,18 @@ async def run_one(repository, candidates, side_source=None):
     claim = await asyncio.to_thread(repository.claim)
     if claim is None:
         return False
+    with trace(claim.snapshot.get("traceId")):  # Jobs accepted before this field get a new one.
+        log.info("Generation started job=%s", claim.job_id)
+        started = time.monotonic()
+        try:
+            await _run_claimed(repository, candidates, side_source, claim)
+        finally:
+            log.info("Generation ended job=%s ms=%d",
+                     claim.job_id, (time.monotonic() - started) * 1000)
+    return True
+
+
+async def _run_claimed(repository, candidates, side_source, claim):
     heartbeat = asyncio.create_task(renew_while_running(repository, claim))
     try:
         calculation = parse_calculation_input(claim.snapshot["calculationInput"])
@@ -134,7 +148,7 @@ async def run_one(repository, candidates, side_source=None):
                 result = await calculate_combination(calculation, candidates)
         except TimeoutError:
             await asyncio.to_thread(repository.fail, claim, "COMBINATION_EXECUTION_TIMEOUT")
-            return True
+            return
         sides = await prepare_sides(side_source, claim, result, deadline, preference)
         if result["status"] != "SUCCEEDED":
             code = (result.get("error") or {}).get("code") or "COMBINATION_INCOMPLETE"
@@ -146,11 +160,11 @@ async def run_one(repository, candidates, side_source=None):
                 payload = draft_payload(claim, result)
             except (KeyError, TypeError, ValueError):
                 await asyncio.to_thread(repository.fail, claim, "DRAFT_CONTEXT_INVALID", result)
-                return True
+                return
             if sides is not None:
                 try:
                     await asyncio.to_thread(repository.complete, claim, result, payload, sides)
-                    return True
+                    return
                 except (CombinationError, ValueError) as error:
                     # Rolled back as a whole; the same claim can still save the main meal.
                     log.warning("Side recommendations not saved job=%s cause=%s",
@@ -166,4 +180,3 @@ async def run_one(repository, candidates, side_source=None):
     finally:
         heartbeat.cancel()
         await asyncio.gather(heartbeat, return_exceptions=True)
-    return True

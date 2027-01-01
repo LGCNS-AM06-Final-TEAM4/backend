@@ -15,6 +15,8 @@ from typing import Any, Literal
 
 from openai import APITimeoutError, AsyncOpenAI, OpenAIError
 
+from app.core.metrics import ai_call
+
 logger = logging.getLogger(__name__)
 
 VOICE_POSTPROCESS_SYSTEM_PROMPT = (
@@ -1289,15 +1291,19 @@ async def postprocess_transcript(
         timeout_seconds = configured_timeout
     chat_kwargs = _build_chat_kwargs(model, clean_raw, timeout_seconds)
     try:
-        async with AsyncOpenAI(
-            api_key=cfg.openai_api_key.strip(),
-            timeout=timeout_seconds,
-            max_retries=0,
-        ) as client:
-            response = await asyncio.wait_for(
-                client.chat.completions.create(**chat_kwargs),
+        with ai_call("stt_postprocess") as call:
+            async with AsyncOpenAI(
+                api_key=cfg.openai_api_key.strip(),
                 timeout=timeout_seconds,
-            )
+                max_retries=0,
+            ) as client:
+                response = await asyncio.wait_for(
+                    client.chat.completions.create(**chat_kwargs),
+                    timeout=timeout_seconds,
+                )
+            usage = getattr(response, "usage", None)
+            call["input_tokens"] = getattr(usage, "prompt_tokens", None)
+            call["output_tokens"] = getattr(usage, "completion_tokens", None)
         raw_content = str(response.choices[0].message.content or "")
         parsed = json.loads(_strip_json_fences(raw_content))
         if not isinstance(parsed, dict):

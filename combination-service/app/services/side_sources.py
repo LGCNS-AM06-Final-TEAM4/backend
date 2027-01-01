@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import httpx
 from pydantic import ValidationError
 
+from app.core.metrics import record_ai_fallback
 from app.schemas.combination_detail import CurrentProduct
 from app.schemas.combination_generation import RecommendationProfile, SideCandidate
 from app.services.combination_editor import CombinationError
@@ -191,6 +192,7 @@ class SideSource:
         except CombinationError as error:
             # The products are already checked, so only the model's wording is missing.
             log.warning("Using local side reasons job=%s cause=%s", claim.job_id, error.code)
+            record_ai_fallback("side_reasons", error.code.lower())
             provider, reasons = "MOCK", local_reasons(selected, profile)
         finally:
             if metrics and self.record_call is not None:

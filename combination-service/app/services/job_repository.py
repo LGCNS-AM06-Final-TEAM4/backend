@@ -9,6 +9,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.common import Problem
+from app.core.tracing import current_trace_id
 from app.models.combination import Combination, CombinationOutbox
 from app.models.generation_job import CalculatedCombination, GenerationJob
 from app.models.shopping import AiCallLog
@@ -85,7 +86,8 @@ class JobRepository:
                     error_factory=lambda: JobError(401, "UNAUTHORIZED"),
                     rollback_on_block=False,
                 )
-                snapshot = resolve(db)
+                # The worker goes on with the trace of this request.
+                snapshot = {**resolve(db), "traceId": current_trace_id()}
                 job = GenerationJob(
                     id=str(uuid4()),
                     owner_id=owner_id,
