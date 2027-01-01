@@ -132,8 +132,8 @@ BIRTHDAY = "생일|생신"
 CHRISTMAS = "크리스마스|성탄"
 HALLOWEEN = "할로윈|핼러윈|핼로윈|할러윈"
 TEACHERS_DAY = r"스승의\s*날"
-# "간식 말고 식사" asks for no snack.
-SNACK = r"간식(?!\s*(?:말고|대신|빼고|이?\s*아니))"
+# "간식 말고 식사" and "간식은 빼고 식사" ask for no snack.
+SNACK = r"간식(?!(?:은|는|을|이|도|류는?)?\s*(?:말고|대신|빼고|빼\s*줘|제외|없이|아니))"
 TEACHERS_GIFT = (("쿠키",), ("스콘", "머핀"), ("타르트",), ("강정",), *NO_OVEN)
 # Without one of these the day is about a gift for the teacher, not a meal.
 TEACHERS_MEAL = (
