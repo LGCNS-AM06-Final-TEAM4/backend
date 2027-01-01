@@ -23,6 +23,7 @@ from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
 from app.schemas.openapi import OPENAPI_DESCRIPTION, OPENAPI_TAGS, install_openapi
 from app.services.card_images import CardImages
+from app.services.card_texts import CardTexts
 from app.services.combination_detail import DetailAssemblyError
 from app.services.combination_editor import CombinationError
 from app.services.event_consumer import consume_catalog_events
@@ -138,6 +139,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         lambda: recipe_inputs(app_settings or get_settings()),
         lambda: CardImages(app.state.settings or get_settings()),
         lambda: CurrentProducts(app.state.settings or get_settings()),
+        lambda: CardTexts(app.state.settings or get_settings()),
     )
 
     @app.exception_handler(CombinationError)
