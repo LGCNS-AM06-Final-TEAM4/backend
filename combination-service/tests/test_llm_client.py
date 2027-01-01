@@ -107,9 +107,10 @@ async def test_llm_client_live_mode_lazily_initializes_and_uses_selected_model(
             model: str,
             instructions: str | None,
             input: str,
+            store: bool,
         ) -> SimpleNamespace:
             request_calls.append(
-                {"model": model, "instructions": instructions, "input": input}
+                {"model": model, "instructions": instructions, "input": input, "store": store}
             )
             return SimpleNamespace(output_text="live-ok")
 
@@ -127,7 +128,7 @@ async def test_llm_client_live_mode_lazily_initializes_and_uses_selected_model(
     assert result == "live-ok"
     assert init_calls == ["test-live-api-key"]
     assert request_calls == [
-        {"model": "gpt-5.4", "instructions": "sys", "input": "hello"}
+        {"model": "gpt-5.4", "instructions": "sys", "input": "hello", "store": False}
     ]
 
 

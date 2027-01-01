@@ -51,11 +51,13 @@ from app.services.item_edit import change_items, commit_items
 from app.services.job_contracts import JobError
 from app.services.job_repository import JobRepository
 from app.services.job_worker import draft_payload, run_one
+from app.services.utterance_cleanup import clean_expired
 from tests.test_card_images import SOUP, Storage, Writer
 from tests.test_card_images import settings as image_settings
 from tests.test_combination_generation import generation_request  # noqa: F401
 from tests.test_confirmation import create
 from tests.test_generation_jobs import accept_sample, counts, provider
+from tests.test_utterance_cleanup import CONDITIONS, add_combination, add_job, add_request, copies
 
 
 @pytest.fixture
@@ -114,6 +116,39 @@ def test_concurrent_accept_creates_one_job(pg_repo):
         job_ids = list(pool.map(accept, range(8)))
     assert len(set(job_ids)) == 1
     assert counts(pg_repo) == (1, 0, 0)
+
+
+def test_postgres_utterance_cleanup_by_two_instances(pg_repo):
+    with pg_repo.sessions.begin() as db:
+        unused = [add_request(db, owner=f"user-{i % 3}") for i in range(12)]
+        edited, running, active = add_request(db), add_request(db), add_request(db, expired_for=-60)
+        add_combination(db, edited)
+        add_job(db, running, "RUNNING")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: asyncio.run(clean_expired(pg_repo.sessions)), range(2)))
+
+    assert sum(r["deleted"] for r in results) == len(unused)
+    with pg_repo.sessions() as db:
+        assert set(db.scalars(select(Shopping.id))) == {edited, running, active}
+        for rid in (edited, running):
+            payload = db.get(Shopping, rid).payload
+            assert payload["utterance"] == "" and payload["conditions"] == CONDITIONS
+            assert copies(db, rid) == [0, 0, 0]
+        assert copies(db, active) == [1, 1, 1]
+
+
+def test_postgres_utterance_cleanup_skips_a_locked_request(pg_repo):
+    with pg_repo.sessions.begin() as db:
+        locked, free = add_request(db), add_request(db)
+    with pg_repo.sessions.begin() as holder:
+        holder.get(Shopping, locked, with_for_update=True)
+        assert asyncio.run(clean_expired(pg_repo.sessions)) == {
+            "deleted": 1, "cleared": 0, "skipped": 1,
+        }
+    assert asyncio.run(clean_expired(pg_repo.sessions))["deleted"] == 1
+    with pg_repo.sessions() as db:
+        assert db.get(Shopping, locked) is None and db.get(Shopping, free) is None
 
 
 def test_postgres_save_receipt_and_save_outbox(pg_repo, completed):

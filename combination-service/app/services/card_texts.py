@@ -107,6 +107,7 @@ class CardTexts:
         client = self._openai or shared_client(s.openai_api_key)
         result = client.chat.completions.create(
             model=s.resolved_concept_model,
+            store=False,
             response_format={"type": "json_object"},
             messages=[
                 {"role": "system", "content": TEXT_RULES},

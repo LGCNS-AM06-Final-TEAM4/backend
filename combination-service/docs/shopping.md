@@ -14,6 +14,22 @@ Gateway는 Eureka의 `lb://combination-service`로 찾는다. `COMBINATION_SERVI
 
 애플리케이션 기동 시 DDL을 실행하지 않는다. 위 명령은 같은 DB의 동시 실행을 직렬화하고 테이블이 없는 단계만 001 → 002 → 003 순으로 실행한다. 실패 시 배포를 중단하고 원인을 해결한 뒤 재실행한다. 기존 테이블의 컬럼 변경이나 불일치는 별도 마이그레이션이 필요하다. 서비스 계정에 요청·명령 테이블 읽기/쓰기와 ai_call_log INSERT 권한을 부여한다.
 
+## 발화 원문 보관과 삭제
+
+장보기 요청은 만든 뒤 24시간 동안 조회하고 수정할 수 있다. 만료되고 1시간이 더 지나면 `app/services/utterance_cleanup.py`가 발화 원문을 지운다. 1시간은 만료 직전에 시작한 카드와 이미지 작업이 끝나기를 기다리는 시간이다. 서비스가 시작할 때 한 번, 그 뒤로 `UTTERANCE_CLEANUP_INTERVAL_SECONDS`(기본 3600초)마다 실행한다.
+
+| 경우 | 처리 |
+| --- | --- |
+| 이 요청으로 만든 조합도, 실행 중인 조합 생성 작업도 없음 | 요청을 삭제한다 |
+| 조합이 있거나 생성 작업이 실행 중임 | `payload.utterance`만 비우고 조건은 남긴다 |
+
+- 조합을 편집할 때 요청의 알레르기와 제외 재료를 다시 읽으므로 조건을 남긴다. 조합이 있는 요청 행을 직접 지우면 편집 화면의 알레르기 경고가 빠진다.
+- 두 경우 모두 원문의 사본이 있는 `ai_shopping_command`, `ai_event_card_run`과 미완료 명령 `ai_shopping_command_claim`의 해당 행을 삭제한다. 그 뒤로 카드 작업 상태 조회는 404 JOB_NOT_FOUND다.
+- 여러 서버가 동시에 실행해도 된다. 다른 작업이 잠근 요청은 건너뛰고 다음 실행 때 처리한다. 로그에는 처리한 개수만 남긴다.
+- DB 자동 백업에 들어 있는 원문은 백업 보관 기간이 지나야 없어진다.
+
+OpenAI에 보내는 텍스트 생성 요청은 모두 `store=False`로 보내 응답이 OpenAI 프로젝트에 저장되지 않게 한다. OpenAI가 악용 감시용으로 따로 보관하는 기록에는 적용되지 않는다. 새 호출에 이 값이 빠지면 `tests/test_utterance_cleanup.py`가 실패한다.
+
 ## 연동 설정
 
 HOUSEHOLD_READ_URL, HOUSEHOLD_WRITE_URL에 {userId}를 포함한 내부 URL을 설정하고 INTERNAL_API_KEY를 주입한다. 저장 시 headcount, 해제 시 useOnboardingDefault=true와 함께 If-Preference-Profile-Version 및 Idempotency-Key를 전달한다. 연동 설정과 기존 기본값이 모두 없는 경우 미체크 확정은 로컬에서만 처리한다.

@@ -1298,7 +1298,7 @@ async def postprocess_transcript(
                 max_retries=0,
             ) as client:
                 response = await asyncio.wait_for(
-                    client.chat.completions.create(**chat_kwargs),
+                    client.chat.completions.create(**chat_kwargs, store=False),
                     timeout=timeout_seconds,
                 )
             usage = getattr(response, "usage", None)

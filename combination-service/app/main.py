@@ -32,6 +32,7 @@ from app.services.event_runtime import EventRuntime
 from app.services.generation_download import start_download
 from app.services.generation_sources import recipe_inputs
 from app.services.ready_meals import CurrentProducts
+from app.services.utterance_cleanup import run_utterance_cleanup
 from app.services.withdrawal_consumer import consume_withdrawal_events
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
@@ -59,6 +60,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         eureka.start()
         publisher_task = asyncio.create_task(
             publish_combination_outbox(settings), name="combination-outbox-publisher"
+        )
+        cleanup_task = asyncio.create_task(
+            run_utterance_cleanup(settings), name="utterance-cleanup"
         )
         consumer_task = (
             asyncio.create_task(consume_catalog_events(settings), name="evt006-catalog-consumer")
@@ -102,7 +106,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
 
         background_tasks = [
             task
-            for task in (download_task, publisher_task, consumer_task, withdrawal_task)
+            for task in (
+                download_task, publisher_task, cleanup_task, consumer_task, withdrawal_task
+            )
             if task is not None
         ]
         for task in background_tasks:
