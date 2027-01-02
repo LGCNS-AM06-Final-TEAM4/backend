@@ -36,15 +36,7 @@ class HomeCards {
     record Page(Plan plan, JsonNode response) {}
 
     boolean finished(Session s, long constraints) {
-        var nav = s.nav();
-        if (nav.hasNonNull("nextSlotNo") || nav.path("refreshTail").asBoolean(false)
-                || !home.validExhaustion(s,constraints)) return false;
-        if (nav.path("exhausted").asBoolean(false)) return true;
-        // 선취 끝과 실제 탐색 끝은 다르다. 마지막 카드의 표시 수락까지 기다린다.
-        return nav.path("tailExhausted").asBoolean(false)
-                && swipes.slot(s,nav.path("currentSlotNo").asInt(-1))
-                .filter(slot -> swipe.assigned(s,slot,"CURRENT") && slot.exposed() && "EXPOSED".equals(slot.state()))
-                .isPresent();
+        return swipe.finished(s,constraints);
     }
 
     // 잠금 안에서는 현재 연결된 슬롯만 읽는다. 선취 커서는 해당 연결의 한 카드 바로 뒤를 가리킨다.
@@ -55,10 +47,10 @@ class HomeCards {
         if (s.epoch()!=u.epoch() || !background && (!s.id().equals(request.sessionId())
                 || s.generation()!=Long.parseLong(request.scopeGeneration()))) throw new BusinessException(STALE_SCOPE);
         var nav = s.nav();
-        var staged = swipes.action(s,"STAGED_SAFETY").map(action -> {
-            if (!s.id().equals(action.session())) throw new BusinessException(STALE_SCOPE);
-            return action.id();
-        }).orElse(null);
+        var safetyAction = swipes.action(s,"STAGED_SAFETY").orElse(null);
+        String staged = safetyAction==null ? null : safetyAction.id();
+        // 접수한 카드를 떠났으면 현재 슬롯은 제외된 원래 카드가 아니다.
+        boolean held = safetyAction!=null && !swipe.left(s,safetyAction);
         boolean dirty = nav.path("refreshTail").asBoolean(false);
         boolean end = !dirty && (nav.path("tailExhausted").asBoolean(false) || nav.path("exhausted").asBoolean(false))
                 && home.validExhaustion(s,u.constraints());
@@ -72,7 +64,7 @@ class HomeCards {
             // 발행 계획은 두 보호 슬롯 뒤부터 다시 계산한다. 조회는 이전 판의 안전한 예약도 사용한다.
             if (background && dirty && i>=2) break;
             var slot = swipes.slot(s,no).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
-            boolean source = i==0 && staged!=null;
+            boolean source = i==0 && held;
             String role = i==0 ? "CURRENT" : i==1 ? "NEXT" : "MUTABLE";
             // 기존 세션은 전체 묶음을 NEXT로 저장했다. 보호 범위 밖은 재선정한다.
             if (i>=2 && swipe.assigned(s,slot,"NEXT")) {
@@ -131,7 +123,7 @@ class HomeCards {
         var cards = out.putArray("cards");
         if (staged!=null) {
             out.putObject("stagedSafety").put("safetyActionId",staged);
-            out.put("exhausted",end && slots.size()==1);
+            out.put("exhausted",end && slots.size()==(held ? 1 : 0));
         } else {
             for (int i=start; i<slots.size() && i<start+limit; i++) {
                 var slot = slots.get(i);

@@ -71,9 +71,9 @@ public class SwipeService {
     private Result apply(Session s, Operation op, SwipeCommand c, String hash) {
         Action staged = repository.action(s, "STAGED_SAFETY").orElse(null);
         if (op != ADVANCE && staged != null) throw new BusinessException(SAFETY_ADVANCE_REQUIRED);
-        if (op == ADVANCE && (staged == null || !staged.id().equals(c.safetyActionId())
-                || !s.id().equals(staged.session()))) throw new BusinessException(STALE_SCOPE);
-        Slot current = current(s, c, staged);
+        if (op == ADVANCE && (staged == null || !staged.id().equals(c.safetyActionId()))) throw new BusinessException(STALE_SCOPE);
+        boolean left = staged != null && left(s, staged);
+        Slot current = left ? null : current(s, c, staged);
         Action pending = repository.action(s, "PENDING").orElse(null);
         var profile = profiles.find(s.user()).orElseThrow(() -> new BusinessException(STALE_SCOPE));
         var safety = profileService.safety(profile, profiles.constraints(s.user(), s.epoch()));
@@ -97,7 +97,7 @@ public class SwipeService {
                 safety = profileService.safety(profile, profiles.constraints(s.user(), s.epoch()));
                 invalidated = profiles.invalidateSlots(s.user(), safety.ready(), safety.codes(), safety.ingredients(), safety.products());
             }
-            Slot next = next(s, current, safety);
+            Slot next = left ? arrived(s, safety) : next(s, current, safety);
             if (next == null && !exclude) {
                 // 재료 제약을 확인하지 못한 상태는 후보 소진이 아니다.
                 if (!safety.ingredientReady()) throw new BusinessException(op == ADVANCE ? CARDS_NOT_READY : CARD_NOT_READY);
@@ -120,8 +120,10 @@ public class SwipeService {
                 }
                 if (exclude || op == ADVANCE) repository.promote(id, next.no());
                 else repository.insert(s, current, c, id, "PENDING", payload(s, current, c, next));
-                repository.move(s, current, next, false);
-                promoteNext(s,next,safety);
+                if (!left) {
+                    repository.move(s, current, next, false);
+                    promoteNext(s,next,safety);
+                }
                 body.put("pendingActionId", id);
             }
             body.put("refetchRequired", exclude || op == ADVANCE || next.exposed()
@@ -156,6 +158,33 @@ public class SwipeService {
         }
         if (exclude) profiles.publishSafety(s.user(), safety.codes(), safety.retainedIngredients());
         return result;
+    }
+
+    /** 남은 카드가 없음이 현재 안전 판과 추천판으로 확인됐는지 본다. 안전 접수의 재계산 대기는 소진이 아니다. */
+    boolean finished(Session s, long constraints) {
+        var nav = s.nav();
+        if (nav.hasNonNull("nextSlotNo") || nav.path("refreshTail").asBoolean(false)
+                || !home.validExhaustion(s,constraints)) return false;
+        if (nav.path("exhausted").asBoolean(false)) return true;
+        // 선취 끝과 실제 탐색 끝은 다르다. 마지막 카드의 표시 수락까지 기다린다.
+        return nav.path("tailExhausted").asBoolean(false)
+                && repository.slot(s,nav.path("currentSlotNo").asInt(-1))
+                .filter(slot -> assigned(s,slot,"CURRENT") && slot.exposed() && "EXPOSED".equals(slot.state()))
+                .isPresent();
+    }
+
+    /** 소진된 안전 접수를 남긴 채 카드가 없는 다른 범위나 세션으로 옮겼는지 본다. 슬롯 번호는 세션에서 재사용하지 않는다. */
+    boolean left(Session s, Action staged) {
+        return !s.id().equals(staged.session()) || s.nav().path("currentSlotNo").asInt(-1)
+                != staged.payload().at("/restoreContext/sourceSlotNo").asInt(-1);
+    }
+
+    /** 옮긴 범위에 나중에 공급된 첫 카드. 이미 현재 슬롯이므로 접수만 승격한다. */
+    private Slot arrived(Session s, ProfileService.Safety safety) {
+        return repository.slot(s, s.nav().path("currentSlotNo").asInt(-1))
+                .filter(slot -> "FROZEN".equals(slot.state()) && assigned(s, slot, "CURRENT")
+                        && "READY".equals(slot.context().path("gateEvidence").asString("")) && safe(slot, safety))
+                .orElse(null);
     }
 
     private Slot current(Session s, SwipeCommand c, Action staged) {
