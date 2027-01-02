@@ -23,7 +23,7 @@ from app.services.combination_models import parse_calculation_input
 from app.services.event_runtime import CardRun
 from app.services.generation_data import GenerationData, Source, load_generation_data
 from app.services.job_worker import run_one
-from app.services.ready_meals import CurrentProducts, dish_name
+from app.services.ready_meals import CurrentProducts, dish_name, one_slice
 from app.services.situations import READY_FIRST, READY_SAID, SITUATIONS, find_situation
 from tests.generation_data_sample import VERSION, source
 from tests.test_event_cards import key
@@ -61,6 +61,11 @@ MEALS = [
 ]
 # Only for the tests that name them, so that the choices above stay easy to read.
 MORE = [
+    meal(18, "[시험] 구슬 초콜렛 90g", "SWEET", autoPick=False),
+    meal(19, "[시험] 초콜릿 컬렉션 9개입", "SWEET", autoPick=False),
+    meal(20, "[시험] 과일 캔디 80g", "SWEET", autoPick=False),
+    meal(16, "[시험] 레몬케이크 50g", "SWEET", autoPick=False),
+    meal(17, "[시험] 막대사탕 2종", "SWEET", autoPick=False),
     meal(21, "[시험] 등심 탕수육", contains=["PORK"]),
     meal(22, "[시험] 막걸리 보쌈", contains=["PORK"]),
     meal(23, "[시험] LA 양념 갈비 500g", autoPick=False, contains=["BEEF"]),
@@ -155,6 +160,26 @@ def test_the_situation_chooses_four_different_products():
     assert not {"수제 송편", "생크림 케이크", "붕어빵"} & set(chosen(situation="일상 식사"))
     # Only sweets on a day for sweets, and only as many cards as there are.
     assert chosen(situation="화이트데이") == ["생크림 케이크"]
+
+
+@pytest.mark.parametrize(("name", "expected"), [
+    ("[시험] 레몬케이크 50g", True), ("[시험] 치즈케이크 조각케익 200g", True),
+    ("[시험] 조각타르트 2개입 4종, 택1", True), ("[시험] 바나나케이크 7g*18개입", False),
+    ("[시험] 치즈타르트 (40g X 5개입)", False), ("[시험] 파운드케이크 200g", False),
+    ("[시험] 생크림 케이크", False), ("[시험] 버터쿠키 90g", False),
+])
+def test_one_slice_of_cake(name, expected):
+    assert one_slice(ready_of([meal(1, name, "SWEET")]).by_id["9001"]) is expected
+
+
+def test_chocolate_and_candy_for_their_days():
+    assert lists_of("", situation="발렌타인데이")[0][:4] == ["초콜릿 컬렉션", "구슬 초콜렛", "토이쿠키", "생크림 케이크"]
+    white_day = lists_of("", situation="화이트데이")[0]
+    assert white_day[:4] == ["막대사탕", "과일 캔디", "토이쿠키", "생크림 케이크"]
+    assert "레몬케이크" not in white_day  # One slice is no gift, but it can be asked for.
+    assert "레몬케이크" in lists_of("", situation="화이트데이", dishes=["케이크"])[0]
+    assert lists_of("", situation="화이트데이", dishes=["사탕"])[0] == ["막대사탕", "과일 캔디"]
+    assert "구슬 초콜렛" in lists_of("", situation="발렌타인데이", dishes=["초콜릿"])[0]
 
 
 def test_the_ready_meals_decided_for_a_situation_come_first():
@@ -254,7 +279,7 @@ def test_a_dish_is_found_by_the_name_it_is_sold_under(dish, found):
 
 def test_who_bakes_gets_something_to_bake():
     cake = {"situation": "생일 홈베이킹", "dishes": ["케이크"]}
-    assert lists_of("케이크를 만들고 싶어", **cake) == [["당근케이크믹스", "생크림 케이크"]]
+    assert lists_of("케이크를 만들고 싶어", **cake) == [["당근케이크믹스", "생크림 케이크", "레몬케이크"]]
     cookies = lists_of("쿠키 구울래", situation="생일 홈베이킹", dishes=["쿠키"])[0]
     assert cookies == ["토이쿠키", "버터 쿠키"]
     cookies = lists_of("쿠키 구울래", situation="크리스마스 홈베이킹", dishes=["쿠키"])[0]

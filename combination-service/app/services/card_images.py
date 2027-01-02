@@ -35,7 +35,7 @@ SCENES = {
     "HOME_DINING": (
         "일상 식사", "감기", "사랑니 발치", "장염 회복", "해장", "속 편한 해장", "야식", "밑반찬",
         "냉장고 파먹기", "방학 점심", "무더위", "제철 해산물", "비 오는 날", "장마", "추석", "설날",
-        "명절", "어버이날", "동지", "정월대보름", "복날", "삼겹살데이", "김장", "브런치", "치팅데이",
+        "명절", "어버이날", "동지", "정월대보름", "복날", "삼겹살데이", "가래떡데이", "김장", "브런치", "치팅데이",
     ),
     "HOME_GATHERING": ("집들이", "부모님 집들이", "손님맞이", "가족모임", "이사"),
     "HOME_PARTY": (
@@ -49,6 +49,8 @@ SCENES = {
     "CAMPING": ("캠핑", "캠핑 국물 요리", "백패킹"),
     "WATERSIDE_OUTING": ("계곡 물놀이",),
     "WINTER_OUTING": ("스키장",),
+    # Both offer the same gifts, so they share their photos.
+    "스승의 날": ("스승의 날", "스승의 날 홈베이킹"),
 }
 SCENE_OF = {label: scene for scene, labels in SCENES.items() for label in labels}
 PLACE_SCENES = {"PARK": "PICNIC", "CAMPING": "CAMPING", "OFFICE": "OFFICE_MEAL"}

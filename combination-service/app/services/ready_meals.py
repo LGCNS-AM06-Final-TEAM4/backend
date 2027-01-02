@@ -68,6 +68,9 @@ OTHER_NAMES = {
     "장어구이": ("장어구이", "양념장어", "민물장어"),
     "장어": ("장어구이", "양념장어", "민물장어"),
     "냉이된장국": ("냉이된장국", "냉이된장찌개"),
+    "초콜릿": ("초콜릿", "초콜렛"),
+    "사탕": ("사탕", "캔디"),
+    "캔디": ("캔디", "사탕"),
     "빼빼로": ("초코스틱", "초코스틱만들기"),
 }
 # "감자전" is also "감자채전", and "소고기죽" is also "소고기야채죽".
@@ -86,6 +89,11 @@ UNUSUAL = {
 # To bake at home rather than to eat as it is.
 DIY = re.compile("만들기|생지|믹스")
 PANCAKE_MIX = re.compile("핫케[이익]|팬케[이익]|와플|호떡")
+# One slice is no gift. A name that also tells a number, like 80g X 2개입, is not one slice.
+SLICE_OF = (*CAKE, "타르트")
+ONE_WEIGHT = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*g(?![a-z])", re.IGNORECASE)
+MANY = re.compile(r"\d\s*(?:개|입|구|봉|팩)|[x*×]\s*\d", re.IGNORECASE)
+SLICE_GRAMS = 150
 WANTS_LIGHT = re.compile(r"칼로리|다이어트|저당|혈당|설탕")
 LIGHT = re.compile(r"곤약|저당|저칼로리|라이틀리|무가당|무설탕|설탕을넣지않은|\d+kcal", re.IGNORECASE)
 AMOUNT_ON = re.compile(
@@ -133,6 +141,14 @@ def dish_name(name):
     bare = " ".join(re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", name).split())
     short = SET_WORD.sub("", AMOUNT_ON.sub("", bare)).strip(" ,-_*/+&")
     return short or bare or name
+
+
+def one_slice(row):
+    if not compact(row.dish).endswith(SLICE_OF):
+        return False
+    weights = ONE_WEIGHT.findall(row.name)
+    small = len(weights) == 1 and float(weights[0]) <= SLICE_GRAMS and not MANY.search(row.name)
+    return "조각" in row.name or small
 
 
 class Pick(NamedTuple):
@@ -270,6 +286,8 @@ class ReadyMeals:
         baking = bool(known and known.baking)
         if baking:  # A meal is no answer to "I want something sweet", nor is 닭강정 to 강정.
             meals = [row for row in meals if row.kind == "SWEET"]
+        if known and known.sweets:
+            meals = [row for row in meals if not one_slice(row)]
         menus = known.menus_for("PREPARED", said) if known else ()
         rows = self._from_menus(menus, meals)
         if self._bakes(known, said):

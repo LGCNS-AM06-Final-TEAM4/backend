@@ -9,7 +9,7 @@ from app.services.card_jobs import TYPES, Snapshot
 from app.services.event_runtime import EventRuntime, generate_cards, with_menus
 from app.services.generation_data import GenerationData, Source
 from app.services.shopping_extract import extract_rules, merge_conditions
-from app.services.situations import SITUATIONS, choose_situation, find_situation
+from app.services.situations import SITUATIONS, campaign_near, choose_situation, find_situation
 from tests.generation_data_sample import line, recipe, source
 from tests.test_allergens import left, pantry
 
@@ -303,8 +303,12 @@ def test_an_excluded_dish_is_not_offered_but_its_ingredients_are():
 def test_chuseok_offers_other_dishes_without_songpyeon():
     dishes = [("잡채", ["당면"], {}), ("소갈비찜", ["소고기"], {}), ("육전", ["달걀"], {}), ("나물", ["시금치"], {})]
     assert cards("추석", kitchen=kitchen(*dishes)) == ["잡채", "소갈비찜", "육전", "나물"]
-    # It takes its card as soon as a recipe exists.
-    assert "송편" in cards("추석", kitchen=kitchen(*dishes[:3], ("송편", ["쌀가루"], {})))
+    with_songpyeon = kitchen(*dishes, ("송편", ["쌀가루"], {}))
+    assert cards("추석", kitchen=with_songpyeon) == ["송편", "잡채", "소갈비찜", "육전"]
+    asked = {"situation": "집들이", "excludes": [], "allergens": [], "dishes": []}
+    others = [(name, ["감자"], {"popularity": 9.0}) for name in ("감자조림", "감자볶음", "감자샐러드")]
+    party = kitchen(*dishes, ("송편", ["쌀가루"], {}), *others)
+    assert party.menu("SEASON", asked, "COOK", "추석") == "송편"
 
 
 @pytest.mark.parametrize("dishes", [[], ["케이크"]])
@@ -391,6 +395,25 @@ def test_headcount_includes_the_speaker(text, count):
     ("아이 운동회 도시락", "아이 도시락"),
     ("운동 후식 말고 저녁", "일상 식사"),
     ("5월 8일 저녁", "어버이날"),
+    ("가래떡데이 간식", "가래떡데이"),
+    ("11월 11일 가래떡데이", "가래떡데이"),
+    ("빼빼로데이", "빼빼로데이 홈베이킹"),
+    ("스승의 날", "스승의 날"),
+    ("스승의 날 선생님께 드릴 거", "스승의 날"),
+    ("스승의 날 선물", "스승의 날 홈베이킹"),
+    ("스승의날 쿠키 구울래", "스승의 날 홈베이킹"),
+    ("스승의 날 모임 간식", "스승의 날 홈베이킹"),
+    ("스승의 날 감사 파티 간식", "스승의 날 홈베이킹"),
+    ("스승의 날 감사 파티", "스승의 날 식사"),
+    ("스승의 날 간식 말고 식사 대접", "스승의 날 식사"),
+    ("스승의 날 간식은 빼고 식사", "스승의 날 식사"),
+    ("스승의 날 간식은 말고 저녁", "스승의 날 식사"),
+    ("스승의 날 간식이 아니라 식사", "스승의 날 식사"),
+    ("스승의 날 간식을 제외한 한 상", "스승의 날 식사"),
+    ("스승의 날 모임에 간식은 뭐가 좋을까", "스승의 날 홈베이킹"),
+    ("스승의 날에 식사 대접하려고", "스승의 날 식사"),
+    ("5월 15일 저녁", "스승의 날 식사"),
+    ("5월 15일 집들이", "집들이"),
     ("5월 가정의 달 모임", "가정의 달"),
     ("3월 14일에 줄 간식", "화이트데이"),
     ("수능 보는 아들 도시락", "수능"),
@@ -461,6 +484,28 @@ def test_headcount_includes_the_speaker(text, count):
 def test_dates_pets_and_more_situations(text, label):
     found = find_situation(text)
     assert (found and found.label) == label
+
+
+def test_teachers_day_offers_gifts_unless_a_meal_is_said():
+    assert cards("스승의 날")[0] == "쿠키"
+    assert not {"불고기", "토마토파스타", "김치찌개"} & set(cards("스승의 날"))
+    assert cards("스승의 날 식사")[0] == "불고기"
+    assert not any("전" in menu for menu in find_situation("스승의 날 식사").menus)
+
+
+def test_chocolate_and_candy_come_first_on_their_days():
+    sweets = kitchen(
+        ("시험초콜릿", ["다크초콜릿"], {"auto": False}), ("딸기사탕", ["딸기"], {"popularity": 9.0}),
+        ("수제사탕", ["설탕"], {"auto": False}), ("쿠키", ["박력분"], {"auto": False}),
+    )
+    assert cards("발렌타인데이", kitchen=sweets)[:2] == ["시험초콜릿", "쿠키"]
+    assert cards("화이트데이", kitchen=sweets)[:2] == ["수제사탕", "쿠키"]
+    assert cards("화이트데이")[0] == "쿠키"  # nothing changes without such a recipe
+
+
+def test_teachers_day_is_no_campaign():
+    assert campaign_near(date(2027, 5, 14))[0] == "로즈데이"
+    assert campaign_near(date(2027, 5, 15)) is None
 
 
 def test_first_home_skips_a_tuna_dish_without_tuna():

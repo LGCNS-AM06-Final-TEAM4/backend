@@ -132,6 +132,14 @@ BIRTHDAY = "생일|생신"
 CHRISTMAS = "크리스마스|성탄"
 HALLOWEEN = "할로윈|핼러윈|핼로윈|할러윈"
 TEACHERS_DAY = r"스승의\s*날"
+# "간식 말고 식사" and "간식은 빼고 식사" ask for no snack.
+SNACK = r"간식(?!(?:은|는|을|이|도|류는?)?\s*(?:말고|대신|빼고|빼\s*줘|제외|없이|아니))"
+TEACHERS_GIFT = (("쿠키",), ("스콘", "머핀"), ("타르트",), ("강정",), *NO_OVEN)
+# Without one of these the day is about a gift for the teacher, not a meal.
+TEACHERS_MEAL = (
+    r"식사|아침|점심|저녁|(?<!김)밥|대접|한\s*상|상차림|코스|도시락|회식|모임|파티|손님|안주|집밥|끼니|퇴근|한식"
+    r"|갈비|불고기|잡채|고기|스테이크|파스타"
+)
 VALENTINE = "[발밸][렌런]타인"
 WHITE_DAY = r"화이트\s*데이"
 SWEET_GIFT = (("쿠키",), CAKE, ("타르트",), ("스콘", "머핀"), *(menu for menu in NO_OVEN if "빵" not in menu))
@@ -154,6 +162,9 @@ READY_GROUPS = {
     "바베큐": READY_BARBECUE, "바비큐": READY_BARBECUE, "고기구이": READY_GRILLED_MEAT,
 }
 READY_FIRST = {
+    # Two kinds of the sweet of the day, then a cookie and a cake.
+    "발렌타인데이": (("초콜릿컬렉션",), ("생초콜릿", "초콜릿", "초콜렛"), ("쿠키",), (*CAKE, "타르트")),
+    "화이트데이": (("사탕",), ("캔디틴케이스", "캔디"), ("쿠키",), (*CAKE, "타르트")),
     "생일상": (("미역국",), BEEF_BULGOGI, ("갈비찜",), ("잡채",)),
     "부모님 집들이": (BEEF_BULGOGI, ("갈비찜",), ("잡채",), ("전골",)),
     "삼겹살데이": (("삼겹살",), ("통삼겹",), ("통삼겹보쌈",)),
@@ -257,10 +268,17 @@ SITUATIONS = (
         (("단호박에그슬럿", "에그슬럿"), PASTA, ("피자", "치킨"), ("단호박스프", "단호박죽")),
     ),
     Situation(
-        "스승의 날 홈베이킹", both(TEACHERS_DAY, rf"{BAKING}|선물"),
-        (("쿠키",), ("스콘", "머핀"), ("타르트",), ("강정",), *NO_OVEN),
+        "스승의 날 홈베이킹", both(TEACHERS_DAY, rf"{BAKING}|선물|{SNACK}"),
+        TEACHERS_GIFT,
     ),
-    Situation("스승의 날", TEACHERS_DAY, (("불고기",), ("잡채",), ("샐러드",), PANCAKE)),
+    Situation(
+        "스승의 날 식사", both(TEACHERS_DAY, TEACHERS_MEAL), (("불고기",), ("잡채",), ("샐러드",)),
+    ),
+    Situation("스승의 날", TEACHERS_DAY, TEACHERS_GIFT, sweets=True),
+    # The same day as 빼빼로데이. 떡볶이 is made of 가래떡, which has no recipe of its own yet.
+    Situation(
+        "가래떡데이", r"가래떡\s*데이", (("가래떡", "가래떡구이"), ("떡볶이",), ("떡꼬치",), ("떡국",)),
+    ),
     Situation(
         "빼빼로데이 홈베이킹", r"빼빼로\s*데이", (("빼빼로",), ("쿠키",), ("강정",), ("푸딩",), *NO_OVEN),
     ),
@@ -281,8 +299,8 @@ SITUATIONS = (
         "가정의 달", not_baking(r"가정의\s*달"),
         (("갈비찜",), ("불고기",), ("잡채",), ("장어구이", "전복구이")),
     ),
-    Situation("발렌타인데이", sweet_day(VALENTINE), SWEET_GIFT, sweets=True),
-    Situation("화이트데이", sweet_day(WHITE_DAY), SWEET_GIFT, sweets=True),
+    Situation("발렌타인데이", sweet_day(VALENTINE), (("초콜릿",), *SWEET_GIFT), sweets=True),
+    Situation("화이트데이", sweet_day(WHITE_DAY), (("수제사탕", "사탕"), *SWEET_GIFT), sweets=True),
     # Exam food comes before "도시락" and "합격", which are said of the same day.
     Situation(
         "수능", not_baking(r"수능(?![^.!?]{0,6}?(?:끝|마치|마친|봤))|수험생"),
@@ -305,10 +323,10 @@ SITUATIONS = (
         "정월대보름", r"대보름|오곡밥", (("오곡밥", "찰밥", "비빔밥"), ("나물",), ("된장국",), ("된장무침",)),
     ),
     # 떡국 is for 설날, never for 추석.
-    # 나물 takes the card when no 송편 fits. The other 추석 dishes are spares.
+    # 송편 comes first, also as the 기획전 dish. 나물 is the first spare when it does not fit.
     Situation(
         "추석", r"추석|한가위",
-        (("잡채",), ("갈비찜",), PANCAKE, ("송편", "나물"), ("탕국",), ("산적", "육전"), ("불고기",)),
+        (("송편",), ("잡채",), ("갈비찜",), PANCAKE, ("나물",), ("탕국",), ("산적", "육전"), ("불고기",)),
     ),
     Situation(
         "설날", r"설날|구정|새해|설\s*(?:명절|연휴|음식|상차림)",
@@ -585,6 +603,10 @@ MOVING_DAYS = {
     }.items()
     for year, month, day in days
 }
+# Days for sweets that still get the one 기획전 card. The other days for baking get none.
+CAMPAIGN_SWEETS = frozenset({"발렌타인데이", "화이트데이"})
+# What the 기획전 calls a day with two names: 떡볶이 goes with a meal, 빼빼로 does not.
+CAMPAIGN_NAMES = {"빼빼로데이": "가래떡데이"}
 CAMPAIGN_DAYS = 14  # A promotion starts this many days before its day.
 # Meals at home that can also be a holiday meal. Food for a camp, a lunch box or an upset stomach cannot,
 # and a day the user names is already what all the cards are about.
@@ -608,11 +630,12 @@ def _occasion(day: date) -> str | None:
 
 
 def campaign_near(day: date) -> tuple[str, date] | None:
-    """The next occasion with a meal of its own, for the 기획전 card. Days for baking are left out."""
+    """The next occasion for the 기획전 card. Days for baking are left out, except CAMPAIGN_SWEETS."""
     for ahead in range(CAMPAIGN_DAYS + 1):
         name = _occasion(on := day + timedelta(days=ahead))
+        name = CAMPAIGN_NAMES.get(name, name)
         found = _first(name) if name else None
-        if found and not found.baking:
+        if found and (name in CAMPAIGN_SWEETS or not found.baking):
             return name, on
     return None
 
