@@ -105,6 +105,10 @@ DATE_CORRECTION = re.compile(rf"(?:{DATE_TOKEN}){CORRECTION}(?={DATE_TOKEN})")
 
 
 _MONEY_NUM = r"\d{1,10}+(?:,\d{3}){0,3}+(?:\.\d{1,4}+)?"
+# Normalize compound units before corrections and ingredient extraction.
+COMPOUND_MONEY = re.compile(
+    rf"(?<!\d)(?<!\d[,.])({_MONEY_NUM})\s{{0,4}}+(만천|천만)\s{{0,4}}+원"
+)
 MONEY_TOKEN = (
     rf"(?<!\d)(?<!\d[,.]){_MONEY_NUM}"
     rf"(?:\s{{0,4}}+만(?:\s{{0,4}}+{_MONEY_NUM}(?:\s{{0,4}}+천(?:\s{{0,4}}+{_MONEY_NUM})?)?)?"
@@ -136,6 +140,12 @@ SOFTENER = re.compile(r"(?<=[가-힣])\s+(?:좀|꼭|제발|그냥)\s+(?=빼(?!�
 MISHEARD_REMOVAL = re.compile(r"((?:(?<=[가-힣])(?:은|는|도)|(?<![가-힣])(?:거|건|것))\s*|(?<=[가-힣])\s+좀\s*)(?:배|베|베어)\s*줘")
 
 
+def compound_money_in_digits(match):
+    number = Decimal(match[1].replace(",", ""))
+    amount = number * 10000 + 1000 if match[2] == "만천" else number * 10000000
+    return f"{int(amount)}원"
+
+
 def corrected_text(text):
     text = SOFTENER.sub(" ", MISHEARD_REMOVAL.sub(r"\1 빼줘", text))
     # Remove a rejected value only when another value of the same kind follows.
@@ -144,6 +154,7 @@ def corrected_text(text):
         r"\1",
         text,
     )
+    text = COMPOUND_MONEY.sub(compound_money_in_digits, text)
     text = MONEY_CORRECTION.sub("", WORD_MONEY.sub(money_in_digits, text))
     text = COUNT_CHANGE.sub("", MONEY_CHANGE.sub("", text))
     return DATE_CORRECTION.sub("", COUNT_CORRECTION.sub("", text))

@@ -136,3 +136,11 @@ def test_extract_rules_handles_long_money_like_utterances_without_money_redos(pa
         assert rules.budget.amountKrw == 50000
     else:
         assert rules.budget.amountKrw in (None, 30000)
+
+
+@pytest.mark.parametrize(("money", "amount"), [("3만천원", 31000), ("5천만원", 50000000)])
+def test_compound_amount_is_not_an_excluded_ingredient(money, amount):
+    rules = extract_rules(f"{money}, 새우 빼고 4명", TODAY)
+    assert rules.excludes == ["새우"]
+    assert rules.headcount == 4
+    assert rules.budget.amountKrw == amount
