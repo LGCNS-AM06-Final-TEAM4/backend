@@ -81,7 +81,8 @@ public class HomeService {
         var result = locked(user, u -> {
             navigation.requireIngredients(u);
             var session = swipes.active(user).orElseThrow(() -> new BusinessException(CARDS_NOT_READY));
-            if (!"PERSONAL".equals(session.mode()) || home.hasStaged(u)
+            // 안전 접수가 남아도 소진이 확인되면 탐색은 끝났다.
+            if (!"PERSONAL".equals(session.mode())
                     || !cards.finished(session,u.constraints())) throw new BusinessException(CARDS_NOT_READY);
             return json.createObjectNode().put("date",today.toString())
                     .put("viewedCount",home.viewed(u,start,today.plusDays(1).atStartOfDay(zone).toInstant()))

@@ -192,7 +192,9 @@ class HomeNavigation {
             throw new BusinessException(STALE_REVISION);
         boolean changed = !create && (!old.mode().equals(c.mode()) || !old.scope().equals(c.key()));
         boolean staged = home.hasStaged(u);
-        if (staged && (create || changed || restart || c.list() || c.anchorProductId()!=null))
+        // 다음 카드가 남았거나 아직 모르면 027로 전환한다. 소진이 확인된 접수만 범위를 떠날 수 있다.
+        if (staged && (create || changed || restart || c.list() || c.anchorProductId()!=null)
+                && swipes.active(u.user()).filter(s -> swipe.finished(s,u.constraints())).isEmpty())
             throw new BusinessException(SAFETY_ADVANCE_REQUIRED);
         if ("PERSONAL".equals(c.mode()) && !u.unlocked()) throw new BusinessException(PERSONAL_LOCKED);
         var nav = create ? json.createObjectNode() : old.nav();
@@ -232,14 +234,14 @@ class HomeNavigation {
         nav.put("view",c.list() ? "LIST" : "CARD");
         nav.remove("safetyActionId");
         nav.remove("confirmedActionId");
-        if (plan.staged()) {
-            var action = swipes.action(old,"STAGED_SAFETY").orElseThrow();
-            if (!old.id().equals(action.session())) throw new BusinessException(SAFETY_ADVANCE_REQUIRED);
-            nav.put("safetyActionId",action.id());
-        }
+        // 행동은 사용자와 세대로 찾으므로 새 세션을 만들 때는 떠나는 세션으로 조회한다.
+        var from = create && plan.staged() ? swipes.active(u.user()).orElseThrow() : old;
+        var safety = plan.staged() ? swipes.action(from,"STAGED_SAFETY").orElseThrow() : null;
+        boolean settle = safety!=null && newBatch && !batch.exhausted();
+        if (safety!=null && !settle) nav.put("safetyActionId",safety.id());
         // 공급 검증이 실패하거나 실제 소진된 경우 기존 Pending을 확정하지 않는다.
-        var pending = changed && !batch.exhausted() ? swipes.action(old,"PENDING")
-                .filter(a -> old.id().equals(a.session())).orElse(null) : null;
+        var pending = settle || changed && !batch.exhausted() ? swipes.action(from,"PENDING")
+                .filter(a -> settle || old.id().equals(a.session())).orElse(null) : null;
         long likes = u.likes();
         if (pending!=null) {
             swipes.confirm(pending);
@@ -253,6 +255,8 @@ class HomeNavigation {
         home.open(s,create);
         if (newBatch) assign(u,s,batch);
         else if (takeover) rotate(s);
+        // 027과 같이 직전 행동만 확정하고 안전 접수는 Pending으로 올린다.
+        if (settle) swipes.promote(safety.id(),nav.path("currentSlotNo").asInt());
         home.finish(s,c.commandId(),pending!=null);
         if (pending != null) {
             activity.refresh(u.user());
@@ -336,7 +340,6 @@ class HomeNavigation {
         var cards = out.putArray("cards");
         if (nav.hasNonNull("safetyActionId")) {
             out.putObject("stagedSafety").set("safetyActionId",nav.get("safetyActionId"));
-            out.put("exhausted",false);
         } else if (!out.path("exhausted").asBoolean()) {
             var safety = safety(u);
             int no = nav.path("currentSlotNo").asInt(-1);
