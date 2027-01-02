@@ -4,6 +4,7 @@ import static com.yorijori.preference.exception.SwipeErrorCode.*;
 
 import com.yorijori.common.exception.BusinessException;
 import com.yorijori.common.exception.CommonErrorCode;
+import com.yorijori.preference.config.RecommendationProperties;
 import com.yorijori.preference.dto.HomeCommand;
 import com.yorijori.preference.dto.HomeCommand.*;
 import com.yorijori.preference.repository.HomeRepository;
@@ -11,6 +12,10 @@ import com.yorijori.preference.repository.HomeRepository.State;
 import com.yorijori.preference.repository.OnboardingRepository;
 import com.yorijori.preference.repository.SwipeRepository;
 import com.yorijori.preference.repository.SwipeRepository.Session;
+import com.yorijori.preference.service.RecommendationFailure.Kind;
+import com.yorijori.preference.service.RecommendationFailure.Phase;
+import com.yorijori.preference.service.RecommendationMetrics.Outcome;
+import com.yorijori.preference.service.RecommendationMetrics.Trigger;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -19,16 +24,21 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class HomeService {
     private final RecommendationQueue recommendations;
+    private final RecommendationProperties policy;
+    private final RecommendationMetrics metrics;
     private final OnboardingService transactions;
     private final OnboardingRepository users;
     private final HomeRepository home;
@@ -89,14 +99,74 @@ public class HomeService {
         return result;
     }
 
+    /** 비동기 재계산 한 번. 항상 최신 상태를 읽고 시작하며, 실패하면 저장된 카드와 갱신 필요 상태를 그대로 둔다. */
     void refresh(String user) {
-        var plan = locked(user,u -> cards.read(u,null,true).plan());
+        HomeCards.Plan plan;
+        try {
+            plan = locked(user,u -> cards.read(u,null,true).plan());
+        } catch (RuntimeException e) {
+            var failure = new RecommendationFailure(RecommendationFailure.classify(Phase.READ,e),e);
+            metrics.failed(Trigger.BACKGROUND,failure.kind());
+            throw failure;
+        }
         if (plan == null) return;
-        var batch = navigation.fetch(plan.query());
-        locked(user,u -> {
-            cards.publish(u,null,plan,batch);
-            return null;
-        });
+        Calculated result;
+        try {
+            result = calculate(Trigger.BACKGROUND,plan.query());
+        } catch (RuntimeException e) {
+            throw new RecommendationFailure(RecommendationFailure.classify(Phase.CALCULATE,e),e);
+        }
+        try {
+            publish(Trigger.BACKGROUND,user,result,() -> locked(user,u -> {
+                cards.publish(u,null,plan,result.batch());
+                return null;
+            }));
+        } catch (RuntimeException e) {
+            throw new RecommendationFailure(RecommendationFailure.classify(Phase.PUBLISH,e),e);
+        }
+    }
+
+    private record Calculated(HomeSupply.Batch batch, String mode, long finished) {}
+
+    // 후보 선정과 CAT-I06 표시 조회를 함께 잰다. 사용자 잠금 밖에서만 호출한다.
+    private Calculated calculate(Trigger trigger, HomeSupply.Query query) {
+        long start = System.nanoTime();
+        var outcome = Outcome.FAILURE;
+        try {
+            var batch = navigation.fetch(query);
+            long finished = System.nanoTime();
+            // 조회 요청은 기다리는 사용자가 있으므로 제한하지 않는다. 비동기 계산은 늦은 결과를 발행하지 않는다.
+            if (trigger==Trigger.BACKGROUND && finished-start>policy.budget().toNanos()) {
+                outcome = Outcome.TIMEOUT;
+                throw new RecommendationFailure(Kind.TIMEOUT,null);
+            }
+            outcome = Outcome.SUCCESS;
+            return new Calculated(batch,query.mode(),finished);
+        } catch (RuntimeException e) {
+            metrics.failed(trigger,RecommendationFailure.classify(Phase.CALCULATE,e));
+            throw e;
+        } finally {
+            long elapsed = System.nanoTime()-start;
+            metrics.calculated(trigger,query.mode(),outcome,elapsed);
+            if (elapsed>policy.warning().toNanos()) {
+                log.warn("추천 계산 지연 trigger={} mode={} outcome={} elapsedMs={}",trigger,query.mode(),outcome,elapsed/1_000_000);
+            }
+        }
+    }
+
+    // work는 커밋까지 마치고 돌아온다. 그 뒤에 발행 시각을 기록한다.
+    private <T> T publish(Trigger trigger, String user, Calculated calculated, Supplier<T> work) {
+        Long confirmed = recommendations.confirmedAt(user);
+        T result;
+        try {
+            result = work.get();
+        } catch (RuntimeException e) {
+            metrics.failed(trigger,RecommendationFailure.classify(Phase.PUBLISH,e));
+            throw e;
+        }
+        metrics.published(trigger,calculated.mode(),System.nanoTime()-calculated.finished());
+        recommendations.published(user,confirmed);
+        return result;
     }
 
     public JsonNode cards(String user, Cards query) {
@@ -104,11 +174,11 @@ public class HomeService {
         var page = locked(user,u -> cards.read(u,query,false));
         if (page.plan()!=null) {
             try {
-                var batch = navigation.fetch(page.plan().query());
-                return locked(user,u -> {
-                    cards.publish(u,query,page.plan(),batch);
+                var result = calculate(Trigger.REQUEST,page.plan().query());
+                return publish(Trigger.REQUEST,user,result,() -> locked(user,u -> {
+                    cards.publish(u,query,page.plan(),result.batch());
                     return response(cards.read(u,query,false));
-                });
+                }));
             } catch (BusinessException e) {
                 if (e.getErrorCode()!=CARDS_NOT_READY && e.getErrorCode()!=STALE_REVISION) throw e;
                 // 표시 지연이나 다른 발행과 경합하면 현재 유효한 카드만 다시 읽는다.
@@ -136,8 +206,9 @@ public class HomeService {
         var first = commandStep(user,op,c,hash,null,null);
         if (first.request()==null) return first.response();
         // Release both advisory locks before I06. Reclaim and check the receipt again on return.
-        var batch = navigation.fetch(first.request());
-        return commandStep(user,op,c,hash,first.request(),batch).response();
+        var result = calculate(Trigger.SCOPE,first.request());
+        return publish(Trigger.SCOPE,user,result,
+                () -> commandStep(user,op,c,hash,first.request(),result.batch())).response();
     }
 
     private Step commandStep(String user, String op, HomeCommand c, String hash,
