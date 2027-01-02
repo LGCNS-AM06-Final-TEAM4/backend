@@ -2,7 +2,7 @@ import json
 from collections.abc import AsyncIterator
 
 import pytest
-from fastapi import FastAPI
+from fastapi import BackgroundTasks, FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 
@@ -14,7 +14,7 @@ from app.api.common import (
 from app.api.voice import MAX_BYTES as VOICE_MAX_BYTES
 from app.core.config import Settings
 from app.core.metrics import HTTP_REQUESTS_TOTAL
-from app.main import create_app
+from app.main import PrometheusMetricsMiddleware, create_app
 from app.schemas.openapi import ErrorResponse
 
 ONE_MIB = 1024 * 1024
@@ -412,3 +412,24 @@ async def test_voice_declared_over_8mib_raw_does_not_read_body_and_preserves_aud
     assert status == 413
     assert json.loads(raw_body)["error"]["code"] == "AUDIO_TOO_LARGE"
     assert consumed == 0
+
+
+@pytest.mark.asyncio
+async def test_http_latency_is_recorded_once_before_background_work(monkeypatch):
+    app = FastAPI()
+    events = []
+
+    @app.post("/work", status_code=202)
+    async def work(tasks: BackgroundTasks):
+        tasks.add_task(events.append, "background")
+        return {"accepted": True}
+
+    def record(method, path, status, duration):
+        events.append((method, path, status))
+
+    monkeypatch.setattr("app.main.record_http_request", record)
+    app.add_middleware(PrometheusMetricsMiddleware)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/work")
+    assert response.status_code == 202
+    assert events == [("POST", "/work", 202), "background"]

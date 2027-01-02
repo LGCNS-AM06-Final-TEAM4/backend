@@ -19,10 +19,12 @@ from app.api.routes import router as combinations_router
 from app.core.cloud_discovery import EurekaClient, settings_with_config
 from app.core.config import Settings, get_settings
 from app.core.metrics import metrics_response, record_http_request
+from app.core.tracing import TraceMiddleware, setup_logging
 from app.data_pipeline.ingredient_aliases import dictionary_path, entries
 from app.schemas import HealthResponse
 from app.schemas.openapi import OPENAPI_DESCRIPTION, OPENAPI_TAGS, install_openapi
 from app.services.card_images import CardImages
+from app.services.card_texts import CardTexts
 from app.services.combination_detail import DetailAssemblyError
 from app.services.combination_editor import CombinationError
 from app.services.event_consumer import consume_catalog_events
@@ -49,26 +51,31 @@ class PrometheusMetricsMiddleware:
             return
 
         start = time.perf_counter()
-        status_code = 500
+        started = False
+
+        def record(status: int) -> None:
+            path = getattr(scope.get("route"), "path", "unmatched")
+            record_http_request(scope.get("method", ""), path, status, time.perf_counter() - start)
 
         async def capture_send(message: Message) -> None:
-            nonlocal status_code
-            if message["type"] == "http.response.start":
-                status_code = int(message["status"])
+            nonlocal started
+            if message["type"] == "http.response.start" and not started:
+                # BackgroundTasks run after the response and must not inflate HTTP latency.
+                started = True
+                record(message["status"])
             await send(message)
 
         try:
             await self.app(scope, receive, capture_send)
         finally:
-            duration = time.perf_counter() - start
-            route = scope.get("route")
-            path = getattr(route, "path", "unmatched")
-            record_http_request(scope.get("method", ""), path, status_code, duration)
+            if not started:
+                record(500)
 
 
 def create_app(app_settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+        setup_logging()
         settings = app_settings or get_settings()
         if app_settings is None:
             settings = await asyncio.to_thread(settings_with_config, settings)
@@ -166,6 +173,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         lambda: recipe_inputs(app_settings or get_settings()),
         lambda: CardImages(app.state.settings or get_settings()),
         lambda: CurrentProducts(app.state.settings or get_settings()),
+        lambda: CardTexts(app.state.settings or get_settings()),
     )
 
     @app.exception_handler(CombinationError)
@@ -176,12 +184,13 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     async def detail_error(_: Request, exc: DetailAssemblyError):
         return failure(409, exc.code)
 
-    # Order: PrometheusMetricsMiddleware (outer) -> RequestBodySizeLimitMiddleware (inner) -> app
     app.add_middleware(
         RequestBodySizeLimitMiddleware,
         get_limit=lambda: (app.state.settings or get_settings()).max_request_body_bytes,
     )
     app.add_middleware(PrometheusMetricsMiddleware)
+
+    app.add_middleware(TraceMiddleware)  # Added last, so it runs first.
 
     @app.get(
         "/health",

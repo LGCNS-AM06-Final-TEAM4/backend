@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.api.common import Problem, command, ok, owner, settings
 from app.core.database import get_db
+from app.core.metrics import record_ai_call
 from app.models.shopping import AiCallLog, Command, CommandClaim, Shopping
 from app.schemas.openapi import (
     IDEMPOTENCY_KEY_CONDITIONAL_HEADER,
@@ -337,6 +338,7 @@ async def create(body: ShoppingInput, user: User, cfg: Config, db: DB):
         if metrics:
             if failure and failure.status == 504:
                 metrics["status"] = "TIMEOUT"
+            record_ai_call("extract", metrics)
             await run_in_threadpool(record_call, db.get_bind(), rid, metrics)
     default, version = await run_in_threadpool(household.defaults, cfg, user)
     data = c.model_dump(mode="json")

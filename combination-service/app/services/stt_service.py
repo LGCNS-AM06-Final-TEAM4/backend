@@ -17,6 +17,7 @@ from av.error import FFmpegError
 from openai import APITimeoutError, AsyncOpenAI, OpenAIError
 
 from app.core.config import get_settings
+from app.core.metrics import ai_call
 from app.services.stt_postprocess import has_valid_openai_api_key
 
 logger = logging.getLogger(__name__)
@@ -247,15 +248,16 @@ class OpenAISTTService:
         else:
             create_kwargs["language"] = "ko"
         try:
-            async with AsyncOpenAI(
-                api_key=self._api_key.strip(),
-                timeout=self._timeout_seconds,
-                max_retries=0,
-            ) as client:
-                response = await asyncio.wait_for(
-                    client.audio.transcriptions.create(**create_kwargs),
+            with ai_call("stt"):
+                async with AsyncOpenAI(
+                    api_key=self._api_key.strip(),
                     timeout=self._timeout_seconds,
-                )
+                    max_retries=0,
+                ) as client:
+                    response = await asyncio.wait_for(
+                        client.audio.transcriptions.create(**create_kwargs),
+                        timeout=self._timeout_seconds,
+                    )
         except (APITimeoutError, TimeoutError) as exc:
             logger.warning(
                 "stt_openai_timeout model=%s error_type=%s",
@@ -344,8 +346,11 @@ class WhisperSTTService:
 
     def transcribe_audio(self, audio: bytes) -> str:
         samples = decode_recording(audio)
-        segments, _ = self._load_model().transcribe(samples, language="ko", vad_filter=True)
-        return " ".join(segment.text.strip() for segment in segments if segment.text.strip())
+        model = self._load_model()
+        with ai_call("stt", provider="whisper"):
+            segments, _ = model.transcribe(samples, language="ko", vad_filter=True)
+            # The model works while its segments are read.
+            return " ".join(segment.text.strip() for segment in segments if segment.text.strip())
 
     def transcribe_file(self, audio_path: str | Path, language: str = "ko") -> str:
         model = self._load_model()

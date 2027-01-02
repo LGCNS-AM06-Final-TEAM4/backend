@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import get_settings
+from app.core.tracing import HEADER, current_trace_id
 
 DEFAULT_MAX_REQUEST_BODY_BYTES = 1024 * 1024
 VOICE_TRANSCRIPTIONS_PATH = "/api/v1/ai-shopping/transcriptions"
@@ -236,7 +237,11 @@ def install(app):
 
     @app.exception_handler(Exception)
     async def failed(request, exc):
-        return await problem(request, Problem(500, "INTERNAL_ERROR"))
+        # The server logs the whole error without a trace ID, so this line links the two.
+        logging.getLogger(__name__).error("Unexpected failure type=%s", type(exc).__name__)
+        # Answered outside the middleware that adds this header to the other responses.
+        headers = {HEADER: current_trace_id()}
+        return await problem(request, Problem(500, "INTERNAL_ERROR", headers=headers))
 
     @app.get("/actuator/health/readiness", include_in_schema=False)
     def readiness(request: Request):
