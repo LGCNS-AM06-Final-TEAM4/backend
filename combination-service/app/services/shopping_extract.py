@@ -886,6 +886,7 @@ async def extract(text, settings, metrics=None):
         async with AsyncOpenAI(api_key=settings.openai_api_key, timeout=8, max_retries=0) as client:
             result = await client.chat.completions.create(
                 model=settings.resolved_extract_model,
+                store=False,
                 response_format={"type": "json_object"},
                 messages=[
                     {

@@ -282,6 +282,7 @@ class CardImages:
         ]
         result = client.chat.completions.create(
             model=s.resolved_concept_model,
+            store=False,
             response_format={"type": "json_object"},
             messages=[
                 {"role": "system", "content": PROMPT_RULES},

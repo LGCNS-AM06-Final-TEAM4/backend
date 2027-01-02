@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     event_outbox_stream: str = "combination-events"
     event_outbox_event_type: str = "CombinationSaveRequested"
     event_outbox_poll_seconds: float = 1.0
+    utterance_cleanup_interval_seconds: float = Field(default=3600, gt=0)
     event_consumer_enabled: bool | None = None
     event_catalog_stream: str = "catalog-events"
     event_catalog_event_type: str = "ProductChanged"

@@ -118,6 +118,7 @@ class OpenAILLMClient:
             model=self._model,
             instructions=system_prompt or None,
             input=prompt,
+            store=False,
         )
         return response.output_text
 
