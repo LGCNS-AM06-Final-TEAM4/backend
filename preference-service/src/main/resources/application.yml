@@ -53,6 +53,10 @@ events:
   user-withdrawn: # EVT-001
     stream: identity-events
     event-type: UserWithdrawn
+  product-changed: # EVT-006. 상품서비스가 이벤트 sourceRevision과 추천판 productVersion을 통일한 뒤에만 켠다
+    enabled: ${PRODUCT_CHANGED_SUBSCRIBE_ENABLED:false}
+    stream: catalog-events
+    event-type: ProductChanged
   ignored:
     identity-events: [ProfileChanged]
 

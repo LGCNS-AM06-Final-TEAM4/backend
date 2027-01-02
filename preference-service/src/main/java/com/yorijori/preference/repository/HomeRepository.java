@@ -4,10 +4,13 @@ import com.yorijori.preference.repository.SwipeRepository.Session;
 import com.yorijori.preference.repository.SwipeRepository.Slot;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -224,6 +227,28 @@ public class HomeRepository {
                   AND p.source_payload->'recommendationV2' IS NOT NULL
                 """,(r,i) -> new Product(r.getString(1),r.getString(2),json.readTree(r.getString(3))),
                 catalog,json.writeValueAsString(ids));
+    }
+
+    /**
+     * 추천판을 적용한 뒤 상품 사본이 바뀌어 추천에 쓸 수 없는 상품. 값이 true면 다음 추천판의 재확인을 기다리는 상품이고,
+     * false면 삭제·품절·추천 불가로 확정된 상품이다. 전체 상품을 훑으므로 큰 source_payload는 읽지 않고,
+     * 추천판의 상품 판은 호출자가 가진 색인으로 비교한다.
+     */
+    public Map<String,Boolean> blocked(Map<String,JsonNode> items) {
+        Map<String,Boolean> result = new HashMap<>();
+        db.query("""
+                SELECT product_id,source_revision::text,
+                       deleted_at IS NULL AND is_sold_out IS NOT TRUE AND recommendable IS NOT FALSE
+                  FROM preference.product_snapshot
+                """,(RowCallbackHandler) r -> {
+            var item = items.get(r.getString(1));
+            if (item==null) return;
+            boolean sellable = r.getBoolean(3);
+            if (!sellable || !r.getString(2).equals(item.path("productVersion").asString(""))) {
+                result.put(r.getString(1),sellable);
+            }
+        });
+        return result;
     }
 
     public boolean validExhaustion(Session s, long constraints) {
