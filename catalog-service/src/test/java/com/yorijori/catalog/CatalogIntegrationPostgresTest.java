@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.sun.net.httpserver.HttpServer;
+import com.yorijori.catalog.service.RecommendationPublisher;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -70,6 +71,7 @@ class CatalogIntegrationPostgresTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
+    @Autowired RecommendationPublisher publisher;
 
     @DynamicPropertySource
     static void preferenceUrl(DynamicPropertyRegistry registry) {
@@ -90,7 +92,8 @@ class CatalogIntegrationPostgresTest {
         preferenceDelayMillis = 0;
         jdbc.execute("""
                 TRUNCATE catalog.product, catalog.dictionary_release, catalog.recent_search_state,
-                    catalog.search_query_execution, catalog.inventory_operation CASCADE;
+                    catalog.search_query_execution, catalog.inventory_operation, catalog.category,
+                    catalog.catalog_release, catalog.recommendation_publication CASCADE;
                 INSERT INTO catalog.dictionary_release VALUES ('d1',repeat('a',64),'PUBLISHED',now());
                 INSERT INTO catalog.product(product_id,name,catalog_version,source_revision,list_price_krw,price_krw,
                     popularity_score,is_sold_out) VALUES
@@ -152,6 +155,37 @@ class CatalogIntegrationPostgresTest {
                 .andExpect(jsonPath("$.data.items[*].saleStatus", contains("SOLD_OUT", "ON_SALE", "UNKNOWN")));
         assertStock(5, 0, 0);
         assertThat(operations()).isEmpty();
+    }
+
+    @Test
+    void changeAfterPublicationReachesHomeDisplayButNotTheRelease() throws Exception {
+        jdbc.execute("""
+                INSERT INTO catalog.category(category_id,name) VALUES ('dairy','유제품');
+                INSERT INTO catalog.dictionary_release VALUES ('a1',repeat('b',64),'PUBLISHED',now());
+                INSERT INTO catalog.attribute_definition VALUES ('1','a1','s','taste','고소','고소',true,'taste');
+                INSERT INTO catalog.product_attribute VALUES ('milk','a1','1',NULL);
+                UPDATE catalog.product SET category_id='dairy', image_url='https://img/'||product_id, is_sold_out=false;
+                """);
+        publisher.publish();
+        String release = recommendation();
+        display().andExpect(jsonPath("$.data.items[*].price.amount", contains(1000, 1500, 900)));
+
+        jdbc.execute("""
+                UPDATE catalog.product SET price_krw=1100 WHERE product_id='milk';
+                UPDATE catalog.product SET is_sold_out=true WHERE product_id='soy';
+                UPDATE catalog.product SET image_url=NULL WHERE product_id='raw';
+                """);
+        assertThat(recommendation()).isEqualTo(release);
+        display().andExpect(jsonPath("$.data.items[*].productId", contains("milk", "soy")))
+                .andExpect(jsonPath("$.data.items[*].price.amount", contains(1100, 1500)))
+                .andExpect(jsonPath("$.data.items[*].saleStatus", contains("ON_SALE", "SOLD_OUT")))
+                .andExpect(jsonPath("$.data.missingProductIds", contains("raw")));
+
+        publisher.publish();
+        assertThat(recommendation()).isNotEqualTo(release);
+        snapshot().andExpect(jsonPath("$.data.items[*].productId", contains("milk", "raw", "soy")))
+                .andExpect(jsonPath("$.data.items[*].price.amount", contains(1100, 900, 1500)))
+                .andExpect(jsonPath("$.data.items[*].recommendable", contains(true, true, false)));
     }
 
     @Test
@@ -219,6 +253,20 @@ class CatalogIntegrationPostgresTest {
 
     private ResultActions batch() throws Exception {
         return internal("/internal/v1/products/batch", "{\"productIds\":[\"milk\",\"soy\",\"raw\"]}");
+    }
+
+    private ResultActions display() throws Exception {
+        return internal("/internal/v1/products/display-batch", "{\"productIds\":[\"milk\",\"soy\",\"raw\"]}")
+                .andExpect(status().isOk());
+    }
+
+    private ResultActions snapshot() throws Exception {
+        return mvc.perform(get("/internal/v2/catalog/recommendation-snapshot").header("X-Internal-Key", "test-only"))
+                .andExpect(status().isOk());
+    }
+
+    private String recommendation() throws Exception {
+        return snapshot().andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
     }
 
     private ResultActions inventory(String command, String order, String type, int quantity) throws Exception {
