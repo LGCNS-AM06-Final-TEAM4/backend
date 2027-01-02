@@ -1,10 +1,11 @@
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api import event_cards, shopping, voice
 from app.api.combination_details import router as combination_details_router
@@ -12,7 +13,7 @@ from app.api.combination_generation import router as combination_generation_rout
 from app.api.combination_items import router as combination_items_router
 from app.api.combination_save import internal_router as combination_internal_save_router
 from app.api.combination_save import router as combination_save_router
-from app.api.common import failure, install
+from app.api.common import RequestBodySizeLimitMiddleware, failure, install
 from app.api.generation_jobs import install_generation_jobs
 from app.api.routes import router as combinations_router
 from app.core.cloud_discovery import EurekaClient, settings_with_config
@@ -36,6 +37,39 @@ from app.services.withdrawal_consumer import consume_withdrawal_events
 
 APP_VERSION = str(Settings.model_fields["app_version"].default)
 log = logging.getLogger(__name__)
+
+
+class PrometheusMetricsMiddleware:
+    """Pure ASGI request metrics middleware (avoids BaseHTTPMiddleware body/stream side effects)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        start = time.perf_counter()
+        started = False
+
+        def record(status: int) -> None:
+            path = getattr(scope.get("route"), "path", "unmatched")
+            record_http_request(scope.get("method", ""), path, status, time.perf_counter() - start)
+
+        async def capture_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start" and not started:
+                # BackgroundTasks run after the response and must not inflate HTTP latency.
+                started = True
+                record(message["status"])
+            await send(message)
+
+        try:
+            await self.app(scope, receive, capture_send)
+        finally:
+            if not started:
+                record(500)
 
 
 def create_app(app_settings: Settings | None = None) -> FastAPI:
@@ -150,24 +184,11 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     async def detail_error(_: Request, exc: DetailAssemblyError):
         return failure(409, exc.code)
 
-    @app.middleware("http")
-    async def prometheus_metrics_middleware(
-        request: Request,
-        call_next: Callable[[Request], Awaitable[Response]],
-    ) -> Response:
-        start = time.perf_counter()
-
-        def record(status: int) -> None:
-            path = getattr(request.scope.get("route"), "path", "unmatched")
-            record_http_request(request.method, path, status, time.perf_counter() - start)
-
-        try:
-            response = await call_next(request)
-        except Exception:
-            record(500)  # An unexpected error is answered outside this middleware.
-            raise
-        record(response.status_code)
-        return response
+    app.add_middleware(
+        RequestBodySizeLimitMiddleware,
+        get_limit=lambda: (app.state.settings or get_settings()).max_request_body_bytes,
+    )
+    app.add_middleware(PrometheusMetricsMiddleware)
 
     app.add_middleware(TraceMiddleware)  # Added last, so it runs first.
 

@@ -76,12 +76,12 @@ for tens, prefix in enumerate(
 COUNTS["스무"] = 20
 PERSON_UNIT = r"(?:명|사람|식구|인(?![가-힣]))"
 COUNT_UNIT = rf"(?:인분|{PERSON_UNIT})"
-RANGE = re.compile(rf"\d+\s*[-~–]\s*\d+\s*{COUNT_UNIT}")
-COUNT_NUMBER = rf"(-?\d+|{'|'.join(sorted(COUNTS, key=len, reverse=True))})\s*"
+RANGE = re.compile(rf"(?<!\d)\d++\s*+[-~–]\s*+\d++\s*+{COUNT_UNIT}")
+COUNT_NUMBER = rf"((?<!\d)-?\d++|{'|'.join(sorted(COUNTS, key=len, reverse=True))})\s*+"
 COUNT = re.compile(rf"{COUNT_NUMBER}{COUNT_UNIT}")
 
 
-CORRECTION = r"(?:이|가|은|는)?\s*[,，]?\s*(?:말고|아니라|아니고|아니)\s*[,，]?\s*"
+CORRECTION = r"(?:이|가|은|는)?(?:\s*+[,，])?\s*+(?:말고|아니라|아니고|아니)(?:\s*+[,，])?\s*+"
 # "한 달 뒤", "2주 후", "열흘 뒤". "3일 치" and "한 시간 뒤" are no dates, "5월 3일 뒤" is after one.
 DAYS_LATER = {"하루": 1, "이틀": 2, "사흘": 3, "나흘": 4, "일주일": 7, "열흘": 10, "보름": 15}
 LATER = (
@@ -104,11 +104,22 @@ COUNT_CORRECTION = re.compile(rf"(?:{COUNT_TOKEN}){CORRECTION}(?={COUNT_TOKEN})"
 DATE_CORRECTION = re.compile(rf"(?:{DATE_TOKEN}){CORRECTION}(?={DATE_TOKEN})")
 
 
-MONEY_TOKEN = r"\d[\d,.]*(?:\s*만)?(?:\s*\d+)?(?:\s*천)?\s*원"
+_MONEY_NUM = r"\d{1,10}+(?:,\d{3}){0,3}+(?:\.\d{1,4}+)?"
+# Normalize compound units before corrections and ingredient extraction.
+COMPOUND_MONEY = re.compile(
+    rf"(?<!\d)(?<!\d[,.])({_MONEY_NUM})\s{{0,4}}+(만천|천만)\s{{0,4}}+원"
+)
+MONEY_TOKEN = (
+    rf"(?<!\d)(?<!\d[,.]){_MONEY_NUM}"
+    rf"(?:\s{{0,4}}+만(?:\s{{0,4}}+{_MONEY_NUM}(?:\s{{0,4}}+천(?:\s{{0,4}}+{_MONEY_NUM})?)?)?"
+    rf"|\s{{0,4}}+천(?:\s{{0,4}}+{_MONEY_NUM})?)?"
+    r"\s{0,4}+원"
+)
+MONEY_TOKEN_RE = re.compile(MONEY_TOKEN)
 MONEY_CORRECTION = re.compile(rf"{MONEY_TOKEN}{CORRECTION}(?={MONEY_TOKEN})")
 # "10만원에서 7만원으로 줄일게". "5만원에서 7만원 사이" is a range, not a change.
 MONEY_CHANGE = re.compile(
-    rf"{MONEY_TOKEN}\s*에서\s*(?={MONEY_TOKEN}\s*(?:정도|쯤)?\s*으?로\s*(?:줄|늘|바꾸|바꿔|바꿀|변경|올리|올려|올릴|낮추|낮춰|낮출|내리|내려|내릴))"
+    rf"{MONEY_TOKEN}\s{{0,4}}+에서\s{{0,4}}+(?={MONEY_TOKEN}(?:\s{{0,4}}+(?:정도|쯤))?\s{{0,4}}+으?로\s{{0,4}}+(?:줄|늘|바꾸|바꿔|바꿀|변경|올리|올려|올릴|낮추|낮춰|낮출|내리|내려|내릴))"
 )
 DIGITS = {"": 0, **{word: number for number, word in enumerate("일이삼사오육칠팔구", 1)}}
 # "만 원", "만오천 원", "이십만원". "얼마만 원" is not money.
@@ -129,6 +140,12 @@ SOFTENER = re.compile(r"(?<=[가-힣])\s+(?:좀|꼭|제발|그냥)\s+(?=빼(?!�
 MISHEARD_REMOVAL = re.compile(r"((?:(?<=[가-힣])(?:은|는|도)|(?<![가-힣])(?:거|건|것))\s*|(?<=[가-힣])\s+좀\s*)(?:배|베|베어)\s*줘")
 
 
+def compound_money_in_digits(match):
+    number = Decimal(match[1].replace(",", ""))
+    amount = number * 10000 + 1000 if match[2] == "만천" else number * 10000000
+    return f"{int(amount)}원"
+
+
 def corrected_text(text):
     text = SOFTENER.sub(" ", MISHEARD_REMOVAL.sub(r"\1 빼줘", text))
     # Remove a rejected value only when another value of the same kind follows.
@@ -137,16 +154,22 @@ def corrected_text(text):
         r"\1",
         text,
     )
+    text = COMPOUND_MONEY.sub(compound_money_in_digits, text)
     text = MONEY_CORRECTION.sub("", WORD_MONEY.sub(money_in_digits, text))
     text = COUNT_CHANGE.sub("", MONEY_CHANGE.sub("", text))
     return DATE_CORRECTION.sub("", COUNT_CORRECTION.sub("", text))
 
 
+AMOUNT_KRW = re.compile(
+    r"(?<!\d)(?<!\d\.)(?=\d)"
+    r"(?:(\d{1,10}+(?:\.\d{1,4}+)?)\s{0,4}+만\s{0,4}+)?"
+    r"(?:(\d{1,10}+(?:\.\d{1,4}+)?)\s{0,4}+천\s{0,4}+)?"
+    r"(\d{1,10}+)?\s{0,4}+원"
+)
+
+
 def amount_krw(text):
-    match = re.search(
-        r"(?<![\d.])(?=\d)(?:(\d+(?:\.\d+)?)\s*만\s*)?(?:(\d+(?:\.\d+)?)\s*천\s*)?(\d+)?\s*원",
-        re.sub(r"(?<=\d),(?=\d)", "", text),
-    )
+    match = AMOUNT_KRW.search(re.sub(r"(?<=\d),(?=\d)", "", text))
     if match:
         return int(
             sum(Decimal(part or 0) * scale for part, scale in zip(match.groups(), (10000, 1000, 1)))
@@ -230,7 +253,7 @@ SOME_DIET = re.compile(
 )
 # "아이 다섯 살 한 명": the age counts nobody. "혼자 살고" is no age.
 AGE = re.compile(
-    rf"(?<![가-힣])(?:만\s*)?(?:(?:\d+|{'|'.join(sorted(COUNTS.keys() - {'혼자'}, key=len, reverse=True))})\s*살(?!코|림)|\d+\s*세(?!\s*(?:명|분|식구|사람|트)))"
+    rf"(?<![가-힣])(?:만\s*+)?(?:(?:(?<!\d)\d++|{'|'.join(sorted(COUNTS.keys() - {'혼자'}, key=len, reverse=True))})\s*+살(?!코|림)|(?<!\d)\d++\s*+세(?!\s*(?:명|분|식구|사람|트)))"
     r"(?:짜리|배기|인데|이고|인|된)?"
 )
 # "애가 채소를 안 먹어" is picky eating, which is not a request to leave vegetables out.
@@ -492,7 +515,7 @@ UNCOUNTED = re.compile(
     r"(?<![가-힣])애(?:들|가|랑|도)|아들|딸|조카|동료|가족|식구|손님|친척|사람|"
     r"장모|장인어른|처제|처남|처형|시누이|시동생|도련님|아주버님|아가씨|형님|이모|고모|삼촌|할머니|할아버지|룸메이트|이웃|쌍(?![가-힣])"
 )
-SAID_NUMBER = re.compile(rf"{COUNT.pattern}|하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|혼자|\d+\s*(?:명|인|분|식구)")
+SAID_NUMBER = re.compile(rf"{COUNT.pattern}|하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|혼자|(?<!\d)\d++\s*+(?:명|인|분|식구)")
 GUESTS = re.compile(r"집들이|파티|모임|초대|부르|불러|부를")
 APART = re.compile(r"헤어|이별|싸우|싸웠|통화")
 
@@ -554,7 +577,7 @@ def everyone_said(text):
 
 def headcount_of_couples(text):
     """(were others counted besides the speaker's couple, everyone or None when that is not said)."""
-    text = re.sub(rf"(?:손님|친구|그)?\s*(?:중\s*)?{PART.pattern}", " ", text, flags=re.IGNORECASE)
+    text = re.sub(rf"(?:(?:손님|친구|그)\s*+)?(?:중\s*+)?{PART.pattern}", " ", text, flags=re.IGNORECASE)
     ours, partner = OUR_COUPLE.search(text), WITH_PARTNER.search(text)
     if bool(ours) == bool(partner) or APART.search(text):
         return False, None
@@ -625,7 +648,7 @@ def extract_rules(text, today):
         c.cookingTime = "WITHIN_30M"
     elif re.search(r"(?:1\s*시간|60\s*분)", text):
         c.cookingTime = "WITHIN_1H"
-    text = re.sub(r"\d[\d,.\s만천]*원", " # ", text)
+    text = MONEY_TOKEN_RE.sub(" # ", text)
     # "고기 빼고, 새우 빼줘" is two requests, not a list that starts with "빼고".
     text = re.sub(r"(빼고|제외하고|말고|않고|못\s*먹고|안\s*먹고)\s*[,/]", r"\1.", text)
     c.allergens, _ = allergy_mentions(text)
@@ -635,8 +658,8 @@ def extract_rules(text, today):
     )
     # Keep the named ingredient in "새우가 있어서 못 먹어" and "땅콩 넣어 만든 소스는 못 먹어".
     text = re.sub(
-        rf"(?:(?:이|가|은|는)\s*(?:들어\s*)?있(?:어서|으니까|으니)"
-        rf"|\s+넣어\s+{MADE_WITH_INGREDIENT})\s*[,，]?\s*(?={FOOD_REFUSAL})", " ", text
+        rf"(?:(?:이|가|은|는)\s*+(?:들어\s*+)?있(?:어서|으니까|으니)"
+        rf"|\s++넣어\s++{MADE_WITH_INGREDIENT})(?:\s*+[,，])?\s*+(?={FOOD_REFUSAL})", " ", text
     )
     text = re.sub(
         rf"매운\s*(?:건|거|것은|음식은|음식)\s*(?={EXCLUSION}|말고|싫)", "매운음식 ", text
@@ -655,7 +678,8 @@ def extract_rules(text, today):
             if word not in NON_TERMS and not word.endswith(("니까", "거라", "라서", "동안"))
         )
     )
-    diets = [word for word, pattern in DIETS.items() if pattern.search(without_some_diets(text))]
+    diet_text = without_some_diets(text)
+    diets = [word for word, pattern in DIETS.items() if pattern.search(diet_text)]
     if diets:
         c.excludes = list(dict.fromkeys(c.excludes + diets))
     if len(c.excludes) > 40 or len(c.allergens) > 40:
@@ -689,7 +713,7 @@ def model_resolves_choice(key, parsed, text, today):
     # Only let the model choose among explicit alternatives. A single corrected
     # number or a group total is stronger evidence than a conflicting guess.
     if key == "budget":
-        amounts = {amount_krw(m[0]) for m in re.finditer(MONEY_TOKEN, text)}
+        amounts = {amount_krw(m[0]) for m in MONEY_TOKEN_RE.finditer(text)}
         return len(amounts) > 1 and parsed.budget.amountKrw in amounts
     if key == "date":
         dates = {parse_date(m[0], today) for m in re.finditer(DATE_TOKEN, text)}

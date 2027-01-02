@@ -15,7 +15,7 @@ from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.api.common import Problem, ok
+from app.api.common import Problem, exceeds_declared_content_length, ok
 from app.api.shopping import DB, Config, User, _check_not_withdrawn_and_release
 from app.core.metrics import record_ai_fallback
 from app.schemas.openapi import error_response
@@ -162,6 +162,8 @@ async def read_audio(request: Request):
     if mime not in (*AUDIO, FORM):
         raise Problem(415, "UNSUPPORTED_MEDIA_TYPE")
     limit = MAX_BYTES + (65536 if mime == FORM else 0)
+    if exceeds_declared_content_length(request.scope.get("headers", ()), limit):
+        raise Problem(413, "AUDIO_TOO_LARGE")
     data = bytearray()
     async for chunk in request.stream():
         if len(data) + len(chunk) > limit:
