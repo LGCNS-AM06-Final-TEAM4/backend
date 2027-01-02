@@ -6,11 +6,14 @@ import com.yorijori.common.response.ApiResponse;
 import com.yorijori.common.security.ServiceRequestAuth;
 import com.yorijori.preference.dto.ProfilePatch;
 import com.yorijori.preference.dto.ProfileResponse;
+import com.yorijori.preference.exception.OnboardingErrorCode;
 import com.yorijori.preference.service.ProfileService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.TransactionException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -75,6 +78,11 @@ public class ProfileController {
     public ResponseEntity<ApiResponse<ProfileResponse.Search>> allergens(@PathVariable String userId,
                                                                         HttpServletRequest request) {
         auth.requireInternal(request);
-        return ResponseEntity.ok().header("Cache-Control", "no-store").body(ApiResponse.ok(service.search(userId)));
+        try {
+            return ResponseEntity.ok().header("Cache-Control", "no-store").body(ApiResponse.ok(service.search(userId)));
+        } catch (DataAccessException | TransactionException e) {
+            // 트랜잭션 시작 실패는 서비스 밖에서 던져진다. 원인에는 SQL과 사용자 값이 있을 수 있어 넘기지 않는다.
+            throw new BusinessException(OnboardingErrorCode.SAFETY_CONTEXT_NOT_READY);
+        }
     }
 }

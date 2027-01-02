@@ -66,7 +66,9 @@ public class ProfileService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ProfileResponse.Search search(String user) {
-        var profile = find(user);
+        // 취향 행은 온보딩 때 생긴다. 행이 없으면 미응답이며, 탈퇴로 차단한 계정만 없는 사용자로 답한다.
+        var profile = profiles.find(user).orElseThrow(() -> new BusinessException(users.withdrawn(user)
+                ? OnboardingErrorCode.USER_NOT_FOUND : OnboardingErrorCode.SAFETY_CONTEXT_NOT_READY));
         var safety = safety(profile, profiles.constraints(user, profile.epoch()));
         // 상품 검색은 알레르기만 쓴다. 재료 재매핑 상태로 막지 않는다.
         if (!safety.allergyReady()) throw new BusinessException(OnboardingErrorCode.SAFETY_CONTEXT_NOT_READY);

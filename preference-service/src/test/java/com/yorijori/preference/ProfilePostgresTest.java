@@ -99,7 +99,7 @@ class ProfilePostgresTest {
         mvc.perform(get(ME)).andExpect(status().isUnauthorized());
         mvc.perform(get("/internal/v1/users/{id}/allergens", user).header("X-User-Id", user))
                 .andExpect(status().isUnauthorized());
-        mvc.perform(search()).andExpect(status().isNotFound());
+        mvc.perform(search()).andExpect(status().isServiceUnavailable());
         jdbc.update("INSERT INTO preference.user_preference(user_id) VALUES (?)", user);
         mvc.perform(search()).andExpect(status().isServiceUnavailable());
     }
