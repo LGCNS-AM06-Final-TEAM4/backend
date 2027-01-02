@@ -54,6 +54,8 @@ class SeasoningPostgresTest {
 
     @BeforeEach
     void dictionary() {
+        // 운영 표준 목록과 섞이지 않게 이 테스트의 사전만 쓴다.
+        db.update("DELETE FROM preference.pantry_item WHERE dictionary_version='pantry-v1'");
         db.update("""
                 INSERT INTO preference.pantry_item(pantry_item_id,name,category,dictionary_version,active)
                 VALUES ('salt','소금','BASIC','p1',true),('paste','간장','PASTE','p1',true),

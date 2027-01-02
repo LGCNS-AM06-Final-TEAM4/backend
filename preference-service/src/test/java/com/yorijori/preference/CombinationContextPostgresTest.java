@@ -205,6 +205,8 @@ class CombinationContextPostgresTest {
 
     @Test
     void pantryRequiresReviewedMapping() throws Exception {
+        // 운영 표준 목록과 섞이지 않게 이 테스트의 사전만 쓴다.
+        db.update("DELETE FROM preference.pantry_item WHERE dictionary_version='pantry-v1'");
         db.update("""
                 INSERT INTO preference.pantry_item(pantry_item_id,name,category,dictionary_version,active)
                 VALUES ('salt','salt','BASIC','p1',true),('unknown','unknown','etc','p1',true)
