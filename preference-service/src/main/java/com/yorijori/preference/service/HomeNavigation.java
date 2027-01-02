@@ -202,14 +202,23 @@ class HomeNavigation {
                 && !restart && c.anchorProductId()==null) throw new BusinessException(CommonErrorCode.VALIDATION_ERROR);
         String id = create ? sessionId : old.id();
         long generation = u.generation()+(create || changed ? 1 : 0);
-        boolean newBatch = create || changed || restart || c.anchorProductId()!=null && !sameAnchor(old,c.anchorProductId());
+        boolean anchored = c.anchorProductId()!=null;
+        boolean currentAnchor = anchored && sameAnchor(old,c.anchorProductId());
+        // 현재 카드로 돌아갈 때는 공급을 거치지 않으므로, 다른 기준 상품과 같은 오류를 여기서 구분한다.
+        if (currentAnchor && blocked(u,old)) throw new BusinessException(ANCHOR_UNAVAILABLE);
+        boolean newBatch = create || changed || restart || anchored && !currentAnchor;
+        // 접수 중인 안전 제외의 원본 카드는 이미 부적격이므로 교체하지 않고 PREF-027로 완료한다.
+        // 접수가 남아 있어도 현재 카드가 없으면 지킬 원본이 없으므로 무효가 된 소진을 다시 확인한다.
+        boolean source = staged && nav.path("currentSlotNo").asInt(-1)>=0;
+        boolean recover = !newBatch && !anchored && !source && Boolean.TRUE.equals(c.takeover()) && blocked(u,old);
         Query query = null;
-        if (newBatch) {
+        if (newBatch || recover) {
             List<String> recent = new ArrayList<>();
             nav.path("recentProducts").forEach(item -> recent.add(item.asString()));
             query = new Query(u.user(),id,u.epoch(),generation,u.revision(),u.constraints(),c.mode(),
                     c.categoryId(),c.snapshotVersion()==null ? null : Long.valueOf(c.snapshotVersion()),
-                    c.anchorProductId(),null,2,nav.path("personalPosition").asLong(0),recent,false);
+                    c.anchorProductId(),null,2,nav.path("personalPosition").asLong(0),recent,false,
+                    List.of(),recover,null);
         }
         return new ScopePlan(old,changed,staged,query);
     }
@@ -259,6 +268,19 @@ class HomeNavigation {
             if ("PERSONAL".equals(s.mode())) s.nav().put("refreshTail",true);
         }
         return s;
+    }
+
+    /**
+     * 상품, 추천판, 안전 제약이 바뀌어 기다려도 다시 표시할 수 없는 현재 위치인지 본다. 소진 상태면 소진 근거가 무효인지 본다.
+     * 추천 색인이나 슬롯이 준비 중인 상태는 여기에 넣지 않는다. 그 경우는 503으로 재시도한다.
+     */
+    private boolean blocked(State u, Session s) {
+        int no = s.nav().path("currentSlotNo").asInt(-1);
+        if (no<0) return s.nav().path("exhausted").asBoolean(false) && !home.validExhaustion(s,u.constraints());
+        var slot = swipes.slot(s,no).orElse(null);
+        if (slot==null) return false;
+        return "INVALIDATED".equals(slot.state()) || "CANCELLED".equals(slot.state()) || !slot.eligible()
+                || !swipe.eligible(slot.product(),slot.dictionary(),slot.item(),safety(u));
     }
 
     private boolean sameAnchor(Session s, String anchor) {
